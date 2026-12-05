@@ -54,7 +54,7 @@ export class PeerCommands {
     private dir: string,
     private store: OfficeStore,
     private config: () => ExportConfig,
-    private sender = nativePeerSender,
+    private sender = nativePeerSender(() => config().profileDir),
     private launcher: PeerLauncher = nativePeerLauncher(),
   ) {
     this.probes = new TargetProbes(sender);
@@ -238,7 +238,7 @@ export class PeerCommands {
               const t = await this.probes.target(s);
               return [
                 id,
-                t
+                t && (t.kind !== 'builtin' || req.headers['x-agent-office-builtin'] === '1')
                   ? {
                       kind: t.kind,
                       status: t.status.slice(0, 80),

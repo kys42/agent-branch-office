@@ -153,6 +153,28 @@ async function setup(
   };
 }
 
+test('a builtin Claude target passes the peer wire schema and accepts a follow-up', async () => {
+  const f = await setup();
+  try {
+    f.sender.target = async () => ({
+      kind: 'builtin',
+      label: '',
+      canSend: true,
+      canFocus: false,
+      status: 'idle',
+    });
+    const { epoch, targets } = await f.targets();
+    assert.equal(targets[f.id]?.kind, 'builtin');
+    assert.equal(
+      (await f.send({ id: f.id, epoch, requestId: randomUUID(), text: 'follow-up' })).status,
+      'sent',
+    );
+    assert.deepEqual(f.sent, ['follow-up']);
+  } finally {
+    await f.close();
+  }
+});
+
 test('command credential, existing desktop setting and shared project all gate sends', async () => {
   const f = await setup();
   try {
