@@ -1,5 +1,7 @@
 # Agent Branch Office
 
+<img src="public/abo-desk.png" width="320" alt="Agent Branch Office">
+
 [English](README.md) · [홈페이지](https://kys42.github.io/agent-branch-office/ko/) · [샘플 사무실 입장](https://kys42.github.io/agent-branch-office/demo/?demo&lang=ko)
 
 [![프로젝트별로 세션을 모아 보여주는 앱 화면 · 샘플 데이터](website/assets/office-ko.webp)](https://kys42.github.io/agent-branch-office/ko/)

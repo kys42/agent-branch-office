@@ -503,7 +503,7 @@ export class PeerManager extends EventEmitter {
                 {
                   body: { ids: batch.map((x) => x.ref.id) },
                   timeoutMs: 15000,
-                  codexIdentities: true,
+                  codexIdentities: !!this.relay,
                 },
               ),
             );
