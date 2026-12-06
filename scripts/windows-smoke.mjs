@@ -179,14 +179,14 @@ try {
     app.waitForEvent('window', { timeout: 15000 }),
     dockPage.keyboard.press('Control+k'),
   ]);
-  await pickerPage.waitForURL('**/#switch');
+  await pickerPage.waitForURL((url) => url.hash === '#switch');
   pickerPage.on('pageerror', (error) => errors.push(error.message));
   await pickerPage.getByRole('option').first().waitFor();
   const [card] = await Promise.all([
     app.waitForEvent('window', { timeout: 15000 }),
     pickerPage.getByRole('combobox').press('Enter'),
   ]);
-  await card.waitForURL('**/#card');
+  await card.waitForURL((url) => url.hash === '#card');
   await card.locator('.inspector-card').waitFor();
   const picker = await app.browserWindow(pickerPage);
   assert.equal(await picker.evaluate((win) => win.isVisible()), false);
