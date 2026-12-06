@@ -320,7 +320,7 @@ def colleague_frame(name, state, frame, palette):
             cv.rect(9 + dx, 21 + dy, 2, 1, (191, 143, 130))
             cv.rect(21 + dx, 21 + dy, 2, 1, (191, 143, 130))
     if not back:
-        eye = (240, 199, 104) if name == 'tux' else EYE
+        eye = (240, 199, 104) if name == 'tux' and palette == COLLEAGUES['tux'] else EYE
         for x in (12, 19):
             x += face_x
             if state == 'sleep' or (state == 'idle' and frame == 3):
@@ -331,7 +331,7 @@ def colleague_frame(name, state, frame, palette):
                 cv.pattern(x - 1, 18 + dy, ['x.x', '.x.', 'x.x'], {'x': eye})
             elif name == 'tux' and state == 'idle':
                 cv.rect(x, 18 + dy, 2, 1, eye)
-                cv.put(x + 1, 19 + dy, EYE)
+                cv.put(x + 1, 19 + dy, (240, 199, 104) if eye == EYE else EYE)
             else:
                 cv.rect(x, 18 + dy, 2, 3 if state == 'call' else 2, eye)
         if name == 'bud':
@@ -340,7 +340,8 @@ def colleague_frame(name, state, frame, palette):
             cv.pattern(15 + face_x, 21 + dy, ['.x.', 'x.x'] if state == 'call' else ['xxx', '.x.'], {'x': EYE})
     for i, x in enumerate((11, 19)):
         lift = (frame + i) % 2 if state in WALKS + ['leave'] else 0
-        cv.rect(x + dx, 29 - lift, 3, 1, (194, 128, 68) if name == 'bud' else INK)
+        foot_y = 29 - lift + (min(0, dy) if state in ('call', 'done') else 0)
+        cv.rect(x + dx, foot_y, 3, 1, (194, 128, 68) if name == 'bud' else INK)
 
     if name == 'otter' and state in ('idle', 'think', 'walk_down', 'walk_side'):
         cv.rect(12 + dx, 24 + dy, 8, 4, INK)
