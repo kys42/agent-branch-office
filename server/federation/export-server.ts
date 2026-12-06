@@ -28,10 +28,9 @@ export async function startExportServer(
   const initial = readConfig();
   const store = new OfficeStore(dataDir, true);
   const commands = new PeerCommands(configDir, store, readConfig, sender, launcher);
-  let epoch = randomUUID(),
-    version = 0,
-    signature = '',
-    policy = '';
+  const cursor = () => ({ epoch: randomUUID(), version: 0, signature: '', policy: '' });
+  const legacy = cursor(),
+    withAgy = cursor();
   const server = https.createServer(
     {
       key: readFileSync(path.join(configDir, 'server-key.pem')),
@@ -81,20 +80,17 @@ export async function startExportServer(
           send(404, { error: 'not-found' });
           return;
         }
+        const agy = req.headers['x-agent-office-agy'] === '1';
+        const state = agy ? withAgy : legacy;
         const scope = wireId(JSON.stringify(config));
-        if (scope !== policy) {
-          policy = scope;
-          epoch = randomUUID();
-          signature = '';
-          version = 0;
-        }
+        if (scope !== state.policy) Object.assign(state, cursor(), { policy: scope });
         // Consistent read transaction, including the visibility policy and detail.
         store.db.exec('BEGIN');
         try {
           const prefs = store.preferences();
           const sessions = store
             .list()
-            .filter(federated)
+            .filter((s) => federated(s, agy))
             .filter((s) => config.projects.includes('*') || config.projects.includes(s.project));
           if (sessions.length > 900) {
             send(413, { error: 'too-many-sessions' });
@@ -124,10 +120,11 @@ export async function startExportServer(
           }
           const exported = sessions.map((s) => exportSession(s, sessions));
           const next = wireId(JSON.stringify([exported, prefs.paused]));
-          if (next !== signature) {
-            signature = next;
-            version++;
+          if (next !== state.signature) {
+            state.signature = next;
+            state.version++;
           }
+          const { epoch, version } = state;
           const common = {
             officeId: config.officeId,
             epoch,

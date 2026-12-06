@@ -252,6 +252,6 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 - **수집 주기.** OpenClaw DB처럼 5초 전체 수집에서만 읽는다(hot path 대상 아님: step은 공용 파서의 원본 레코드가 아니다). 캐시는 표면·대화별로 목록 행·파일 크기·시각이 같으면 재사용한다.
 - **테스트 격리.** `AGENT_OFFICE_GEMINI_DIR`가 있으면 `~/.gemini` 대신 그 폴더를 읽는다. UI 테스트와 smoke 스크립트는 다른 공급자의 홈처럼 이 값을 임시 폴더로 정한다.
 - **토큰.** 읽지 않는다. 대화별 `.db`의 protobuf 필드 번호가 agy 마이너 버전마다 바뀐다(tokscale).
-- **federation.** 프로토콜 1의 피어는 공급자 enum을 엄격히 검사하므로 Antigravity 세션은 내보내지 않는다(`FEDERATED_PROVIDERS`).
+- **federation.** AGY를 지원하는 수신기는 `X-Agent-Office-Agy: 1`을 보낸다. 송신기는 이 요청에만 AGY를 포함하고 기존 수신기의 스냅샷 커서를 별도로 유지한다. 앱과 IDE 대화는 읽기 전용이며 CLI 후속 입력은 송신기의 로컬 터미널 어댑터를 거친다.
 - **실행·답장(데스크탑).** `agy --conversation <id>`로 이어하고 새 대화는 첫 메시지를 `--prompt-interactive=<text>`로 넘긴다. 답장은 기존 터미널 보내기 경로를 쓰며, 대화는 agy 프로세스 인자로만 찾는다(`desktop/agy-terminal.ts`). 입력창 규칙(`desktop/composer/antigravity.ts`)은 Orca가 공개한 agy 1.2~1.4 화면 캡처를 근거로 했고 이 앱에서는 아직 실측 전이다. 빈 입력창이 확실할 때만 한 줄을 붙여넣고, 그 줄이 그대로 그려졌는지 확인한 뒤 Enter를 누른다. 초안·대화상자·작업 중·여러 줄·이미지는 거절한다.
 

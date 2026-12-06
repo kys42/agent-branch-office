@@ -87,7 +87,7 @@ export class PeerCommands {
       this.store
         .list()
         // The same sessions a snapshot shares: an agent protocol 1 cannot carry never is one.
-        .filter(federated)
+        .filter((s) => federated(s, req.headers['x-agent-office-agy'] === '1'))
         .filter((s) => c.projects.includes('*') || c.projects.includes(s.project))
         .map((s) => [wireId(s.id), s]),
     );

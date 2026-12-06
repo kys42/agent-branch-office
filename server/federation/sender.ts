@@ -13,6 +13,7 @@ import {
 } from '../../desktop/codex-send.js';
 import { composerFor } from '../../desktop/composer/index.js';
 import { TermBuiltin } from '../../desktop/term-builtin.js';
+import { findAgyTerminal } from '../../desktop/agy-terminal.js';
 import { peerTerminalDeps } from './wake.js';
 
 /** Only the owning computer resolves native paths/processes. No handles come from the client. */
@@ -34,16 +35,20 @@ export function nativePeerSender(profileDir: () => string | undefined): PeerSend
     }
     return deps;
   }
+  function locate(s: Session, fresh = false) {
+    const options = { deps: localTerminalDeps(), fresh };
+    if (s.provider === 'antigravity') return findAgyTerminal(s.nativeId, options);
+    return s.provider === 'claude' ? locateTerminal(s.nativeId, options) : null;
+  }
   return {
     async target(s) {
       if (s.provider === 'codex') {
         const destination = await findCodexDestination(s.nativeId, s.sourcePath);
         return destination ? codexDestinationTarget(destination) : null;
       }
-      if (s.provider !== 'claude') return null;
-      const live = await locateTerminal(s.nativeId, { deps: localTerminalDeps() });
+      const live = await locate(s);
       if (!live) return null;
-      const target = terminalTarget(live);
+      const target = terminalTarget(live, composerFor(s.provider));
       return { ...target, canFocus: false, focus: undefined, label: '' };
     },
     async send(s, text, authorized) {
@@ -53,9 +58,8 @@ export function nativePeerSender(profileDir: () => string | undefined): PeerSend
         await sendToCodex(thread, text, await peerTerminalDeps(), authorized);
         return;
       }
-      if (s.provider !== 'claude') throw new Error('unsupported');
       const deps = localTerminalDeps();
-      const live = await locateTerminal(s.nativeId, { fresh: true, deps });
+      const live = await locate(s, true);
       if (!live) throw new Error('unavailable');
       try {
         authorized();
