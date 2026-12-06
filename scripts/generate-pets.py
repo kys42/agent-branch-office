@@ -218,7 +218,7 @@ def wardrobe(shape, state, frame, accessory):
         top = 12
     else:
         dx, dy = pose(state, frame, shape)
-        top = 11 if shape != 'cloud' else 10
+        top = COLLEAGUE_CROWN.get(shape, 11 if shape != 'cloud' else 10)
     back = state == 'walk_up'
     y = top + dy
     if accessory == 'beret':
@@ -237,9 +237,12 @@ def wardrobe(shape, state, frame, accessory):
         cv.rect(21 + dx, y, 2, 2, (255, 199, 203))
     elif accessory == 'glasses' and (not back or shape == 'slime'):
         gy = 17 + dy if shape != 'slime' else top + 7
-        cv.pattern(9 + dx, gy, ['xxxxx...xxxxx', 'x...xxxxx...x', 'x...x...x...x', 'xxxxx...xxxxx'], {'x': (50, 61, 83)})
-        cv.put(10 + dx, gy + 1, (229, 249, 255))
-        cv.put(18 + dx, gy + 1, (229, 249, 255))
+        gx = dx
+        if shape in COLLEAGUE_CROWN:
+            gx += 1 + int(state in ('think', 'walk_side'))
+        cv.pattern(9 + gx, gy, ['xxxxx...xxxxx', 'x...xxxxx...x', 'x...x...x...x', 'xxxxx...xxxxx'], {'x': (50, 61, 83)})
+        cv.put(10 + gx, gy + 1, (229, 249, 255))
+        cv.put(18 + gx, gy + 1, (229, 249, 255))
     return cv.image()
 
 def sheet(render, states, size=32):
@@ -249,55 +252,132 @@ def sheet(render, states, size=32):
             result.paste(render(state, frame), (frame * size, row * size))
     return result
 
-COLLEAGUES = ('calico', 'tux', 'otter', 'bud')
+COLLEAGUES = {
+    'calico': ((244, 234, 216), (206, 182, 169), (255, 249, 232)),
+    'tux': ((75, 73, 94), (48, 47, 65), (115, 111, 142)),
+    'otter': ((191, 128, 91), (143, 86, 65), (232, 167, 119)),
+    'bud': ((240, 228, 209), (192, 174, 164), (255, 248, 230)),
+}
+COLLEAGUE_CROWN = {'calico': 10, 'tux': 10, 'otter': 11, 'bud': 12}
+CAT_EARS = polygon([(7, 15), (7, 7), (13, 12)]) | polygon([(18, 12), (24, 7), (24, 16)])
+CALICO_PATCHES = (
+    (polygon([(6, 6), (12, 7), (15, 13), (12, 17), (8, 19), (5, 16)]), (218, 137, 82)),
+    (polygon([(18, 8), (25, 6), (26, 17), (22, 17), (19, 14)]), (105, 74, 86)),
+)
 
-def colleague_frame(portrait, state, frame):
-    canvas = Image.new('RGBA', (128, 128))
-    dx, dy = pose(state, frame, '')
-    width, height = portrait.size
-    if state.startswith('walk') or state == 'leave':
-        width -= (0, 3, 0, 3)[frame]
-    if state == 'sleep':
-        height -= 12
+
+def colleague_body(name, side):
+    if name in ('calico', 'tux'):
+        tail = ([(7, 23), (4, 24), (5, 27), (9, 27)] if name == 'calico' or side else
+                [(23, 24), (27, 22), (28, 24), (26, 27), (22, 27)])
+        return ellipse(15.5, 20, 7.5 if side else 8.5, 8, 2.7) | CAT_EARS | polygon(tail)
+    if name == 'otter':
+        tail = [(21, 24), (24, 24), (27, 21), (28, 22), (27, 26), (23, 27)]
+        return (ellipse(15.5, 19.5, 6.8 if side else 7.7, 8.5, 2.7)
+                | ellipse(8.5, 13, 2, 2, 2) | ellipse(22.5, 13, 2, 2, 2)
+                | polygon([(31 - x, y) for x, y in tail] if side else tail))
+    tail = [(21, 23), (25, 20), (27, 21), (25, 25), (22, 27)]
+    return (ellipse(15.5, 20, 7.5 if side else 8.5, 8, 2.3)
+            | polygon([(31 - x, y) for x, y in tail] if side else tail))
+
+
+def colleague_frame(name, state, frame, palette):
+    cv = Canvas()
+    fill, shade, light = palette
+    dx, dy = pose(state, frame, name)
+    back, side = state == 'walk_up', state == 'walk_side'
+    face_x = int(side or state == 'think') + dx
+    mask = {(x + dx, y + dy) for x, y in colleague_body(name, side)}
+    cv.outline(mask, INK)
+    for x, y in mask:
+        cv.put(x, y, shade if (x + 2, y + 1) not in mask or (x, y + 2) not in mask else fill)
+    cv.rect(13 + dx, 13 + dy, 3, 1, light)
+    if name == 'calico':
+        for patch, color in CALICO_PATCHES:
+            for x, y in patch:
+                if (x + dx, y + dy) in mask:
+                    cv.put(x + dx, y + dy, color)
+        cv.rect(10 + dx, 24 + dy, 12, 2, (73, 158, 137))
+        cv.rect(16 + dx, 25 + dy, 3, 2, (110, 191, 165))
+    if name in ('calico', 'tux') and not back:
+        cv.put(8 + dx, 10 + dy, PINK)
+        cv.put(23 + dx, 10 + dy, PINK)
+    if name == 'tux':
+        if not back:
+            cv.pattern(11 + dx, 20 + dy, ['xx.....xx', 'xxx...xxx', '.xxxxxxx.', '..xxxxx..', '..xxxxx..', '...xxx...'],
+                       {'x': (236, 226, 206)})
+        cv.pattern(22 + dx, 6 + dy, ['....x', '...yy', '..yy.', '.yy..', 'xy...', 'x....'],
+                   {'x': INK, 'y': (232, 174, 82)})
+    if name == 'otter' and not back:
+        cv.rect(8 + dx, 13 + dy, 2, 1, CREAM)
+        cv.rect(22 + dx, 13 + dy, 2, 1, CREAM)
+        cv.pattern(11 + dx, 19 + dy, ['.xxxxxxx.', 'xxxxxxxxx', 'xxxxxxxxx', '.xxxxxxx.'], {'x': CREAM})
+    if name == 'bud':
+        cv.pattern(9 + dx, 6 + dy, ['xx....', 'xxx...', '.xx.xx', '..xxxx', '...x..', '...x..', '...x..'],
+                   {'x': (79, 132, 75)})
+        cv.rect(10 + dx, 7 + dy, 2, 1, (156, 197, 99))
+        if not back:
+            cv.rect(9 + dx, 21 + dy, 2, 1, (191, 143, 130))
+            cv.rect(21 + dx, 21 + dy, 2, 1, (191, 143, 130))
+    if not back:
+        eye = (240, 199, 104) if name == 'tux' else EYE
+        for x in (12, 19):
+            x += face_x
+            if state == 'sleep' or (state == 'idle' and frame == 3):
+                cv.rect(x, 20 + dy, 2, 1, eye)
+            elif state == 'done':
+                cv.pattern(x - 1, 18 + dy, ['.x.', 'x.x'], {'x': eye})
+            elif state == 'error':
+                cv.pattern(x - 1, 18 + dy, ['x.x', '.x.', 'x.x'], {'x': eye})
+            elif name == 'tux' and state == 'idle':
+                cv.rect(x, 18 + dy, 2, 1, eye)
+                cv.put(x + 1, 19 + dy, EYE)
+            else:
+                cv.rect(x, 18 + dy, 2, 3 if state == 'call' else 2, eye)
+        if name == 'bud':
+            cv.pattern(15 + face_x, 21 + dy, ['xxx', '.x.'], {'x': (194, 128, 68)})
+        else:
+            cv.pattern(15 + face_x, 21 + dy, ['.x.', 'x.x'] if state == 'call' else ['xxx', '.x.'], {'x': EYE})
+    for i, x in enumerate((11, 19)):
+        lift = (frame + i) % 2 if state in WALKS + ['leave'] else 0
+        cv.rect(x + dx, 29 - lift, 3, 1, (194, 128, 68) if name == 'bud' else INK)
+
+    if name == 'otter' and state in ('idle', 'think', 'walk_down', 'walk_side'):
+        cv.rect(12 + dx, 24 + dy, 8, 4, INK)
+        cv.rect(13 + dx, 24 + dy, 6, 2, (94, 147, 139))
+        cv.rect(15 + dx, 24 + dy, 2, 1, CREAM)
     if state == 'work':
-        height -= (0, 3, 0, 3)[frame]
-    body = portrait.resize((width, height), Image.Resampling.NEAREST)
-    canvas.alpha_composite(body, ((128 - width) // 2 + dx * 4, 121 - height + dy * 4))
-    props = Canvas()
-    if state == 'sleep':
-        props.pattern(25, 4 + frame % 2, ['xxx', '..x', '.x.', 'xxx'], {'x': CREAM})
-    elif state == 'done':
-        props.pattern(26, 5 + frame % 2, ['.x.', 'xxx', '.x.'], {'x': (255, 209, 98)})
+        cv.rect(8, 23, 16, 6, (49, 54, 71))
+        cv.rect(9, 24, 14, 4, (212, 224, 228))
+        cv.rect(7, 29, 18, 1, (116, 132, 145))
+        cv.rect(15, 25, 2, 2, (120, 162, 169))
+        cv.rect(8, 22 + frame % 2, 3, 2, fill)
+        cv.rect(21, 22 + (frame + 1) % 2, 3, 2, fill)
+    elif state == 'think':
+        for x, y in [(24, 9), (27, 6), (29, 3)][:min(frame + 1, 3)]:
+            cv.rect(x, y, 2, 2, INK)
+            cv.put(x, y, CREAM)
     elif state == 'call':
-        props.pattern(26, 5 + frame % 2, ['x', 'x', '.', 'x'], {'x': PINK})
-    canvas.alpha_composite(props.image().resize((128, 128), Image.Resampling.NEAREST))
-    return canvas
-
-def generate_colleagues():
-    for name in COLLEAGUES:
-        portrait = Image.open(ROOT / 'references/pets/office-colleagues' / f'{name}.png').convert('RGBA')
-        for color in ['original', *COLORS]:
-            art = portrait
-            if color != 'original':
-                art = portrait.copy()
-                tint = COLORS[color][0]
-                art.putdata([
-                    (*[round(v * .65 + t * .35) for v, t in zip((r, g, b), tint)], a)
-                    if max(r, g, b) > 65 and min(r, g, b) < 230 else (r, g, b, a)
-                    for r, g, b, a in portrait.getdata()
-                ])
-            stem = name if color == 'original' else f'{name}-{color}'
-            for suffix, states in [('', STATES), ('_walk', WALKS)]:
-                sheet(lambda state, frame: colleague_frame(art, state, frame), states, 128).save(OUT / f'{stem}{suffix}.png')
-        for accessory in ['beret', 'crown', 'sprout', 'ribbon', 'glasses']:
-            for suffix, states in [('', STATES), ('_walk', WALKS)]:
-                sheet(lambda state, frame: wardrobe(name, state, frame, accessory), states).save(OUT / 'wardrobe' / f'{name}-{accessory}{suffix}.png')
+        cv.rect(24 + dx, 13 + dy, 2, 7, fill)
+        cv.rect(24 + dx, 12 + dy - frame % 2, 3, 2, light)
+        cv.pattern(29, 2, ['xx', 'xx', 'xx', 'xx', '..', 'xx'], {'x': (242, 198, 102)})
+    elif state == 'done':
+        cv.rect(24 + dx, 22 + dy, 4, 4, CREAM)
+        cv.rect(25 + dx, 22 + dy, 4, 1, (112, 72, 66))
+        cv.put(26 + dx, 19 + dy - frame % 2, CREAM)
+    elif state == 'error':
+        cv.pattern(26, 12 + frame % 2, ['.x', 'xx', '.x'], {'x': (137, 206, 243)})
+    elif state == 'sleep':
+        cv.pattern(26, 5 + frame % 2, ['xxx', '..x', '.x.', 'xxx'], {'x': (173, 157, 204)})
+    elif state == 'leave':
+        cv.rect(3, 24 + dy, 5, 4, (153, 113, 89))
+        cv.rect(4, 23 + dy, 3, 1, INK)
+    return cv.image()
 
 
 def main():
     OUT.mkdir(exist_ok=True)
     (OUT / 'wardrobe').mkdir(exist_ok=True)
-    generate_colleagues()
     # Regenerate alternate palettes from drawing instructions, never hue-shift props or eyes.
     for name, native in original.SPECIES.items():
         if name == 'gemini': continue
@@ -305,25 +385,31 @@ def main():
             sp = {**native, 'body': palette[0], 'shade': palette[1], 'light': palette[2]}
             for suffix, states in [('', STATES), ('_walk', WALKS)]:
                 sheet(lambda state, frame: original.build(sp, state, frame), states).save(OUT / f'{name}-{color}{suffix}.png')
-    for name, native in NATIVE.items():
+    for name, native in (NATIVE | COLLEAGUES).items():
+        render = colleague_frame if name in COLLEAGUES else draw_character
         for color, palette in {'original': native, **COLORS}.items():
             stem = name if color == 'original' else f'{name}-{color}'
             for suffix, states in [('', STATES), ('_walk', WALKS)]:
-                sheet(lambda state, frame: draw_character(name, state, frame, palette), states).save(OUT / f'{stem}{suffix}.png')
+                sheet(lambda state, frame: render(name, state, frame, palette), states).save(OUT / f'{stem}{suffix}.png')
     for color in SLIME_PALETTES:
         stem = 'slime' if color == 'original' else f'slime-{color}'
         for suffix, states in [('', STATES), ('_walk', WALKS)]:
             sheet(lambda state, frame: slime_frame(state, frame, color), states, 128).save(OUT / f'{stem}{suffix}.png')
-    for name in ['claude', 'codex', 'openclaw', 'slime', *NATIVE]:
+    for name in ['claude', 'codex', 'openclaw', 'slime', *NATIVE, *COLLEAGUES]:
         for accessory in ['beret', 'crown', 'sprout', 'ribbon', 'glasses']:
             for suffix, states in [('', STATES), ('_walk', WALKS)]:
                 sheet(lambda state, frame: wardrobe(name, state, frame, accessory), states).save(OUT / 'wardrobe' / f'{name}-{accessory}{suffix}.png')
     # Contact sheet is a source-controlled review artifact with synthetic characters only.
-    preview = Image.new('RGB', (5 * 160, 4 * 160), (24, 27, 35))
+    characters = ['slime', *NATIVE, *COLLEAGUES]
+    preview = Image.new('RGB', (len(characters) * 160, 4 * 160), (24, 27, 35))
     for row, state in enumerate(['idle', 'work', 'call', 'sleep']):
-        for col, name in enumerate(['slime', *NATIVE]):
-            frame = (slime_frame(state, 0, 'original') if name == 'slime' else
-                     draw_character(name, state, 0, NATIVE[name]).resize((128, 128), Image.Resampling.NEAREST))
+        for col, name in enumerate(characters):
+            if name == 'slime':
+                frame = slime_frame(state, 0, 'original')
+            else:
+                render = colleague_frame if name in COLLEAGUES else draw_character
+                palette = (NATIVE | COLLEAGUES)[name]
+                frame = render(name, state, 0, palette).resize((128, 128), Image.Resampling.NEAREST)
             preview.paste(frame, (col * 160 + 16, row * 160 + 16), frame)
     preview.save(OUT / 'character-preview.png')
 
