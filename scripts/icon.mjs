@@ -1,12 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 
 // The approved PNG is the source for every macOS icon representation.
 if (process.platform !== 'darwin') throw new Error('ICNS generation requires macOS.');
 const source = path.resolve('public/icon.png');
-const temp = await mkdtemp(path.join(os.tmpdir(), 'agent-office-icon-'));
+const temp = await mkdtemp(path.resolve('public/.agent-office-icon-'));
 try {
   const iconset = path.join(temp, 'AgentOffice.iconset');
   await mkdir(iconset);

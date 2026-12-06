@@ -536,8 +536,8 @@ const sentTo = (host: TerminalHost) => {
 };
 
 /** Drop a cached lookup once its state is known to have changed, e.g. right after sending. */
-export const forgetTerminal = (sessionId: string) =>
-  forget(defaultTerminalDeps(), `locate:${sessionId}`);
+export const forgetTerminal = (sessionId: string, deps = defaultTerminalDeps()) =>
+  forget(deps, `locate:${sessionId}`);
 
 /**
  * Statuses whose screen may show the prompt: at rest (`shell` is at rest while a background

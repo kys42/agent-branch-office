@@ -21,7 +21,7 @@ await mkdir(path.join(output, 'assets/showcase'), { recursive: true });
 await Promise.all(
   assets.map((file) => cp(path.join(source, 'assets', file), path.join(output, 'assets', file))),
 );
-await cp(path.join(project, 'public/abo.svg'), path.join(output, 'assets/abo.svg'));
+await cp(path.join(project, 'public/abo-desk.png'), path.join(output, 'assets/abo-desk.png'));
 const versions = {};
 for (const file of ['style.css', 'showcase.css', 'workstation.css', 'workstation.js', 'site.js']) {
   let content = await readFile(path.join(source, file), 'utf8');

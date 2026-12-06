@@ -3,7 +3,7 @@ import { idSchema } from './protocol.js';
 
 export const targetSchema = z
   .object({
-    kind: z.enum(['orca', 'tmux', 'codex']),
+    kind: z.enum(['orca', 'tmux', 'builtin', 'codex']),
     status: z.string().max(80),
     canSend: z.boolean(),
     queues: z.boolean().optional(),

@@ -68,6 +68,7 @@ export function peerRequest(
         headers: {
           Authorization: `Bearer ${peer.token}`,
           Accept: 'application/json',
+          ...(route === '/office/v1/commands/targets' ? { 'X-Agent-Office-Builtin': '1' } : {}),
           ...(options.codexIdentities ? { 'X-Agent-Office-Codex-Identities': '1' } : {}),
           ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
