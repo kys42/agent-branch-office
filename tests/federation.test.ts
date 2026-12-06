@@ -652,6 +652,8 @@ test('HTTPS export is read-only, authenticates before data and scopes every deta
   const writer = new OfficeStore(data);
   const session = fixture();
   writer.upsert([session], session.provider);
+  const agy = { ...session, provider: 'antigravity' as const, id: 'antigravity:proof' };
+  writer.upsert([agy], agy.provider);
   writer.close();
   const dbBefore = readFileSync(path.join(data, 'office.sqlite'));
   execFileSync(
@@ -696,8 +698,25 @@ test('HTTPS export is read-only, authenticates before data and scopes every deta
     const snapshot = responseSchema.parse(await peerRequest(p, '/office/v1/snapshot'));
     assert.ok(!('unchanged' in snapshot));
     if ('unchanged' in snapshot) throw new Error();
-    assert.equal(snapshot.sessions.length, 1);
-    assert.equal(snapshot.sessions[0].id, wireId(session.id));
+    assert.equal(snapshot.sessions.length, 2);
+    assert.ok(
+      snapshot.sessions.some((s) => s.provider === 'antigravity' && s.id === wireId(agy.id)),
+    );
+    // Emulate a v1 receiver on the same pinned transport. Its enum excludes AGY.
+    const legacy = (req: import('node:http').IncomingMessage) => {
+      delete req.headers['x-agent-office-agy'];
+    };
+    exporter.server.prependListener('request', legacy);
+    const old = (await peerRequest(p, '/office/v1/snapshot')) as WireSnapshot;
+    assert.deepEqual(
+      old.sessions.map((s) => s.id),
+      [wireId(session.id)],
+    );
+    await assert.rejects(
+      peerRequest(p, '/office/v1/detail?id=' + wireId(agy.id)),
+      (e: unknown) => e instanceof PeerError && e.code === 404,
+    );
+    exporter.server.off('request', legacy);
     const same = (await peerRequest(
       p,
       `/office/v1/snapshot?epoch=${snapshot.epoch}&version=${snapshot.version}`,

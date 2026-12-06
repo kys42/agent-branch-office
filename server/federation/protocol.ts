@@ -4,6 +4,10 @@ import type { Session } from '../../src/shared/types.js';
 import { parentSession } from '../../src/shared/office.js';
 
 export const MAX_BYTES = 16 * 1024 * 1024;
+// Older v1 readers validate the provider enum strictly. Only opted-in peers receive AGY.
+export const FEDERATED_PROVIDERS = ['claude', 'codex', 'openclaw', 'antigravity'] as const;
+export const federated = (s: Pick<Session, 'provider'>, agy: boolean) =>
+  s.provider !== 'antigravity' || agy;
 export const idSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const text = z.string().max(4000);
 const time = z.number().finite().nonnegative();
@@ -23,7 +27,7 @@ export const eventSchema = z
 export const sessionSchema = z
   .object({
     id: idSchema,
-    provider: z.enum(['claude', 'codex', 'openclaw']),
+    provider: z.enum(FEDERATED_PROVIDERS),
     title: text,
     project: text,
     model: nullableText,
