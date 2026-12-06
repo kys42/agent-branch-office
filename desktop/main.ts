@@ -370,9 +370,13 @@ else {
     };
     // Hiding the screen's content (화면 내용 숨기기) closes the popup windows: tmux keeps the
     // shells, and a reader closes like the in-page one does.
+    let switchPrivacy = false;
     const hidePopups = (s: Snapshot) => {
-      if (!s.preferences?.privacy) return;
-      quickSwitch?.forget();
+      const privacy = !!s.preferences?.privacy;
+      // Discard old titles when privacy is enabled, then allow searching in private mode.
+      if (privacy && !switchPrivacy) quickSwitch?.forget();
+      switchPrivacy = privacy;
+      if (!privacy) return;
       shellWindows.closeAll();
       termWindows.closeAll();
       termManager.closeAll();

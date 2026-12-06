@@ -453,6 +453,7 @@ export class CardWindows {
     if (pinned) {
       this.cancelHide(pinned);
       if (target.bookmark || target.conversation || target.compose) {
+        if (target.compose) pinned.askedAt = Date.now();
         pinned.target = target;
         this.revealEntry(pinned);
       } else {

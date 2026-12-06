@@ -161,6 +161,37 @@ try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
     true,
   );
+  // The packaged build registers the global shortcut only while the dock is shown. The dock's
+  // focused Ctrl+K shortcut then exercises the actual renderer, window lifecycle and card IPC.
+  await page.waitForFunction(async () =>
+    (await window.office.snapshot()).sessions.some((s) => s.id === 'claude:windows-fixture'),
+  );
+  const [dockPage] = await Promise.all([
+    app.waitForEvent('window', { timeout: 15000 }),
+    page.evaluate(() => window.office.window('mini')),
+  ]);
+  await dockPage.locator('body.dock-mode').waitFor();
+  assert.equal(
+    (await dockPage.evaluate(() => window.office.quickSwitch.status())).registered,
+    true,
+  );
+  const [pickerPage] = await Promise.all([
+    app.waitForEvent('window', { timeout: 15000 }),
+    dockPage.keyboard.press('Control+k'),
+  ]);
+  await pickerPage.waitForURL('**/#switch');
+  pickerPage.on('pageerror', (error) => errors.push(error.message));
+  await pickerPage.getByRole('option').first().waitFor();
+  const [card] = await Promise.all([
+    app.waitForEvent('window', { timeout: 15000 }),
+    pickerPage.getByRole('combobox').press('Enter'),
+  ]);
+  await card.waitForURL('**/#card');
+  await card.locator('.inspector-card').waitFor();
+  const picker = await app.browserWindow(pickerPage);
+  assert.equal(await picker.evaluate((win) => win.isVisible()), false);
+  await dockPage.evaluate(() => window.office.window('main'));
+  await page.waitForFunction(async () => !(await window.office.quickSwitch.status()).registered);
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -169,6 +200,7 @@ try {
       lightDark: true,
       maximizeRestore: true,
       trayCloseReopen: true,
+      quickSwitch: true,
       syntheticOnly: true,
     }),
   );

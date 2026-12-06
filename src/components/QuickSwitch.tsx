@@ -29,7 +29,7 @@ export function QuickSwitch() {
       }),
     [],
   );
-  const privacy = snapshot?.preferences.privacy ?? false;
+  const privacy = snapshot?.preferences.privacy ?? true;
   const sessions = useMemo(
     () => residentsByActivity(model.residents, snapshot?.sessions ?? []),
     [model.residents, snapshot?.sessions],

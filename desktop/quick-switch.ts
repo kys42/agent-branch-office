@@ -21,6 +21,8 @@ export class QuickSwitchWindow {
   private failed: string | null = null;
   private setting = { enabled: true, keys: '' };
   private hideTimer?: ReturnType<typeof setTimeout>;
+  private ready = false;
+  private showWhenReady = false;
 
   constructor(
     private options: {
@@ -110,7 +112,8 @@ export class QuickSwitchWindow {
   /** The shortcut again while it is open and focused closes it, as ⌘K does the palette. */
   toggle() {
     const w = this.window;
-    if (w && !w.isDestroyed() && w.isVisible() && w.isFocused()) this.close();
+    if (this.showWhenReady || (w && !w.isDestroyed() && w.isVisible() && w.isFocused()))
+      this.close();
     else this.open();
   }
 
@@ -119,13 +122,14 @@ export class QuickSwitchWindow {
     clearTimeout(this.hideTimer);
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const bounds = quickSwitchBounds(display.workArea);
-    let w = this.window;
+    const w = this.window;
     if (!w || w.isDestroyed()) {
-      w = this.create(bounds);
+      this.create(bounds);
       return;
     }
     w.setBounds(bounds);
-    this.present(w);
+    if (this.ready) this.present(w);
+    else this.showWhenReady = true;
   }
 
   private create(bounds: Electron.Rectangle) {
@@ -149,6 +153,8 @@ export class QuickSwitchWindow {
       },
     });
     this.window = w;
+    this.ready = false;
+    this.showWhenReady = true;
     dropAppMenu(w);
     this.options.secure(w);
     this.options.watch(w);
@@ -169,11 +175,18 @@ export class QuickSwitchWindow {
     w.on('closed', () => {
       this.options.dismissed();
       clearTimeout(this.hideTimer);
-      if (this.window === w) this.window = null;
+      if (this.window === w) {
+        this.window = null;
+        this.showWhenReady = false;
+      }
     });
-    w.webContents.once('did-finish-load', () => this.present(w));
+    w.webContents.once('did-finish-load', () => {
+      if (this.window !== w) return;
+      this.ready = true;
+      if (this.showWhenReady) this.present(w);
+      this.showWhenReady = false;
+    });
     void w.loadFile(this.options.index, { hash: 'switch' });
-    return w;
   }
 
   private present(w: BrowserWindow) {
@@ -190,6 +203,7 @@ export class QuickSwitchWindow {
 
   close() {
     clearTimeout(this.hideTimer);
+    this.showWhenReady = false;
     const w = this.window;
     if (w && !w.isDestroyed() && w.isVisible()) w.hide();
   }
