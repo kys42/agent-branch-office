@@ -59,7 +59,8 @@ export const termDaemon: Messages['termDaemon'] = {
   },
   confirmTitle: '터미널 데몬 업데이트',
   confirmMessage: '지금은 모든 세션을 옮길 수 없어요.',
-  confirmMove: (n) => `세션 ${n}개는 끝내고 새 데몬에서 같은 폴더로 이어 열어요.`,
+  confirmMove: (n) =>
+    `세션 ${n}개를 옮길 수 있어요. 최근 세션은 같은 폴더에서 이어 열고, 절전 시간이 지난 세션은 잠든 상태로 남겨요.`,
   confirmWait: '기다리는 세션 (일하는 중·답 기다림):',
   confirmLose: '끝나고 돌아오지 않는 세션:',
   confirmWhenQuiet: '작업 끝나면 자동으로',
@@ -99,6 +100,10 @@ export const termDaemon: Messages['termDaemon'] = {
   notifyRecovered: '터미널 데몬이 다시 연결됐어요',
   notifyRecoveredBody: '내장 터미널 세션을 다시 띄울 수 있어요.',
   preflightTitle: '터미널 데몬이 이전 버전이에요',
+  spawnFailed: (reason) =>
+    `이전 앱의 터미널 데몬이 세션을 열지 못했어요 (${reason}). 내장 터미널에서 다시 시도하면 데몬을 업데이트할 수 있어요.`,
+  preflightSpawnFailed:
+    '이전 앱의 터미널 데몬이 세션을 열지 못했어요. 데몬을 업데이트하고 시작할까요?',
   preflightMessage: (folder) =>
     `macOS는 폴더 접근 권한을 앱 버전에 묶어 둬서, ${folder}에서 띄운 세션이 그 폴더를 읽지 못할 수 있어요.`,
   preflightDetail: '업데이트하면 돌고 있는 세션을 이 버전의 터미널 데몬으로 먼저 옮겨요.',

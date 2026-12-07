@@ -44,6 +44,7 @@ export const launchSheet = {
   },
   startCopy: 'Copy the command',
   start: 'Start',
+  retryBuiltin: 'Retry in the built-in terminal',
   forceStart: (place: string) => `Start in ${place} anyway`,
   goThere: 'Go there',
   openTerminal: 'Open in Terminal',

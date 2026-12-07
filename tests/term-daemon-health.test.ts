@@ -307,6 +307,7 @@ function handoverDeps(candidates: SleepCandidate[], over: Partial<HandoverDeps> 
       return true;
     },
     records: () => records,
+    keepAsleep: () => false,
     wake: async (id) => {
       calls.push(`wake:${id}`);
       records.splice(
@@ -333,6 +334,20 @@ test('a clean handover moves, stops the old daemon, then wakes and reattaches', 
   const woke = await handover.wakeAll();
   assert.deepEqual(woke, { woke: 2, failed: 0, errors: [] });
   assert.deepEqual(calls.slice(3), ['wake:ao-1', 'reattach:new-ao-1:window', 'wake:ao-2']);
+});
+
+test('an idle record stays asleep only after a successful update, and wakes on rollback', async () => {
+  for (const afterUpdate of [false, true]) {
+    const { deps, calls } = handoverDeps([candidate()], {
+      view: () => ({ idleSince: NOW - 3_600_000 }),
+      keepAsleep: () => true,
+    });
+    const handover = new DaemonHandover(deps);
+    await handover.run();
+    const result = afterUpdate ? await handover.wakeAll(true) : await handover.restore();
+    assert.equal(result.woke, afterUpdate ? 0 : 1);
+    assert.equal(calls.includes('wake:ao-1'), !afterUpdate);
+  }
 });
 
 test('a handover never ends work without the person: blocked, nothing ended', async () => {
@@ -597,6 +612,30 @@ test('a launch into Documents with an earlier daemon hands over first (auto, not
   );
   assert.deepEqual(c.asked, []);
   assert.deepEqual(c.calls.slice(0, 2), ['handOver:ao-1', 'shutdown']);
+});
+
+test('retry after a confirmed spawn failure offers a handover even in an ordinary folder', async () => {
+  const host = listing().daemon;
+  const c = control({ list: listing({ guardedShutdown: undefined }), mode: 'ask' });
+  assert.match(c.control.spawnFailed('posix_spawnp failed', host) ?? '', /posix_spawnp failed/);
+  const target = { kind: 'new', provider: 'claude', cwd: '/work/project' } as const;
+  await assert.rejects(c.control.preflight(target, c.ask), /Not started/);
+  assert.equal(c.calls.length, 0);
+  c.answers.push(2, 1);
+  const permit = await c.control.preflight(target, c.ask);
+  permit.release();
+  assert.ok(c.calls.includes('shutdown'));
+});
+
+test('a spawn failure from a replaced host does not trigger migration of its successor', async () => {
+  const c = control({ mode: 'ask' });
+  const host = listing().daemon;
+  assert.equal(c.control.spawnFailed('failed', { ...host, execPath: '/current' }), null);
+  c.control.spawnFailed('failed', { ...host, startedAt: host.startedAt - 1 });
+  const permit = await c.control.preflight({ kind: 'new', provider: 'codex', cwd: '/work' }, c.ask);
+  permit.release();
+  assert.deepEqual(c.asked, []);
+  assert.deepEqual(c.calls, []);
 });
 
 test('a launch elsewhere, or with a current daemon, is not held', async () => {
@@ -1254,6 +1293,54 @@ test('consent to interrupt is no consent to lose: a session no longer resumable 
   const result = await new DaemonHandover(deps).run({ force: true, interrupt: new Set(['ao-2']) });
   assert.equal(result.state, 'blocked');
   assert.deepEqual(calls, []);
+});
+
+test('a preflight approval cannot migrate a second outdated host in the same pid', async () => {
+  const list = listing();
+  const c = control({ list, mode: 'ask' });
+  const target = { kind: 'new', provider: 'claude', cwd: `${HOME}/Documents/app` } as const;
+  await assert.rejects(
+    c.control.preflight(target, async () => {
+      list.daemon = { ...list.daemon, startedAt: list.daemon.startedAt + 1 };
+      return 2;
+    }),
+    /Sessions changed/,
+  );
+  assert.deepEqual(c.calls, []);
+  assert.equal(c.control.handover.pending, false);
+});
+
+test('a wait is bound to the host whose sessions the confirmation displayed', async () => {
+  const list = listing();
+  const work = candidate({ conversations: [{ ...conversation, status: 'work' }] });
+  const c = control({ list, candidates: [work] });
+  await c.control.update(async () => {
+    list.daemon = { ...list.daemon, pid: list.daemon.pid + 1 };
+    c.control.observe(list);
+    return 1;
+  });
+  work.conversations = [conversation];
+  assert.equal(await c.control.handover.tick(), null);
+  assert.equal(c.control.handover.pending, false);
+  assert.deepEqual(c.calls, []);
+});
+
+test('a host replaced during the waiting handover plan is never stopped', async () => {
+  const first = { pid: 42, startedAt: 1 };
+  let current = first;
+  const { deps, calls } = handoverDeps([candidate()], {
+    daemon: async () => current,
+    look: async () => {
+      current = { pid: 42, startedAt: 2 };
+      return [candidate()];
+    },
+  });
+  const handover = new DaemonHandover(deps);
+  handover.waitForQuiet([], 1, first);
+  assert.equal((await handover.tick())?.state, 'blocked');
+  assert.deepEqual(calls, []);
+  assert.equal(await handover.tick(), null);
+  assert.equal(handover.pending, false);
 });
 
 test('a wait agreed about one daemon ends when that daemon is gone or replaced', async () => {

@@ -386,6 +386,8 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
         return void goThere('tmux');
       case 'copy-command':
         return void run(() => copyText(action.command, hooksRef.current.notify));
+      case 'retry-builtin':
+        return void start('builtin');
       case 'suggest':
         return void start(action.destination);
       case 'fork':

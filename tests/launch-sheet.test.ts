@@ -303,6 +303,34 @@ test('destinations show availability and the reason; the pick wins while it is a
   ]);
 });
 
+test('a built-in retry requires a definitive refusal and a fresh available destination', () => {
+  const refused = { state: 'refused', destination: 'builtin', reason: 'PTY spawn failed' } as const;
+  const current = options({ destinations: [{ id: 'builtin', probe: probe(true) }] });
+  const retry = resultView(refused, current);
+  assert.deepEqual(retry && !retry.close && retry.actions, [{ kind: 'retry-builtin' }]);
+  assert.equal(keepsDestinations(retry), true);
+  for (const refreshed of [
+    null,
+    options({ destinations: [] }),
+    options({ destinations: [{ id: 'builtin', probe: probe(false) }] }),
+    options({ destinations: [{ id: 'builtin', probe: { ...probe(true), running: true } }] }),
+    { ...current, duplicate: { state: 'open', where: 'builtin', pending: true } as const },
+  ]) {
+    const view = resultView(refused, refreshed);
+    assert.deepEqual(view && !view.close && view.actions, []);
+  }
+  const taken = resultView(refused, {
+    ...current,
+    duplicate: { state: 'running', where: 'builtin' },
+  });
+  assert.deepEqual(taken && !taken.close && taken.actions, [{ kind: 'go', go: 'jump' }]);
+  const uncertain = resultView(
+    { state: 'uncertain', destination: 'builtin', message: '' },
+    current,
+  );
+  assert.deepEqual(uncertain && !uncertain.close && uncertain.actions, []);
+});
+
 test('results: done closes, running opens, uncertain waits, refusals go there or elsewhere', () => {
   assert.deepEqual(resultView({ state: 'launched', destination: 'orca', message: 'Opened' }), {
     close: true,

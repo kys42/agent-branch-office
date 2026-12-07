@@ -688,6 +688,41 @@ test('a refusal because the place failed its re-check suggests the other places'
   });
 });
 
+test('a refused built-in start can be retried with the same draft and first message', async ({
+  page,
+}) => {
+  await setup(
+    page,
+    '/',
+    { width: 760, height: 540 },
+    {
+      ids: ['orca', 'builtin', 'copy'],
+      probes: { builtin: { available: true } },
+      remembered: 'builtin',
+      results: [{ state: 'refused', reason: '내장 터미널을 열지 못했어요.' }],
+    },
+  );
+  const modal = await openProject(page);
+  await modal.getByLabel('에이전트 이름', { exact: true }).fill('내장 동료');
+  await modal.getByLabel('첫 메시지 (선택)', { exact: true }).fill('다시 시도할 첫 메시지');
+  await modal.getByRole('button', { name: '내장 터미널에서 시작', exact: true }).click();
+  await expect(modal.getByText('내장 터미널을 열지 못했어요.', { exact: true })).toBeInViewport();
+  await expect(modal.locator('.launch-actions-main button').first()).toHaveText(
+    '내장 터미널에서 다시 시도',
+  );
+  expect(await read(page, 'launches')).toHaveLength(1);
+  await modal.getByRole('button', { name: '내장 터미널에서 다시 시도' }).click();
+  await expect(modal).toHaveCount(0);
+  const launches = await read(page, 'launches');
+  expect(launches).toHaveLength(2);
+  expect(launches[1]).toEqual(launches[0]);
+  expect(launches[1]).toMatchObject({
+    destination: 'builtin',
+    action: 'start',
+    intent: { kind: 'new', name: '내장 동료', initialMessage: '다시 시도할 첫 메시지' },
+  });
+});
+
 test('its tmux session already running opens in a terminal, or its command is copied', async ({
   page,
 }) => {

@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { shellEnv } from '../mini-shell.js';
 import { builtinSupported, type BuiltinTerminals } from '../term-builtin.js';
 import { TermHostError } from '../term-host/client.js';
-import { TERM_HOST_PROTOCOL, type SessionSpec } from '../term-host/protocol.js';
+import { TERM_HOST_PROTOCOL, type HelloResult, type SessionSpec } from '../term-host/protocol.js';
 import { openInTerminalApp, shellQuote as posixQuote, TERM_SESSION_ENV } from '../terminal-host.js';
 import { TmuxResume, type SavedSession, type TmuxInspection } from '../tmux-resume.js';
 import { agentBin, agentLauncher, agentWords, messageArgv } from './agents.js';
@@ -254,6 +254,8 @@ export interface BuiltinDestinationDeps {
    * screen, classified; null when it cannot be told).
    */
   diagnose?: (sessionId: string) => Promise<string | null>;
+  /** Advice for a definitive PTY spawn failure, before a session existed. */
+  spawnFailed?: (message: string, daemon: HelloResult) => string | null;
   /** A session was created for this launch (its id), right after the daemon answered. */
   created?: (sessionId: string, target: LaunchTarget) => void;
 }
@@ -394,6 +396,10 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
             message: m().launch.builtinUncertain,
             command: plan.command,
           };
+        }
+        if (error instanceof TermHostError && error.code === 'spawn-failed' && error.daemon) {
+          const advice = deps.spawnFailed?.(error.message, error.daemon);
+          if (advice) throw new Error(advice);
         }
         throw new Error(m().launch.builtinFailed((error as Error).message));
       }

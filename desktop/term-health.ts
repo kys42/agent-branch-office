@@ -218,7 +218,7 @@ export class TermHealth {
   /** After the old daemon stopped: the moved sessions come back in a new one. */
   async finish(): Promise<WakeResult> {
     this.expectStop();
-    const result = await this.deps.handover.wakeAll();
+    const result = await this.deps.handover.wakeAll(true);
     this.deps.updated(result);
     await this.look().catch(() => undefined);
     return result;

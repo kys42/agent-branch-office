@@ -64,7 +64,7 @@ export const termDaemon = {
   confirmTitle: 'Update the terminal host',
   confirmMessage: 'Not every session can move now.',
   confirmMove: (n: number) =>
-    `${n} ${n === 1 ? 'session ends and resumes' : 'sessions end and resume'} in the new terminal host, in the same folder.`,
+    `${n} ${n === 1 ? 'session can move' : 'sessions can move'}. Recent sessions resume in their original folders. Sessions due for idle sleep stay asleep.`,
   confirmWait: 'Waiting (at work or waiting for you):',
   confirmLose: 'Will end and not come back:',
   confirmWhenQuiet: 'When they finish',
@@ -110,6 +110,10 @@ export const termDaemon = {
   notifyRecoveredBody: 'Built-in terminal sessions can start again.',
   // Preflight before a launch into a protected folder.
   preflightTitle: 'The terminal host is an earlier version',
+  spawnFailed: (reason: string) =>
+    `The terminal host from the previous installation could not start the session (${reason}). Retry in the built-in terminal to update the host.`,
+  preflightSpawnFailed:
+    'The previous terminal host failed to start a session. Update it before retrying?',
   preflightMessage: (folder: string) =>
     `A session started in ${folder} may not be able to read it, because macOS ties folder access to the app version.`,
   preflightDetail: 'Update moves the running sessions to a terminal host of this version first.',

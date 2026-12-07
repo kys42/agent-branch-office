@@ -29,7 +29,7 @@ import {
   type HandoverDeps,
   type WakeResult,
 } from './term-handover.js';
-import type { ListResult } from './term-host/protocol.js';
+import type { HelloResult, ListResult } from './term-host/protocol.js';
 
 /**
  * The built-in terminal's daemon as main runs it (#458): its health watched, handed over to a
@@ -133,6 +133,7 @@ export class DaemonControl {
   private looked = false;
   /** Built-in launches between their preflight and their session's creation. */
   private launching = 0;
+  private failedSpawner?: { pid: number; startedAt: number };
   private launched: (() => void)[] = [];
   /** The person stopped a handover: none starts by itself until they ask or the app restarts. */
   private cooled = false;
@@ -184,11 +185,10 @@ export class DaemonControl {
     return this.quietNow();
   }
 
-  /** The daemon of the latest look (the one a wait is agreed about). */
-  private daemonNow() {
-    const h = this.health.health;
-    return h.pid !== undefined && h.startedAt !== undefined
-      ? { pid: h.pid, startedAt: h.startedAt }
+  /** Preserve the identity from the look that was shown to the person. */
+  private daemonOf(health: DaemonHealth) {
+    return health.pid !== undefined && health.startedAt !== undefined
+      ? { pid: health.pid, startedAt: health.startedAt }
       : undefined;
   }
 
@@ -310,7 +310,12 @@ export class DaemonControl {
    */
   async update(
     ask: Ask,
-    options: { restart?: boolean; deferWake?: boolean; auto?: boolean } = {},
+    options: {
+      restart?: boolean;
+      deferWake?: boolean;
+      auto?: boolean;
+      expect?: Pick<HelloResult, 'pid' | 'startedAt'>;
+    } = {},
   ): Promise<{ done: boolean; note: string }> {
     const t = m().termDaemon;
     if (this.handover.busy || this.handover.restoring) return { done: false, note: t.running };
@@ -318,6 +323,13 @@ export class DaemonControl {
     if (!options.auto) this.cooled = false;
     const quietMs = options.auto ? HANDOVER_QUIET_MS : HANDOVER_ASKED_QUIET_MS;
     const health = await this.health.look();
+    const daemon = this.daemonOf(health);
+    if (options.expect) {
+      // Another launch may already have replaced or stopped the host while the dialog was open.
+      if (health.state === 'current' || health.state === 'off') return { done: true, note: '' };
+      if (daemon?.pid !== options.expect.pid || daemon.startedAt !== options.expect.startedAt)
+        return { done: false, note: t.changed };
+    }
     const plan = await this.handover.plan(quietMs).catch(() => null);
     if (!plan) {
       // No daemon answers: nothing to move. A stuck one is ended (after asking) on a restart.
@@ -357,6 +369,7 @@ export class DaemonControl {
       return { done: gone, note: gone ? t.updated(0) : t.updateFailed };
     }
     if (!options.restart && health.state === 'current') return { done: false, note: t.nothing };
+    if (!daemon) return { done: false, note: t.changed };
     let force = false;
     let consented = new Set<string>();
     let interrupt = new Set<string>();
@@ -383,7 +396,7 @@ export class DaemonControl {
         this.handover.waitForQuiet(
           plan.lose.map((s) => s.id),
           HANDOVER_QUIET_MS,
-          this.daemonNow(),
+          daemon,
         );
         this.syncTray();
         return { done: false, note: t.waiting(plan.wait.length) };
@@ -403,17 +416,14 @@ export class DaemonControl {
       interrupt,
       quietMs,
       auto: options.auto,
-      ...(health.pid !== undefined &&
-        health.startedAt !== undefined && {
-          expect: { pid: health.pid, startedAt: health.startedAt },
-        }),
+      expect: daemon,
     });
     if (result.state === 'blocked') {
       // Sessions changed meanwhile (one started or began working): forced, it is asked again;
       // otherwise it goes ahead once that is done.
       // By itself: given up (what moved is woken back), never a wait nobody chose.
       if (force || options.auto) return { done: false, note: t.changed };
-      this.handover.waitForQuiet(consented, HANDOVER_QUIET_MS, this.daemonNow());
+      this.handover.waitForQuiet(consented, HANDOVER_QUIET_MS, daemon);
       this.syncTray();
       return { done: false, note: t.waiting(Math.max(1, result.plan.wait.length)) };
     }
@@ -571,14 +581,33 @@ export class DaemonControl {
     return { release, waited };
   }
 
-  /** The protected-folder check; answers whether it waited (a handover, a dialog). */
+  /** A relocated macOS bundle can leave node-pty pointing at its missing spawn-helper. */
+  spawnFailed(message: string, daemon: HelloResult): string | null {
+    if (this.deps.platform !== 'darwin' || !this.deps.builtin.staleness(daemon).length) return null;
+    this.failedSpawner = { pid: daemon.pid, startedAt: daemon.startedAt };
+    return m().termDaemon.spawnFailed(message);
+  }
+
+  /** A protected folder or a host which failed to spawn even outside one. */
   private async check(target: LaunchTarget, ask: Ask | null): Promise<boolean> {
     if (this.deps.platform !== 'darwin') return false;
     const folder = protectedFolder(target.cwd, this.deps.home);
-    if (!folder) return false;
+    if (!folder && !this.failedSpawner) return false;
     const health = await this.health.look().catch(() => null);
+    const failed = this.failedSpawner;
+    const spawnFailed =
+      !!failed && failed.pid === health?.pid && failed.startedAt === health.startedAt;
+    if (health && !spawnFailed && (health.startedAt !== undefined || health.state === 'off')) {
+      this.failedSpawner = undefined;
+    }
     if (health?.state !== 'outdated') return false;
     const t = m().termDaemon;
+    const message = spawnFailed
+      ? t.preflightSpawnFailed
+      : folder && t.preflightMessage(t.failure.folder[folder]);
+    if (!message) return false;
+    const expect = this.daemonOf(health);
+    if (!expect) throw new Error(t.changed);
     if (this.mode() === 'auto' && updatesByItself(health.reasons) && this.autoAllowed()) {
       // By itself only when every session has been quiet as long as an automatic one needs.
       const plan = await this.handover.plan(HANDOVER_QUIET_MS).catch(() => null);
@@ -586,6 +615,7 @@ export class DaemonControl {
         const result = await this.update(ask ?? (async () => 0), {
           deferWake: true,
           auto: true,
+          expect,
         });
         if (result.done) return true;
       }
@@ -595,7 +625,7 @@ export class DaemonControl {
     const answer = await ask({
       type: 'warning',
       title: t.preflightTitle,
-      message: t.preflightMessage(t.failure.folder[folder]),
+      message,
       detail: t.preflightDetail,
       buttons: [t.confirmCancel, t.preflightAnyway, t.preflightUpdate],
       defaultId: 2,
@@ -603,7 +633,7 @@ export class DaemonControl {
     });
     if (answer === 1) return true;
     if (answer !== 2) throw new Error(t.preflightCancelled);
-    const result = await this.update(ask, { deferWake: true });
+    const result = await this.update(ask, { deferWake: true, expect });
     if (!result.done) throw new Error(result.note || t.preflightCancelled);
     return true;
   }

@@ -58,6 +58,11 @@ export function LaunchSheet({
   const l = useLaunch(entry, { notify, close: onClose, onReturn });
   const { draft, busy } = l;
   const body = useRef<HTMLDivElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (l.phase === 'result' && l.result && !l.result.close && l.result.tone === 'error')
+      status.current?.scrollIntoView({ block: 'nearest' });
+  }, [l.phase, l.result]);
   // A button that went away (a start finished, a result replaced the form) leaves focus on
   // the page: give it back to the sheet so Escape and Tab keep working.
   useEffect(() => {
@@ -114,6 +119,20 @@ export function LaunchSheet({
           >
             <Copy size={14} aria-hidden="true" />
             {s.copyCommand}
+          </button>
+        );
+      case 'retry-builtin':
+        return (
+          <button
+            key="retry-builtin"
+            className={cls}
+            disabled={
+              !l.canStart || !l.rows.some((r) => r.id === 'builtin' && r.available && !r.running)
+            }
+            onClick={() => l.act(a)}
+          >
+            <RotateCw size={14} aria-hidden="true" />
+            {s.retryBuiltin}
           </button>
         );
       case 'suggest':
@@ -397,7 +416,7 @@ export function LaunchSheet({
               </span>
               {s.step.progress}
             </h3>
-            <p className="launch-progress" data-tone={progress.icon} role="status">
+            <p ref={status} className="launch-progress" data-tone={progress.icon} role="status">
               {progress.icon === 'spin' ? (
                 <LoaderCircle size={14} className="now-spin" aria-hidden="true" />
               ) : progress.icon === 'alert' ? (

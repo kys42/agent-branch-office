@@ -44,6 +44,8 @@ export class TermHostError extends Error {
     message: string,
     /** No daemon listens at all (no socket, or a stale one): nothing runs there. */
     readonly absent = false,
+    /** The host that answered this request, from this connection's hello. */
+    readonly daemon?: HelloResult,
   ) {
     super(message);
     this.name = 'TermHostError';
@@ -71,6 +73,7 @@ export class TermHostClient {
   private readonly held = new Map<string, (() => void)[]>();
   private nextId = 1;
   private isClosed = false;
+  private daemon?: HelloResult;
   private readonly output = new Set<Listener<[string, Buffer]>>();
   private readonly exits = new Set<Listener<[string, ExitInfo]>>();
   private readonly resyncs = new Set<Listener<[string, ScreenRestore]>>();
@@ -86,13 +89,15 @@ export class TermHostClient {
     return this.isClosed;
   }
 
-  hello(token: string, client = 'agent-office') {
-    return this.request<HelloResult>({
+  async hello(token: string, client = 'agent-office') {
+    const daemon = await this.request<HelloResult>({
       op: 'hello',
       protocol: TERM_HOST_PROTOCOL,
       token,
       client,
     });
+    this.daemon = daemon;
+    return daemon;
   }
 
   create(spec: SessionSpec) {
@@ -241,7 +246,7 @@ export class TermHostClient {
           waiter.resolve(message.result);
         } else {
           const error = message.error as { code: ErrorCode; message: string };
-          waiter.reject(new TermHostError(error.code, error.message));
+          waiter.reject(new TermHostError(error.code, error.message, false, this.daemon));
         }
       } else if (message?.t === 'ev' && message.ev === 'exit') {
         const sessionId = message.sessionId as string;
