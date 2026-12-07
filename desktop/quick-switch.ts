@@ -38,6 +38,9 @@ export class QuickSwitchWindow {
   private hideTimer?: ReturnType<typeof setTimeout>;
   private ready = false;
   private showWhenReady = false;
+  /** Times the window lost the focus: a reading that comes back after one is moot. */
+  private blurs = 0;
+  private handoffTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private options: {
@@ -45,10 +48,13 @@ export class QuickSwitchWindow {
       preload: string;
       secure: (window: BrowserWindow) => void;
       watch: (window: BrowserWindow) => void;
-      /** The person chose a session: open it as the dock would. */
-      choose: (id: string) => void;
-      /** The person chose a command (`SWITCH_COMMANDS`): run it. */
-      command: (id: SwitchCommand) => void;
+      /**
+       * The person chose a session: open it as the dock would, and call `handoff` once its card
+       * asked for the keys (at once when nothing is left to wait for).
+       */
+      choose: (id: string, handoff: () => void) => void;
+      /** The person chose a command (`SWITCH_COMMANDS`): run it; rejects when it failed. */
+      command: (id: SwitchCommand) => Promise<void>;
       /** What the switch window's commands depend on, sent with each open. */
       context: () => QuickSwitchContext;
       dismissed: () => void;
@@ -185,6 +191,7 @@ export class QuickSwitchWindow {
     });
     // The person went to another window or app: put away (not at once, a show can blur on its way).
     w.on('blur', () => {
+      this.blurs++;
       clearTimeout(this.hideTimer);
       this.hideTimer = setTimeout(() => {
         if (!w.isDestroyed() && !w.isFocused()) w.hide();
@@ -229,13 +236,20 @@ export class QuickSwitchWindow {
   }
   /** macOS: as a card does (`CardWindows.activateOnceRead`), for the switch window. */
   private activateOnceRead(w: BrowserWindow) {
-    const mark = { space: spaceGeneration(), foreground: foregroundChanges() };
+    const mark = { space: spaceGeneration(), foreground: foregroundChanges(), blurs: this.blurs };
     void readSpaces().then((listed) => {
       if (w.isDestroyed()) return;
-      const left = spaceGeneration() !== mark.space || foregroundChanges() !== mark.foreground;
+      // Moot as a card's ask is (`cardMoot`): the person left (a Space change, another app, the
+      // window lost the focus it had), or another of the app's windows is key. A first focus that
+      // never took (the app not active) is what this reading is for: not moot.
+      const left =
+        spaceGeneration() !== mark.space ||
+        foregroundChanges() !== mark.foreground ||
+        this.blurs !== mark.blurs;
+      const key = BrowserWindow.getFocusedWindow();
       const outcome = cardReadOutcome({
         listed: !!listed,
-        moot: left ? 'left' : !w.isFocused() ? 'other-key' : null,
+        moot: left ? 'left' : key && key !== w ? 'other-key' : null,
         appActive: app.isActive(),
         visible: w.isVisible(),
         activates: !!listed && cardActivatesApp('off', otherWindows(w, listed)),
@@ -275,17 +289,30 @@ export class QuickSwitchWindow {
    */
   select(id: string) {
     this.showWhenReady = false;
-    this.options.choose(id);
-    this.close();
+    clearTimeout(this.handoffTimer);
+    let done = false;
+    const handoff = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(this.handoffTimer);
+      this.close();
+    };
+    // A card that never comes (its window failed to load) does not keep this window up.
+    this.handoffTimer = setTimeout(handoff, 10_000);
+    this.options.choose(id, handoff);
   }
-  /** A command from the list (settings, the dock's looks…): this window goes, then it runs. */
-  command(id: SwitchCommand) {
+  /**
+   * A command from the list (settings, the dock's looks…): run, then this window goes. One that
+   * failed (a setting not saved) rejects with this window still up to say so.
+   */
+  async command(id: SwitchCommand) {
+    await this.options.command(id);
     this.close();
-    this.options.command(id);
   }
 
   dispose() {
     this.unregister();
+    clearTimeout(this.handoffTimer);
     clearTimeout(this.hideTimer);
     if (this.window && !this.window.isDestroyed()) this.window.destroy();
     this.window = null;

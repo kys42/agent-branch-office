@@ -108,7 +108,9 @@ export function paletteCommands(
         id: `dock-${mode}` as const,
         label: a.look(v[mode]),
         hint: v[`${mode}Hint`],
-        keywords: a.lookKeywords,
+        // The look's own words only (its name is in the label): searching one look lists that
+        // look first, not every look in the order shown.
+        keywords: `${a.lookKeywords} ${a.lookNames[mode]}`,
       }));
     return [
       { id: 'main', label: v.main, hint: a.mainHint, keywords: a.mainKeywords },
@@ -120,7 +122,7 @@ export function paletteCommands(
               id: 'dock-tiny' as const,
               label: look.tiny ? a.tinyOff : a.tinyOn,
               hint: v.tinyHint,
-              keywords: a.lookKeywords,
+              keywords: `${a.lookKeywords} ${a.lookNames.tiny}`,
             },
           ]
         : []),

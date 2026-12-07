@@ -296,9 +296,12 @@ else {
       secure,
       watch,
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
-      choose: (id) => {
-        if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), 'switch');
-        else showMain(id);
+      choose: (id, handoff) => {
+        if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), 'switch', handoff);
+        else {
+          showMain(id);
+          handoff();
+        }
       },
       command: runSwitchCommand,
       context: () => ({ ...dockLook(), termManager: termTrayOn() }),
@@ -896,24 +899,26 @@ function syncQuickSwitch(prefs = delivery.latest?.preferences) {
  * A command chosen in the quick switch (src/shared/palette-commands.ts): what the dock's view
  * menu, the tray and the big office's ⌘K do for it.
  */
-function runSwitchCommand(id: SwitchCommand) {
+async function runSwitchCommand(id: SwitchCommand) {
   const prefs = delivery.latest?.preferences;
-  if (id === 'main') showMain();
-  else if (id === 'dock-pet' || id === 'dock-row' || id === 'dock-floor')
-    showDock(id.slice('dock-'.length) as DockMode);
-  else if (id === 'dock-tiny') setDockTiny(!dockTiny);
+  const docked = dockShown();
+  // As the dock's own button does: the big office on the dock's display.
+  if (id === 'main') showMain(undefined, { from: docked ? placeOf(dock!) : undefined });
+  else if (id === 'dock-pet' || id === 'dock-row' || id === 'dock-floor') {
+    const mode = id.slice('dock-'.length) as DockMode;
+    // As the dock's view menu does: only the look changes, a big office shown beside it stays.
+    if (docked) setDockMode(mode);
+    else showDock(mode);
+  } else if (id === 'dock-tiny') setDockTiny(!dockTiny);
   else if (id === 'settings-window') showSettings();
   else if (id === 'term-manager') {
-    if (termTrayOn(prefs))
-      void openTermManager?.().catch((e: Error) =>
-        dialog.showErrorBox(m().desktop.tray.termManager, e.message),
-      );
+    if (!termTrayOn(prefs) || !openTermManager) throw new Error(m().desktop.badRequest);
+    await openTermManager();
   } else if (id === 'privacy' || id === 'motion') {
-    const patch =
-      id === 'privacy' ? { privacy: !prefs?.privacy } : { reducedMotion: !prefs?.reducedMotion };
-    void bridge
-      .call('preferences', [patch])
-      .catch((e: Error) => console.error('Quick switch command:', e.message));
+    // Awaited: a setting that was not saved says so in the switch window, still open.
+    await bridge.call('preferences', [
+      id === 'privacy' ? { privacy: !prefs?.privacy } : { reducedMotion: !prefs?.reducedMotion },
+    ]);
   }
 }
 function placeOf(w: BrowserWindow): Rect {
@@ -2258,7 +2263,7 @@ function setupIPC() {
     if (action === 'close') return void quickSwitch.close();
     if (action === 'select' && typeof id === 'string' && id.length && id.length <= 400)
       return void quickSwitch.select(id);
-    if (action === 'command' && isSwitchCommand(id)) return void quickSwitch.command(id);
+    if (action === 'command' && isSwitchCommand(id)) return quickSwitch.command(id);
     if (action === 'context') return quickSwitch.context();
     throw new Error(m().desktop.badRequest);
   });

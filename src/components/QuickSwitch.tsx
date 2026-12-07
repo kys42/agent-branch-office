@@ -17,6 +17,7 @@ import { useI18n } from '../lib/i18n';
 import { useOffice } from '../lib/useOffice';
 import { residentsByActivity } from '../shared/palette';
 import { paletteCommands, type SwitchCommand } from '../shared/palette-commands';
+import { quickSwitchHelpers } from '../shared/quick-switch';
 import type { QuickSwitchContext } from '../shared/types';
 import { CommandPalette, type PaletteAction } from './CommandPalette';
 import { PetAppearanceContext } from './PetAppearanceContext';
@@ -92,11 +93,16 @@ export function QuickSwitch() {
     () => residentsByActivity(model.residents, snapshot?.sessions ?? []),
     [model.residents, snapshot?.sessions],
   );
+  const helpers = useMemo(
+    () => quickSwitchHelpers(sessions, snapshot?.sessions ?? []),
+    [sessions, snapshot?.sessions],
+  );
   return (
     <PetAppearanceContext.Provider value={snapshot?.preferences.petAppearance}>
       <CommandPalette
         key={round}
         variant="switch"
+        helpers={helpers}
         sessions={sessions}
         notices={snapshot?.notices ?? []}
         actions={actions}

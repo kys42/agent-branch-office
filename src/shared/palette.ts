@@ -41,12 +41,14 @@ export function paletteSessions(
   query: string,
   privacy: boolean,
   order: PaletteOrder = 'office',
+  /** `recent`: the ids left out before typing (`quickSwitchHelpers`). */
+  helpers?: ReadonlySet<string>,
 ) {
   const q = norm(query);
   const found = sessions.filter((s) => paletteMatches(s, q, privacy));
   if (order === 'recent')
     return found
-      .filter((s) => quickSwitchLists(s, q))
+      .filter((s) => quickSwitchLists(s, q, helpers))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
       .slice(0, SWITCH_LIMIT);
   const rank = (s: Session) => TRIAGE_ORDER.indexOf(triageGroup(s, notices as OfficeNotice[]));

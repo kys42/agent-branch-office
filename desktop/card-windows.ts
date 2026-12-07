@@ -79,6 +79,8 @@ interface Entry {
    */
   via?: 'switch';
   askMark?: AskMark;
+  /** Told once the card asked for the keys for that keyboard choice (the switch window goes). */
+  handoff?: () => void;
   dialogs: number;
   placed: { width: number; height: number };
   openingBounds?: Rect;
@@ -350,7 +352,7 @@ export class CardWindows {
       appActive: appKitActive(),
     });
     const activated = activation !== 'none';
-    if (activation === 'activate') this.noteCached(e, others);
+    if (activation === 'activate') this.noteCached(e, others, why);
     if (activated) app.focus({ steal: true });
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
@@ -415,7 +417,7 @@ export class CardWindows {
         activates: cardActivatesApp(e.pin, now),
       });
       // Noted first: the smoke checks which reading the activation went by.
-      this.noteRead(e, outcome, now, lastSpacesReading());
+      this.noteRead(e, outcome, now, lastSpacesReading(), attempt.why);
       if (outcome !== 'activated') return;
       attempt.activated = true;
       app.focus({ steal: true });
@@ -428,9 +430,9 @@ export class CardWindows {
    * pointer came onto it): logged like a reading of its own, so the log tells it from an
    * activation that needed no reading. Nothing when no such reading was used.
    */
-  private noteCached(e: Entry, others: OtherAppWindow[]) {
+  private noteCached(e: Entry, others: OtherAppWindow[], why: CardAsk | null) {
     const reading = recentSpacesReading();
-    if (recentSpaces()) this.noteRead(e, 'activated', others, reading, true);
+    if (recentSpaces()) this.noteRead(e, 'activated', others, reading, why, true);
   }
   /**
    * Logs what a reading of the window server did for a card (#486): whether it could be read, and
@@ -442,6 +444,8 @@ export class CardWindows {
     outcome: CardReadOutcome,
     others: OtherAppWindow[],
     reading: SpacesReading | null,
+    /** The ask the reading was for (not whichever ask came last). */
+    why: CardAsk | null,
     cached = false,
   ) {
     const read: CardSpacesRead = {
@@ -455,7 +459,7 @@ export class CardWindows {
       cardFocusLine('read', Date.now(), null, {
         window: e.window.id,
         read,
-        ...(this.asked?.why === 'switch' ? { via: 'switch' as const } : {}),
+        ...(why === 'switch' ? { via: 'switch' as const } : {}),
       }),
     );
     // The window snapshot below is for the card smoke only (it asks for it), never a person's app.
@@ -586,7 +590,7 @@ export class CardWindows {
         if (activation !== 'none') {
           attempt.activated = true;
           attempt.kept = activation === 'keep';
-          if (activation === 'activate') this.noteCached(e, others);
+          if (activation === 'activate') this.noteCached(e, others, why);
           app.focus({ steal: true });
         } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);
@@ -622,17 +626,21 @@ export class CardWindows {
     e.window.webContents.send('office:card', e.target);
     e.window.webContents.send('office:card-state', this.state(e.window.webContents));
     e.shownAt = Date.now();
-    if (quiet || e.restored) e.window.showInactive();
-    else this.showActive(e);
     const keyboard = e.via === 'switch';
     const steal = cardRevealSteals({
       ms: Date.now() - e.askedAt,
       keyboard,
       left: !!e.askMark && leftSince(e.askMark),
     });
-    if (!e.restored) this.focus(e, steal, keyboard ? 'switch' : 'reveal');
+    // A keyboard choice the person has left since (another app, another Space) is shown without
+    // taking the focus at all: no `show()`, no window focus.
+    const lapsed = keyboard && !steal;
+    if (quiet || e.restored || lapsed) e.window.showInactive();
+    else this.showActive(e);
+    if (!e.restored && !lapsed) this.focus(e, steal, keyboard ? 'switch' : 'reveal');
     e.via = undefined;
     e.askMark = undefined;
+    this.handedOff(e);
     e.restored = false;
     // macOS can reposition a hidden panel while activating it.
     // Place an ordinary popup after activation; pinned cards keep their own position.
@@ -676,31 +684,42 @@ export class CardWindows {
    * Like `open`, but never puts away a card already on screen for that colleague: it is only
    * brought forward (a notification click wants that colleague shown, not toggled).
    */
-  reveal(target: CardTarget, anchor: Rect, via?: 'switch') {
+  reveal(target: CardTarget, anchor: Rect, via?: 'switch', handoff?: () => void) {
     const e = this.preview;
     if (e?.window.isVisible() && e.target?.id === target.id) {
       this.cancelHide(e);
-      this.asking(e, via);
+      this.asking(e, via, handoff);
       // The quick switch asks for the message box too (#466).
       if (target.compose) e.target = target;
       this.revealEntry(e);
       return;
     }
-    this.open(target, anchor, via);
+    this.open(target, anchor, via, handoff);
   }
-  /** Asked for just now (`via`: from the keyboard), for `revealEntry`'s `cardRevealSteals`. */
-  private asking(e: Entry, via?: 'switch') {
+  /**
+   * Asked for just now (`via`: from the keyboard), for `revealEntry`'s `cardRevealSteals`.
+   * `handoff` is told once the card asked for the keys (or gave up on them), after its window
+   * loaded if it had to: an earlier one still waiting is told now.
+   */
+  private asking(e: Entry, via?: 'switch', handoff?: () => void) {
     e.askedAt = Date.now();
     e.via = via;
     e.askMark = via ? askMark() : undefined;
+    this.handedOff(e);
+    e.handoff = handoff;
+  }
+  private handedOff(e: Entry) {
+    const handoff = e.handoff;
+    e.handoff = undefined;
+    handoff?.();
   }
 
-  open(target: CardTarget, anchor: Rect, via?: 'switch') {
+  open(target: CardTarget, anchor: Rect, via?: 'switch', handoff?: () => void) {
     const pinned = [...this.entries].find((e) => e.pinned && e.target?.id === target.id);
     if (pinned) {
       this.cancelHide(pinned);
       if (target.bookmark || target.conversation || target.compose) {
-        if (target.compose) this.asking(pinned, via);
+        if (target.compose) this.asking(pinned, via, handoff);
         pinned.target = target;
         this.revealEntry(pinned);
       } else {
@@ -708,6 +727,8 @@ export class CardWindows {
         else this.showActive(pinned);
         this.focus(pinned, true, via ?? 'reveal');
       }
+      // Whatever path it took, a waiting keyboard choice is not left hanging.
+      handoff?.();
       return;
     }
     let e = this.preview;
@@ -716,9 +737,10 @@ export class CardWindows {
       if (target.conversation) {
         this.cancelHide(e);
         e.target = target;
-        this.asking(e, via);
+        this.asking(e, via, handoff);
         this.revealEntry(e);
       } else this.hide(e);
+      handoff?.();
       return;
     }
     const size = this.sizes.size;
@@ -741,7 +763,7 @@ export class CardWindows {
     e.placed = { width: bounds.width, height: bounds.height };
     e.openingBounds = bounds;
     e.target = target;
-    this.asking(e, via);
+    this.asking(e, via, handoff);
     if (!e.window.webContents.isLoadingMainFrame()) this.revealEntry(e);
   }
 

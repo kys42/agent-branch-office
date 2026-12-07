@@ -48,6 +48,7 @@ export function CommandPalette({
   onSelect,
   onDeepSearch,
   variant = 'office',
+  helpers,
 }: {
   sessions: Session[];
   notices: OfficeNotice[];
@@ -58,6 +59,8 @@ export function CommandPalette({
   onSelect: (id: string) => void;
   onDeepSearch?: (query: string) => void;
   variant?: 'office' | 'switch';
+  /** `switch`: the colleagues left out before typing (`quickSwitchHelpers`). */
+  helpers?: ReadonlySet<string>;
 }) {
   const switching = variant === 'switch';
   const { t } = useI18n();
@@ -103,7 +106,14 @@ export function CommandPalette({
     };
   }, [q, demo, privacy]);
   const sections = useMemo(() => {
-    const people = paletteSessions(sessions, notices, q, privacy, switching ? 'recent' : 'office');
+    const people = paletteSessions(
+      sessions,
+      notices,
+      q,
+      privacy,
+      switching ? 'recent' : 'office',
+      helpers,
+    );
     const shownIds = new Set(people.map((s) => s.id));
     const out: { title: string; items: Item[] }[] = [];
     if (people.length)
@@ -138,7 +148,7 @@ export function CommandPalette({
         ],
       });
     return out;
-  }, [sessions, notices, hits, actions, q, privacy, query, t, switching, onDeepSearch]);
+  }, [sessions, notices, hits, actions, q, privacy, query, t, switching, onDeepSearch, helpers]);
   const flat = sections.flatMap((s) => s.items);
   useEffect(() => setActive(0), [q, hits.length]);
   useEffect(() => {

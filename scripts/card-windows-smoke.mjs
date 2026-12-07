@@ -601,6 +601,40 @@ try {
         )
         .toBe(true);
     }
+    // A cold card: with no preview window to reuse (the open one pinned), the choice makes a new
+    // window and waits for it to load. The switch window keeps the keys meanwhile and goes only
+    // once the new card asked for them.
+    await restored.evaluate(() => window.office.card('pin-on'));
+    await expect(restored.locator('.card-head .card-pin')).toHaveAttribute('aria-pressed', 'true');
+    // The same switch window, kept hidden since: shown again.
+    await dock2.evaluate(() => window.office.quickSwitch.open());
+    await expect.poll(() => pw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    await app.evaluate(
+      ({ BrowserWindow }, id) => {
+        const sw = BrowserWindow.fromId(id);
+        globalThis.switchHandoff = null;
+        sw.once('hide', () => {
+          const key = BrowserWindow.getFocusedWindow();
+          globalThis.switchHandoff = {
+            cardKey: !!key && key !== sw && key.webContents.getURL().endsWith('#card'),
+          };
+        });
+      },
+      await pw.evaluate((w) => w.id),
+    );
+    const [cold] = await Promise.all([
+      app.waitForEvent('window'),
+      palette.evaluate(() => window.office.quickSwitch.select('claude:claude-test')),
+    ]);
+    await cold.locator('.inspector-card').waitFor();
+    await expect.poll(() => pw.evaluate((w) => w.isVisible())).toBe(false);
+    const cw = await app.browserWindow(cold);
+    await expect.poll(() => cw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    assert.deepEqual(
+      await app.evaluate(() => globalThis.switchHandoff),
+      { cardKey: true },
+      'a cold card has the keys before the switch window goes',
+    );
     await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
     await mw2.evaluate((w) => w.hide());
     quickSwitchFocus = true;

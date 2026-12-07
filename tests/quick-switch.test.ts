@@ -16,6 +16,7 @@ import {
   parseAccelerator,
   QUICK_SWITCH_DEFAULT,
   quickSwitchBounds,
+  quickSwitchHelpers,
   quickSwitchLists,
   quickSwitchSetting,
   quickSwitchWanted,
@@ -327,4 +328,49 @@ test('quick switch commands show for a search only; "설정" finds the settings 
   assert.ok(match('바닥').includes('dock-floor'));
   assert.ok(match('큰 사무실').includes('main'));
   assert.ok(match('숨기기').includes('privacy'));
+});
+
+test('a colleague drawn by a working child run stays listed when it stands for a main run too', () => {
+  const s = demoSnapshot();
+  const main = { ...s.sessions[0], id: 'main-run' };
+  const child = helperOf(main, 'child', 9);
+  // officeResidents picks the busy child to draw the actor that groups both runs.
+  const grouped: Session = {
+    ...child,
+    resident: {
+      key: 'actor:a',
+      name: 'a',
+      sessionIds: [child.id, main.id],
+      activeCount: 1,
+      backgroundCount: 0,
+    },
+  };
+  const lone = helperOf(s.sessions[1], 'subagent', 10);
+  const helpers = quickSwitchHelpers([grouped, lone], [main, child, lone]);
+  assert.deepEqual([...helpers], [lone.id]);
+  const recent = paletteSessions([grouped, lone], [], '', false, 'recent', helpers);
+  assert.deepEqual(
+    recent.map((x) => x.id),
+    [grouped.id],
+  );
+});
+
+test('searching a dock look lists that look first', () => {
+  const row = paletteCommands(ko, 'switch', {
+    privacy: false,
+    reducedMotion: false,
+    dock: { mode: 'row', tiny: false },
+  });
+  const first = (q: string) => row.find((c) => paletteCommandMatches(c, paletteNorm(q)))?.id;
+  assert.equal(first('바닥'), 'dock-floor');
+  assert.equal(first('floor'), 'dock-floor');
+  assert.equal(first('펫'), 'dock-pet');
+  assert.equal(first('pet'), 'dock-pet');
+  assert.equal(first('쪼꼬미'), 'dock-tiny');
+  const en = paletteCommands(messagesFor('en'), 'switch', {
+    privacy: false,
+    reducedMotion: false,
+    dock: { mode: 'row', tiny: false },
+  });
+  assert.equal(en.find((c) => paletteCommandMatches(c, 'floor'))?.id, 'dock-floor');
 });
