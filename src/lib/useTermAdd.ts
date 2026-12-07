@@ -17,11 +17,12 @@ import { m } from '../shared/i18n';
 import type { TermGroup } from '../shared/term-list';
 import type { OfficeZone, Session } from '../shared/types';
 
-/** What main and the office answered for one opening of the menu. */
-interface Answer {
-  options: TermAddOptions | null;
+/** What the office answered for one opening of the menu (an agent session's projects). */
+interface OfficeAnswer {
   zones: Record<OfficeZone, Session[]> | null;
   officeHidden: boolean;
+  /** The office could not be read: said on the agent item only. */
+  failed: boolean;
 }
 
 /**
@@ -52,18 +53,23 @@ export function useTermAdd({
     /** This opening: an answer for an earlier one is never shown. */
     ticket: number;
   } | null>(null);
-  const [answer, setAnswer] = useState<(Answer & { ticket: number }) | null>(null);
+  // Each item waits for its own answer only: main's for an empty terminal, the office's for an
+  // agent session.
+  const [main, setMain] = useState<{ ticket: number; options: TermAddOptions | null } | null>(null);
+  const [office, setOffice] = useState<(OfficeAnswer & { ticket: number }) | null>(null);
   const [sheet, setSheet] = useState<TermAgentEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const headerButton = useRef<HTMLButtonElement>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const ticket = useRef(0);
   /** What had the keyboard before the menu opened (the terminal, after ⌘N): given back on close. */
   const returnTo = useRef<HTMLElement | null>(null);
   const order = useMemo(() => groups.map((g) => g.key), [groups]);
   const launchable = !!support?.supported && !!api.launch && !!api.launchOptions;
-  // Only this opening's answer counts: a reopened menu waits for its own, never shows the last.
-  const current = menu && answer?.ticket === menu.ticket ? answer : null;
-  const loading = !!menu && !current;
+  // Only this opening's answers count: a reopened menu waits for its own, never shows the last.
+  const mainNow = menu && main?.ticket === menu.ticket ? main : null;
+  const officeNow = menu && office?.ticket === menu.ticket ? office : null;
 
   const giveBack = useCallback((fallback: HTMLElement | null | undefined) => {
     const to = returnTo.current;
@@ -93,24 +99,30 @@ export function useTermAdd({
       setMenu({ scope, anchor, ticket: mine });
       // Main's answer for an empty terminal, and the office's projects for an agent session
       // (nothing of it read while screen content is hidden).
-      const adds = (service?.adds?.() ?? Promise.resolve(null)).catch(
-        (e: Error): TermAddOptions => ({ refusal: e.message, folders: [] }),
-      );
-      const office = hidden
-        ? Promise.resolve(null)
-        : api.snapshot().then(
-            (snapshot) => snapshot,
-            () => null,
-          );
-      void Promise.all([adds, office]).then(([options, snapshot]) => {
-        if (mine !== ticket.current) return;
-        setAnswer({
-          ticket: mine,
-          options,
-          officeHidden: !!snapshot?.preferences?.privacy,
-          zones: snapshot?.sessions ? buildOfficeModel(snapshot).zones : null,
+      void (service?.adds?.() ?? Promise.resolve(null))
+        .catch((e: Error): TermAddOptions => ({ refusal: e.message, folders: [] }))
+        .then((options) => {
+          if (mine === ticket.current) setMain({ ticket: mine, options });
         });
-      });
+      if (hidden) {
+        setOffice({ ticket: mine, zones: null, officeHidden: true, failed: false });
+        return;
+      }
+      void api.snapshot().then(
+        (snapshot) => {
+          if (mine !== ticket.current) return;
+          setOffice({
+            ticket: mine,
+            officeHidden: !!snapshot?.preferences?.privacy,
+            zones: snapshot?.sessions ? buildOfficeModel(snapshot).zones : null,
+            failed: false,
+          });
+        },
+        () => {
+          if (mine === ticket.current)
+            setOffice({ ticket: mine, zones: null, officeHidden: false, failed: true });
+        },
+      );
     },
     [service, hidden],
   );
@@ -129,19 +141,21 @@ export function useTermAdd({
   );
 
   const scope: TermAddScope = menu?.scope ?? { at: 'header' };
-  const officeHidden = !!current?.officeHidden;
+  const officeHidden = !!officeNow?.officeHidden;
   const entry = useMemo(
-    () => (menu && current && !officeHidden ? agentEntry(current.zones, menu.scope, order) : null),
-    [menu, current, order, officeHidden],
+    () =>
+      menu && officeNow && !officeHidden ? agentEntry(officeNow.zones, menu.scope, order) : null,
+    [menu, officeNow, order, officeHidden],
   );
-  const options = current?.options ?? null;
+  const options = mainNow?.options ?? null;
   const items = addItems({
     hidden: hidden || officeHidden,
     launchable,
     entry,
     scope,
     options,
-    loading,
+    loading: { agent: !!menu && !officeNow, shell: !!menu && !mainNow },
+    officeFailed: !!officeNow?.failed,
   });
 
   const agent = useCallback(() => {
@@ -219,6 +233,8 @@ export function useTermAdd({
       if (!addMenuKey(e) || sheetOpen) return;
       e.preventDefault();
       e.stopPropagation();
+      // Like the "+" buttons: nothing while an empty terminal is being opened.
+      if (busyRef.current) return;
       headerButton.current?.scrollIntoView({ block: 'nearest' });
       toggle({ at: 'header' }, headerButton.current);
     };

@@ -260,9 +260,14 @@ export function TermManagerWindow() {
   // The window's own keys, before the terminal sees them.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (overlayRef.current) return;
       const key = managerKey(e);
       if (!key) return;
+      if (overlayRef.current) {
+        // ⌘W / ⌘R are also the macOS app menu's Close Window / Reload: a key the page handled
+        // (preventDefault) never reaches the menu, so they do nothing behind the "+" overlay.
+        if ('close' in key || 'reopen' in key) e.preventDefault();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       if ('close' in key) void term?.window('close').catch(() => window.close());

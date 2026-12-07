@@ -107,6 +107,7 @@ export const shell: Messages['shell'] = {
     noProject: '사무실에 이 폴더의 대화가 없어 시작할 곳을 몰라요. 위의 + 를 써 주세요.',
     noProjects: '사무실에 아직 시작할 프로젝트 폴더가 없어요.',
     noFolder: '지금은 이 폴더를 열 수 없어요.',
+    officeFailed: '시작할 사무실 정보를 읽지 못했어요. 다시 시도해 주세요.',
     opening: '빈 터미널을 여는 중…',
   },
   view: {

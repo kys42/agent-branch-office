@@ -100,8 +100,11 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
   const [checking, setChecking] = useState(false);
   const preferred = entry.from === 'project' ? (entry.destination ?? null) : null;
   const [picked, setPicked] = useState<LaunchDestinationId | null>(preferred);
-  /** The person chose a destination themselves (not only the entry's preselected one). */
-  const choseDestination = useRef(false);
+  /**
+   * The destination the person chose themselves (a row, a suggestion), not the entry's own
+   * preselection; reset with it when the kind changes.
+   */
+  const choseDestination = useRef<LaunchDestinationId | null>(null);
   const [phase, setPhase] = useState<LaunchPhase>('form');
   const [result, setResult] = useState<ResultView | null>(null);
   const [error, setError] = useState('');
@@ -235,6 +238,7 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
       ...(!draft.forkName && original && { forkName: forkDefaultName(sessionName(original)) }),
     });
     setPicked(preferred);
+    choseDestination.current = null;
   };
   const setOpenAfter = (on: boolean) => {
     setOpenAfterState(on);
@@ -315,7 +319,8 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
       setResult(null);
       setUnreturned(false);
       // The entry's own preselection, left as it was, is not the person's choice to remember.
-      const keep = !preferred || destination !== preferred || choseDestination.current;
+      const keep =
+        !preferred || destination !== preferred || choseDestination.current === destination;
       let answer: LaunchResult = await api.launch({
         intent,
         destination,
@@ -407,7 +412,7 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
       case 'copy-command':
         return void run(() => copyText(action.command, hooksRef.current.notify));
       case 'suggest':
-        choseDestination.current = true;
+        choseDestination.current = action.destination;
         return void start(action.destination);
       case 'fork':
         // What runs elsewhere cannot be continued here: a new conversation branched off it.
@@ -438,7 +443,7 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
     stale: !!shown && !current,
     chosen,
     pick: (id: LaunchDestinationId) => {
-      choseDestination.current = true;
+      choseDestination.current = id;
       setPicked(id);
     },
     duplicate,

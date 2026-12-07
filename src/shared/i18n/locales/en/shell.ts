@@ -115,6 +115,7 @@ export const shell = {
       'The office has no conversation in this folder to start from. Use the top + instead.',
     noProjects: 'The office has no project folder to start in yet.',
     noFolder: 'This folder cannot be opened now.',
+    officeFailed: 'Could not read the office to start from. Try again.',
     opening: 'Opening an empty terminal…',
   },
   /** Both terminal windows: find bar, right-click menu and text size (⌘F, ⌘=, ⌘-, ⌘0). */

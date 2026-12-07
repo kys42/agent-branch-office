@@ -154,6 +154,12 @@ export function TermAddMenu({
       aria-label={step === 'folders' ? a.folders : a.menu}
       style={at ? { left: at.left, top: at.top } : { visibility: 'hidden' }}
       onKeyDown={onKey}
+      onBlur={(e) => {
+        // The keyboard went elsewhere (Tab, a click into the terminal): the menu closes, so its
+        // keys never stay waiting behind it. A choice that only replaces the items keeps it.
+        const to = e.relatedTarget as Node | null;
+        if (to && !menu.current?.contains(to) && !anchor?.contains(to)) onClose(false);
+      }}
     >
       {step === 'menu' ? (
         <>

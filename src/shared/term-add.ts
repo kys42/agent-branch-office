@@ -140,8 +140,9 @@ export interface TermAddItem {
 
 /**
  * The menu's two items. Hidden screen content refuses both (no folder or name shows); an agent
- * session needs a destination on this platform and a folder of the office; a plain shell, main's
- * answer (`refusal`). `loading`: main or the office has not answered yet.
+ * session needs a destination on this platform and a folder of the office (`officeFailed`: the
+ * office could not be read); a plain shell, main's answer (`refusal`). Each waits only for its
+ * own answer (`loading`): main's for the shell, the office's for an agent session.
  */
 export function addItems(input: {
   hidden: boolean;
@@ -149,7 +150,8 @@ export function addItems(input: {
   entry: TermAgentEntry | null;
   scope: TermAddScope;
   options: TermAddOptions | null;
-  loading: boolean;
+  loading: { agent: boolean; shell: boolean };
+  officeFailed?: boolean;
 }): { agent: TermAddItem; shell: TermAddItem } {
   const a = m().shell.managerAdd;
   if (input.hidden) {
@@ -159,15 +161,15 @@ export function addItems(input: {
   const wait = { available: false, reason: a.loading };
   const agent: TermAddItem = !input.launchable
     ? { available: false, reason: a.agentUnavailable }
-    : input.loading && !input.entry
+    : input.loading.agent && !input.entry
       ? wait
-      : !input.entry
-        ? { available: false, reason: input.scope.at === 'group' ? a.noProject : a.noProjects }
-        : { available: true, reason: '' };
+      : input.officeFailed
+        ? { available: false, reason: a.officeFailed }
+        : !input.entry
+          ? { available: false, reason: input.scope.at === 'group' ? a.noProject : a.noProjects }
+          : { available: true, reason: '' };
   const shell: TermAddItem = !input.options
-    ? input.loading
-      ? wait
-      : { available: false, reason: a.loading }
+    ? wait
     : input.options.refusal
       ? { available: false, reason: input.options.refusal }
       : input.scope.at === 'group' && !input.scope.cwds.length

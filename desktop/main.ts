@@ -116,6 +116,7 @@ import {
   dialog,
   clipboard,
   nativeTheme,
+  webContents,
 } from 'electron';
 import { dropAppMenu, windowStyle } from './window-style.js';
 import { QuickSwitchWindow } from './quick-switch.js';
@@ -550,10 +551,11 @@ async function terminateDaemon(builtin: TermBuiltin, knownPid?: number): Promise
 /** Opens the terminal manager (set once the built-in terminal views exist). */
 let openTermManager: (() => Promise<unknown>) | undefined;
 /**
- * Chooses a session in the terminal manager if it is still open, never opening or focusing it
- * (a session its "+" started, #496; set with the views).
+ * Chooses a session in the terminal manager window that asked (its page's id), only if that very
+ * window is still open, never opening or focusing it (a session its "+" started, #496; set with
+ * the views).
  */
-let selectInManager: ((session: string) => Promise<boolean>) | undefined;
+let selectInManager: ((session: string, from: number) => Promise<boolean>) | undefined;
 /** Remembers which conversation a built-in launch started in a session (#458, set with the views). */
 let rememberLaunch: ((session: string, target: LaunchTarget) => void) | undefined;
 /** The office's settings changed (#494: the restore option turned off clears its snapshot). */
@@ -1339,9 +1341,16 @@ function setupBuiltinViews(
     return m().desktop.terminal.builtinOpened;
   };
   openTermManager = () => showManager();
-  selectInManager = async (session) => {
-    if (delivery.latest?.preferences?.privacy) return false;
-    return termManager.choose(await managerSelect(managerDeps, session));
+  selectInManager = async (session, from) => {
+    const asked = () => {
+      const page = webContents.fromId(from);
+      return !!page && !page.isDestroyed() && termManager.owns(page);
+    };
+    if (delivery.latest?.preferences?.privacy || !asked()) return false;
+    const target = await managerSelect(managerDeps, session);
+    // Checked again right before: closed (or replaced by another manager) meanwhile, nothing.
+    if (!asked() || delivery.latest?.preferences?.privacy) return false;
+    return termManager.choose(target);
   };
   /**
    * "Go to its terminal" for a built-in session: the terminal manager showing it, or its own
@@ -2022,12 +2031,7 @@ function setupBuiltinViews(
     loginShell: () => loginShell(),
     directory: defaultResumeDeps.directory,
     terminals: builtin,
-    // An earlier install's daemon cannot read protected folders: handed over first (#458).
-    preflight: (cwd) =>
-      daemonCtl.preflight(
-        { cwd },
-        async (options) => (await dialog.showMessageBox(options)).response,
-      ),
+    // `preflight` is given per request: its dialog goes over the manager window that asked.
   };
   /**
    * The terminal manager's own requests: the same list as Settings, which session it shows
@@ -2044,7 +2048,14 @@ function setupBuiltinViews(
         case 'shell': {
           let session: string;
           try {
-            session = await startShell(shellDeps, arg);
+            // Its confirmation (a protected folder) is a sheet over this manager window.
+            session = await startShell(
+              {
+                ...shellDeps,
+                preflight: (cwd) => daemonCtl.preflight({ cwd }, askFrom(e.sender)),
+              },
+              arg,
+            );
           } catch (error) {
             throw new Error(
               (error as Error).message === 'bad shell folder'
@@ -2054,7 +2065,7 @@ function setupBuiltinViews(
           }
           // Ended right after it started: said, and the manager shows why.
           daemonCtl.watchLaunch(session);
-          await selectInManager?.(session).catch(() => undefined);
+          await selectInManager?.(session, e.sender.id).catch(() => undefined);
           return session;
         }
         case 'list':
@@ -2656,8 +2667,8 @@ function setupIPC() {
           if (wake) return wake(id);
           // Started from the terminal manager's "+" (#496): selected there if it is still open,
           // never reopened or brought forward (the person may have closed it or moved on).
-          if (target.shownIn === 'manager')
-            return void selectInManager?.(id).catch(() => undefined);
+          if (target.shownIn)
+            return void selectInManager?.(id, target.shownIn.manager).catch(() => undefined);
           if (delivery.latest?.preferences?.builtinTerminalWindow !== false)
             void builtinTerminals.show?.(id).catch(() => undefined);
         },
@@ -2931,7 +2942,7 @@ function setupIPC() {
     const target: LaunchTarget = {
       ...(await launchTarget(request.data.intent)),
       // From the terminal manager's "+": a built-in session it starts is selected there.
-      ...(fromManager(e) && { shownIn: 'manager' as const }),
+      ...(fromManager(e) && { shownIn: { manager: e.sender.id } }),
     };
     if (action === 'probe')
       return { state: 'probed', destination, probe: await launchCore.probe(target, destination) };

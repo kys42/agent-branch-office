@@ -66,11 +66,15 @@ async function setup(page: Page, options: Options = {}) {
       const masked = (r: any) =>
         privacy ? { ...r, program: '', cwd: '', agents: [], project: undefined } : r;
       w.office = {
-        snapshot: async () => ({
-          ...((w.snaps = (w.snaps ?? 0) + 1) && {}),
-          ...structuredClone(w.fixture),
-          preferences: { ...w.fixture.preferences, privacy: !!privacy },
-        }),
+        snapshot: async () => {
+          w.snaps = (w.snaps ?? 0) + 1;
+          if (w.holdSnapshot) await new Promise((resolve) => (w.releaseSnapshot = resolve));
+          if (w.snapshotFails) throw new Error('읽지 못했어요');
+          return {
+            ...structuredClone(w.fixture),
+            preferences: { ...w.fixture.preferences, privacy: !!privacy },
+          };
+        },
         subscribe: () => () => {},
         returnToOffice: async (id: string) => {
           w.returned.push(id);
@@ -136,6 +140,7 @@ async function setup(page: Page, options: Options = {}) {
           },
           shell: async (cwd: string) => {
             w.shells.push(cwd);
+            if (w.holdShell) await new Promise((resolve) => (w.releaseShell = resolve));
             w.rows.unshift(row('ao-7', cwd, cwd, cwd.split('/').pop() ?? cwd, Date.now()));
             return 'ao-7';
           },
@@ -286,11 +291,24 @@ test("while the sheet is up the manager's keys wait and a newly shown terminal d
   const modal = page.getByRole('dialog', { name: '세션 시작' });
   await expect(modal).toBeVisible();
   const selects = (await read(page, 'selects')).length;
+  // Recorded after the window's own handlers: whether the page kept ⌘W / ⌘R from the app menu.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.prevented = {};
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.metaKey) w.prevented[e.key] = e.defaultPrevented;
+      },
+      true,
+    );
+  });
   for (const key of ['Meta+2', 'Control+Tab', 'Meta+Shift+BracketRight', 'Meta+w', 'Meta+r'])
     await page.keyboard.press(key);
   await expect(modal).toBeVisible();
   expect((await read(page, 'selects')).length).toBe(selects);
   expect(await read(page, 'windowCalls')).not.toContain('close');
+  expect(await read(page, 'prevented')).toMatchObject({ w: true, r: true });
   await expect(list(page).locator('li[data-term-session="ao-1"]')).toHaveAttribute(
     'aria-current',
     'true',
@@ -377,4 +395,72 @@ test('a reopened menu waits for its own answer, never shows the last one as read
     w.releaseAdds();
   });
   await expect(shell()).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('the empty terminal is ready before the office answers; an unreadable office is said on the agent item', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.evaluate(() => ((window as any).holdSnapshot = true));
+  await headerPlus(page).click();
+  const agent = menu(page).getByRole('menuitem', { name: /새 에이전트 세션/ });
+  const shell = menu(page).getByRole('menuitem', { name: /빈 터미널/ });
+  await expect(shell).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(agent).toHaveAttribute('aria-disabled', 'true');
+  await expect(agent).toContainText('확인하는 중');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.holdSnapshot = false;
+    w.snapshotFails = true;
+    w.releaseSnapshot();
+  });
+  await headerPlus(page).click();
+  await expect(agent).toContainText('사무실 정보를 읽지 못했어요');
+  await expect(shell).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('the menu closes when the keyboard leaves it', async ({ page }) => {
+  await setup(page);
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-1');
+  await headerPlus(page).click();
+  await expect(menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' })).toBeFocused();
+  await page.locator('.xterm-helper-textarea').focus();
+  await expect(menu(page)).toHaveCount(0);
+});
+
+test('⌘N waits while an empty terminal is being opened, like the + buttons', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => ((window as any).holdShell = true));
+  await headerPlus(page).click();
+  await menu(page).getByRole('menuitem', { name: '빈 터미널' }).click();
+  await page
+    .getByRole('menu', { name: '빈 터미널을 열 폴더' })
+    .getByRole('menuitem', { name: '~', exact: true })
+    .click();
+  await expect(headerPlus(page)).toBeDisabled();
+  await page.keyboard.press('Meta+n');
+  await expect(menu(page)).toHaveCount(0);
+  await page.evaluate(() => (window as any).releaseShell());
+  await expect(headerPlus(page)).toBeEnabled();
+  await page.keyboard.press('Meta+n');
+  await expect(menu(page)).toBeVisible();
+});
+
+test("changing the sheet's kind drops a picked destination: the manager's preselection is not remembered", async ({
+  page,
+}) => {
+  await setup(page);
+  await headerPlus(page).click();
+  await menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' }).click();
+  const modal = page.getByRole('dialog', { name: '세션 시작' });
+  const kinds = modal.getByRole('group', { name: '무엇을' });
+  await modal.getByRole('radio', { name: /^tmux/ }).check();
+  await kinds.getByRole('button', { name: '이어가기', exact: true }).click();
+  await kinds.getByRole('button', { name: '새 세션', exact: true }).click();
+  await expect(modal.getByRole('radio', { name: /^내장 터미널/ })).toBeChecked();
+  await modal.getByRole('button', { name: /내장 터미널에서 시작/ }).click();
+  await expect(modal).toHaveCount(0);
+  const start = (await read(page, 'launches')).find((l: any) => l.action === 'start');
+  expect(start).toMatchObject({ destination: 'builtin', remember: false });
 });

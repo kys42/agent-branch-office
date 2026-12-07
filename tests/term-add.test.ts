@@ -171,7 +171,7 @@ test('addItems: hidden screen content refuses both with the reason', () => {
     entry: entryOf(),
     scope: header,
     options: { folders: ['/h'] },
-    loading: false,
+    loading: { agent: false, shell: false },
   });
   assert.equal(items.agent.available, false);
   assert.equal(items.shell.available, false);
@@ -185,7 +185,7 @@ test("addItems: main's refusal for an empty terminal is shown as is", () => {
     entry: entryOf(),
     scope: header,
     options: { refusal: m().launch.builtinOff, folders: [] },
-    loading: false,
+    loading: { agent: false, shell: false },
   });
   assert.equal(items.agent.available, true);
   assert.deepEqual(items.shell, { available: false, reason: m().launch.builtinOff });
@@ -199,7 +199,7 @@ test('addItems: loading, no destination, no project, a group folder main does no
     entry: null,
     scope: header,
     options: null,
-    loading: true,
+    loading: { agent: true, shell: true },
   });
   assert.equal(loading.agent.reason, a.loading);
   assert.equal(loading.shell.reason, a.loading);
@@ -210,7 +210,7 @@ test('addItems: loading, no destination, no project, a group folder main does no
       entry: entryOf(),
       scope: header,
       options: null,
-      loading: false,
+      loading: { agent: false, shell: false },
     }).agent.reason,
     a.agentUnavailable,
   );
@@ -221,7 +221,7 @@ test('addItems: loading, no destination, no project, a group folder main does no
     entry: null,
     scope: group,
     options: { folders: ['/y', '/h'] },
-    loading: false,
+    loading: { agent: false, shell: false },
   });
   assert.equal(items.agent.reason, a.noProject);
   // A group folder past the header's few recent ones still opens (main checks every known one).
@@ -232,7 +232,7 @@ test('addItems: loading, no destination, no project, a group folder main does no
     entry: null,
     scope: { at: 'group', key: 'k', cwds: [] },
     options: { folders: ['/h'] },
-    loading: false,
+    loading: { agent: false, shell: false },
   });
   assert.equal(empty.shell.reason, a.noFolder);
   assert.equal(
@@ -242,7 +242,7 @@ test('addItems: loading, no destination, no project, a group folder main does no
       entry: null,
       scope: header,
       options: { folders: ['/h'] },
-      loading: false,
+      loading: { agent: false, shell: false },
     }).agent.reason,
     a.noProjects,
   );
@@ -252,7 +252,7 @@ test('addItems: loading, no destination, no project, a group folder main does no
     entry: entryOf(),
     scope: { at: 'group', key: 'k', cwds: ['/z', '/y'] },
     options: { folders: ['/y'] },
-    loading: false,
+    loading: { agent: false, shell: false },
   });
   assert.deepEqual(ok.shell, { available: true, reason: '' });
   assert.equal(groupShellFolder(['/z', '/y']), '/z');
@@ -265,6 +265,32 @@ test("folderLabel: ~ only for main's own home folder", () => {
   assert.equal(folderLabel('/Users/other/work', '/Users/me'), '/Users/other/work');
   assert.equal(folderLabel('/Users/meme/x', '/Users/me'), '/Users/meme/x');
   assert.equal(folderLabel('/Users/me/x', undefined), '/Users/me/x');
+});
+
+test('addItems: each item waits only for its own answer; an unreadable office is said on the agent item', () => {
+  const a = m().shell.managerAdd;
+  // Main answered, the office not yet: the empty terminal is ready, the agent session waits.
+  const mainFirst = addItems({
+    hidden: false,
+    launchable: true,
+    entry: null,
+    scope: header,
+    options: { folders: ['/h'] },
+    loading: { agent: true, shell: false },
+  });
+  assert.deepEqual(mainFirst.shell, { available: true, reason: '' });
+  assert.equal(mainFirst.agent.reason, a.loading);
+  const failed = addItems({
+    hidden: false,
+    launchable: true,
+    entry: null,
+    scope: header,
+    options: { folders: ['/h'] },
+    loading: { agent: false, shell: false },
+    officeFailed: true,
+  });
+  assert.equal(failed.agent.reason, a.officeFailed);
+  assert.deepEqual(failed.shell, { available: true, reason: '' });
 });
 
 test('addMenuKey: ⌘N only', () => {
