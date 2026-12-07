@@ -153,6 +153,27 @@ export function readOnScreenWindows(out: string): Set<number> | null {
 }
 
 /**
+ * Why a reading of the window server's on-screen windows (desktop/spaces.ts) gave no list, for the
+ * focus log: `timeout` (killed after its time), `exit <code>` / `signal <name>`, `spawn <code>`
+ * (osascript could not start), `null` (the window server gave nothing) or `unparsed` (anything else
+ * printed). Null when `out` is a list (`readOnScreenWindows`).
+ */
+export function onScreenFailure(
+  error: { killed?: boolean; code?: unknown; signal?: unknown } | null,
+  out: string,
+): string | null {
+  if (error) {
+    if (error.killed) return 'timeout';
+    if (typeof error.code === 'number') return `exit ${error.code}`;
+    if (typeof error.code === 'string') return `spawn ${error.code}`;
+    if (typeof error.signal === 'string') return `signal ${error.signal}`;
+    return 'failed';
+  }
+  if (readOnScreenWindows(out)) return null;
+  return out.trim() === 'null' ? 'null' : 'unparsed';
+}
+
+/**
  * A card moved to a new window across `cardOwnWindow`: what becomes of its old window once the new
  * one shows. While the new one loads the old window is out of the preview's reuse (another
  * colleague opened meanwhile gets a preview of its own), so it still shows the colleague that

@@ -4,6 +4,8 @@ import {
   cardFocusLine,
   cardFocusLogRolls,
   cardFocusRetry,
+  cardMoot,
+  cardReadOutcome,
   cardReadsSpaces,
   cardShowsFirst,
   type CardFocusState,
@@ -131,4 +133,48 @@ test('the focus log starts again past its size', () => {
   assert.equal(cardFocusLogRolls(10), false);
   assert.equal(cardFocusLogRolls(256 * 1024), true);
   assert.equal(cardFocusLogRolls(5, 5), true);
+});
+
+test('a card ask says why it no longer stands', () => {
+  const stands = { current: true, left: false, otherKey: false, press: true, pointerOn: true };
+  assert.equal(cardMoot(stands), null);
+  assert.equal(cardMoot({ ...stands, current: false, left: true }), 'asked-again');
+  assert.equal(cardMoot({ ...stands, left: true, otherKey: true }), 'left');
+  assert.equal(cardMoot({ ...stands, otherKey: true }), 'other-key');
+  assert.equal(cardMoot({ ...stands, pointerOn: false }), 'pointer-off');
+  // Not a press (a reveal), or not macOS: the pointer does not matter.
+  assert.equal(cardMoot({ ...stands, press: false, pointerOn: false }), null);
+});
+
+test('a window-server reading says what it did for the card', () => {
+  const read = {
+    listed: true,
+    moot: null,
+    appActive: false,
+    visible: true,
+    activates: true,
+  } as const;
+  assert.equal(cardReadOutcome(read), 'activated');
+  assert.equal(cardReadOutcome({ ...read, appActive: null }), 'activated');
+  assert.equal(cardReadOutcome({ ...read, activates: false }), 'away');
+  // A failed reading never activates, whatever else holds.
+  assert.equal(cardReadOutcome({ ...read, listed: false }), 'unread');
+  // A Space change while reading drops the list too: said as the person leaving, not a failure.
+  assert.equal(cardReadOutcome({ ...read, listed: false, moot: 'left' }), 'left');
+  assert.equal(cardReadOutcome({ ...read, moot: 'pointer-off' }), 'pointer-off');
+  assert.equal(cardReadOutcome({ ...read, appActive: true }), 'active');
+  assert.equal(cardReadOutcome({ ...read, visible: false }), 'hidden');
+});
+
+test('the focus log has a line for a window-server reading, without names', () => {
+  const line = cardFocusLine('read', Date.UTC(2026, 11, 7), null, {
+    window: 3,
+    read: { outcome: 'unread', status: 'timeout', ms: 2001, windows: null },
+  });
+  assert.deepEqual(JSON.parse(line), {
+    t: '2026-12-07T00:00:00.000Z',
+    event: 'read',
+    window: 3,
+    read: { outcome: 'unread', status: 'timeout', ms: 2001, windows: null },
+  });
 });

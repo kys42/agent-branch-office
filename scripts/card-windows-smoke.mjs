@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { focusTests, quietEnv } from './quiet-smoke.mjs';
 
 // Every step here is about which card window holds the OS focus: it only means something when
@@ -127,6 +128,10 @@ try {
       const focus = app.focus.bind(app);
       app.focus = (...args) => {
         globalThis.cardAppFocusCalls++;
+        // The window-server reading the activation went by, as the card noted it just before
+        // (desktop/card-windows.ts `noteRead`), for the press below.
+        const read = globalThis.agentOfficeCardRead;
+        globalThis.cardAppFocusReadings?.push(read?.outcome === 'activated' ? read.reading : null);
         return focus(...args);
       };
     });
@@ -286,17 +291,55 @@ try {
         {},
       ),
     );
-    // A press stands while the pointer is on the card: put the card under it.
+    // A press stands while the pointer is on the card (desktop/card-windows.ts `moot`): put the
+    // card under it. The card is kept inside the work area — macOS keeps a window below the menu
+    // bar, and a CI runner may leave the pointer up there (#490: pointer at 10,10, card clamped
+    // to y 25, so the press no longer stood) — and the pointer is moved onto it when it is not.
     const bId = await bw.evaluate((w) => w.id);
     const bAt = await bounds(b);
-    await app.evaluate(({ BrowserWindow, screen }, id) => {
+    const pointer = await app.evaluate(({ BrowserWindow, screen }, id) => {
+      const w = BrowserWindow.fromId(id);
       const at = screen.getCursorScreenPoint();
-      BrowserWindow.fromId(id).setPosition(at.x - 40, at.y - 40);
+      const area = screen.getDisplayNearestPoint(at).workArea;
+      const { width, height } = w.getBounds();
+      const clamp = (v, lo, size, room) => Math.max(lo, Math.min(v, lo + room - size));
+      w.setPosition(
+        clamp(at.x - 40, area.x, width, area.width),
+        clamp(at.y - 40, area.y, height, area.height),
+      );
+      const b = w.getBounds();
+      const on = at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
+      return { on, center: { x: b.x + Math.round(b.width / 2), y: b.y + 60 } };
     }, bId);
+    // GitHub-hosted runners only: a throwaway machine's pointer, never a person's (AGENTS.md).
+    const hosted =
+      process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+    if (!pointer.on && hosted)
+      execFileSync('/usr/bin/osascript', [
+        '-l',
+        'JavaScript',
+        '-e',
+        `ObjC.import('CoreGraphics'); $.CGWarpMouseCursorPosition({ x: ${pointer.center.x}, y: ${pointer.center.y} });`,
+      ]);
+    const pointerOnCard = () =>
+      app.evaluate(({ BrowserWindow, screen }, id) => {
+        const at = screen.getCursorScreenPoint();
+        const b = BrowserWindow.fromId(id).getBounds();
+        return at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
+      }, bId);
+    // Elsewhere (a shared Mac, the pointer over the menu bar or the Dock) the pointer is never
+    // moved: only the press that needs it is skipped below.
+    const pressable = pointer.on || hosted;
+    if (pressable)
+      await expect
+        .poll(pointerOnCard, { message: 'the pointer is on the card for the press' })
+        .toBe(true);
     // Another app in front (the card only blinks its cursor while the keys go there).
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => {
       globalThis.cardAppFocusCalls = 0;
+      delete globalThis.agentOfficeCardRead;
+      globalThis.agentOfficeCardReadProbe = true;
       const stub = globalThis.agentOfficeOnScreen;
       globalThis.agentOfficeOnScreenReads = 0;
       globalThis.agentOfficeOnScreen = () => {
@@ -308,21 +351,73 @@ try {
     await expect
       .poll(() => app.evaluate(() => globalThis.agentOfficeOnScreenReads), { timeout: 5_000 })
       .toBeGreaterThan(0);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    assert.equal(
-      await appFocusCalls(),
-      0,
-      'a big office maybe on another Space keeps card panels from activating',
-    );
+    if (pressable) {
+      // Held back because the office is away, not by the pointer guard (`cardReadOutcome`).
+      await expect
+        .poll(() => app.evaluate(() => globalThis.agentOfficeCardRead?.outcome ?? null), {
+          timeout: 5_000,
+        })
+        .toBe('away');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(
+        await appFocusCalls(),
+        0,
+        'a big office maybe on another Space keeps card panels from activating',
+      );
+    } else console.log('card press held back by another Space skipped: pointer off the card');
     // The big office is in fact on this Space (the person came back to it, #486): it still counts
     // as maybe elsewhere since that Space change, but one press reads the real window server and
     // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
     // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
-    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
-    await app.evaluate(({ app }) => app.emit('did-resign-active'));
-    await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
-    await b.evaluate(() => window.office.card('focus'));
-    await expect.poll(() => appFocusCalls(), { timeout: 5_000 }).toBeGreaterThan(0);
+    // In one go: a reading taken from here on (the press's, or the pointer's on the card) is kept.
+    await app.evaluate(() => {
+      delete globalThis.agentOfficeOnScreen;
+      delete globalThis.agentOfficeSpacesReading;
+      delete globalThis.agentOfficeCardRead;
+    });
+    if (pressable) {
+      await app.evaluate(({ app }) => app.emit('did-resign-active'));
+      await app.evaluate(() => {
+        globalThis.cardAppFocusCalls = 0;
+        globalThis.cardAppFocusReadings = [];
+      });
+      await b.evaluate(() => window.office.card('focus'));
+      const office = await mw.evaluate((w) => w.getMediaSourceId());
+      // What the press made of it when it read (desktop/card-windows.ts `noteRead`) and the last
+      // reading, printed so a failure here says why.
+      const diagnosis = () =>
+        app.evaluate(() => ({
+          read: globalThis.agentOfficeCardRead ?? null,
+          reading: globalThis.agentOfficeSpacesReading ?? null,
+          activations: globalThis.cardAppFocusReadings,
+        }));
+      await expect
+        .poll(() => appFocusCalls(), {
+          timeout: 8_000,
+          message: 'the press activates the app once the real reading says the office is here',
+        })
+        .toBeGreaterThan(0)
+        .catch(async (error) => {
+          console.log('card read at failure:', office, JSON.stringify(await diagnosis()));
+          throw error;
+        });
+      const seen = await diagnosis();
+      console.log('card read (real window server):', office, JSON.stringify(seen));
+      // The first activation went by a real window-server reading (taken by the press, or as the
+      // pointer came onto the card): a usable list with the big office on it.
+      const [reading] = seen.activations;
+      assert.equal(reading?.source, 'window-server', 'activated on a real reading');
+      assert.equal(reading.status, 'ok', `window server read: ${JSON.stringify(reading)}`);
+      assert.ok(
+        reading.ids.includes(Number(/^window:(\d+):/.exec(office)?.[1])),
+        `the big office is listed on screen: ${office} ${JSON.stringify(reading)}`,
+      );
+      await app.evaluate(() => {
+        delete globalThis.agentOfficeCardReadProbe;
+        delete globalThis.cardAppFocusReadings;
+      });
+    } else console.log('card press on the real window server skipped: pointer off the card');
+    await app.evaluate(() => delete globalThis.agentOfficeCardReadProbe);
     await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
   }
@@ -376,6 +471,10 @@ try {
       const focus = app.focus.bind(app);
       app.focus = (...args) => {
         globalThis.cardAppFocusCalls++;
+        // The window-server reading the activation went by, as the card noted it just before
+        // (desktop/card-windows.ts `noteRead`), for the press below.
+        const read = globalThis.agentOfficeCardRead;
+        globalThis.cardAppFocusReadings?.push(read?.outcome === 'activated' ? read.reading : null);
         return focus(...args);
       };
     });

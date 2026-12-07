@@ -4,6 +4,7 @@ import {
   cardActivatesApp,
   cardWindowsAway,
   mediaSourceWindow,
+  onScreenFailure,
   readOnScreenWindows,
   cardFloats,
   cardHandAction,
@@ -440,4 +441,16 @@ test('the on-screen window list is read as numbers only', () => {
   assert.equal(readOnScreenWindows('[1, "2"]'), null);
   assert.equal(readOnScreenWindows('[0]'), null);
   assert.equal(readOnScreenWindows('[1.5]'), null);
+});
+
+test('a window-server reading that gave no list says why', () => {
+  assert.equal(onScreenFailure(null, '[12, 34]\n'), null);
+  assert.equal(onScreenFailure(null, '[]'), null);
+  assert.equal(onScreenFailure(null, 'null\n'), 'null');
+  assert.equal(onScreenFailure(null, 'execution error'), 'unparsed');
+  assert.equal(onScreenFailure({ killed: true, signal: 'SIGTERM' }, ''), 'timeout');
+  assert.equal(onScreenFailure({ code: 1 }, ''), 'exit 1');
+  assert.equal(onScreenFailure({ code: 'ENOENT' }, ''), 'spawn ENOENT');
+  assert.equal(onScreenFailure({ signal: 'SIGKILL' }, ''), 'signal SIGKILL');
+  assert.equal(onScreenFailure({}, '[1]'), 'failed');
 });
