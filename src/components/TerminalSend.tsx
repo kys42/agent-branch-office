@@ -168,6 +168,11 @@ export function TerminalSend({
           submit();
         }}
         onKeyDown={(e) => {
+          // A held Enter on a focused button (send, clear) repeats its click: only fresh presses.
+          if (e.key === 'Enter' && e.repeat && e.target instanceof HTMLButtonElement) {
+            e.preventDefault();
+            return;
+          }
           // Esc drops an open question about the composer's text; the message stays.
           if (e.key === 'Escape' && draft && !e.nativeEvent.isComposing) {
             e.stopPropagation();

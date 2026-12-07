@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SendResult } from '../shared/types';
 import { useComposerDraft } from './useComposerDraft';
 import { useComposerImages } from './useComposerImages';
@@ -47,6 +47,10 @@ export function useComposerSend(
   const [replaces, setReplaces] = useState<string | undefined>(undefined);
   /** The reply that met the shown composer text, and when: a second press of it confirms. */
   const asked = useRef<DraftAsked | undefined>(undefined);
+  // Covered once (screen privacy): uncovered, the next press asks afresh and shows the text.
+  useEffect(() => {
+    if (hidden) asked.current = undefined;
+  }, [hidden]);
   /** `instead`: the composer's own text goes out in place of the reply, which then stays. */
   const send = async (
     replaceDraft?: string,
@@ -69,9 +73,13 @@ export function useComposerSend(
         exactDraft,
       );
       if (result.status === 'needs-confirm') {
-        // Only the reply itself: the composer's own text sent as is never confirms by repeating.
+        // Only the reply itself, asked about in the open: the composer's own text sent as is, a
+        // reply replacing the box's rows taken in to edit (matched exactly, indents too, which
+        // the plain clearing does not), or a question shown covered never confirm by repeating.
         asked.current =
-          instead === undefined ? { text: message, images: ids, at: Date.now() } : undefined;
+          instead === undefined && replaceDraft === undefined && !hidden
+            ? { text: message, images: ids, at: Date.now() }
+            : undefined;
         setDraft(result);
         setSending(false);
         return;

@@ -220,6 +220,24 @@ test('The work card button confirms on a second press, but an edited reply asks 
   expect(all.at(-1).text).toBe('리뷰 반영하고 테스트도 돌려 주세요');
 });
 
+test('Enter held on the focused send button never confirms by repeating', async ({ page }) => {
+  await desktop(page);
+  await page.getByRole('button', { name: '코코, 일하는 중', exact: true }).click();
+  const box = page.locator('.terminal-send');
+  await box.getByRole('textbox').fill('리뷰 반영해 주세요');
+  const send = box.getByRole('button', { name: '보내기', exact: true });
+  await send.focus();
+  await page.keyboard.down('Enter');
+  const confirm = box.locator('.draft-confirm');
+  await expect(confirm).toContainText('보내기를 한 번 더 누르면');
+  await page.waitForTimeout(800);
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await expect(confirm).toBeVisible();
+  expect((await sends(page)).length).toBe(1);
+  await page.keyboard.up('Enter');
+});
+
 test('A second press still refuses for reasons other than the draft', async ({ page }) => {
   await desktop(page);
   await page.evaluate(() => {

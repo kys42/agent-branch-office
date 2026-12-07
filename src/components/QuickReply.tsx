@@ -55,6 +55,11 @@ export function QuickReply({
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        // A held Enter on a focused button (send, clear) repeats its click: only fresh presses.
+        if (e.key === 'Enter' && e.repeat && e.target instanceof HTMLButtonElement) {
+          e.preventDefault();
+          return;
+        }
         if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
           e.stopPropagation();
           // Esc first drops an open question about the composer's text, keeping the reply.
