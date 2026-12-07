@@ -37,11 +37,17 @@ const clampWidth = clampBriefWidth;
  * Only the card popup draws the `drawer` placement, so a desktop bridge that can place the brief
  * means this is such a window whenever that placement is asked for.
  */
-let card: { brief: CardBrief | null } | null = api.cardBrief ? { brief: null } : null;
+let card: { brief: CardBrief | null; beside: boolean } | null = api.cardBrief
+  ? { brief: null, beside: true }
+  : null;
 /** The desktop card window's brief as the desktop app placed it (DockCard feeds it in). */
-export function setCardBrief(brief: CardBrief | null) {
-  const same = card && card.brief?.side === brief?.side && card.brief?.width === brief?.width;
-  card = { brief };
+export function setCardBrief(brief: CardBrief | null, beside = true) {
+  const same =
+    card &&
+    card.beside === beside &&
+    card.brief?.side === brief?.side &&
+    card.brief?.width === brief?.width;
+  card = { brief, beside };
   if (!same) for (const l of listeners) l();
 }
 /** The desktop card's brief: open beside it, over it, or closed. Null outside a desktop card. */
@@ -103,11 +109,13 @@ const subscribe = (l: () => void) => {
 /** The panel's state in this window, and a toggle. `active`: the beta is on for this card. */
 export function useBriefPanel(placement: BriefPlacement, startOpen: boolean, active: boolean) {
   const raw = useSyncExternalStore(subscribe, () =>
-    JSON.stringify([load()[placement] ?? null, inCard(placement) ? card!.brief : null]),
+    JSON.stringify([load()[placement] ?? null, inCard(placement) ? card : null]),
   );
   void raw;
   const state = briefPanelState(placement, startOpen);
   const side = inCard(placement) ? (card!.brief?.side ?? null) : null;
+  /** In a desktop card: whether it can open beside the card here at all. */
+  const beside = inCard(placement) ? card!.beside : true;
   const toggle = () => setBriefPanel(placement, { open: !state.open });
   // ⌘⇧B / Ctrl+Shift+B opens and closes the panel while a card with a brief is shown.
   useEffect(() => {
@@ -125,6 +133,7 @@ export function useBriefPanel(placement: BriefPlacement, startOpen: boolean, act
     ...state,
     /** In a desktop card: beside it (`left`/`right`, the window grew) or over it; else null. */
     side,
+    beside,
     toggle,
     setWidth: (width: number) => setBriefPanel(placement, { width }),
   };

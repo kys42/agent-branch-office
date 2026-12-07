@@ -224,9 +224,10 @@ export function DockCard() {
   // Session brief beta (#462, #500): the desktop app grows the window beside the card and says
   // where the brief went; the card keeps its own spot, inset from the side the brief took.
   const placed = readCardBrief(windowState.brief);
+  const beside = windowState.briefBeside !== false;
   useEffect(() => {
-    if (api.cardBrief) setCardBrief(placed);
-  }, [placed?.side, placed?.width]);
+    if (api.cardBrief) setCardBrief(placed, beside);
+  }, [placed?.side, placed?.width, beside]);
   const briefPanel = useBriefPanel('drawer', false, false);
   const briefOk =
     !!session && !!target && briefShown(prefs?.sessionBrief, session, prefs?.privacy ?? false);
@@ -240,8 +241,20 @@ export function DockCard() {
   }, [placedWidth, settled, briefOk]);
   const aside = briefOk && briefPanel.open ? cardBriefAside(placed) : 0;
   const inset = aside ? { [placed!.side === 'left' ? 'left' : 'right']: aside } : undefined;
-  // Beside the card it is a panel of its own, next to the card element; over the card (no room
-  // beside it) it stays inside, under the card's dialogs as before.
+  // The card's own width decides its narrow look (the window is wider by the brief beside it).
+  useEffect(() => {
+    const narrow = () =>
+      document.body.classList.toggle('card-narrow', !!aside && window.innerWidth - aside <= 440);
+    narrow();
+    window.addEventListener('resize', narrow);
+    return () => {
+      window.removeEventListener('resize', narrow);
+      document.body.classList.remove('card-narrow');
+    };
+  }, [aside]);
+  // A panel of its own next to the card element, beside it or over it, kept mounted as it moves
+  // between the two (a drag or the keys widening it keep going); a dialog of the card still comes
+  // above it (panel.css).
   const brief = session && target && (
     // Session brief beta (#462): beside the card, or a drawer over its left side; folded by default.
     <BriefSide
@@ -324,7 +337,6 @@ export function DockCard() {
             onPositionRemember={(on) => void changeWindow(on ? 'position-on' : 'position-off')}
           />
         ) : null}
-        {!aside && brief}
         {!(session && target) && (
           <div className="dock-card-empty">
             <p>{snapshot ? t.dock.card.missing : t.dock.card.opening}</p>
@@ -339,7 +351,7 @@ export function DockCard() {
           </div>
         )}
       </div>
-      {aside ? brief : null}
+      {brief}
     </>
   );
 

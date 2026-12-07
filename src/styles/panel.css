@@ -1368,6 +1368,10 @@
   left: auto;
   animation-name: brief-in;
 }
+/* A dialog of the card (its pet, its desk) comes above the brief panel beside or over it. */
+.dock-card:has(.modal-backdrop) {
+  z-index: 60;
+}
 .brief-over-note {
   margin: 0 0 10px;
   padding: 7px 9px;

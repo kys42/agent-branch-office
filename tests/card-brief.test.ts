@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BRIEF_WIDTH,
+  cardBriefAround,
   cardBriefAside,
   cardBriefChat,
   cardBriefFit,
@@ -184,4 +185,17 @@ test('where windows cannot be placed (native Wayland) the brief always lies over
   assert.equal(cardBriefPlaceable('linux', { XDG_SESSION_TYPE: 'wayland' }, ''), false);
   assert.equal(cardBriefPlaceable('linux', { WAYLAND_DISPLAY: 'wayland-0' }, 'x11'), true);
   assert.equal(cardBriefPlaceable('linux', {}, 'wayland'), false);
+});
+
+test('a saved spot keeps the card where it was with the brief as it is now', () => {
+  const saved = { x: 2000, y: 100, width: 420, height: 600 };
+  assert.deepEqual(cardBriefAround(saved, { side: 'left', width: 300 }), {
+    x: 1700,
+    y: 100,
+    width: 720,
+    height: 600,
+  });
+  assert.deepEqual(cardBriefAround(saved, { side: 'right', width: 300 }), { ...saved, width: 720 });
+  assert.deepEqual(cardBriefAround(saved, { side: 'over', width: 300 }), saved);
+  assert.deepEqual(cardBriefAround(saved, null), saved);
 });

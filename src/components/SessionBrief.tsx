@@ -169,7 +169,7 @@ export function BriefSide({
       <div className="brief-side-body">
         {side === 'over' && (
           <p className="brief-over-note" role="note">
-            {b.panel.overNote}
+            {panel.beside ? b.panel.overNote : b.panel.overNoteFixed}
           </p>
         )}
         {running && (

@@ -101,6 +101,21 @@ export function cardBriefPlaceable(
   return !env.WAYLAND_DISPLAY && env.XDG_SESSION_TYPE !== 'wayland';
 }
 
+/**
+ * The window around `chat` with `brief` on the side it names, wherever that is (no screen asked):
+ * a saved spot kept for a display that is missing now.
+ */
+export function cardBriefAround(chat: Rect, brief: CardBrief | null | undefined): Rect {
+  if (!brief || brief.side === 'over') return { ...chat };
+  return brief.side === 'left'
+    ? { ...chat, x: chat.x - brief.width, width: chat.width + brief.width }
+    : { ...chat, width: chat.width + brief.width };
+}
+
+/** Whether two rectangles are the same. */
+export const sameRect = (a: Rect, b: Rect) =>
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
 /** The smallest the window may be made while the brief is open beside the card. */
 export function cardBriefMinWidth(brief: CardBrief | null | undefined) {
   return CARD_MIN.width + (brief && brief.side !== 'over' ? brief.width : 0);

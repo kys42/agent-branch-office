@@ -1077,6 +1077,11 @@ export interface CardWindowState {
    * over it when the screen had no room beside it. Absent or null while closed.
    */
   brief?: import('./card-brief').CardBrief | null;
+  /**
+   * Whether the brief can open beside this card at all (false on native Wayland, where the app
+   * cannot place its windows): the card says why it lies over it.
+   */
+  briefBeside?: boolean;
   /** Initial state handshake also recovers a target sent before the renderer subscribed. */
   target?: CardTarget | null;
 }

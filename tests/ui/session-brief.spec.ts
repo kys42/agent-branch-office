@@ -375,6 +375,8 @@ for (const side of ['left', 'right'] as const) {
     expect(covered).toBe(false);
     await expect(panel.locator('.brief-goal h3')).toBeVisible();
     await expect(panel.locator('.brief-over-note')).toHaveCount(0);
+    // Still the narrow card's look though the window is wider: the switch keeps only its knob.
+    await expect(page.locator('body')).toHaveClass(/card-narrow/);
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.screenshot({ path: path.join(SHOTS, `card-brief-${side}-${scheme}.png`) });
