@@ -66,6 +66,11 @@ async function desktop(page: Page, hash = '', maybeSuggestion = false, clearable
           w.sends.push({ id, text, options: options ?? null });
           // A refusal that is not about the draft (e.g. a permission prompt opened meanwhile).
           if (options?.replaceDraft && w.refuse) throw new Error(w.refuse);
+          // The prompt changed before the confirmed clearing: the newer text is asked about.
+          if (w.newer && options?.replaceDraft !== undefined && options.replaceDraft !== w.newer)
+            return { status: 'needs-confirm', draft: w.newer, agent: 'Claude', changed: true };
+          if (w.newer && options?.replaceDraft === w.newer)
+            return { status: 'sent', message: 'tmux work:1.0에 보냈어요', cleared: true };
           if (options?.replaceDraft !== 'half-written idea\nsecond line')
             return {
               status: 'needs-confirm',
@@ -236,6 +241,35 @@ test('Enter held on the focused send button never confirms by repeating', async 
   await expect(confirm).toBeVisible();
   expect((await sends(page)).length).toBe(1);
   await page.keyboard.up('Enter');
+});
+
+test('A prompt that changed before clearing is shown, and the next press confirms that one', async ({
+  page,
+}) => {
+  await desktop(page);
+  await page.evaluate(() => {
+    (window as any).newer = 'newer draft';
+  });
+  await page.getByRole('button', { name: '코코, 일하는 중', exact: true }).click();
+  const box = page.locator('.terminal-send');
+  await box.getByRole('textbox').fill('리뷰 반영해 주세요');
+  const send = box.getByRole('button', { name: '보내기', exact: true });
+  const confirm = box.locator('.draft-confirm');
+  await send.click();
+  await expect(confirm).toContainText('보내기를 한 번 더 누르면');
+  await page.waitForTimeout(800);
+  await send.click();
+  await expect(confirm.locator('.draft-confirm-text')).toHaveText('newer draft');
+  await expect(confirm).toContainText('그사이 입력창 글이 바뀌었어요');
+  await expect(confirm).toContainText('보내기를 한 번 더 누르면');
+  await page.waitForTimeout(800);
+  await send.click();
+  await expect(confirm).toHaveCount(0);
+  expect((await sends(page)).map((s: any) => s.options?.replaceDraft ?? null)).toEqual([
+    null,
+    'half-written idea\nsecond line',
+    'newer draft',
+  ]);
 });
 
 test('A second press still refuses for reasons other than the draft', async ({ page }) => {

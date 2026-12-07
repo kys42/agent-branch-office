@@ -59,8 +59,8 @@ export const terminal = {
     'Readable input is on the clipboard. Hidden content may not be recoverable.',
   clearAndSend: 'Clear & send mine',
   /** Shown while pressing send again with the same reply would clear the prompt text and send. */
-  resendClears:
-    'Press send again to clear the terminal prompt and send yours (the cleared text goes to the clipboard).',
+  resendClears: (backedUp: boolean) =>
+    `Press send again to clear the terminal prompt and send yours${backedUp ? ' (the cleared text goes to the clipboard)' : ''}.`,
   /** Sends the composer's text (a suggestion or a draft) instead of the reply being written. */
   sendDraft: 'Send this as is',
   sendDraftTitle: 'Sends the text in the prompt instead. What you wrote stays in the box.',

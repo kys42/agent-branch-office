@@ -51,7 +51,9 @@ export function DraftConfirm({
         draft.maybeSuggestion && <small>{t.terminal.draftMaybeSuggestion}</small>
       )}
       {resendHint && !blocked && (
-        <small className="draft-confirm-resend">{t.terminal.resendClears}</small>
+        <small className="draft-confirm-resend">
+          {t.terminal.resendClears(!!draft.draft.trim())}
+        </small>
       )}
       <div className="draft-confirm-bar">
         <button

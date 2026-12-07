@@ -48,6 +48,9 @@ export function useComposerSend(
   /** The reply that met the shown composer text, and when: a second press of it confirms. */
   const asked = useRef<DraftAsked | undefined>(undefined);
   // Covered once (screen privacy): uncovered, the next press asks afresh and shows the text.
+  // Read when an answer arrives too, so privacy turned on mid-send counts.
+  const covered = useRef(hidden);
+  covered.current = hidden;
   useEffect(() => {
     if (hidden) asked.current = undefined;
   }, [hidden]);
@@ -76,8 +79,9 @@ export function useComposerSend(
         // Only the reply itself, asked about in the open: the composer's own text sent as is, a
         // reply replacing the box's rows taken in to edit (matched exactly, indents too, which
         // the plain clearing does not), or a question shown covered never confirm by repeating.
+        // A [Clear & send] that found newer text does: that text is what is shown now.
         asked.current =
-          instead === undefined && replaceDraft === undefined && !hidden
+          instead === undefined && !exactDraft && !covered.current
             ? { text: message, images: ids, at: Date.now() }
             : undefined;
         setDraft(result);
