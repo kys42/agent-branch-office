@@ -426,6 +426,9 @@ li[data-state='asleep'] .term-asleep-badge {
   background: var(--bg-4);
   color: var(--text-2);
 }
+li[data-state='asleep'] .term-asleep-badge[data-restored='true'] {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-4));
+}
 .term-manager-program {
   flex-shrink: 0;
   font-size: 10.5px;

@@ -445,7 +445,13 @@ export function TermManagerWindow() {
                           onClick={() => pick(row)}
                           disabled={asleep && !!acting}
                           aria-busy={waking || undefined}
-                          title={asleep ? t.shell.term.asleepTitle : cwd || undefined}
+                          title={
+                            asleep
+                              ? row.asleep?.restored
+                                ? t.shell.term.restoredTitle
+                                : t.shell.term.asleepTitle
+                              : cwd || undefined
+                          }
                         >
                           <span className="term-manager-name">
                             <span
@@ -464,9 +470,12 @@ export function TermManagerWindow() {
                               <span className="term-manager-path">{shortPath(cwd)}</span>
                             )}
                             {asleep ? (
-                              <span className="term-manager-state term-asleep-badge">
+                              <span
+                                className="term-manager-state term-asleep-badge"
+                                data-restored={row.asleep?.restored ? 'true' : undefined}
+                              >
                                 <Moon size={9} aria-hidden />
-                                {s.asleep}
+                                {row.asleep?.restored ? `${s.asleep} · ${s.restored}` : s.asleep}
                               </span>
                             ) : (
                               <span className="term-manager-state">

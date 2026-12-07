@@ -91,6 +91,11 @@ export class TermBuiltin implements BuiltinTerminals {
   show?: (sessionId: string) => Promise<string>;
   /** Told every fresh list (null: no daemon) or failure to get one (#458, the health watch). */
   observer?: (list: ListResult | null | Error) => void;
+  /**
+   * Told every fresh list or failure, the health watch's own looks included (#494, the snapshot
+   * of sessions open before a daemon restart): never a look of its own.
+   */
+  seen?: (list: ListResult | null | Error) => void;
   private client: Promise<TermHostClient> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private cached: { at: number; value: Promise<ListResult | null> } | null = null;
@@ -127,6 +132,13 @@ export class TermBuiltin implements BuiltinTerminals {
     const hit = this.cached;
     if (!fresh && hit && this.now() - hit.at < cacheMs) return hit.value;
     const value = this.listLive();
+    if (this.seen) {
+      const seen = this.seen;
+      value.then(
+        (list) => seen(list),
+        (error) => seen(error instanceof Error ? error : new Error(String(error))),
+      );
+    }
     // Whoever watches the daemon's health learns from every fresh answer (no look of its own).
     if (observed && this.observer) {
       const observer = this.observer;

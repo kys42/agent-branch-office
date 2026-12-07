@@ -48,6 +48,8 @@ export const shell: Messages['shell'] = {
     asleep: '잠듦',
     asleepTitle:
       '메모리를 돌려주려고 에이전트를 끝내 둔 세션이에요. 열면 같은 대화를 이어서 띄워요.',
+    restoredTitle:
+      '터미널 데몬이 다시 켜지기 전(맥 재시동, 데몬 종료) 열려 있던 세션이에요. 열면 같은 대화를 이어서 띄워요.',
     wake: '깨우기',
     wakeTitle: '같은 폴더의 새 세션에서 이 대화를 이어서 열어요',
     sleepNow: '지금 재우기',
@@ -80,6 +82,7 @@ export const shell: Messages['shell'] = {
     hideTitle: '이 세션의 개별 창을 닫아요 (세션은 계속 실행돼요)',
     kill: '종료',
     asleep: '잠듦',
+    restored: '재시작 전',
     wake: '깨우기',
     sleepNow: '지금 재우기',
     forget: '지우기',

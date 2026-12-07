@@ -603,6 +603,12 @@ export interface Preferences {
   /** Minutes of quiet before a built-in session sleeps (`BUILTIN_SLEEP_MINUTES`). Missing: 30. */
   builtinTerminalSleepMinutes?: import('./term-list').BuiltinSleepMinutes;
   /**
+   * Desktop (#494): when the built-in terminal's daemon went away with sessions in it (a Mac
+   * restart, a crash, a kill), the ones that could be resumed are listed again as asleep, marked
+   * as open before the restart; nothing starts them by itself. Missing: on.
+   */
+  builtinTerminalRestoreAfterRestart?: boolean;
+  /**
    * Desktop (#458): when the built-in terminal's daemon is of an earlier install, `auto` hands
    * its sessions over to a new one by itself once every one is quiet and can be resumed (and
    * says so, waiting, otherwise); `ask` only says so. Missing: auto.

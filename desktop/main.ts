@@ -58,6 +58,8 @@ import {
   type SleepConversation,
   type SleptSession,
 } from './term-sleep.js';
+import { shownAsleep, TermRestorer } from './term-restore.js';
+import { canonicalProject } from '../src/shared/canonical.js';
 import { parseTermCommand, validTermInput } from '../src/shared/term-view.js';
 import { DaemonControl, HEALTH_TICK_MS, daemonPids, type Ask } from './term-daemon-control.js';
 import { parseDaemonAction } from '../src/shared/term-daemon.js';
@@ -90,6 +92,7 @@ import {
   checkDuplicate,
   duplicateNote,
   livenessFor,
+  livenessProvesAbsence,
   runningPlace,
   sleepingWorkspace,
 } from './launch-guard.js';
@@ -419,6 +422,7 @@ else {
       followGlass(s);
       restorePinned(s);
       delivery.publish(s, windows());
+      builtinPrefsChanged?.();
       notifier.observe(s);
     };
     bridge.on('snapshot', publish);
@@ -429,6 +433,7 @@ else {
         hidePopups(delivery.latest!);
         followGlass(delivery.latest!);
         restorePinned(delivery.latest!);
+        builtinPrefsChanged?.();
         notifier.observe(delivery.latest!);
       }
       // A change that does not start from what is held here (e.g. the collector restarted).
@@ -538,6 +543,8 @@ async function terminateDaemon(builtin: TermBuiltin, knownPid?: number): Promise
 let openTermManager: (() => Promise<unknown>) | undefined;
 /** Remembers which conversation a built-in launch started in a session (#458, set with the views). */
 let rememberLaunch: ((session: string, target: LaunchTarget) => void) | undefined;
+/** The office's settings changed (#494: the restore option turned off clears its snapshot). */
+let builtinPrefsChanged: (() => void) | undefined;
 /** The tray's line while the terminal daemon needs the person (#458): an earlier version, no answer. */
 let trayDaemon: { label: string; click: () => void } | null = null;
 function setTrayDaemon(item: { label: string; click: () => void } | null) {
@@ -1329,6 +1336,20 @@ function setupBuiltinViews(
     officeAgentsIn(sessions, delivery.latest?.sessions ?? [], terminalLocators(fresh));
   const conversationsIn = async (session: string, cwd: string) =>
     ((await agentsIn([{ id: session, cwd }], true)).get(session) ?? []).map((a) => a.name);
+  /**
+   * Ends a session on purpose (the person's 종료, a sleep, a handover): out of the restore's
+   * snapshot (#494) until it is seen gone, and back in if the end failed.
+   */
+  const endAndForget = async (session: string): Promise<boolean> => {
+    restorer.forget(session);
+    let ended = false;
+    try {
+      ended = await builtin.kill(session);
+      return ended;
+    } finally {
+      if (!ended) restorer.keep(session);
+    }
+  };
   /** Asks the person in main's dialog, then ends the session (still the same one). */
   const confirmKill = async (session: string, sender: Electron.WebContents) => {
     const stats = await builtin.session(session);
@@ -1364,7 +1385,8 @@ function setupBuiltinViews(
     if (!(await builtin.session(session))) throw new Error(m().shell.gone);
     // Ended on request: never reported as a launch that failed.
     daemonCtl.endedOnRequest(session);
-    return builtin.kill(session);
+    // Ended on purpose: never listed again after a daemon restart (#494); back if it failed.
+    return endAndForget(session);
   };
   /**
    * Sleeping idle sessions (desktop/term-sleep.ts): with Settings › 터미널's option on, a quiet
@@ -1385,6 +1407,9 @@ function setupBuiltinViews(
     const p = delivery.latest?.preferences;
     return p?.builtinTerminal === true && p?.builtinTerminalSleep === true;
   };
+  const sleeperStore = new SleepStore(
+    sleepFile(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData')),
+  );
   const sleeper = new TermSleeper({
     prefs: sleepPrefs,
     listing: () => builtin.listing(true),
@@ -1434,9 +1459,10 @@ function setupBuiltinViews(
       }).catch(() => '');
       return new Map(pids.map((pid) => [pid, table ? processTree(table, pid) : 'unknown']));
     },
-    kill: (id) => builtin.kill(id),
+    // Asleep now (its own record), or handed over: never restored as well (#494).
+    kill: (id) => endAndForget(id),
     resume: (record) => resumeAsleep(record),
-    store: new SleepStore(sleepFile(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'))),
+    store: sleeperStore,
   });
   // A look once a minute, only while the option is on (it never starts a daemon).
   const sleepTimer = setInterval(() => void sleeper.tick().catch(() => undefined), 60_000);
@@ -1523,6 +1549,11 @@ function setupBuiltinViews(
       },
     },
     prefs: () => delivery.latest?.preferences ?? null,
+    // The restore is set up below (it reads what the lists remember); asked only later.
+    ending: {
+      forget: (id) => restorer.forget(id),
+      keep: (id) => restorer.keep(id),
+    },
     notify: (notice) => notifier?.app(notice),
     openSettings: () => showSettings('builtin'),
     // The manager shows ended sessions too (an own window needs a live one).
@@ -1541,9 +1572,10 @@ function setupBuiltinViews(
     // Its conversation by agent and id, known before any list finds it: a resume's own, or the
     // id a new or forked one was started with (resolved once the office has collected it).
     const nativeId = target.kind === 'resume' ? target.nativeId : target.sessionId;
-    if (nativeId) launchedAs.set(session, { provider: target.provider, nativeId });
+    if (nativeId) launchedAs.set(session, { provider: target.provider, nativeId, at: Date.now() });
     const from = target.from;
     if (target.kind !== 'resume' || !from || from.remote) return;
+    ranInAt.set(session, Date.now());
     ranIn.set(session, [
       {
         id: from.id,
@@ -1626,8 +1658,10 @@ function setupBuiltinViews(
    * daemon forgets it a few minutes later by itself (its protocol has no release).
    */
   const ranIn = new Map<string, BuiltinSessionAgent[]>();
+  /** When each `ranIn` was seen (a list found it, a launch started it): newer evidence wins. */
+  const ranInAt = new Map<string, number>();
   /** The conversation a launch started in a session, by agent and id (#458). */
-  const launchedAs = new Map<string, { provider: string; nativeId: string }>();
+  const launchedAs = new Map<string, { provider: string; nativeId: string; at: number }>();
   const dismissed = new Set<string>();
   /** Whether an ended agent asked to be restarted (read once from its kept last screen). */
   const restartAsked = new Map<string, boolean>();
@@ -1660,6 +1694,109 @@ function setupBuiltinViews(
     if (!c || c.remote) return null;
     if (agentRefusal({ kind: 'resume', provider: c.provider, nativeId: c.nativeId })) return null;
     return { agent: agents[0], conversation: c };
+  };
+  /**
+   * Sessions open before the daemon went away (#494, desktop/term-restore.ts): every list the app
+   * reads anyway refreshes a snapshot of the live sessions that could be resumed (their
+   * conversation as remembered above, no lookup of its own); a list from another daemon (or
+   * none) lists the snapshot's sessions again as asleep, marked as open before the restart.
+   */
+  /** The office conversations of these agents, as the restore keeps them (null: not known). */
+  const asConversations = (agents: BuiltinSessionAgent[]): SleepConversation[] | null => {
+    const office = new Map((delivery.latest?.sessions ?? []).map((c) => [c.id, c]));
+    // Not known now (the office has not collected it yet).
+    if (!agents.length || agents.some((a) => !office.has(a.id))) return null;
+    return agents.flatMap((a) => {
+      const c = office.get(a.id)!;
+      // Known, but another office's: never resumed from here.
+      if (c.remote) return [];
+      return [
+        {
+          id: c.id,
+          provider: c.provider,
+          nativeId: c.nativeId,
+          status: c.status,
+          updatedAt: c.updatedAt,
+          name: a.name,
+          ...(a.alias && { alias: a.alias }),
+          ...(a.title && { title: a.title }),
+          ...(a.project && { project: a.project }),
+          officeProject: c.project,
+        },
+      ];
+    });
+  };
+  const knownConversations = (sessions: { id: string }[]) => {
+    const out = new Map<string, { conversations: SleepConversation[]; at: number }>();
+    for (const s of sessions) {
+      let agents = ranIn.get(s.id) ?? [];
+      const launched = launchedAs.get(s.id);
+      // When it was seen: its agent may have switched since (a newer look wins).
+      let at = ranInAt.get(s.id) ?? 0;
+      if (!agents.length && launched) {
+        at = launched.at;
+        const c = (delivery.latest?.sessions ?? []).find(
+          (x) => !x.remote && x.provider === launched.provider && x.nativeId === launched.nativeId,
+        );
+        if (c)
+          agents = [{ id: c.id, name: c.alias || c.title || c.provider, provider: c.provider }];
+      }
+      // Not known now (the app restarted, or the office has not collected it yet).
+      const conversations = asConversations(agents);
+      if (conversations) out.set(s.id, { conversations, at });
+    }
+    return out;
+  };
+  /** Excluded from the office now (its project, its agent turned off); null: not known yet. */
+  const excludedFromOffice = (e: Pick<SleptSession, 'provider' | 'officeProject'>) => {
+    const p = delivery.latest?.preferences;
+    if (!p) return null;
+    if (!p.enabledProviders.includes(e.provider as Provider)) return true;
+    if (e.officeProject === undefined) return false;
+    const project = canonicalProject(e.officeProject);
+    return p.excludedProjects.some((x) => canonicalProject(x) === project);
+  };
+  const restorer = new TermRestorer({
+    enabled: () => {
+      // Not read yet (the app just started): unknown, never taken as off.
+      const p = delivery.latest?.preferences;
+      if (!p) return null;
+      return p.builtinTerminal === true && p.builtinTerminalRestoreAfterRestart !== false;
+    },
+    conversations: knownConversations,
+    // A live agent session main does not know (its conversation found by no list or launch):
+    // the cached lookups the list uses, a few sessions at a time (desktop/term-restore.ts).
+    locate: async (sessions) => {
+      const found = await agentsIn(
+        sessions.map((s) => ({ id: s.id, cwd: s.cwd })),
+        false,
+      );
+      const out = new Map<string, SleepConversation[]>();
+      for (const [id, agents] of found) {
+        const conversations = asConversations(agents);
+        if (conversations) out.set(id, conversations);
+      }
+      return out;
+    },
+    // Excluded from the office (its project, its agent turned off): its row could never wake.
+    excluded: (e) => excludedFromOffice(e),
+    // A row is made only when its wake can succeed here (its agent's duplicate check can prove
+    // it is not running on this platform): the adapter says, no provider named here.
+    wakeable: (e) => livenessProvesAbsence(e.provider as Provider, process.platform),
+    store: sleeperStore,
+    file: sleepFile(
+      process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
+      'term-restore.json',
+    ),
+  });
+  builtinPrefsChanged = () => restorer.prefsChanged();
+  // Every list read (the health watch's own minute included) refreshes the snapshot (#494).
+  builtin.seen = (list) => {
+    try {
+      restorer.observe(list);
+    } catch {
+      /* the snapshot is a convenience: never in the way of a list */
+    }
   };
   const endedActions = (inManager: boolean) => ({
     dismiss: (id: string) => {
@@ -1733,7 +1870,10 @@ function setupBuiltinViews(
       preview: () => delivery.latest?.preferences?.builtinTerminalPreview,
       asleep: () => {
         const office = new Map((delivery.latest?.sessions ?? []).map((c) => [c.id, c]));
-        return sleeper.asleep().map((r) => {
+        // A restored one whose conversation is excluded from the office now could never wake:
+        // not shown (#494).
+        const shown = shownAsleep(sleeper.asleep(), excludedFromOffice);
+        return shown.map((r) => {
           const c = office.get(r.officeId);
           return asleepRow(r, c && !c.remote ? conversationSaid(c) : '');
         });
@@ -1753,13 +1893,17 @@ function setupBuiltinViews(
       const listed = new Set(result.sessions.map((r) => r.id));
       for (const id of dismissed) if (!listed.has(id)) dismissed.delete(id);
       for (const id of [...ranIn.keys()]) if (!listed.has(id)) ranIn.delete(id);
+      for (const id of [...ranInAt.keys()]) if (!listed.has(id)) ranInAt.delete(id);
       for (const id of [...launchedAs.keys()]) if (!listed.has(id)) launchedAs.delete(id);
       for (const id of [...restartAsked.keys()]) if (!listed.has(id)) restartAsked.delete(id);
     }
     result.sessions = result.sessions.filter((r) => !(r.exit && dismissed.has(r.id)));
     const resumable = delivery.latest?.preferences?.builtinTerminal === true;
     for (const row of result.sessions) {
-      if (!row.exit && !row.asleep && row.agents.length) ranIn.set(row.id, row.agents);
+      if (!row.exit && !row.asleep && row.agents.length) {
+        ranIn.set(row.id, row.agents);
+        ranInAt.set(row.id, Date.now());
+      }
       if (!row.exit) continue;
       if (!result.hidden && !row.agents.length && ranIn.has(row.id)) {
         row.agents = ranIn.get(row.id)!;
@@ -1790,6 +1934,9 @@ function setupBuiltinViews(
           .filter((r) => !r.exit && !r.asleep)
           .flatMap((r) => r.agents.map((a) => ({ session: r.id, conversation: a.id }))),
       );
+    // What this list found running in each session reaches the restore's snapshot now (#494);
+    // the latest list seen is used, so a newer one is never overwritten by this one.
+    if (!result.hidden) restorer.refresh();
     return result;
   };
   ipcMain.handle(
@@ -2475,12 +2622,13 @@ function setupIPC() {
     // Moved by a handover (#458): its old session ended with the old daemon, so a reservation of
     // its own recent built-in start is no duplicate (one anywhere else still is).
     const reserved = { provider, nativeId: record.nativeId, cwd: record.cwd };
-    // The same for an ended session resumed from its row (이어서 다시 열기): it ended.
+    // The same for an ended session resumed from its row (이어서 다시 열기): it ended; and for one
+    // open before its daemon went away (#494): it ended with that daemon.
     // Only the reservation of that very session's start (it names the session it created): one
     // of a newer launch of the conversation still guards it, and one without a session (a start
     // not seen) is left to expire.
     if (
-      (record.handover || ended) &&
+      (record.handover || record.restored || ended) &&
       orcaLaunch.pending.state(reserved)?.where === 'builtin' &&
       orcaLaunch.pending.state(reserved)?.session === record.id
     )

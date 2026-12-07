@@ -1787,6 +1787,10 @@ body.is-windows .settings-window-bar {
   background: color-mix(in srgb, var(--text-3) 18%, transparent);
   color: var(--text-2);
 }
+/* Open before the daemon restarted (#494): the same asleep row, tinted with the accent. */
+.term-asleep-badge[data-restored='true'] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
 .builtin-terms-main {
   flex: 1 1 220px;
   min-width: 0;

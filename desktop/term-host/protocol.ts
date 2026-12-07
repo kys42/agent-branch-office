@@ -128,7 +128,16 @@ export interface HelloResult extends DaemonIdentity {
 }
 
 export interface ListResult {
-  daemon: { pid: number; protocol: number; startedAt: number } & DaemonIdentity;
+  daemon: {
+    pid: number;
+    protocol: number;
+    startedAt: number;
+    /**
+     * It is shutting down (a `shutdown` taken, SIGTERM): its sessions are being ended with it,
+     * not one by one (#494). Optional within protocol 2: an earlier daemon never says so.
+     */
+    stopping?: boolean;
+  } & DaemonIdentity;
   sessions: SessionStats[];
   total: HostTotals;
 }

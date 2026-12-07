@@ -73,20 +73,22 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     ...(deps.wakeable?.() === false && { wakeOff: true }),
   };
   if (!deps.supported) return empty;
-  const asleepRows = (() => {
+  // Read once the daemon answered: that very answer may have added asleep records (sessions
+  // of an earlier daemon restored, #494), and the list shows them at once.
+  const readAsleep = () => {
     try {
       return deps.asleep?.() ?? [];
     } catch {
       return [];
     }
-  })();
-  // An asleep session's record wins over what the daemon still has of it: its agent ending
-  // (the grace before the kill) or its exit kept for a few minutes. Its row offers to wake it.
-  const asleepIds = new Set(asleepRows.map((r) => r.id));
+  };
   let list: ListResult | null;
+  let asleepRows: BuiltinSessionRow[];
   try {
     list = await deps.listing(fresh);
+    asleepRows = readAsleep();
   } catch (error) {
+    asleepRows = readAsleep();
     // Hiding turned on while the daemon was asked still hides this answer.
     const hidden = hiddenAtStart || deps.hidden();
     return {
@@ -101,6 +103,9 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     const hidden = hiddenAtStart || deps.hidden();
     return { ...empty, hidden, sessions: asleepRows.map((r) => maskAsleep(r, hidden)) };
   }
+  // An asleep session's record wins over what the daemon still has of it: its agent ending
+  // (the grace before the kill) or its exit kept for a few minutes. Its row offers to wake it.
+  const asleepIds = new Set(asleepRows.map((r) => r.id));
   const own = list.sessions.filter((s) => !asleepIds.has(s.id));
   const live = own.filter((s) => !s.exit);
   const [agents, memory] = await Promise.all([

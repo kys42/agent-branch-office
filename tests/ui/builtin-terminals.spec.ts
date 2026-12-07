@@ -12,6 +12,8 @@ interface Options {
   privacy?: boolean;
   /** Sleeping idle sessions on, with one asleep session (ao-5). */
   sleep?: boolean;
+  /** One session open before the daemon restarted, listed again as asleep (ao-7, #494). */
+  restored?: boolean;
 }
 
 async function setup(page: Page, options: Options = {}) {
@@ -23,7 +25,7 @@ async function setup(page: Page, options: Options = {}) {
   if (options.sleep) s.preferences.builtinTerminalSleep = true;
   const now = Date.now();
   await page.addInitScript(
-    ({ s, off, now, sleep }) => {
+    ({ s, off, now, sleep, restored }) => {
       const w = window as any;
       w.acts = [];
       w.lists = 0;
@@ -90,6 +92,19 @@ async function setup(page: Page, options: Options = {}) {
           attached: 0,
           asleep: { at: now - 3600_000 },
         });
+      if (restored)
+        w.rows.push({
+          id: 'ao-7',
+          program: 'codex',
+          cwd: '/Users/me/work/app',
+          agents: [{ id: 's7', name: '돌아온 모모', alias: '돌아온 모모', provider: 'codex' }],
+          project: { key: 'repo:app', name: 'app' },
+          startedAt: now - 8 * 3600_000,
+          pid: 0,
+          windowOpen: false,
+          attached: 0,
+          asleep: { at: now - 120_000, restored: true },
+        });
       w.office = {
         snapshot: async () => structuredClone(s),
         subscribe: () => () => {},
@@ -149,7 +164,7 @@ async function setup(page: Page, options: Options = {}) {
         },
       };
     },
-    { s, off: !!options.off, now, sleep: !!options.sleep },
+    { s, off: !!options.off, now, sleep: !!options.sleep, restored: !!options.restored },
   );
   await page.goto('/?lang=ko#settings=terminal');
 }
@@ -311,6 +326,7 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
     'term-font-size',
     'term-theme',
     'builtin-terminal-sleep',
+    'builtin-terminal-restore',
     'builtin-terminal-list',
   ])
     await expect(section.locator(`[data-setting="${setting}"]`)).toBeVisible();
@@ -361,6 +377,27 @@ test('an asleep session is dimmed with no memory or PID; 깨우기 resumes it, �
     'wake:ao-5',
     'kill:ao-4',
   ]);
+});
+
+test('a session open before the daemon restarted is listed asleep, marked, and wakes alike', async ({
+  page,
+}) => {
+  await setup(page, { restored: true });
+  const back = row(page, 'ao-7');
+  await expect(back).toHaveAttribute('data-state', 'asleep');
+  await expect(back).toContainText('잠듦 · 재시작 전');
+  await expect(back).toContainText('2분 전 복원');
+  await expect(back).toHaveAttribute('title', /다시 켜지기 전/);
+  await expect(back.locator('.term-asleep-badge')).toHaveAttribute('data-restored', 'true');
+  await back.getByRole('button', { name: '깨우기' }).click();
+  expect(await page.evaluate(() => (window as any).acts)).toEqual(['wake:ao-7']);
+  // The option is on by default (missing) and saves off explicitly.
+  const toggle = page.getByRole('switch', { name: '데몬이 다시 켜지면 열려 있던 세션 복원' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  expect(await page.evaluate(() => (window as any).saved)).toContainEqual({
+    builtinTerminalRestoreAfterRestart: false,
+  });
 });
 
 test('asleep sessions stay listed when no daemon runs, even with the setting off', async ({

@@ -191,7 +191,13 @@ export function BuiltinTerminals({
                                 ? 'open'
                                 : 'background'
                         }
-                        title={asleep ? t.shell.term.asleepTitle : undefined}
+                        title={
+                          asleep
+                            ? row.asleep?.restored
+                              ? t.shell.term.restoredTitle
+                              : t.shell.term.asleepTitle
+                            : undefined
+                        }
                       >
                         <div className="builtin-terms-main">
                           <b
@@ -210,9 +216,12 @@ export function BuiltinTerminals({
                           )}
                           <span className="builtin-terms-meta">
                             {asleep ? (
-                              <span className="builtin-terms-state term-asleep-badge">
+                              <span
+                                className="builtin-terms-state term-asleep-badge"
+                                data-restored={row.asleep?.restored ? 'true' : undefined}
+                              >
                                 <Moon size={10} aria-hidden />
-                                {s.asleep}
+                                {row.asleep?.restored ? `${s.asleep} · ${s.restored}` : s.asleep}
                               </span>
                             ) : (
                               <span className="builtin-terms-state">
@@ -224,7 +233,11 @@ export function BuiltinTerminals({
                               </span>
                             )}
                             {asleep ? (
-                              <span>{s.asleepAt(ago(row.asleep!.at))}</span>
+                              <span>
+                                {row.asleep!.restored
+                                  ? s.restoredAt(ago(row.asleep!.at))
+                                  : s.asleepAt(ago(row.asleep!.at))}
+                              </span>
                             ) : (
                               <span>{s.started(ago(row.startedAt))}</span>
                             )}
