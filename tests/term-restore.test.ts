@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ListResult, SessionStats } from '../desktop/term-host/protocol.js';
 import { builtinListing } from '../desktop/term-list.js';
+import { livenessProvesAbsence } from '../desktop/launch-guard.js';
 import {
   asleepRow,
   RESTORED_MAX,
@@ -20,6 +21,8 @@ import {
   locateResult,
   nextSnapshot,
   parseSnapshot,
+  replacedRecords,
+  shownAsleep,
   RESTORE_MAX,
   restoredRecords,
   restoreEntry,
@@ -734,4 +737,155 @@ test('restored records never push out conversations put to sleep', () => {
   assert.equal(store.list().filter((r) => r.restored).length, RESTORED_MAX);
   assert.ok(store.get('n0'));
   assert.equal(store.get('r0'), undefined);
+});
+
+// ---- Review fixes, round 3 -------------------------------------------------------------------
+
+test('a newer snapshot of a conversation replaces its older restored record; a run retires it', () => {
+  const old = { ...entry({ id: 'first', cwd: '/old' }), at: 1, restored: { daemon: OLD } };
+  // Restored once, then resumed from its card in another folder with prompts (lists closed).
+  const t = restorer({
+    file: JSON.stringify({ daemon: NEW, sessions: [entry({ id: 'second', cwd: '/new' })] }),
+  });
+  t.store.add(old);
+  const third = { pid: 5, startedAt: 45_000_000 };
+  const added = t.r.observe(list([], third));
+  assert.deepEqual(
+    added.map((r) => [r.id, r.cwd]),
+    [['second', '/new']],
+  );
+  assert.deepEqual(
+    t.store.list().map((r) => r.id),
+    ['second'],
+  );
+  // A sleep's record (not restored) of the conversation still wins over the snapshot.
+  assert.deepEqual(
+    restoredRecords(
+      { daemon: OLD, sessions: [entry({ id: 'x' })] },
+      NEW,
+      { asleep: [{ id: 'nap', officeId: 'c1' }], running: [] },
+      NOW,
+    ),
+    [],
+  );
+  assert.deepEqual(replacedRecords([old, { ...old, id: 'nap', restored: undefined }], [entry()]), [
+    'first',
+  ]);
+  // Seen running in a live session: an older restored record is retired at once.
+  const r = restorer({ known: new Map([['live', [conversation()]]]) });
+  r.store.add(old);
+  r.r.observe(list([stats({ id: 'live' })]));
+  assert.equal(r.store.list().length, 0);
+});
+
+test('a miss keeps the last success: a newer look still beats an older launch', async () => {
+  const hit = locateResult(undefined, [conversation({ id: 'c2' })], 100);
+  const miss = locateResult(hit, undefined, 200);
+  assert.deepEqual([miss.found?.[0].id, miss.foundAt, miss.misses, miss.at], ['c2', 100, 1, 200]);
+  const c2 = conversation({ id: 'c2', nativeId: '1f8a3c1e-1111-4222-8333-944455556666' });
+  const found = new Map([['ao-1', [c2]]]);
+  const t = restorer({ known: new Map([['ao-1', [conversation()]]]), locate: found });
+  t.seenAt(NOW - LOCATE_RECHECK_MS);
+  const one = list([stats({ id: 'ao-1' })]);
+  t.r.observe(one);
+  await settle();
+  // The next look finds nothing (a lookup hiccup): the earlier success still stands.
+  found.clear();
+  t.advance(LOCATE_RECHECK_MS);
+  t.r.observe(one);
+  await settle();
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.officeId),
+    ['c2'],
+  );
+});
+
+test('what a list found after the daemon answered reaches the snapshot at once', () => {
+  const t = restorer();
+  t.r.observe(list([stats({ id: 'ao-1' })]));
+  assert.equal(t.r.current()?.sessions.length ?? 0, 0);
+  // builtinListing then finds the conversation (main remembers it): fed back, no new list.
+  t.know(new Map([['ao-1', [conversation()]]]));
+  t.r.refresh();
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['ao-1'],
+  );
+  // Before any list, nothing happens.
+  const none = restorer({ file: JSON.stringify({ daemon: OLD, sessions: [entry()] }) });
+  none.r.refresh();
+  assert.equal(none.store.list().length, 0);
+});
+
+test('restored rows of a conversation excluded from the office now are not shown', () => {
+  const rows: SleptSession[] = [
+    { ...entry({ id: 'a', officeProject: 'secret' }), at: 1, restored: { daemon: OLD } },
+    { ...entry({ id: 'b', officeProject: 'secret' }), at: 2 },
+    { ...entry({ id: 'c' }), at: 3, restored: { daemon: OLD } },
+  ];
+  const excluded = (r: SleptSession) => r.officeProject === 'secret';
+  assert.deepEqual(
+    shownAsleep(rows, excluded).map((r) => r.id),
+    ['b', 'c'],
+  );
+  // Not known yet (settings not read): shown.
+  assert.equal(shownAsleep(rows, () => null).length, 3);
+});
+
+test('no restored row whose wake could not succeed on this platform', () => {
+  assert.equal(livenessProvesAbsence('claude', 'linux'), true);
+  assert.equal(livenessProvesAbsence('codex', 'darwin'), true);
+  assert.equal(livenessProvesAbsence('codex', 'linux'), false);
+  assert.equal(livenessProvesAbsence('antigravity', 'linux'), false);
+  const snapshot = {
+    daemon: OLD,
+    sessions: [entry({ id: 'cl' }), entry({ id: 'cx', provider: 'codex', officeId: 'c2' })],
+  };
+  const records = restoredRecords(
+    snapshot,
+    null,
+    {
+      asleep: [],
+      running: [],
+      wakeable: (e) => livenessProvesAbsence(e.provider as 'claude' | 'codex', 'linux'),
+    },
+    NOW,
+  );
+  assert.deepEqual(
+    records.map((r) => r.id),
+    ['cl'],
+  );
+});
+
+test('a batch is merged into the file as it is now: another instance’s records stay', () => {
+  const file = memoryFile();
+  const mine = new SleepStore(file);
+  mine.list();
+  // Another instance of the app wrote a sleep meanwhile.
+  new SleepStore(file).add({ ...entry({ id: 'theirs' }), at: 5 });
+  assert.equal(
+    mine.addAll([{ ...entry({ id: 'back', officeId: 'c2' }), at: 6, restored: { daemon: OLD } }]),
+    true,
+  );
+  assert.deepEqual(
+    new SleepStore(file).list().map((r) => r.id),
+    ['theirs', 'back'],
+  );
+});
+
+test('a session that appears during the lookup before a restore is looked at too', async () => {
+  let sessions = [stats({ id: 'n1', argv: ['/usr/local/bin/claude'] })];
+  const t = restorer({
+    file: JSON.stringify({ daemon: OLD, sessions: [entry({ id: 'old' })] }),
+    // The late one runs the snapshot's conversation again.
+    locate: new Map([['late', [conversation()]]]),
+  });
+  t.r.observe(list(sessions, NEW));
+  // Meanwhile another session starts, and a list shows it while the first lookup runs.
+  sessions = [...sessions, stats({ id: 'late', argv: ['/usr/local/bin/claude'] })];
+  t.r.observe(list(sessions, NEW));
+  await settle();
+  await settle();
+  assert.deepEqual(t.located, [['n1'], ['late']]);
+  assert.equal(t.store.list().length, 0, 'found running: not restored');
 });

@@ -58,7 +58,7 @@ import {
   type SleepConversation,
   type SleptSession,
 } from './term-sleep.js';
-import { TermRestorer } from './term-restore.js';
+import { shownAsleep, TermRestorer } from './term-restore.js';
 import { canonicalProject } from '../src/shared/canonical.js';
 import { parseTermCommand, validTermInput } from '../src/shared/term-view.js';
 import { DaemonControl, HEALTH_TICK_MS, daemonPids, type Ask } from './term-daemon-control.js';
@@ -92,6 +92,7 @@ import {
   checkDuplicate,
   duplicateNote,
   livenessFor,
+  livenessProvesAbsence,
   runningPlace,
   sleepingWorkspace,
 } from './launch-guard.js';
@@ -1746,6 +1747,15 @@ function setupBuiltinViews(
     }
     return out;
   };
+  /** Excluded from the office now (its project, its agent turned off); null: not known yet. */
+  const excludedFromOffice = (e: Pick<SleptSession, 'provider' | 'officeProject'>) => {
+    const p = delivery.latest?.preferences;
+    if (!p) return null;
+    if (!p.enabledProviders.includes(e.provider as Provider)) return true;
+    if (e.officeProject === undefined) return false;
+    const project = canonicalProject(e.officeProject);
+    return p.excludedProjects.some((x) => canonicalProject(x) === project);
+  };
   const restorer = new TermRestorer({
     enabled: () => {
       // Not read yet (the app just started): unknown, never taken as off.
@@ -1769,14 +1779,10 @@ function setupBuiltinViews(
       return out;
     },
     // Excluded from the office (its project, its agent turned off): its row could never wake.
-    excluded: (e) => {
-      const p = delivery.latest?.preferences;
-      if (!p) return null;
-      if (!p.enabledProviders.includes(e.provider as Provider)) return true;
-      if (e.officeProject === undefined) return false;
-      const project = canonicalProject(e.officeProject);
-      return p.excludedProjects.some((x) => canonicalProject(x) === project);
-    },
+    excluded: (e) => excludedFromOffice(e),
+    // A row is made only when its wake can succeed here (its agent's duplicate check can prove
+    // it is not running on this platform): the adapter says, no provider named here.
+    wakeable: (e) => livenessProvesAbsence(e.provider as Provider, process.platform),
     store: sleeperStore,
     file: sleepFile(
       process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
@@ -1864,7 +1870,10 @@ function setupBuiltinViews(
       preview: () => delivery.latest?.preferences?.builtinTerminalPreview,
       asleep: () => {
         const office = new Map((delivery.latest?.sessions ?? []).map((c) => [c.id, c]));
-        return sleeper.asleep().map((r) => {
+        // A restored one whose conversation is excluded from the office now could never wake:
+        // not shown (#494).
+        const shown = shownAsleep(sleeper.asleep(), excludedFromOffice);
+        return shown.map((r) => {
           const c = office.get(r.officeId);
           return asleepRow(r, c && !c.remote ? conversationSaid(c) : '');
         });
@@ -1925,6 +1934,9 @@ function setupBuiltinViews(
           .filter((r) => !r.exit && !r.asleep)
           .flatMap((r) => r.agents.map((a) => ({ session: r.id, conversation: a.id }))),
       );
+    // What this list found running in each session reaches the restore's snapshot now (#494);
+    // the latest list seen is used, so a newer one is never overwritten by this one.
+    if (!result.hidden) restorer.refresh();
     return result;
   };
   ipcMain.handle(

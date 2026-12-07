@@ -413,11 +413,16 @@ export class SleepStore {
   }
 
   /**
-   * Adds these records at once (#494's restore): written in one go, and kept only if written;
-   * a failed write leaves the list as it was (nothing it would have pushed out is lost).
+   * Adds these records at once (#494's restore), taking out `remove` (records they replace):
+   * merged into the file as it is now (another instance of the app may have written it), written
+   * in one go, and kept only if written; a failed write leaves the list as it was (nothing it
+   * would have pushed out is lost).
    */
-  addAll(records: SleptSession[]): boolean {
-    const next = this.withAdded(records);
+  addAll(records: SleptSession[], remove: string[] = []): boolean {
+    const gone = new Set(remove);
+    const next = this.withAdded(records, this.onDisk() ?? this.list()).filter(
+      (r) => !gone.has(r.id),
+    );
     try {
       this.file.write(JSON.stringify(next));
     } catch {
@@ -427,12 +432,20 @@ export class SleepStore {
     return true;
   }
 
-  /** The list with these records in, within its limits. */
-  private withAdded(records: SleptSession[]): SleptSession[] {
+  /** The records in the file right now (null: it could not be read as a list). */
+  private onDisk(): SleptSession[] | null {
+    try {
+      const parsed = JSON.parse(this.file.read() ?? '[]') as unknown;
+      return Array.isArray(parsed) ? parsed.filter(validRecord) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The list (by default the one held) with these records in, within its limits. */
+  private withAdded(records: SleptSession[], base = this.list()): SleptSession[] {
     const ids = new Set(records.map((r) => r.id));
-    const all = [...this.list().filter((r) => !ids.has(r.id)), ...records].sort(
-      (a, b) => a.at - b.at,
-    );
+    const all = [...base.filter((r) => !ids.has(r.id)), ...records].sort((a, b) => a.at - b.at);
     // A handover's records are brief and must come back: never counted against the limit, and
     // never the reason an older asleep conversation's record is dropped.
     const moved = all.filter((r) => r.handover);

@@ -65,31 +65,43 @@ export const LOCATE_EVERY_MS = 5 * 60_000;
 export const LOCATE_RECHECK_MS = 10 * 60_000;
 export const LOCATE_MISS_MAX = 5;
 
-/** What the last looks found in a session: its conversations (null: none found) and when. */
+/**
+ * What the looks found in a session: the last success (its conversations and when, kept through
+ * later misses), and the last attempt with the misses in a row since.
+ */
 export interface LocateState {
+  /** The last look, found or not. */
   at: number;
+  /** What the last successful look found (null: none ever). */
   found: SleepConversation[] | null;
-  /** Looks in a row that found nothing. */
+  /** When that successful look was. */
+  foundAt: number;
+  /** Looks in a row that found nothing (since the last success). */
   misses: number;
 }
 
 /** Whether a session is due to be located (again). */
 export function locateDue(state: LocateState | undefined, now: number): boolean {
   if (!state) return true;
-  if (state.found) return now - state.at >= LOCATE_RECHECK_MS;
   if (state.misses >= LOCATE_MISS_MAX) return false;
-  return now - state.at >= LOCATE_EVERY_MS * 2 ** Math.max(0, state.misses - 1);
+  if (state.misses === 0) return now - state.at >= LOCATE_RECHECK_MS;
+  return now - state.at >= LOCATE_EVERY_MS * 2 ** (state.misses - 1);
 }
 
-/** The state after a look: `found` undefined is a miss. */
+/** The state after a look: `found` undefined is a miss (the last success is kept). */
 export function locateResult(
   before: LocateState | undefined,
   found: SleepConversation[] | undefined,
   now: number,
 ): LocateState {
   return found
-    ? { at: now, found, misses: 0 }
-    : { at: now, found: null, misses: (before?.found ? 0 : (before?.misses ?? 0)) + 1 };
+    ? { at: now, found, foundAt: now, misses: 0 }
+    : {
+        at: now,
+        found: before?.found ?? null,
+        foundAt: before?.foundAt ?? 0,
+        misses: (before?.misses ?? 0) + 1,
+      };
 }
 
 export const sameDaemon = (a: DaemonMark | null, b: DaemonMark | null) =>
@@ -157,18 +169,25 @@ export function nextSnapshot(
 /** What a restore checks its sessions against. */
 export interface RestoreContext {
   /** The asleep records now (a handover's, a sleep's, earlier restored ones). */
-  asleep: Pick<SleptSession, 'id' | 'officeId'>[];
+  asleep: Pick<SleptSession, 'id' | 'officeId' | 'restored'>[];
   /** Office conversation ids running in live sessions of the new daemon. */
   running: Iterable<string>;
   /** Excluded from the office now (its project, its agent turned off): never restored. */
   excluded?: (entry: RestoreEntry) => boolean | null;
+  /**
+   * Its wake can succeed here (its agent's duplicate check can prove it is not running on this
+   * platform, `livenessProvesAbsence`): a row that could never wake is not made.
+   */
+  wakeable?: (entry: RestoreEntry) => boolean;
 }
 
 /**
  * The asleep records to add once `current` (null: none runs) is not the snapshot's daemon: each
  * of its sessions, unless that session or its conversation is asleep already (a handover's
- * record, a sleep), the conversation runs in a live session of the new daemon, or it is
- * excluded from the office now. One record per conversation. None while the daemon is the same.
+ * record, a sleep), the conversation runs in a live session of the new daemon, it is excluded
+ * from the office now, or its wake could not succeed here. An earlier restored record of the
+ * same conversation does not hold it back: this one is newer and replaces it (see
+ * `replacedRecords`). One record per conversation. None while the daemon is the same.
  */
 export function restoredRecords(
   snapshot: RestoreSnapshot | null,
@@ -177,16 +196,43 @@ export function restoredRecords(
   now: number,
 ): SleptSession[] {
   if (!snapshot || sameDaemon(snapshot.daemon, current)) return [];
-  const taken = new Set([...context.asleep.map((r) => r.officeId), ...context.running]);
+  const taken = new Set([
+    ...context.asleep.filter((r) => !r.restored).map((r) => r.officeId),
+    ...context.running,
+  ]);
   const ids = new Set(context.asleep.map((r) => r.id));
   const out: SleptSession[] = [];
   for (const entry of snapshot.sessions) {
     if (ids.has(entry.id) || taken.has(entry.officeId)) continue;
     if (context.excluded?.(entry) === true) continue;
+    if (context.wakeable && !context.wakeable(entry)) continue;
     taken.add(entry.officeId);
     out.push({ ...entry, at: now, restored: { daemon: snapshot.daemon } });
   }
   return out;
+}
+
+/** Earlier restored records these newer ones replace (the same conversation). */
+export function replacedRecords(
+  asleep: Pick<SleptSession, 'id' | 'officeId' | 'restored'>[],
+  records: Pick<SleptSession, 'id' | 'officeId'>[],
+): string[] {
+  const conversations = new Set(records.map((r) => r.officeId));
+  const ids = new Set(records.map((r) => r.id));
+  return asleep
+    .filter((r) => r.restored && conversations.has(r.officeId) && !ids.has(r.id))
+    .map((r) => r.id);
+}
+
+/**
+ * The asleep records a list shows: a restored one whose conversation is excluded from the office
+ * now is left out (its wake would be refused); unknown exclusion shows it.
+ */
+export function shownAsleep<T extends Pick<SleptSession, 'restored'>>(
+  records: T[],
+  excluded: (r: T) => boolean | null,
+): T[] {
+  return records.filter((r) => !(r.restored && excluded(r) === true));
 }
 
 const validEntry = (e: unknown): e is RestoreEntry => {
@@ -250,6 +296,8 @@ export interface TermRestorerDeps {
   locate?(sessions: SessionStats[]): Promise<Map<string, SleepConversation[]>>;
   /** Excluded from the office now (null: not known). */
   excluded?(entry: RestoreEntry): boolean | null;
+  /** Its wake can succeed on this platform (see `RestoreContext.wakeable`). */
+  wakeable?(entry: RestoreEntry): boolean;
   /** The asleep records (where restored ones go). */
   store: SleepStore;
   /** Where the snapshot is kept (`sleepFile(dataDir, 'term-restore.json')`). */
@@ -270,8 +318,8 @@ export class TermRestorer {
   private locating = false;
   private lastPass = Number.NEGATIVE_INFINITY;
   /** The earlier daemon whose restore has located the new daemon's unknown sessions first. */
-  private restoreLocated: string | null = null;
-  private last: ListResult | null = null;
+  /** The latest list observed (undefined: none yet). */
+  private last: ListResult | null | undefined = undefined;
 
   constructor(private readonly deps: TermRestorerDeps) {
     this.now = deps.now ?? Date.now;
@@ -306,6 +354,19 @@ export class TermRestorer {
     return this.load();
   }
 
+  /**
+   * Main learned more about the latest list's sessions (a list it built found their
+   * conversations): looked at again with it. A newer list, if any, is the one used.
+   */
+  refresh() {
+    if (this.last === undefined) return;
+    try {
+      this.observe(this.last);
+    } catch {
+      /* the next list tries again */
+    }
+  }
+
   /** The settings changed: turned off, nothing is kept (whether or not a daemon answers). */
   prefsChanged() {
     if (this.deps.enabled() === false) this.save(null);
@@ -324,7 +385,7 @@ export class TermRestorer {
       const own = main.get(s.id);
       const looked = this.located.get(s.id);
       // The newer evidence wins: what main saw, or what a look found since.
-      if (looked?.found && (!own || looked.at > own.at)) out.set(s.id, looked.found);
+      if (looked?.found && (!own || looked.foundAt > own.at)) out.set(s.id, looked.found);
       else if (own) out.set(s.id, own.conversations);
       if (own && now - own.at < LOCATE_RECHECK_MS) fresh.add(s.id);
     }
@@ -366,32 +427,37 @@ export class TermRestorer {
       }
     }
     const agents = live.filter((s) => anyAgentCli(s.argv[0] ?? '') && !this.ending.has(s.id));
+    const running = new Set([...conversations.values()].flatMap((cs) => cs.map((c) => c.id)));
+    // A restored conversation seen running again in a live session: its older record (another
+    // folder, another permission flag maybe) is retired, never woken over it.
+    for (const r of this.deps.store.list())
+      if (r.restored && running.has(r.officeId) && !liveIds.has(r.id)) this.deps.store.remove(r.id);
     let added: SleptSession[] = [];
     if (snapshot && snapshot.sessions.length && !sameDaemon(snapshot.daemon, current)) {
-      // The new daemon runs agent sessions main does not know: every one is located first, a
-      // batch at a time (one of them may be a conversation of the snapshot, resumed already).
-      const key = `${snapshot.daemon.pid}:${snapshot.daemon.startedAt}`;
+      // Every agent session of the new daemon main does not know is located first, a batch at a
+      // time, and any that appears meanwhile too (one may run a conversation of the snapshot,
+      // resumed already). Each is looked at once (`located` keeps misses too).
       const unknown = agents.filter((s) => !conversations.has(s.id) && !this.located.has(s.id));
-      if (unknown.length && this.deps.locate && this.restoreLocated !== key) {
-        // A look of its own is under way: the next list starts this one.
-        if (this.locating) return [];
-        this.restoreLocated = key;
+      if (this.locating) return [];
+      if (unknown.length && this.deps.locate) {
         this.locate(unknown.slice(0, RESTORE_MAX));
         return [];
       }
-      if (this.locating && this.restoreLocated === key) return [];
+      const asleep = this.deps.store.list();
       const records = restoredRecords(
         snapshot,
         current,
         {
-          asleep: this.deps.store.list(),
-          running: [...conversations.values()].flatMap((cs) => cs.map((c) => c.id)),
+          asleep,
+          running,
           excluded,
+          ...(this.deps.wakeable && { wakeable: this.deps.wakeable }),
         },
         this.now(),
       );
       // Kept for good (one write), or not at all: the snapshot then stays for the next list.
-      if (records.length && !this.deps.store.addAll(records)) return [];
+      if (records.length && !this.deps.store.addAll(records, replacedRecords(asleep, records)))
+        return [];
       added = records;
     }
     if (list) {
@@ -428,20 +494,16 @@ export class TermRestorer {
     void (async () => {
       for (let i = 0; i < sessions.length; i += LOCATE_MAX) {
         const batch = sessions.slice(i, i + LOCATE_MAX);
-        const found = await this.deps.locate!(batch).catch(() => null);
-        if (!found) continue;
+        // A failed look is a miss for each (tried again later, never in a loop).
+        const found = await this.deps.locate!(batch).catch(() => new Map());
         const now = this.now();
         for (const s of batch)
           this.located.set(s.id, locateResult(this.located.get(s.id), found.get(s.id), now));
       }
     })().finally(() => {
       this.locating = false;
-      try {
-        // Only sessions the latest list still has count (`observe` forgets the others).
-        this.observe(this.last);
-      } catch {
-        /* the next list tries again */
-      }
+      // Only sessions the latest list still has count (`observe` forgets the others).
+      this.refresh();
     });
   }
 
