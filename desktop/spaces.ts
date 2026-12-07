@@ -8,8 +8,10 @@ import { mediaSourceWindow, readOnScreenWindows } from '../src/shared/card-windo
  * Electron cannot tell which Space a window is on, and `isVisible()` stays true for a window
  * covered by another app or left on another Space. So: every window counts as here until the
  * person changes Spaces; from then on, only once it is shown or focused again (a window shown
- * from hidden comes onto the Space on screen; focusing one brings the screen to it), or once the
- * window server lists it on screen again (`refreshSpaces`).
+ * from hidden comes onto the Space on screen; focusing one brings the screen to it). A card held
+ * back by that asks the window server where the windows are right then (`readSpaces`), and goes by
+ * that one answer only: never kept, since a window can be moved to another Space in Mission
+ * Control without the screen changing Spaces.
  *
  * The big office is shown at start on the Space on screen, beside the pinned cards brought back
  * with it: pressing into one of those cards may activate the app, as long as the person has not
@@ -20,7 +22,7 @@ const followed = new WeakSet<BrowserWindow>();
 let watching = false;
 /** Counts Space changes: a reading started before the last one says nothing about this Space. */
 let generation = 0;
-let reading: { generation: number; done: Promise<void> } | null = null;
+let reading: { generation: number; done: Promise<Set<number> | null> } | null = null;
 
 function follow(window: BrowserWindow) {
   if (followed.has(window)) return;
@@ -45,15 +47,23 @@ export function watchSpaces(platform: NodeJS.Platform = process.platform) {
     () => {
       generation++;
       for (const window of BrowserWindow.getAllWindows()) markAway(window);
-      // Which of them are on this Space after all (the person came back to the big office's).
-      void refreshSpaces();
     },
   );
 }
 
-/** Whether `window` is known to be on the Space on screen now (see above). */
-export function onThisSpace(window: BrowserWindow) {
-  return !away.has(window);
+/** How many times the person changed Spaces: a card's ask is moot once this moved on. */
+export function spaceGeneration() {
+  return generation;
+}
+
+/**
+ * Whether `window` is known to be on the Space on screen now (see above); `listed`: the window
+ * server's on-screen windows read just now (`readSpaces`), which count as here too.
+ */
+export function onThisSpace(window: BrowserWindow, listed?: Set<number> | null) {
+  if (!away.has(window)) return true;
+  const id = listed ? mediaSourceWindow(window.getMediaSourceId()) : null;
+  return id !== null && listed!.has(id);
 }
 
 /**
@@ -97,23 +107,18 @@ const readOnScreen: OnScreenReader = () =>
   });
 
 /**
- * macOS: asks the window server which of the app's windows are on the Space on screen, and counts
- * those as here again (`onThisSpace`). Only ever adds windows back: one missing from the list may
- * have been shown while it was read. A Space change while reading drops the answer (it is about
- * the Space left), and a reading already under way for this Space is shared.
+ * macOS: asks the window server which of the app's windows are on the Space on screen right now,
+ * by window number (for `onThisSpace`). Null when it cannot be read, or when the person changed
+ * Spaces while it was read (the answer is about the Space left). A reading already under way for
+ * this Space is shared.
  */
-export function refreshSpaces(platform: NodeJS.Platform = process.platform): Promise<void> {
-  if (platform !== 'darwin') return Promise.resolve();
+export function readSpaces(platform: NodeJS.Platform = process.platform) {
+  if (platform !== 'darwin') return Promise.resolve(null);
   if (reading?.generation === generation) return reading.done;
   const asked = generation;
   const done = readOnScreen().then((ids) => {
     if (reading?.done === done) reading = null;
-    if (!ids || asked !== generation) return;
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (window.isDestroyed() || !away.has(window)) continue;
-      const id = mediaSourceWindow(window.getMediaSourceId());
-      if (id !== null && ids.has(id)) away.delete(window);
-    }
+    return asked === generation ? ids : null;
   });
   reading = { generation: asked, done };
   return done;
