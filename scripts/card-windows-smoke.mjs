@@ -302,10 +302,18 @@ try {
     // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
     // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
     await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
+    // A press stands while the pointer is on the card: put the card under it.
+    const bId = await bw.evaluate((w) => w.id);
+    const bAt = await bounds(b);
+    await app.evaluate(({ BrowserWindow, screen }, id) => {
+      const at = screen.getCursorScreenPoint();
+      BrowserWindow.fromId(id).setPosition(at.x - 40, at.y - 40);
+    }, bId);
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
     await b.evaluate(() => window.office.card('focus'));
     await expect.poll(() => appFocusCalls(), { timeout: 5_000 }).toBeGreaterThan(0);
+    await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
   }
   assert.equal(await aw.evaluate((w) => w.isAlwaysOnTop()), false, 'other pins stay ordinary');

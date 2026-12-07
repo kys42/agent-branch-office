@@ -139,22 +139,33 @@ export function DockCard() {
     };
     // The pointer on the card: a press may follow, so the desktop app keeps ready to take the keys
     // at once (it reads which Space its windows are on while the app is not active, #486). Asked
-    // again about every second while the pointer moves there, so the reading is fresh at the press.
-    let warmedAt = 0;
+    // again every second while the pointer stays there, moving or not, so the reading is fresh at
+    // the press; the desktop app skips it whenever a reading could change nothing.
+    let warming: ReturnType<typeof setInterval> | undefined;
+    const warm = () => void api.cardWarm?.();
     const near = () => {
-      const now = Date.now();
-      if (now - warmedAt < 1000) return;
-      warmedAt = now;
-      void api.cardWarm?.();
+      if (warming || !api.cardWarm) return;
+      warm();
+      warming = setInterval(warm, 1000);
     };
+    const away = () => {
+      clearInterval(warming);
+      warming = undefined;
+    };
+    const root = document.documentElement;
     window.addEventListener('keydown', key);
     window.addEventListener('pointerdown', press, true);
-    window.addEventListener('pointermove', near, { passive: true });
+    root.addEventListener('pointerenter', near);
+    root.addEventListener('pointermove', near, { passive: true });
+    root.addEventListener('pointerleave', away);
     return () => {
       document.body.classList.remove('card-mode');
       window.removeEventListener('keydown', key);
       window.removeEventListener('pointerdown', press, true);
-      window.removeEventListener('pointermove', near);
+      root.removeEventListener('pointerenter', near);
+      root.removeEventListener('pointermove', near);
+      root.removeEventListener('pointerleave', away);
+      away();
     };
   }, []);
   const sessions = snapshot?.sessions ?? [];

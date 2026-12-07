@@ -336,6 +336,7 @@ export class CardWindows {
     e.window.focus();
     e.window.webContents.focus();
     const attempt: FocusAttempt = {
+      why,
       steal,
       activated,
       showedFirst,
@@ -404,8 +405,11 @@ export class CardWindows {
    * in front.
    */
   warm(sender: WebContents) {
-    this.require(sender);
+    const e = this.require(sender);
     if (process.platform !== 'darwin' || quiet || active() === true || recentSpaces(1000)) return;
+    // Nothing a reading could change: a card in its own window activates the app anyway, and with
+    // no other window shown on one Space (the big office hidden) a panel does too.
+    if (cardOwnWindow(e.pin) || cardWindowsAway(otherWindows(e.window)) === 0) return;
     void readSpaces();
   }
   /**
@@ -415,7 +419,10 @@ export class CardWindows {
   private moot(e: Entry, attempt: FocusAttempt) {
     if (this.asked !== attempt || this.left(e, attempt)) return true;
     const key = BrowserWindow.getFocusedWindow();
-    return !!key && key !== e.window;
+    if (key && key !== e.window) return true;
+    // A press stands only while the pointer is still on the card: a click back into the app in
+    // front (no blur, no change of app) leaves it.
+    return attempt.why === 'press' && !pointerOn(e.window);
   }
   private showActive(e: Entry) {
     e.window.show();
@@ -454,7 +461,7 @@ export class CardWindows {
       writeCardFocusLog(cardFocusLine(why, Date.now(), state));
       // The card took the focus and the person then went elsewhere, or asked again since: not a
       // focus that failed.
-      const moot = this.asked !== attempt || this.left(e, attempt);
+      const moot = this.moot(e, attempt);
       if (cardFocusRetry(state, attempt.steal, quiet, moot)) {
         // A key card in an app that is not active still sends the keys to the app in front: the
         // app has to become active, unless that could move the screen to another Space (#386) —
@@ -896,8 +903,18 @@ export class CardWindows {
   }
 }
 
+/** Whether the pointer is over `window` now. */
+function pointerOn(window: BrowserWindow) {
+  if (window.isDestroyed()) return false;
+  const at = screen.getCursorScreenPoint();
+  const b = window.getBounds();
+  return at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
+}
+
 /** One time a card asked for the keys, as `CardWindows.focus` did it. */
 interface FocusAttempt {
+  /** A press into the card, its reveal, or neither (a closed sheet). */
+  why: 'press' | 'reveal' | null;
   /** Asked just now by the person (not a late load or a closed sheet). */
   steal: boolean;
   /** The app was activated for it (`app.focus({ steal })`), at once or once Spaces were read. */
