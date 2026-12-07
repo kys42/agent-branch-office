@@ -165,15 +165,18 @@ test('Sending the same reply again once the question settled clears the prompt a
   const reply = page.locator('.quick-reply');
   const field = reply.getByRole('textbox', { name: '답장 내용' });
   await field.fill('테스트를 먼저 돌려 주세요');
-  await field.press('Enter');
+  // Enter held down: the first keydown asks, its auto-repeats never confirm.
+  await page.keyboard.down('Enter');
   const confirm = reply.locator('.draft-confirm');
   // Said before the second press: it clears the terminal prompt (to the clipboard).
   await expect(confirm).toContainText('보내기를 한 번 더 누르면 터미널 입력창 글을 지우고');
-  // A press right away is the first one repeating: nothing more is sent.
-  await field.press('Enter');
+  await page.waitForTimeout(800);
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
   await expect(confirm).toBeVisible();
   expect((await sends(page)).length).toBe(1);
-  await page.waitForTimeout(800);
+  await page.keyboard.up('Enter');
+  // A fresh press, after the question settled, is the confirmation.
   await field.press('Enter');
   await expect(reply).toHaveCount(0);
   await expect(page.locator('.toast')).toContainText(
@@ -197,11 +200,12 @@ test('The work card button confirms on a second press, but an edited reply asks 
   await field.fill('리뷰 반영해 주세요');
   await send.click();
   await expect(confirm).toContainText('보내기를 한 번 더 누르면');
-  // Edited after the question: a new attempt, which asks about the prompt again.
+  // Edited after the question: the hint goes, and the press is a new attempt that asks again.
   await field.fill('리뷰 반영하고 테스트도 돌려 주세요');
+  await expect(confirm).not.toContainText('보내기를 한 번 더 누르면');
   await page.waitForTimeout(800);
   await send.click();
-  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText('보내기를 한 번 더 누르면');
   expect((await sends(page)).map((s: any) => s.options?.replaceDraft ?? null)).toEqual([
     null,
     null,

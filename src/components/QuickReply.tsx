@@ -83,7 +83,8 @@ export function QuickReply({
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            submit();
+            // A held key repeats: only a fresh press sends (or confirms clearing the prompt).
+            if (!e.repeat) submit();
           }
         }}
       />

@@ -3,7 +3,7 @@ import type { SendResult } from '../shared/types';
 import { useComposerDraft } from './useComposerDraft';
 import { useComposerImages } from './useComposerImages';
 import { importDraft } from './terminalDraft';
-import { resendAction, resendCanClear, type DraftAsked } from '../shared/resend-over-draft';
+import { resendAction, type DraftAsked } from '../shared/resend-over-draft';
 
 export type DraftPrompt = Extract<SendResult, { status: 'needs-confirm' }>;
 
@@ -29,6 +29,8 @@ export function useComposerSend(
   onSend: ComposerSender,
   onSent: (sent: string) => void,
   draftKey?: string,
+  /** The composer text shown is covered (screen privacy): a second press never clears it. */
+  hidden = false,
 ) {
   const { text, setText, clearText } = useComposerDraft(draftKey);
   const attached = useComposerImages(draftKey);
@@ -89,6 +91,12 @@ export function useComposerSend(
       setSending(false);
     }
   };
+  /** The reply as it would go now; `at` the press (infinity: whenever it settled). */
+  const now = (at: number): DraftAsked => ({
+    text,
+    images: attached.images.map((image) => image.id),
+    at,
+  });
   const confirm = () => (draft ? send(draft.draft, undefined, draft.partial === true) : undefined);
   return {
     text,
@@ -101,17 +109,14 @@ export function useComposerSend(
     error,
     draft,
     submit: () => {
-      const action = resendAction(draft, asked.current, {
-        text,
-        images: attached.images.map((image) => image.id),
-        at: Date.now(),
-      });
+      const action = resendAction(draft, asked.current, now(Date.now()), hidden);
       if (action === 'ignore') return undefined;
       if (action === 'confirm') return confirm();
       return replaces === undefined ? send() : send(replaces, undefined, false, true);
     },
     /** A second press of send would clear the shown composer text and send (see `submit`). */
-    resendClears: resendCanClear(draft) && asked.current !== undefined,
+    resendClears:
+      resendAction(draft, asked.current, now(Number.POSITIVE_INFINITY), hidden) === 'confirm',
     /** The terminal box's rows this box took in to edit, until it is sent. */
     replaces,
     /**

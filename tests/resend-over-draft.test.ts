@@ -64,4 +64,7 @@ test('drafts that need their own decision keep their buttons', () => {
   assert.equal(resendCanClear(prompt({ reason: 'x' })), false);
   assert.equal(resendCanClear(prompt({ clearable: true })), true);
   assert.equal(resendCanClear(null), false);
+  // Screen privacy covers the text: the person never saw what would be cleared.
+  assert.equal(resendAction(prompt(), asked, later(), true), 'ask');
+  assert.equal(resendCanClear(prompt(), true), false);
 });

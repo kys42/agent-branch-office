@@ -90,7 +90,7 @@ export function TerminalSend({
   };
 }) {
   const { t } = useI18n();
-  const reply = useComposerSend(onSend, (sent) => reply.clearText(sent), draftKey);
+  const reply = useComposerSend(onSend, (sent) => reply.clearText(sent), draftKey, privacy);
   const { text, sending, error, draft, attached } = reply;
   // Images only where the destination takes them (desktop, this office, a target that says so).
   const block = imageBlock(target, { desktop: !!api.attachImage, remote: !!remoteOffice });
@@ -187,7 +187,8 @@ export function TerminalSend({
             const sends = chat ? !e.shiftKey : e.metaKey || e.ctrlKey;
             if (e.key === 'Enter' && sends && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              submit();
+              // A held key repeats: only a fresh press sends (or confirms clearing the prompt).
+              if (!e.repeat) submit();
             }
           }}
         />
