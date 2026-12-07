@@ -55,6 +55,11 @@ export function QuickReply({
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        // A held Enter on a focused button (send, clear) repeats its click: only fresh presses.
+        if (e.key === 'Enter' && e.repeat && e.target instanceof HTMLButtonElement) {
+          e.preventDefault();
+          return;
+        }
         if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
           e.stopPropagation();
           // Esc first drops an open question about the composer's text, keeping the reply.
@@ -83,7 +88,8 @@ export function QuickReply({
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            submit();
+            // A held key repeats: only a fresh press sends (or confirms clearing the prompt).
+            if (!e.repeat) submit();
           }
         }}
       />
@@ -111,6 +117,8 @@ export function QuickReply({
         <button
           type="submit"
           className="quick-reply-send"
+          // A double click is one decision: its second click never confirms clearing the prompt.
+          onClick={(e) => e.detail > 1 && e.preventDefault()}
           aria-label={target.canPrepare ? t.federation.connectAndSend : t.terminal.send}
           disabled={sending || !reply.ready || attached.uploading}
         >
@@ -123,6 +131,7 @@ export function QuickReply({
           draft={draft}
           sending={sending}
           onJump={target.canFocus ? onJump : undefined}
+          resendHint={reply.resendClears}
           onConfirm={() => void reply.confirm()}
           onSendDraft={() => void reply.sendDraft()}
           onCancel={() => {
