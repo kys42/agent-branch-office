@@ -22,6 +22,16 @@ async function setup(page: Page, options: Options = {}) {
     workspace: undefined,
     alias: '개발 동료',
   });
+  // An archived colleague of the same project: resuming it brings it back to the office.
+  Object.assign(s.sessions[7], {
+    cwd: '/projects/example',
+    project: 'example',
+    workspace: undefined,
+    alias: '보관된 기획자',
+    provider: 'codex',
+    archived: true,
+    updatedAt: Date.now() - 2 * 86400_000,
+  });
   const now = Date.now();
   await page.addInitScript(
     ({ s, now, privacy, refusal }) => {
@@ -32,6 +42,8 @@ async function setup(page: Page, options: Options = {}) {
       w.optionCalls = [];
       w.shells = [];
       w.adds = 0;
+      w.returned = [];
+      w.windowCalls = [];
       localStorage.setItem('office:onboarding:v1:live', 'seen');
       const row = (id: string, cwd: string, key: string, name: string, at: number) => ({
         id,
@@ -60,6 +72,14 @@ async function setup(page: Page, options: Options = {}) {
           preferences: { ...w.fixture.preferences, privacy: !!privacy },
         }),
         subscribe: () => () => {},
+        returnToOffice: async (id: string) => {
+          w.returned.push(id);
+          return structuredClone(w.fixture);
+        },
+        readReplies: async (id: string) => {
+          (w.readReplies ??= []).push(id);
+          return structuredClone(w.fixture);
+        },
         launchSupport: async () => ({ supported: true, opens: ['tmux'] }),
         launchOptions: async (intent: any) => {
           w.optionCalls.push(intent);
@@ -105,6 +125,7 @@ async function setup(page: Page, options: Options = {}) {
           },
           adds: async () => {
             w.adds++;
+            if (w.holdAdds) await new Promise((resolve) => (w.releaseAdds = resolve));
             if (privacy)
               return { refusal: '화면 내용을 숨기는 동안에는 열 수 없어요.', folders: [] };
             if (refusal) return { refusal, folders: [] };
@@ -134,7 +155,10 @@ async function setup(page: Page, options: Options = {}) {
           onResync: () => () => {},
           onLost: () => () => {},
           onExit: () => () => {},
-          window: async (what: string) => (what === 'top' ? false : undefined),
+          window: async (what: string) => {
+            w.windowCalls.push(what);
+            return what === 'top' ? false : undefined;
+          },
         },
       };
     },
@@ -194,6 +218,88 @@ test("a group's + : the launch sheet in its folder, the built-in terminal chosen
     'aria-current',
     'true',
   );
+  // The manager's own preselection, left as it was, is not remembered as the person's choice.
+  expect(launches.at(-1).remember).toBe(false);
+});
+
+test('a destination the person picks in the sheet is remembered as usual', async ({ page }) => {
+  await setup(page);
+  await headerPlus(page).click();
+  await menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' }).click();
+  const modal = page.getByRole('dialog', { name: '세션 시작' });
+  await modal.getByRole('radio', { name: /^tmux/ }).check();
+  await modal.getByRole('button', { name: /tmux에서 시작/ }).click();
+  await expect.poll(async () => (await read(page, 'launches')).length).toBeGreaterThan(0);
+  const start = (await read(page, 'launches')).find((l: any) => l.action === 'start');
+  expect(start).toMatchObject({ destination: 'tmux', action: 'start' });
+  expect('remember' in start).toBe(false);
+});
+
+test('resuming an archived colleague from the manager brings it back to the office', async ({
+  page,
+}) => {
+  await setup(page);
+  await headerPlus(page).click();
+  await menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' }).click();
+  const modal = page.getByRole('dialog', { name: '세션 시작' });
+  await modal
+    .getByRole('group', { name: '무엇을' })
+    .getByRole('button', { name: '이어가기', exact: true })
+    .click();
+  const row = modal
+    .getByRole('list', { name: '대화' })
+    .getByRole('button', { name: /보관된 기획자/ });
+  await row.click();
+  await modal.getByRole('button', { name: /내장 터미널에서 시작/ }).click();
+  await expect(modal).toHaveCount(0);
+  expect(await read(page, 'returned')).toEqual([(await read(page, 'fixture')).sessions[7].id]);
+});
+
+test('⌘N from the terminal opens the menu; Escape (from the folder list too) gives the terminal back', async ({
+  page,
+}) => {
+  await setup(page);
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-1');
+  const keys = page.locator('.xterm-helper-textarea');
+  await keys.focus();
+  await expect(keys).toBeFocused();
+  await page.keyboard.press('Meta+n');
+  await expect(menu(page)).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  const folders = page.getByRole('menu', { name: '빈 터미널을 열 폴더' });
+  await expect(folders).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu(page)).toHaveCount(0);
+  await expect(keys).toBeFocused();
+});
+
+test("while the sheet is up the manager's keys wait and a newly shown terminal does not take the keyboard", async ({
+  page,
+}) => {
+  await setup(page);
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-1');
+  await headerPlus(page).click();
+  await menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' }).click();
+  const modal = page.getByRole('dialog', { name: '세션 시작' });
+  await expect(modal).toBeVisible();
+  const selects = (await read(page, 'selects')).length;
+  for (const key of ['Meta+2', 'Control+Tab', 'Meta+Shift+BracketRight', 'Meta+w', 'Meta+r'])
+    await page.keyboard.press(key);
+  await expect(modal).toBeVisible();
+  expect((await read(page, 'selects')).length).toBe(selects);
+  expect(await read(page, 'windowCalls')).not.toContain('close');
+  await expect(list(page).locator('li[data-term-session="ao-1"]')).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  // Main switches the manager to another session meanwhile: it attaches, the dialog keeps focus.
+  await page.evaluate(() => (window as any).mainSelects('ao-2'));
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-2');
+  await expect(page.locator('.xterm-helper-textarea')).not.toBeFocused();
+  expect(await modal.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 });
 
 test("an empty terminal: the header's picks a folder, a group's opens in its own; selected", async ({
@@ -251,4 +357,24 @@ test('hidden screen content: both refused, no office read', async ({ page }) => 
   }
   expect(await read(page, 'snaps')).toBeFalsy();
   await page.screenshot({ path: 'test-results/term-manager-add-hidden.png' });
+});
+
+test('a reopened menu waits for its own answer, never shows the last one as ready', async ({
+  page,
+}) => {
+  await setup(page);
+  await headerPlus(page).click();
+  const shell = () => menu(page).getByRole('menuitem', { name: /빈 터미널/ });
+  await expect(shell()).not.toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ((window as any).holdAdds = true));
+  await headerPlus(page).click();
+  await expect(shell()).toHaveAttribute('aria-disabled', 'true');
+  await expect(shell()).toContainText('확인하는 중');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.holdAdds = false;
+    w.releaseAdds();
+  });
+  await expect(shell()).not.toHaveAttribute('aria-disabled', 'true');
 });

@@ -100,6 +100,8 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
   const [checking, setChecking] = useState(false);
   const preferred = entry.from === 'project' ? (entry.destination ?? null) : null;
   const [picked, setPicked] = useState<LaunchDestinationId | null>(preferred);
+  /** The person chose a destination themselves (not only the entry's preselected one). */
+  const choseDestination = useRef(false);
   const [phase, setPhase] = useState<LaunchPhase>('form');
   const [result, setResult] = useState<ResultView | null>(null);
   const [error, setError] = useState('');
@@ -312,7 +314,14 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
       setPhase('starting');
       setResult(null);
       setUnreturned(false);
-      let answer: LaunchResult = await api.launch({ intent, destination, action: 'start' });
+      // The entry's own preselection, left as it was, is not the person's choice to remember.
+      const keep = !preferred || destination !== preferred || choseDestination.current;
+      let answer: LaunchResult = await api.launch({
+        intent,
+        destination,
+        action: 'start',
+        ...(!keep && { remember: false as const }),
+      });
       if (stale(ticket, answer)) return;
       // tmux keeps it in the background: open it in a terminal right away unless turned off.
       if (answer.state === 'launched' && destination === 'tmux' && openAfter && opensTmux) {
@@ -398,6 +407,7 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
       case 'copy-command':
         return void run(() => copyText(action.command, hooksRef.current.notify));
       case 'suggest':
+        choseDestination.current = true;
         return void start(action.destination);
       case 'fork':
         // What runs elsewhere cannot be continued here: a new conversation branched off it.
@@ -427,7 +437,10 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
     /** The rows are the previous answer, being read again. */
     stale: !!shown && !current,
     chosen,
-    pick: (id: LaunchDestinationId) => setPicked(id),
+    pick: (id: LaunchDestinationId) => {
+      choseDestination.current = true;
+      setPicked(id);
+    },
     duplicate,
     intent,
     canStart,

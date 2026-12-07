@@ -138,6 +138,9 @@ export function TermManagerWindow() {
       void choose(id);
     },
   });
+  /** The "+" menu or the launch sheet is up: the window's own keys wait (they act behind it). */
+  const overlayRef = useRef(add.overlay);
+  overlayRef.current = add.overlay;
 
   // The list, now and every few seconds while the window is seen.
   useEffect(() => {
@@ -257,6 +260,7 @@ export function TermManagerWindow() {
   // The window's own keys, before the terminal sees them.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (overlayRef.current) return;
       const key = managerKey(e);
       if (!key) return;
       e.preventDefault();
@@ -278,6 +282,7 @@ export function TermManagerWindow() {
     const onEnter = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing)
         return;
+      if (overlayRef.current) return;
       // A focused control (a row, a button, a field) takes its own Enter.
       // (The terminal's own key field is no such control: Enter there resumes.)
       if (
@@ -673,6 +678,7 @@ export function TermManagerWindow() {
                     : undefined;
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
+                holdFocus={add.overlay}
                 ended={(() => {
                   const row = rows.find((r) => r.id === target.session);
                   return row?.exit
@@ -704,7 +710,13 @@ export function TermManagerWindow() {
         />
       )}
       {add.sheet && (
-        <LaunchSheet entry={add.sheet} privacy={hidden} notify={setNote} onClose={add.closeSheet} />
+        <LaunchSheet
+          entry={add.sheet}
+          privacy={hidden}
+          notify={setNote}
+          onClose={add.closeSheet}
+          onReturn={add.onReturn}
+        />
       )}
       {note && (
         <footer className="mini-shell-note" role="status">

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
+import { onReached } from './reached';
 import { useLaunchSupport } from './useLaunchSupport';
 import { buildOfficeModel } from '../shared/office-model';
+import { isRemoteId } from '../shared/federation';
 import {
   addItems,
   addMenuKey,
@@ -15,11 +17,20 @@ import { m } from '../shared/i18n';
 import type { TermGroup } from '../shared/term-list';
 import type { OfficeZone, Session } from '../shared/types';
 
+/** What main and the office answered for one opening of the menu. */
+interface Answer {
+  options: TermAddOptions | null;
+  zones: Record<OfficeZone, Session[]> | null;
+  officeHidden: boolean;
+}
+
 /**
  * The terminal manager's "+" (#496): which menu is open and from where, what main and the office
  * answered for it, the launch sheet it opened, and an empty terminal under way. Every decision
  * is src/shared/term-add.ts's (the menu's items, the sheet's folders) or main's (the folders a
  * shell may open in, refusals); the manager only draws this. ⌘N opens the header's menu.
+ * While the menu or the sheet is up (`overlay`) the manager's own keys and its terminal's
+ * autofocus wait; closing gives the keyboard back to what had it before (the terminal, a row).
  */
 export function useTermAdd({
   hidden,
@@ -35,34 +46,51 @@ export function useTermAdd({
 }) {
   const service = api.termManager;
   const support = useLaunchSupport();
-  const [menu, setMenu] = useState<{ scope: TermAddScope; anchor: HTMLElement | null } | null>(
-    null,
-  );
-  const [options, setOptions] = useState<TermAddOptions | null>(null);
-  const [zones, setZones] = useState<Record<OfficeZone, Session[]> | null>(null);
-  const [officeHidden, setOfficeHidden] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [menu, setMenu] = useState<{
+    scope: TermAddScope;
+    anchor: HTMLElement | null;
+    /** This opening: an answer for an earlier one is never shown. */
+    ticket: number;
+  } | null>(null);
+  const [answer, setAnswer] = useState<(Answer & { ticket: number }) | null>(null);
   const [sheet, setSheet] = useState<TermAgentEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const headerButton = useRef<HTMLButtonElement>(null);
-  /** Bumped by every open and close: a slower answer for an earlier menu is dropped. */
   const ticket = useRef(0);
+  /** What had the keyboard before the menu opened (the terminal, after ⌘N): given back on close. */
+  const returnTo = useRef<HTMLElement | null>(null);
   const order = useMemo(() => groups.map((g) => g.key), [groups]);
   const launchable = !!support?.supported && !!api.launch && !!api.launchOptions;
+  // Only this opening's answer counts: a reopened menu waits for its own, never shows the last.
+  const current = menu && answer?.ticket === menu.ticket ? answer : null;
+  const loading = !!menu && !current;
+
+  const giveBack = useCallback((fallback: HTMLElement | null | undefined) => {
+    const to = returnTo.current;
+    returnTo.current = null;
+    const target = to && to.isConnected && to !== document.body ? to : fallback;
+    target?.focus();
+  }, []);
 
   const menuRef = useRef(menu);
   menuRef.current = menu;
-  const close = useCallback((refocus: boolean) => {
-    ticket.current++;
-    if (refocus) menuRef.current?.anchor?.focus();
-    setMenu(null);
-  }, []);
+  const close = useCallback(
+    (refocus: boolean) => {
+      ticket.current++;
+      const was = menuRef.current;
+      setMenu(null);
+      if (refocus) giveBack(was?.anchor);
+    },
+    [giveBack],
+  );
 
   const open = useCallback(
     (scope: TermAddScope, anchor: HTMLElement | null) => {
       const mine = ++ticket.current;
-      setMenu({ scope, anchor });
-      setLoading(true);
+      const active = document.activeElement;
+      // The "+" itself is no place to go back to after ⌘N (it only had the keyboard if clicked).
+      if (!menuRef.current) returnTo.current = active instanceof HTMLElement ? active : null;
+      setMenu({ scope, anchor, ticket: mine });
       // Main's answer for an empty terminal, and the office's projects for an agent session
       // (nothing of it read while screen content is hidden).
       const adds = (service?.adds?.() ?? Promise.resolve(null)).catch(
@@ -74,12 +102,14 @@ export function useTermAdd({
             (snapshot) => snapshot,
             () => null,
           );
-      void Promise.all([adds, office]).then(([answer, snapshot]) => {
+      void Promise.all([adds, office]).then(([options, snapshot]) => {
         if (mine !== ticket.current) return;
-        setOptions(answer);
-        setOfficeHidden(!!snapshot?.preferences?.privacy);
-        setZones(snapshot?.sessions ? buildOfficeModel(snapshot).zones : null);
-        setLoading(false);
+        setAnswer({
+          ticket: mine,
+          options,
+          officeHidden: !!snapshot?.preferences?.privacy,
+          zones: snapshot?.sessions ? buildOfficeModel(snapshot).zones : null,
+        });
       });
     },
     [service, hidden],
@@ -87,21 +117,24 @@ export function useTermAdd({
 
   const toggle = useCallback(
     (scope: TermAddScope, anchor: HTMLElement | null) => {
+      const now = menuRef.current;
       const same =
-        menu &&
-        menu.scope.at === scope.at &&
-        (scope.at === 'header' || (menu.scope.at === 'group' && menu.scope.key === scope.key));
-      if (same) close(false);
+        now &&
+        now.scope.at === scope.at &&
+        (scope.at === 'header' || (now.scope.at === 'group' && now.scope.key === scope.key));
+      if (same) close(true);
       else open(scope, anchor);
     },
-    [menu, open, close],
+    [open, close],
   );
 
   const scope: TermAddScope = menu?.scope ?? { at: 'header' };
+  const officeHidden = !!current?.officeHidden;
   const entry = useMemo(
-    () => (menu && !officeHidden ? agentEntry(zones, menu.scope, order) : null),
-    [menu, zones, order, officeHidden],
+    () => (menu && current && !officeHidden ? agentEntry(current.zones, menu.scope, order) : null),
+    [menu, current, order, officeHidden],
   );
+  const options = current?.options ?? null;
   const items = addItems({
     hidden: hidden || officeHidden,
     launchable,
@@ -113,15 +146,22 @@ export function useTermAdd({
 
   const agent = useCallback(() => {
     if (!entry || !items.agent.available) return;
-    close(false);
+    ticket.current++;
+    setMenu(null);
     setSheet(entry);
-  }, [entry, items.agent.available, close]);
+  }, [entry, items.agent.available]);
+
+  const closeSheet = useCallback(() => {
+    setSheet(null);
+    // After the dialog's own focus handling, which goes back to the menu item that is gone.
+    requestAnimationFrame(() => giveBack(headerButton.current));
+  }, [giveBack]);
 
   const shell = useCallback(
     (cwd: string | null) => {
-      const folder = cwd ?? (scope.at === 'group' ? groupShellFolder(scope.cwds, options) : null);
-      if (!folder || !service?.shell || busy) return;
-      close(false);
+      const folder = cwd ?? (scope.at === 'group' ? groupShellFolder(scope.cwds) : null);
+      if (!folder || !service?.shell || busy || !items.shell.available) return;
+      close(true);
       setBusy(true);
       notify(m().shell.managerAdd.opening);
       void service
@@ -133,7 +173,36 @@ export function useTermAdd({
         .catch((e: Error) => notify(e.message))
         .finally(() => setBusy(false));
     },
-    [scope, options, service, busy, close, notify, created],
+    [scope, service, busy, items.shell.available, close, notify, created],
+  );
+
+  /**
+   * The sheet's "bring back to the office" for a lounge or archive conversation it resumes, as
+   * the office does it (main lets this window make just that call). True once stored.
+   */
+  const onReturn = useCallback(
+    async (id: string) => {
+      try {
+        await api.returnToOffice(id);
+        notify(m().app.toast.returned);
+        return true;
+      } catch (e) {
+        notify((e as Error).message);
+        return false;
+      }
+    },
+    [notify],
+  );
+
+  // A successful "go there" from the sheet reads that colleague's results, as in the office
+  // (this window has no office core of its own to hear `reached`).
+  useEffect(
+    () =>
+      onReached((id) => {
+        if (isRemoteId(id)) return;
+        void api.readReplies(id, Date.now()).catch(() => undefined);
+      }),
+    [],
   );
 
   // Hiding screen content closes the menu and the sheet: no folder or name stays on screen.
@@ -143,13 +212,14 @@ export function useTermAdd({
     setSheet(null);
   }, [hidden, close]);
 
-  // ⌘N: the header's menu (again: closes it). Not while the launch sheet is up.
+  // ⌘N: the header's menu (again: closes it), even from the terminal. Not while the sheet is up.
   const sheetOpen = !!sheet;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!addMenuKey(e) || sheetOpen) return;
       e.preventDefault();
       e.stopPropagation();
+      headerButton.current?.scrollIntoView({ block: 'nearest' });
       toggle({ at: 'header' }, headerButton.current);
     };
     window.addEventListener('keydown', onKey, true);
@@ -163,11 +233,14 @@ export function useTermAdd({
     sheet,
     busy,
     headerButton,
+    /** The menu or the sheet is up: the manager's keys and terminal autofocus wait. */
+    overlay: !!menu || !!sheet,
     toggle,
     close,
     agent,
     shell,
-    closeSheet: useCallback(() => setSheet(null), []),
+    onReturn,
+    closeSheet,
     /** A group's scope: its project, and its rows' folders (its newest first). */
     groupScope: (group: TermGroup): TermAddScope => ({
       at: 'group',

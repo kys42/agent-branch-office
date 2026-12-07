@@ -2,8 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { createPortal } from 'react-dom';
 import { ChevronLeft, Folder, Home, SquareTerminal, Sparkles } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
-import { shortPath } from '../lib/format';
-import type { TermAddItem, TermAddOptions, TermAddScope } from '../shared/term-add';
+import {
+  folderLabel,
+  type TermAddItem,
+  type TermAddOptions,
+  type TermAddScope,
+} from '../shared/term-add';
 
 /**
  * The terminal manager's "+" menu (#496): 새 에이전트 세션… and 빈 터미널, each with whether it can
@@ -37,13 +41,19 @@ export function TermAddMenu({
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
 
   useLayoutEffect(() => {
-    const r = anchor?.getBoundingClientRect();
+    // A "+" scrolled out of the list (⌘N) is brought into view first; the menu stays on screen.
+    let r = anchor?.getBoundingClientRect();
+    if (anchor && r && (r.top < 0 || r.bottom > window.innerHeight)) {
+      anchor.scrollIntoView({ block: 'nearest' });
+      r = anchor.getBoundingClientRect();
+    }
     const width = menu.current?.offsetWidth ?? 240;
     const height = menu.current?.offsetHeight ?? 120;
     const left = Math.max(4, Math.min((r?.left ?? 8) - 2, window.innerWidth - width - 4));
     const below = (r?.bottom ?? 8) + 4;
-    const top =
-      below + height > window.innerHeight - 4 ? Math.max(4, (r?.top ?? 8) - height - 4) : below;
+    const above = (r?.top ?? 8) - height - 4;
+    const wanted = below + height > window.innerHeight - 4 && above >= 4 ? above : below;
+    const top = Math.max(4, Math.min(wanted, window.innerHeight - height - 4));
     setAt({ left, top });
   }, [anchor, step, options]);
 
@@ -169,7 +179,7 @@ export function TermAddMenu({
             item(
               cwd,
               cwd === home ? Home : Folder,
-              cwd === home ? '~' : shortPath(cwd),
+              folderLabel(cwd, home),
               { available: true, reason: '' },
               cwd,
               () => onShell(cwd),

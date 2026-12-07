@@ -24,7 +24,13 @@ import {
 import { clipText, LAUNCH_CONFIRM_LIMITS, type ClipLimits } from '../src/shared/launch-confirm.js';
 import { runCommand } from '../server/adapters/claude-live.js';
 import { describeShell, loginShell, MiniShells } from './mini-shell.js';
-import { startShell, termAddOptions, type TermShellDeps } from './term-add.js';
+import {
+  fromManagerFrame,
+  managerMayCall,
+  startShell,
+  termAddOptions,
+  type TermShellDeps,
+} from './term-add.js';
 import { ShellWindows } from './shell-windows.js';
 import { TermWindows } from './term-windows.js';
 import { TermManagerWindow } from './term-manager.js';
@@ -541,11 +547,13 @@ async function terminateDaemon(builtin: TermBuiltin, knownPid?: number): Promise
   }
   return gone(2_000);
 }
+/** Opens the terminal manager (set once the built-in terminal views exist). */
+let openTermManager: (() => Promise<unknown>) | undefined;
 /**
- * Opens the terminal manager, showing `session` when one is named (set once the built-in
- * terminal views exist).
+ * Chooses a session in the terminal manager if it is still open, never opening or focusing it
+ * (a session its "+" started, #496; set with the views).
  */
-let openTermManager: ((session?: string) => Promise<unknown>) | undefined;
+let selectInManager: ((session: string) => Promise<boolean>) | undefined;
 /** Remembers which conversation a built-in launch started in a session (#458, set with the views). */
 let rememberLaunch: ((session: string, target: LaunchTarget) => void) | undefined;
 /** The office's settings changed (#494: the restore option turned off clears its snapshot). */
@@ -1062,9 +1070,10 @@ function trustedManager(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderF
 }
 /** The terminal manager window, from its own top frame. */
 const fromManager = (e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) =>
-  !!termManager?.owns(e.sender) && e.senderFrame === e.sender.mainFrame;
-/** What the manager window may ask the service: the office, for its "+" launch sheet (#496). */
-const MANAGER_CALLS = new Set(['snapshot']);
+  fromManagerFrame({
+    manager: !!termManager?.owns(e.sender),
+    mainFrame: e.senderFrame === e.sender.mainFrame,
+  });
 /**
  * The launch sheet's IPC (launching, its options, going to or copying what it started) also
  * trusts the terminal manager, whose "+" opens the same sheet (#496).
@@ -1329,7 +1338,11 @@ function setupBuiltinViews(
     termManager.show(anchor, target, { float, inactive });
     return m().desktop.terminal.builtinOpened;
   };
-  openTermManager = (session) => showManager(session);
+  openTermManager = () => showManager();
+  selectInManager = async (session) => {
+    if (delivery.latest?.preferences?.privacy) return false;
+    return termManager.choose(await managerSelect(managerDeps, session));
+  };
   /**
    * "Go to its terminal" for a built-in session: the terminal manager showing it, or its own
    * window, as Settings chose (터미널로 이동 시). Refused while screen content is hidden, or once
@@ -1996,10 +2009,13 @@ function setupBuiltinViews(
     home: os.homedir(),
     folders: async () =>
       shellFolders({
-        rows: ((await builtin.listing(false).catch(() => null))?.sessions ?? []).map((s) => ({
-          cwd: s.cwd,
-          at: s.createdAt,
-        })),
+        rows: [
+          ...((await builtin.listing(false).catch(() => null))?.sessions ?? []).map((s) => ({
+            cwd: s.cwd,
+            at: s.createdAt,
+          })),
+          ...sleeper.asleep().map((r) => ({ cwd: r.cwd, at: r.at })),
+        ],
         sessions: delivery.latest?.sessions ?? [],
         home: os.homedir(),
       }),
@@ -2038,7 +2054,7 @@ function setupBuiltinViews(
           }
           // Ended right after it started: said, and the manager shows why.
           daemonCtl.watchLaunch(session);
-          await showManager(session).catch(() => undefined);
+          await selectInManager?.(session).catch(() => undefined);
           return session;
         }
         case 'list':
@@ -2365,8 +2381,7 @@ function setupIPC() {
     if (quickSwitch?.owns(e.sender)) {
       if (!fromSwitch(e) || !SWITCH_CALLS.has(method)) throw new Error(m().desktop.untrustedWindow);
     } else if (termManager?.owns(e.sender)) {
-      if (!fromManager(e) || !MANAGER_CALLS.has(method))
-        throw new Error(m().desktop.untrustedWindow);
+      if (!fromManager(e) || !managerMayCall(method)) throw new Error(m().desktop.untrustedWindow);
     } else trustedReader(e);
     if (
       typeof method !== 'string' ||
@@ -2639,9 +2654,10 @@ function setupIPC() {
           daemonControl?.watchLaunch(id);
           const wake = waking.get(`${target.provider}:${target.nativeId ?? ''}`);
           if (wake) return wake(id);
-          // Started from the terminal manager's "+" (#496): selected there.
+          // Started from the terminal manager's "+" (#496): selected there if it is still open,
+          // never reopened or brought forward (the person may have closed it or moved on).
           if (target.shownIn === 'manager')
-            return void openTermManager?.(id).catch(() => undefined);
+            return void selectInManager?.(id).catch(() => undefined);
           if (delivery.latest?.preferences?.builtinTerminalWindow !== false)
             void builtinTerminals.show?.(id).catch(() => undefined);
         },
@@ -2855,9 +2871,11 @@ function setupIPC() {
     e: Electron.IpcMainInvokeEvent,
     target: LaunchTarget,
     destination: LaunchDestinationId,
+    remember?: false,
   ) => {
     const outcome = await launchCore.start(target, destination, {
       confirm: launchConfirm(e, target, destination),
+      ...(remember === false && { remember: false }),
     });
     if (
       destination !== 'tmux' &&
@@ -2918,7 +2936,7 @@ function setupIPC() {
     if (action === 'probe')
       return { state: 'probed', destination, probe: await launchCore.probe(target, destination) };
     if (action === 'open') return openLaunch(e, target, destination);
-    return launchResult(destination, await launch(e, target, destination));
+    return launchResult(destination, await launch(e, target, destination, request.data.remember));
   });
   ipcMain.handle('office:launch-support', (e): LaunchSupport => {
     trustedLauncher(e);

@@ -524,6 +524,11 @@ li[data-state='asleep'] .term-asleep-badge[data-restored='true'] {
 .term-manager-group-head .term-manager-add[aria-expanded='true'] {
   opacity: 1;
 }
+/* The launch sheet over the manager (#496): the terminal palette's own surface under the
+   terminal palette's text (the app's --grouped would be the system theme's). */
+body.shell-mode:has(.term-manager) {
+  --grouped: var(--bg-1);
+}
 .term-add-menu {
   position: fixed;
   z-index: 40;

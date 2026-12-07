@@ -7,6 +7,7 @@ import {
   addItems,
   addMenuKey,
   agentEntry,
+  folderLabel,
   groupShellFolder,
   parseShellFolder,
   shellFolders,
@@ -14,10 +15,14 @@ import {
   type TermAddScope,
 } from '../src/shared/term-add.js';
 import type { OfficeZone, Session } from '../src/shared/types.js';
+import { launchRequestSchema } from '../src/shared/launch.js';
 import {
   startShell,
   shellRefusal,
   termAddOptions,
+  fromManagerFrame,
+  managerMayCall,
+  MANAGER_CALLS,
   type TermShellDeps,
 } from '../desktop/term-add.js';
 import { builtinEnv, builtinShellEnv, builtinShellPlan } from '../desktop/launch/destinations.js';
@@ -65,9 +70,12 @@ test('shellFolders: built-in sessions first, then the office, newest first, home
   assert.deepEqual(folders, ['/work/new', '/work/old', '/work/office-a', '/Users/me']);
 });
 
-test('shellFolders: at most the limit, home always kept', () => {
+test('shellFolders: every known folder by default (what main accepts), a limit keeps home', () => {
   const rows = Array.from({ length: 20 }, (_, i) => ({ cwd: `/w/${i}`, at: i }));
-  const folders = shellFolders({ rows, sessions: [], home: '/h' });
+  const all = shellFolders({ rows, sessions: [], home: '/h' });
+  assert.equal(all.length, 21, 'an old session folder is never dropped from what is accepted');
+  assert.equal(all.at(-1), '/h');
+  const folders = shellFolders({ rows, sessions: [], home: '/h', limit: TERM_ADD_FOLDERS });
   assert.equal(folders.length, TERM_ADD_FOLDERS);
   assert.equal(folders.at(-1), '/h');
   assert.equal(folders[0], '/w/19');
@@ -145,6 +153,12 @@ test("agentEntry: the header offers every project's folders, the manager's group
     ['/work/beta', '/work/alpha', '/work/gamma'],
   );
   assert.equal(ordered?.destination, 'builtin');
+  // An away-only project's conversation is offered too, with its own zone (it comes back).
+  const choice = plain?.choices.find((c) => c.session.id === 'w');
+  assert.ok(choice, "the away-only project's conversation");
+  assert.equal(choice.zone, 'waiting');
+  assert.ok(plain?.choices.some((c) => c.session.id === 'a' && c.zone === 'office'));
+  assert.equal(new Set(plain?.choices.map((c) => c.session.id)).size, plain?.choices.length);
 });
 
 const header: TermAddScope = { at: 'header' };
@@ -210,7 +224,17 @@ test('addItems: loading, no destination, no project, a group folder main does no
     loading: false,
   });
   assert.equal(items.agent.reason, a.noProject);
-  assert.equal(items.shell.reason, a.noFolder);
+  // A group folder past the header's few recent ones still opens (main checks every known one).
+  assert.deepEqual(items.shell, { available: true, reason: '' });
+  const empty = addItems({
+    hidden: false,
+    launchable: true,
+    entry: null,
+    scope: { at: 'group', key: 'k', cwds: [] },
+    options: { folders: ['/h'] },
+    loading: false,
+  });
+  assert.equal(empty.shell.reason, a.noFolder);
   assert.equal(
     addItems({
       hidden: false,
@@ -231,8 +255,16 @@ test('addItems: loading, no destination, no project, a group folder main does no
     loading: false,
   });
   assert.deepEqual(ok.shell, { available: true, reason: '' });
-  assert.equal(groupShellFolder(['/z', '/y'], { folders: ['/y'] }), '/y');
-  assert.equal(groupShellFolder(['/z'], null), null);
+  assert.equal(groupShellFolder(['/z', '/y']), '/z');
+  assert.equal(groupShellFolder([]), null);
+});
+
+test("folderLabel: ~ only for main's own home folder", () => {
+  assert.equal(folderLabel('/Users/me', '/Users/me'), '~');
+  assert.equal(folderLabel('/Users/me/work/a', '/Users/me'), '~/work/a');
+  assert.equal(folderLabel('/Users/other/work', '/Users/me'), '/Users/other/work');
+  assert.equal(folderLabel('/Users/meme/x', '/Users/me'), '/Users/meme/x');
+  assert.equal(folderLabel('/Users/me/x', undefined), '/Users/me/x');
 });
 
 test('addMenuKey: ⌘N only', () => {
@@ -365,6 +397,53 @@ test('startShell: hidden while the folder was checked starts nothing', async () 
   assert.equal(late.created.length, 0);
 });
 
+test('termAddOptions: the header lists the recent few and home; hidden meanwhile: refusal only', async () => {
+  const many = Array.from({ length: 20 }, (_, i) => `/w/${i}`);
+  const listed = await termAddOptions(deps({ folders: async () => [...many, '/h'] }).d);
+  assert.equal(listed.folders.length, TERM_ADD_FOLDERS);
+  assert.equal(listed.folders.at(-1), '/h');
+  let hidden = false;
+  const late = deps({
+    hidden: () => hidden,
+    folders: async () => {
+      hidden = true;
+      return ['/secret', '/h'];
+    },
+  });
+  assert.deepEqual(await termAddOptions(late.d), {
+    refusal: m().shell.term.hidden,
+    folders: [],
+  });
+});
+
+test('startShell: an old session folder past the header list is accepted; hidden while read: refused', async () => {
+  const many = [...Array.from({ length: 20 }, (_, i) => `/w/${i}`), '/h'];
+  const old = deps({ folders: async () => many });
+  assert.equal(await startShell(old.d, '/w/0'), 'ao-new');
+  let hidden = false;
+  const late = deps({
+    hidden: () => hidden,
+    folders: async () => {
+      hidden = true;
+      return ['/work/a'];
+    },
+  });
+  await assert.rejects(startShell(late.d, '/work/a'), { message: m().shell.term.hidden });
+  assert.deepEqual(late.events, [], 'no handover, nothing created');
+});
+
+test('IPC scope: the manager window may make only its few service calls, from its top frame', () => {
+  assert.deepEqual([...MANAGER_CALLS].sort(), ['readReplies', 'returnToOffice', 'snapshot']);
+  for (const method of ['snapshot', 'returnToOffice', 'readReplies'])
+    assert.equal(managerMayCall(method), true);
+  for (const method of ['patch', 'preferences', 'federation', 'outputTarget', 'search', '', 42])
+    assert.equal(managerMayCall(method), false);
+  // Its own requests ("+" shell included) trust nothing else: another window, or a subframe.
+  assert.equal(fromManagerFrame({ manager: true, mainFrame: true }), true);
+  assert.equal(fromManagerFrame({ manager: false, mainFrame: true }), false);
+  assert.equal(fromManagerFrame({ manager: true, mainFrame: false }), false);
+});
+
 test('termAddOptions: the refusal, or the folders and home', async () => {
   assert.deepEqual(await termAddOptions(deps().d), { folders: ['/work/a', '/h'], home: '/h' });
   assert.deepEqual(await termAddOptions(deps({ enabled: () => false }).d), {
@@ -372,4 +451,15 @@ test('termAddOptions: the refusal, or the folders and home', async () => {
     folders: [],
   });
   assert.equal(shellRefusal({ supported: true, enabled: () => true, hidden: () => false }), null);
+});
+
+test('launch request: a start may ask not to be remembered (only false)', () => {
+  const base = {
+    intent: { kind: 'resume', session: 'claude:abc' },
+    destination: 'builtin',
+    action: 'start',
+  };
+  assert.equal(launchRequestSchema.safeParse(base).success, true);
+  assert.equal(launchRequestSchema.safeParse({ ...base, remember: false }).success, true);
+  assert.equal(launchRequestSchema.safeParse({ ...base, remember: true }).success, false);
 });

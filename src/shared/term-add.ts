@@ -1,6 +1,6 @@
 import { m } from './i18n/index.js';
 import { summonChoices, summonProjects } from './dock-plus.js';
-import { conversationChoices, type ConversationChoice } from './launch-sheet.js';
+import type { ConversationChoice } from './launch-sheet.js';
 import type { LaunchDestinationId } from './launch.js';
 import type { OfficeZone, Session } from './types.js';
 
@@ -11,14 +11,17 @@ import type { OfficeZone, Session } from './types.js';
  * may open in (`shellFolders`) and refuses what the rules refuse; the window only draws this.
  */
 
-/** Folders the header's "빈 터미널" offers: recent ones, then home. */
+/**
+ * Folders the header's "빈 터미널" lists: recent ones, then home. Only what is shown: a request
+ * is checked against every folder main knows (`shellFolders` without a limit).
+ */
 export const TERM_ADD_FOLDERS = 8;
 
 /** What main answers before the menu: why a plain shell cannot open now, or where it can. */
 export interface TermAddOptions {
   /** Why no plain shell can open now (hidden, the built-in terminal off or unsupported). */
   refusal?: string;
-  /** The folders a plain shell may open in, the most recent first, home last. */
+  /** The folders the header's picker lists, the most recent first, home last. */
   folders: string[];
   /** The person's home folder (one of `folders`), shown as `~`. */
   home?: string;
@@ -32,8 +35,8 @@ export type TermAddScope =
 
 /**
  * The folders a plain shell may open in: the built-in sessions' (newest first), then the
- * office's local conversations' (newest first), at most `limit` with the home folder always
- * last. Only absolute paths; each once.
+ * office's local conversations' (newest first), at most `limit` (none: all of them, what main
+ * accepts) with the home folder always last. Only absolute paths; each once.
  */
 export function shellFolders(input: {
   rows: readonly { cwd?: string | null; at?: number }[];
@@ -41,7 +44,7 @@ export function shellFolders(input: {
   home: string;
   limit?: number;
 }): string[] {
-  const limit = Math.max(1, input.limit ?? TERM_ADD_FOLDERS);
+  const limit = Math.max(1, input.limit ?? Infinity);
   const out: string[] = [];
   const add = (cwd: string | null | undefined) => {
     if (!cwd || !cwd.startsWith('/') || cwd === input.home || out.includes(cwd)) return;
@@ -56,7 +59,7 @@ export function shellFolders(input: {
   return out;
 }
 
-/** A shell request's folder, accepted only when it is one main offers. Throws otherwise. */
+/** A shell request's folder, accepted only when it is one main knows. Throws otherwise. */
 export function parseShellFolder(raw: unknown, allowed: readonly string[]): string {
   if (typeof raw !== 'string' || raw.length > 4096 || !allowed.includes(raw))
     throw new Error('bad shell folder');
@@ -112,11 +115,21 @@ export function agentEntry(
     .flatMap((p) => p.folders)
     .filter((s) => !!s.cwd && !seen.has(s.cwd) && !!seen.add(s.cwd));
   if (!folders.length) return null;
-  const choices = conversationChoices(
-    zones,
-    zones.office.filter((s) => !s.remote),
-  );
-  return { ...base, projects: folders, choices: choices.list, hidden: choices.hidden };
+  // Every offered project's conversations, as its own "+" has them (an away-only project's
+  // lounge and archive too), each once.
+  const ids = new Set<string>();
+  const choices: ConversationChoice[] = [];
+  let hidden = 0;
+  for (const p of sorted) {
+    const own = summonChoices(zones, p);
+    hidden += own.hidden;
+    for (const c of own.list)
+      if (!ids.has(c.session.id)) {
+        ids.add(c.session.id);
+        choices.push(c);
+      }
+  }
+  return { ...base, projects: folders, choices, hidden };
 }
 
 /** One item of the "+" menu: whether it can be chosen, and why not. */
@@ -157,16 +170,23 @@ export function addItems(input: {
       : { available: false, reason: a.loading }
     : input.options.refusal
       ? { available: false, reason: input.options.refusal }
-      : input.scope.at === 'group' &&
-          !input.scope.cwds.some((c) => input.options!.folders.includes(c))
+      : input.scope.at === 'group' && !input.scope.cwds.length
         ? { available: false, reason: a.noFolder }
         : { available: true, reason: '' };
   return { agent, shell };
 }
 
-/** The folder a group's "빈 터미널" opens in: its first row's that main offers. */
-export const groupShellFolder = (cwds: readonly string[], options: TermAddOptions | null) =>
-  cwds.find((c) => options?.folders.includes(c)) ?? null;
+/** The folder a group's "빈 터미널" opens in: its first row's (main checks it is known). */
+export const groupShellFolder = (cwds: readonly string[]) => cwds[0] ?? null;
+
+/** A folder as the picker names it: `~` only for main's own home folder, else the full path. */
+export function folderLabel(cwd: string, home: string | undefined): string {
+  if (!home) return cwd;
+  if (cwd === home) return '~';
+  return cwd.startsWith(home.endsWith('/') ? home : home + '/')
+    ? '~/' + cwd.slice(home.replace(/\/$/, '').length + 1)
+    : cwd;
+}
 
 /** ⌘N in the manager: the header's "+" menu (no other key of the window or app uses it). */
 export function addMenuKey(e: {
