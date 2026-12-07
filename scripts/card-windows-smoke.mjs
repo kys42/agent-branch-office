@@ -69,6 +69,11 @@ await jsonl(path.join(sources.openclaw, 'agents', 'test', 'sessions', 'claw.json
     },
   },
 ]);
+// The session brief beta (#500) below never asks a model: its engine is Codex, whose provider here
+// is one of the person's own routing, which the brief refuses before running anything
+// (server/brief/engines.ts `codexCustomRouting`).
+await mkdir(sources.codex, { recursive: true });
+await writeFile(path.join(sources.codex, 'config.toml'), 'model_provider = "smoke-offline"\n');
 const launch = () =>
   electron.launch({
     executablePath: process.env.AGENT_OFFICE_EXECUTABLE,
@@ -448,7 +453,51 @@ try {
   await reopened.keyboard.press('Escape');
   await reopened.screenshot({ path: '.local/popup-position-and-pin.png' });
   await b.screenshot({ path: '.local/popup-pinned-colleague.png' });
-  // B is still pinned as the app quits: it comes back where it was.
+  // The session brief (#500) opened from a card grows its window beside the card: left when the
+  // screen has room there, else right, else it lies over the card. The card keeps its spot and
+  // size on screen either way.
+  await main.evaluate(() =>
+    window.office.preferences({
+      sessionBrief: { enabled: true, engine: 'codex', noticeSeen: true },
+    }),
+  );
+  await b.bringToFront();
+  const chatB = await bounds(b);
+  const areaB = await app.evaluate(({ screen }, r) => screen.getDisplayMatching(r).workArea, chatB);
+  await b.locator('.card-head').getByRole('button', { name: '세션 브리핑 열기' }).click();
+  const briefB = b.getByRole('complementary', { name: '세션 브리핑' });
+  await briefB.waitFor();
+  const placedB = (await b.evaluate(() => window.office.cardState())).brief;
+  const W = placedB.width;
+  const side =
+    chatB.x - W >= areaB.x
+      ? 'left'
+      : chatB.x + chatB.width + W <= areaB.x + areaB.width
+        ? 'right'
+        : 'over';
+  assert.equal(placedB.side, side, 'the brief opens on the side with room');
+  const grown =
+    side === 'left'
+      ? { ...chatB, x: chatB.x - W, width: chatB.width + W }
+      : side === 'right'
+        ? { ...chatB, width: chatB.width + W }
+        : chatB;
+  await expect.poll(() => bounds(b)).toEqual(grown);
+  // The card inside sits where it was on screen, at its size; the brief beside it, not over it.
+  const cardBox = () =>
+    b.locator('.dock-card').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [Math.round(r.x), Math.round(r.width)];
+    });
+  await expect.poll(cardBox).toEqual([side === 'left' ? W : 0, chatB.width]);
+  await b.screenshot({ path: '.local/card-brief-beside.png' });
+  // Closed, the window is exactly the card again; opened again, it grows the same way.
+  await briefB.getByRole('button', { name: '세션 브리핑 닫기' }).click();
+  await expect.poll(() => bounds(b)).toEqual(chatB);
+  await expect.poll(cardBox).toEqual([0, chatB.width]);
+  await b.keyboard.press('Meta+Shift+B');
+  await expect.poll(() => bounds(b)).toEqual(grown);
+  // B is still pinned as the app quits, its brief open: both come back as they were.
   const pinnedAt = await bounds(b);
   await app.close();
   app = await launch();
@@ -462,6 +511,15 @@ try {
   const back = app.windows().find((p) => p.url().endsWith('#card'));
   await back.locator('.inspector-card').waitFor();
   assert.deepEqual(await bounds(back), pinnedAt, 'a pinned card reopens where it was');
+  assert.equal(
+    (await back.evaluate(() => window.office.cardState())).brief?.side,
+    side,
+    'its brief comes back open beside it',
+  );
+  const briefBack = back.getByRole('complementary', { name: '세션 브리핑' });
+  await briefBack.waitFor();
+  await briefBack.getByRole('button', { name: '세션 브리핑 닫기' }).click();
+  await expect.poll(() => bounds(back)).toEqual(chatB);
   await expect(back.locator('.card-head .card-pin')).toHaveAttribute('data-pin', 'pinned');
   // Brought back without the focus, beside the big office the start showed on this Space: a press
   // into its text box activates the app as for a card just opened, so the keys reach it.
@@ -538,6 +596,7 @@ try {
       ipcIsolation: true,
       bookmarkFocus: true,
       uniquePinnedTarget: true,
+      briefBesideCard: side,
     }),
   );
 } finally {

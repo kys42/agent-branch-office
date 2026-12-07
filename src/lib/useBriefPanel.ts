@@ -1,17 +1,23 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { api } from './api';
+import { BRIEF_WIDTH, clampBriefWidth, type CardBrief } from '../shared/card-brief';
 
 /**
  * Whether the session brief side panel (#462) is open and how wide it is, per kind of window:
- * the big office (`beside`, a column left of the card) and the card popup (`drawer`, over the
- * card's left side). Remembered in localStorage (a per-viewer convenience) and shared by every
- * component of the window, so the card header's button and the panel agree.
+ * the big office (`beside`, a column left of the card) and the card popup (`drawer`). Remembered
+ * in localStorage (a per-viewer convenience) and shared by every component of the window, so the
+ * card header's button and the panel agree.
+ *
+ * A desktop card window is different (#500): opening the brief there grows the window beside the
+ * card, so the desktop app keeps, per window, whether it is open, on which side and how wide
+ * (`CardWindowState.brief`); the card page only asks (`api.cardBrief`) and draws what it is told.
  */
 export type BriefPlacement = 'beside' | 'drawer';
 export interface BriefPanelState {
   open: boolean;
   width: number;
 }
-export const BRIEF_WIDTH = { min: 260, max: 480, beside: 340, drawer: 300 } as const;
+export { BRIEF_WIDTH };
 const KEY = 'office:brief-panel:v1';
 type Saved = Partial<Record<BriefPlacement, Partial<BriefPanelState>>>;
 const listeners = new Set<() => void>();
@@ -25,19 +31,53 @@ function load(): Saved {
   }
   return saved;
 }
-const clampWidth = (w: unknown, fallback: number) =>
-  typeof w === 'number' && Number.isFinite(w)
-    ? Math.round(Math.min(BRIEF_WIDTH.max, Math.max(BRIEF_WIDTH.min, w)))
-    : fallback;
+const clampWidth = clampBriefWidth;
+/**
+ * The desktop app places the card window's brief (`setCardBrief`): closed until it says otherwise.
+ * Only the card popup draws the `drawer` placement, so a desktop bridge that can place the brief
+ * means this is such a window whenever that placement is asked for.
+ */
+let card: { brief: CardBrief | null } | null = api.cardBrief ? { brief: null } : null;
+/** The desktop card window's brief as the desktop app placed it (DockCard feeds it in). */
+export function setCardBrief(brief: CardBrief | null) {
+  const same = card && card.brief?.side === brief?.side && card.brief?.width === brief?.width;
+  card = { brief };
+  if (!same) for (const l of listeners) l();
+}
+/** The desktop card's brief: open beside it, over it, or closed. Null outside a desktop card. */
+export function cardBrief(): CardBrief | null | undefined {
+  return card ? card.brief : undefined;
+}
+/** Asks the desktop app to open (at `width`) or close this card window's brief. */
+function askCard(open: boolean, width: number) {
+  void api.cardBrief?.({ open, width: clampWidth(width, BRIEF_WIDTH.drawer) }).catch(() => {});
+}
+const inCard = (placement: BriefPlacement) => placement === 'drawer' && !!card && !!api.cardBrief;
 /** The state with defaults: closed unless the person opened it (or it starts open by setting). */
 export function briefPanelState(placement: BriefPlacement, startOpen: boolean): BriefPanelState {
   const s = load()[placement] ?? {};
+  if (inCard(placement)) {
+    const brief = card!.brief;
+    return { open: !!brief, width: brief?.width ?? clampWidth(s.width, BRIEF_WIDTH.drawer) };
+  }
   return {
     open: typeof s.open === 'boolean' ? s.open : startOpen,
     width: clampWidth(s.width, BRIEF_WIDTH[placement]),
   };
 }
 export function setBriefPanel(placement: BriefPlacement, patch: Partial<BriefPanelState>) {
+  if (inCard(placement)) {
+    const now = briefPanelState(placement, false);
+    const open = patch.open ?? now.open;
+    const width = patch.width ?? now.width;
+    // The width is still the person's default for the next card's brief.
+    if (patch.width !== undefined) remember(placement, { width: clampWidth(width, now.width) });
+    askCard(open, width);
+    return;
+  }
+  remember(placement, patch);
+}
+function remember(placement: BriefPlacement, patch: Partial<BriefPanelState>) {
   const all = load();
   saved = { ...all, [placement]: { ...all[placement], ...patch } };
   try {
@@ -62,9 +102,12 @@ const subscribe = (l: () => void) => {
 };
 /** The panel's state in this window, and a toggle. `active`: the beta is on for this card. */
 export function useBriefPanel(placement: BriefPlacement, startOpen: boolean, active: boolean) {
-  const raw = useSyncExternalStore(subscribe, () => JSON.stringify(load()[placement] ?? null));
+  const raw = useSyncExternalStore(subscribe, () =>
+    JSON.stringify([load()[placement] ?? null, inCard(placement) ? card!.brief : null]),
+  );
   void raw;
   const state = briefPanelState(placement, startOpen);
+  const side = inCard(placement) ? (card!.brief?.side ?? null) : null;
   const toggle = () => setBriefPanel(placement, { open: !state.open });
   // ⌘⇧B / Ctrl+Shift+B opens and closes the panel while a card with a brief is shown.
   useEffect(() => {
@@ -78,5 +121,11 @@ export function useBriefPanel(placement: BriefPlacement, startOpen: boolean, act
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [active, placement, startOpen]);
-  return { ...state, toggle, setWidth: (width: number) => setBriefPanel(placement, { width }) };
+  return {
+    ...state,
+    /** In a desktop card: beside it (`left`/`right`, the window grew) or over it; else null. */
+    side,
+    toggle,
+    setWidth: (width: number) => setBriefPanel(placement, { width }),
+  };
 }

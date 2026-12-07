@@ -1072,6 +1072,11 @@ export interface CardWindowState {
    */
   pin?: import('./card-windows').CardPin;
   positionRemembered: boolean;
+  /**
+   * The session brief opened from this card (#500): beside it (the window grew to that side) or
+   * over it when the screen had no room beside it. Absent or null while closed.
+   */
+  brief?: import('./card-brief').CardBrief | null;
   /** Initial state handshake also recovers a target sent before the renderer subscribed. */
   target?: CardTarget | null;
 }
@@ -1452,6 +1457,11 @@ export interface OfficeAPI {
    * ready to take the keys at once (#486).
    */
   cardWarm?: () => Promise<void>;
+  /**
+   * Desktop card window: open (at `width`) or close the session brief (#500). The window grows
+   * beside the card so the card stays where it is; the outcome comes back as `CardWindowState`.
+   */
+  cardBrief?: (request: { open: boolean; width: number }) => Promise<void>;
   /** The dock card window: which colleague to show. */
   onCard?: (callback: (target: CardTarget | null) => void) => () => void;
   cardState?: () => Promise<CardWindowState>;

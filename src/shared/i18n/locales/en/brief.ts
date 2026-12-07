@@ -6,6 +6,8 @@ export const brief = {
     expand: 'Open session brief',
     collapse: 'Close session brief',
     resize: 'Resize session brief',
+    overNote:
+      'No room beside this card on the screen, so the brief lies over it. Move the card away from the screen edge to see both.',
     refresh: 'Refresh now',
     refreshing: 'Updating…',
     updated: (ago: string) => `Updated ${ago}`,
