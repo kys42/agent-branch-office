@@ -32,6 +32,14 @@ import {
 import type { ListResult } from './term-host/protocol.js';
 
 /**
+ * What the protected-folder check before a session reads (#458): its folder, and for an agent's
+ * launch its conversation (a session a handover moved is woken without asking again). A plain
+ * shell (#496) has a folder only.
+ */
+export type PreflightTarget = Pick<LaunchTarget, 'cwd' | 'background'> &
+  Partial<Pick<LaunchTarget, 'provider' | 'nativeId'>>;
+
+/**
  * The built-in terminal's daemon as main runs it (#458): its health watched, handed over to a
  * new daemon when it is of an earlier install (by itself, or asked through main's dialogs), a
  * launch into a protected folder checked first, and a session that ended right after it started
@@ -558,14 +566,17 @@ export class DaemonControl {
    * failed): a handover waits for launches under way, as launches wait for a handover.
    */
   async preflight(
-    target: LaunchTarget,
+    target: PreflightTarget,
     ask: Ask | null,
   ): Promise<{ release: () => void; waited: boolean }> {
     // Nothing starts while a handover runs: it would start in the daemon about to stop.
     let waited = this.handover.busy;
     await this.handover.settled();
     // Sessions a handover moved, woken back where they were: no check, no handover again.
-    if (!this.handover.restores(target) && (await this.check(target, ask))) waited = true;
+    const restored =
+      !!target.provider &&
+      this.handover.restores({ provider: target.provider, nativeId: target.nativeId });
+    if (!restored && (await this.check(target, ask))) waited = true;
     if (this.handover.busy) waited = true;
     await this.handover.settled();
     this.launching++;
@@ -580,7 +591,7 @@ export class DaemonControl {
   }
 
   /** The protected-folder check; answers whether it waited (a handover, a dialog). */
-  private async check(target: LaunchTarget, ask: Ask | null): Promise<boolean> {
+  private async check(target: PreflightTarget, ask: Ask | null): Promise<boolean> {
     if (this.deps.platform !== 'darwin') return false;
     const folder = protectedFolder(target.cwd, this.deps.home);
     if (!folder) return false;
