@@ -104,10 +104,10 @@ export function cardReadsSpaces(card: {
  * a path or text typed.
  */
 export function cardFocusLine(
-  event: 'press' | 'reveal' | 'retry' | 'recheck' | 'keys',
+  event: 'press' | 'reveal' | 'retry' | 'recheck' | 'keys' | 'read',
   at: number,
   state: CardFocusState | null,
-  extra: { keys?: number; window?: number } = {},
+  extra: { keys?: number; window?: number; read?: CardSpacesRead } = {},
 ) {
   return `${JSON.stringify({ t: new Date(at).toISOString(), event, ...extra, ...(state ?? {}) })}\n`;
 }
@@ -115,4 +115,63 @@ export function cardFocusLine(
 /** The focus log is kept short: past `max` bytes it starts again (the previous kept as `.1`). */
 export function cardFocusLogRolls(size: number, max = 256 * 1024) {
   return size >= max;
+}
+
+/**
+ * Why a card's ask for the keys no longer stands (desktop/card-windows.ts `moot`), or null while it
+ * does: another ask came since (`asked-again`), the person left (`left`: the card lost the focus,
+ * the app stopped being active, the Space changed or another app came to the front), another of
+ * the app's windows is key (`other-key`), or — a press on macOS — the pointer is off the card
+ * (`pointer-off`).
+ */
+export type CardMoot = 'asked-again' | 'left' | 'other-key' | 'pointer-off';
+
+export function cardMoot(card: {
+  current: boolean;
+  left: boolean;
+  otherKey: boolean;
+  /** A press on macOS: it stands only while the pointer is on the card. */
+  press: boolean;
+  pointerOn: boolean;
+}): CardMoot | null {
+  if (!card.current) return 'asked-again';
+  if (card.left) return 'left';
+  if (card.otherKey) return 'other-key';
+  if (card.press && !card.pointerOn) return 'pointer-off';
+  return null;
+}
+
+/**
+ * What one reading of the window server (desktop/spaces.ts `readSpaces`) did for a card held back
+ * from activating the app (`activateOnceRead`): `unread` — it could not be read; the ask no longer
+ * stood (a `CardMoot`); `active` — the app was active by then; `hidden` — the card was gone;
+ * `away` — another window of the app is on another Space indeed; `activated` — it asked macOS to
+ * activate the app.
+ */
+export type CardReadOutcome = 'unread' | CardMoot | 'active' | 'hidden' | 'away' | 'activated';
+
+export function cardReadOutcome(card: {
+  listed: boolean;
+  moot: CardMoot | null;
+  appActive: boolean | null;
+  visible: boolean;
+  activates: boolean;
+}): CardReadOutcome {
+  if (!card.listed) return 'unread';
+  if (card.moot) return card.moot;
+  if (card.appActive === true) return 'active';
+  if (!card.visible) return 'hidden';
+  return card.activates ? 'activated' : 'away';
+}
+
+/**
+ * One reading of the window server for the focus log (#486): how it went and what it led to — never
+ * a window title or owner. `windows`: how many of the app's windows it listed on screen.
+ */
+export interface CardSpacesRead {
+  outcome: CardReadOutcome;
+  /** `ok`, or why the reading failed (desktop/spaces.ts `SpacesReading.error`). */
+  status: string;
+  ms: number;
+  windows: number | null;
 }

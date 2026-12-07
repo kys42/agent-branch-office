@@ -18,6 +18,7 @@ import {
   cardLeftBehind,
   cardOwnWindow,
   cardPinOfAction,
+  mediaSourceWindow,
   popupBounds,
   readCardPosition,
   readPinnedCards,
@@ -29,10 +30,14 @@ import { floatLayer } from '../src/shared/popup-window.js';
 import {
   cardFocusLine,
   cardFocusRetry,
+  cardMoot,
+  cardReadOutcome,
   cardReadsSpaces,
   cardShowsFirst,
   type CardFocusState,
   type CardOrigin,
+  type CardReadOutcome,
+  type CardSpacesRead,
 } from '../src/shared/card-focus.js';
 import { writeCardFocusLog } from './card-focus-log.js';
 import { m } from '../src/shared/i18n/index.js';
@@ -40,6 +45,7 @@ import { CardSizeMemory } from './card-size.js';
 import { quiet } from './quiet.js';
 import {
   foregroundChanges,
+  lastSpacesReading,
   onThisSpace,
   readSpaces,
   recentSpaces,
@@ -375,16 +381,55 @@ export class CardWindows {
     });
     if (!reads) return;
     void readSpaces().then((listed) => {
-      if (!listed || this.moot(e, attempt) || active() === true) return;
-      if (e.window.isDestroyed() || !e.window.isVisible()) return;
-      const now = otherWindows(e.window, listed);
-      attempt.away = cardWindowsAway(now);
-      if (!cardActivatesApp(e.pin, now)) return;
+      if (e.window.isDestroyed()) return;
+      const now = listed ? otherWindows(e.window, listed) : others;
+      if (listed) attempt.away = cardWindowsAway(now);
+      const outcome = cardReadOutcome({
+        listed: !!listed,
+        moot: listed ? this.mootReason(e, attempt) : null,
+        appActive: active(),
+        visible: e.window.isVisible(),
+        activates: cardActivatesApp(e.pin, now),
+      });
+      this.noteRead(e, outcome, now);
+      if (outcome !== 'activated') return;
       attempt.activated = true;
       app.focus({ steal: true });
       e.window.focus();
       e.window.webContents.focus();
     });
+  }
+  /**
+   * Logs what a reading of the window server did for a card (#486): whether it could be read, and
+   * if so why it did or did not activate the app — so a card that still sends the keys elsewhere
+   * says why. The card smoke reads the same from `agentOfficeCardRead`.
+   */
+  private noteRead(e: Entry, outcome: CardReadOutcome, others: OtherAppWindow[]) {
+    const reading = lastSpacesReading();
+    const read: CardSpacesRead = {
+      outcome,
+      status: reading?.status ?? 'none',
+      ms: reading?.ms ?? 0,
+      windows: reading?.ids?.length ?? null,
+    };
+    writeCardFocusLog(cardFocusLine('read', Date.now(), null, { window: e.window.id, read }));
+    (globalThis as { agentOfficeCardRead?: unknown }).agentOfficeCardRead = {
+      ...read,
+      away: cardWindowsAway(others),
+      reading,
+      // The app's other windows by window-server number, against what the reading listed.
+      windows: BrowserWindow.getAllWindows()
+        .filter((w) => w !== e.window && !w.isDestroyed())
+        .map((w) => ({
+          number: mediaSourceWindow(w.getMediaSourceId()),
+          visible: w.isVisible(),
+          allSpaces: w.isVisibleOnAllWorkspaces(),
+        })),
+      card: mediaSourceWindow(e.window.getMediaSourceId()),
+      pointerOn: pointerOn(e.window),
+      cursor: screen.getCursorScreenPoint(),
+      bounds: e.window.getBounds(),
+    };
   }
   /**
    * Since `attempt`, the person left: the card lost the focus, the app stopped being active, the
@@ -417,12 +462,21 @@ export class CardWindows {
    * another window of the app is key now.
    */
   private moot(e: Entry, attempt: FocusAttempt) {
-    if (this.asked !== attempt || this.left(e, attempt)) return true;
+    return this.mootReason(e, attempt) !== null;
+  }
+  /** Why `attempt` no longer stands (`cardMoot`), or null while it does. */
+  private mootReason(e: Entry, attempt: FocusAttempt) {
     const key = BrowserWindow.getFocusedWindow();
-    if (key && key !== e.window) return true;
     // macOS: a press stands only while the pointer is still on the card: a click back into the app
     // in front (no blur, no change of app) leaves it.
-    return process.platform === 'darwin' && attempt.why === 'press' && !pointerOn(e.window);
+    const press = process.platform === 'darwin' && attempt.why === 'press';
+    return cardMoot({
+      current: this.asked === attempt,
+      left: this.left(e, attempt),
+      otherKey: !!key && key !== e.window,
+      press,
+      pointerOn: press && pointerOn(e.window),
+    });
   }
   private showActive(e: Entry) {
     e.window.show();

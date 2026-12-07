@@ -1,6 +1,10 @@
 import { app, BrowserWindow, systemPreferences } from 'electron';
 import { execFile } from 'node:child_process';
-import { mediaSourceWindow, readOnScreenWindows } from '../src/shared/card-windows.js';
+import {
+  mediaSourceWindow,
+  onScreenFailure,
+  readOnScreenWindows,
+} from '../src/shared/card-windows.js';
 
 /**
  * macOS: which of the app's windows are known to be on the Space (desktop) on screen now, for
@@ -116,15 +120,44 @@ function run(argv) {
   );
 }`;
 
+/**
+ * How the last reading of the window server went, for the focus log and the card smoke: `ok`, or
+ * why it gave no list (`onScreenFailure`); how long it took; how many of the app's windows it
+ * listed; and the first of what osascript wrote to stderr when it failed (never a window's name:
+ * the script reads none).
+ */
+export interface SpacesReading {
+  source: 'window-server' | 'stand-in';
+  status: string;
+  ms: number;
+  ids: number[] | null;
+  stderr?: string;
+}
+
+let lastReading: SpacesReading | null = null;
+
+/** The last reading of the window server (`SpacesReading`), or null before the first. */
+export function lastSpacesReading() {
+  return lastReading;
+}
+
 type OnScreenReader = () => Promise<Set<number> | null>;
+
+function noteReading(reading: SpacesReading) {
+  lastReading = reading;
+  // The card smoke reads this to say why a card did not activate the app.
+  (globalThis as { agentOfficeSpacesReading?: SpacesReading }).agentOfficeSpacesReading = reading;
+}
 
 const readOnScreen: OnScreenReader = () =>
   new Promise((resolve) => {
+    const started = Date.now();
     // The card focus smoke stands in for the window server (it cannot move windows across Spaces).
     const stub = (globalThis as { agentOfficeOnScreen?: () => number[] | null })
       .agentOfficeOnScreen;
     if (stub) {
       const ids = stub();
+      noteReading({ source: 'stand-in', status: ids ? 'ok' : 'null', ms: 0, ids });
       resolve(ids ? new Set(ids) : null);
       return;
     }
@@ -132,7 +165,21 @@ const readOnScreen: OnScreenReader = () =>
       '/usr/bin/osascript',
       ['-l', 'JavaScript', '-e', ON_SCREEN, String(process.pid)],
       { timeout: 2000 },
-      (error, stdout) => resolve(error ? null : readOnScreenWindows(String(stdout))),
+      (error, stdout, stderr) => {
+        const out = String(stdout);
+        const failure = onScreenFailure(error, out);
+        const ids = failure ? null : readOnScreenWindows(out);
+        noteReading({
+          source: 'window-server',
+          status: failure ?? 'ok',
+          ms: Date.now() - started,
+          ids: ids ? [...ids] : null,
+          ...(failure && String(stderr).trim()
+            ? { stderr: String(stderr).trim().slice(0, 300) }
+            : {}),
+        });
+        resolve(ids);
+      },
     );
   });
 

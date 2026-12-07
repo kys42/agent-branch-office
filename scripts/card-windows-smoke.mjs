@@ -318,10 +318,24 @@ try {
     // as maybe elsewhere since that Space change, but one press reads the real window server and
     // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
     // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
-    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
+    await app.evaluate(() => {
+      delete globalThis.agentOfficeOnScreen;
+      delete globalThis.agentOfficeCardRead;
+    });
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
     await b.evaluate(() => window.office.card('focus'));
+    // What the real reading returned and what the card made of it (desktop/card-windows.ts
+    // `noteRead`), printed so a failure here says why.
+    const realRead = () =>
+      app.evaluate(() =>
+        globalThis.agentOfficeCardRead?.reading?.source === 'window-server'
+          ? globalThis.agentOfficeCardRead
+          : null,
+      );
+    await expect.poll(realRead, { timeout: 8_000 }).not.toBeNull();
+    const read = await realRead();
+    console.log('card read (real window server):', JSON.stringify(read));
     await expect.poll(() => appFocusCalls(), { timeout: 5_000 }).toBeGreaterThan(0);
     await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
