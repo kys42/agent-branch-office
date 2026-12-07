@@ -3,6 +3,7 @@ import {
   AppWindow,
   EyeOff,
   Moon,
+  Plus,
   Power,
   RotateCcw,
   SquareTerminal,
@@ -16,6 +17,9 @@ import { isMac } from '../lib/platform';
 import { shortPath } from '../lib/format';
 import { OnTopButton, usePopupOnTop } from './WindowPin';
 import { TermDaemonStatus } from './TermDaemonStatus';
+import { TermAddMenu } from './TermAddMenu';
+import { LaunchSheet } from './LaunchSheet';
+import { useTermAdd } from '../lib/useTermAdd';
 import {
   BUILTIN_LIST_REFRESH_MS,
   formatBytes,
@@ -122,6 +126,21 @@ export function TermManagerWindow() {
     },
     [service],
   );
+
+  // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
+  // new session is chosen here.
+  const add = useTermAdd({
+    hidden,
+    groups,
+    notify: setNote,
+    created: (id) => {
+      void refresh();
+      void choose(id);
+    },
+  });
+  /** The "+" menu or the launch sheet is up: the window's own keys wait (they act behind it). */
+  const overlayRef = useRef(add.overlay);
+  overlayRef.current = add.overlay;
 
   // The list, now and every few seconds while the window is seen.
   useEffect(() => {
@@ -243,6 +262,12 @@ export function TermManagerWindow() {
     const onKey = (e: KeyboardEvent) => {
       const key = managerKey(e);
       if (!key) return;
+      if (overlayRef.current) {
+        // ⌘W / ⌘R are also the macOS app menu's Close Window / Reload: a key the page handled
+        // (preventDefault) never reaches the menu, so they do nothing behind the "+" overlay.
+        if ('close' in key || 'reopen' in key) e.preventDefault();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       if ('close' in key) void term?.window('close').catch(() => window.close());
@@ -262,6 +287,7 @@ export function TermManagerWindow() {
     const onEnter = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing)
         return;
+      if (overlayRef.current) return;
       // A focused control (a row, a button, a field) takes its own Enter.
       // (The terminal's own key field is no such control: Enter there resumes.)
       if (
@@ -392,6 +418,22 @@ export function TermManagerWindow() {
       <TermDaemonStatus health={listing?.health} variant="banner" onDone={() => void refresh()} />
       <div className="term-manager-body">
         <nav className="term-manager-list" aria-label={s.list}>
+          <div className="term-manager-list-head">
+            <span>{t.shell.managerAdd.sessions}</span>
+            <button
+              type="button"
+              ref={add.headerButton}
+              className="mini-shell-btn icon term-manager-add"
+              aria-label={t.shell.managerAdd.add}
+              title={t.shell.managerAdd.addTitle}
+              aria-haspopup="menu"
+              aria-expanded={add.menu?.scope.at === 'header' || undefined}
+              disabled={add.busy}
+              onClick={(e) => add.toggle({ at: 'header' }, e.currentTarget)}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
           {hidden && <p className="term-manager-hint">{s.hidden}</p>}
           {empty && <p className="term-manager-hint">{empty}</p>}
           <ul>
@@ -409,6 +451,21 @@ export function TermManagerWindow() {
                   >
                     <span>{group.name}</span>
                     <span className="term-manager-group-count">{group.rows.length}</span>
+                    <button
+                      type="button"
+                      className="mini-shell-btn icon term-manager-add"
+                      aria-label={t.shell.managerAdd.addIn(group.name)}
+                      title={t.shell.managerAdd.addIn(group.name)}
+                      aria-haspopup="menu"
+                      aria-expanded={
+                        (add.menu?.scope.at === 'group' && add.menu.scope.key === group.key) ||
+                        undefined
+                      }
+                      disabled={add.busy}
+                      onClick={(e) => add.toggle(add.groupScope(group), e.currentTarget)}
+                    >
+                      <Plus size={11} />
+                    </button>
                   </div>
                 )}
                 <ul>
@@ -626,6 +683,7 @@ export function TermManagerWindow() {
                     : undefined;
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
+                holdFocus={add.overlay}
                 ended={(() => {
                   const row = rows.find((r) => r.id === target.session);
                   return row?.exit
@@ -644,6 +702,27 @@ export function TermManagerWindow() {
           )}
         </main>
       </div>
+      {add.menu && (
+        <TermAddMenu
+          key={add.menu.scope.at === 'group' ? `g:${add.menu.scope.key}` : 'header'}
+          scope={add.menu.scope}
+          anchor={add.menu.anchor}
+          items={add.items}
+          options={add.options}
+          onAgent={add.agent}
+          onShell={add.shell}
+          onClose={add.close}
+        />
+      )}
+      {add.sheet && (
+        <LaunchSheet
+          entry={add.sheet}
+          privacy={hidden}
+          notify={setNote}
+          onClose={add.closeSheet}
+          onReturn={add.onReturn}
+        />
+      )}
       {note && (
         <footer className="mini-shell-note" role="status">
           {note}

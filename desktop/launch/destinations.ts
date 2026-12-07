@@ -285,26 +285,61 @@ export function builtinEnv(
   provider: LaunchTarget['provider'],
   id: string,
 ): Record<string, string> {
-  const env = shellEnv(base);
+  const env = builtinShellEnv(base, id);
   env.PATH = [
     path.dirname(binary),
     '/opt/homebrew/bin',
     '/usr/local/bin',
     base.PATH ?? '/usr/bin:/bin',
   ].join(path.delimiter);
-  delete env.ORCA_TERMINAL_HANDLE;
-  delete env.ORCA_TAB_ID;
   const home = agentLauncher(provider).home;
   if (home) {
     const value = base[home];
     if (!value) delete env[home];
     else if (!path.isAbsolute(value)) throw new Error(m().tmux.unsupported);
   }
+  return env;
+}
+
+/**
+ * The environment of any built-in terminal session, an agent's or a plain shell's: Agent
+ * Office's own as for a terminal (no inherited tmux or Orca terminal, a UTF-8 locale, xterm
+ * colours) and the session's own marker for the terminal lookup.
+ */
+export function builtinShellEnv(base: NodeJS.ProcessEnv, id: string): Record<string, string> {
+  const env = shellEnv(base);
+  delete env.ORCA_TERMINAL_HANDLE;
+  delete env.ORCA_TAB_ID;
   env[TERM_SESSION_ENV] = id;
   env.AGENT_OFFICE_TERM_HOST = String(TERM_HOST_PROTOCOL);
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) if (typeof value === 'string') out[key] = value;
   return out;
+}
+
+/**
+ * A plain shell as a built-in terminal session (the terminal manager's "빈 터미널", #496): the
+ * person's login shell started as a login shell in the folder, no agent and no first prompt,
+ * the same size and history as an agent's session.
+ */
+export function builtinShellPlan(
+  shell: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  id: string = newBuiltinId(),
+): BuiltinPlan {
+  const argv = [shell, '-l'];
+  return {
+    spec: {
+      id,
+      argv,
+      cwd,
+      env: builtinShellEnv(env, id),
+      ...BUILTIN_SIZE,
+      scrollback: BUILTIN_SCROLLBACK,
+    },
+    command: argv.map(posixQuote).join(' '),
+  };
 }
 
 /**

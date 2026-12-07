@@ -47,6 +47,17 @@ export class TermManagerWindow extends PopupWindows<null> {
   }
 
   /**
+   * Chooses `target` in the manager only if it is still open, without bringing it forward or
+   * taking the keyboard (a session the manager's "+" started, #496). False when it is closed.
+   */
+  choose(target: TermTarget) {
+    if (!this.has(KEY)) return false;
+    this.chosen = target;
+    this.send(KEY, 'office:term-manager-select', target.session);
+    return true;
+  }
+
+  /**
    * Opens the manager beside `anchor` (or brings it forward). With a session, it is chosen and
    * the window, if already open, is told to switch to it.
    */

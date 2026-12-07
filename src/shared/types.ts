@@ -1358,6 +1358,10 @@ export interface OfficeAPI {
     ) => Promise<boolean | string>;
     /** Main chose a session for it (a jump while it was open). */
     onSelect: (cb: (session: string) => void) => () => void;
+    /** The "+" menu (#496): why a plain shell cannot open now, or the folders it may open in. */
+    adds?: () => Promise<import('./term-add').TermAddOptions>;
+    /** A plain login shell as a new built-in session in one of those folders: its id. */
+    shell?: (cwd: string) => Promise<string>;
   };
 
   /**

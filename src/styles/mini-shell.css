@@ -502,6 +502,99 @@ li[data-state='asleep'] .term-asleep-badge[data-restored='true'] {
 .term-manager-list li[data-term-session]:focus-within .term-manager-actions {
   display: flex;
 }
+/* The sidebar's "+" (#496): on its header always, on a project heading on hover or focus. */
+.term-manager-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 6px 2px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.term-manager-group-head .term-manager-add {
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  opacity: 0;
+}
+.term-manager-group:hover .term-manager-group-head .term-manager-add,
+.term-manager-group-head .term-manager-add:focus-visible,
+.term-manager-group-head .term-manager-add[aria-expanded='true'] {
+  opacity: 1;
+}
+/* The launch sheet over the manager (#496): the terminal palette's own surface under the
+   terminal palette's text (the app's --grouped would be the system theme's). */
+body.shell-mode:has(.term-manager) {
+  --grouped: var(--bg-1);
+}
+.term-add-menu {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  max-width: 300px;
+  max-height: min(360px, calc(100vh - 8px));
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.term-add-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.term-add-item > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.term-add-item:hover:not([aria-disabled='true']),
+.term-add-item:focus-visible {
+  background: var(--bg-3);
+  outline: none;
+}
+.term-add-item[aria-disabled='true'] {
+  color: var(--text-3);
+  cursor: default;
+}
+.term-add-label {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.term-add-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-add-label small {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-3);
+  white-space: normal;
+}
+.term-add-back {
+  margin-bottom: 2px;
+  font-size: 11px;
+  color: var(--text-2);
+}
 .term-manager-hint {
   margin: 0;
   padding: 10px 12px;

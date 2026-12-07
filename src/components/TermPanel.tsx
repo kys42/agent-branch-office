@@ -33,7 +33,9 @@ type Status = 'connecting' | 'live' | 'away' | 'ended' | 'error';
  * buttons (on top, close). Its commands name the session, so main never attaches or ends one
  * the manager has already switched away from. `onTitle`: the title its program sets (OSC 0/2)
  * as it changes, for the manager's row name. `heading`: the name shown in the bar instead of
- * the session's own title (the manager's row name: nickname, session title, …).
+ * the session's own title (the manager's row name: nickname, session title, …). `holdFocus`:
+ * something of the manager is over it (its "+" menu, the launch sheet): attaching does not take
+ * the keyboard then.
  */
 export default function TermPanel({
   target,
@@ -41,6 +43,7 @@ export default function TermPanel({
   onTitle,
   heading,
   ended: endedFromList,
+  holdFocus = false,
 }: {
   target: TermTarget;
   embedded?: boolean;
@@ -51,7 +54,10 @@ export default function TermPanel({
    * to be restarted, and the actions. A window asks main itself.
    */
   ended?: { reopen: boolean; restart: boolean; onReopen: () => void; onDismiss: () => void };
+  holdFocus?: boolean;
 }) {
+  const holdFocusRef = useRef(holdFocus);
+  holdFocusRef.current = holdFocus;
   const titleRef = useRef(onTitle);
   titleRef.current = onTitle;
   const { t } = useI18n();
@@ -254,7 +260,7 @@ export default function TermPanel({
         }
         setStatus('live');
         refit();
-        xterm.focus();
+        if (!holdFocusRef.current) xterm.focus();
       } catch (e) {
         if (!alive) return;
         setStatus('error');

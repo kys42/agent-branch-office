@@ -70,6 +70,11 @@ export const launchRequestSchema = z
      * resume's open tab to the front. Other destinations have nothing of their own to open.
      */
     action: z.enum(['probe', 'start', 'open']),
+    /**
+     * false: a start not kept as the person's choice of destination (the terminal manager's
+     * "+" chose the built-in terminal first and the person did not change it, #496).
+     */
+    remember: z.literal(false).optional(),
   })
   .strict();
 export type LaunchRequest = z.input<typeof launchRequestSchema>;
