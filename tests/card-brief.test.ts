@@ -4,6 +4,7 @@ import {
   BRIEF_WIDTH,
   cardBriefAside,
   cardBriefChat,
+  cardBriefFit,
   cardBriefMinWidth,
   cardBriefOpen,
   cardBriefResize,
@@ -148,4 +149,27 @@ test('the opening size remembered is the card, never the brief beside it', () =>
   size = [760, 640];
   listeners.resized();
   assert.deepEqual(saved, [{ width: 460, height: 640 }]);
+});
+
+test('on a smaller display the card is fitted first, its brief placed afresh beside it', () => {
+  // Saved on a wide display with a 480px brief on the left.
+  const saved = { x: 1200, y: 100, width: 900, height: 640 };
+  const brief = { side: 'left' as const, width: 480 };
+  // Now an 800px-wide display: the card (420) fits, the brief beside it does not.
+  const small = { x: 0, y: 25, width: 800, height: 775 };
+  const fit = cardBriefFit(saved, brief, small);
+  assert.equal(fit.brief.side, 'over');
+  assert.equal(fit.bounds.width, 420);
+  assert.ok(fit.bounds.x >= 0 && fit.bounds.x + fit.bounds.width <= 800);
+  // A display with room on one side only: there.
+  const mid = { x: 0, y: 25, width: 1000, height: 875 };
+  const there = cardBriefFit(saved, brief, mid);
+  assert.notEqual(there.brief.side, 'over');
+  assert.ok(there.bounds.x >= 0 && there.bounds.x + there.bounds.width <= 1000);
+  assert.equal(cardBriefChat(there.bounds, there.brief).width, 420);
+  // Where it still fits, nothing moves.
+  assert.deepEqual(cardBriefFit(saved, brief, { x: 0, y: 0, width: 2560, height: 1440 }), {
+    bounds: saved,
+    brief,
+  });
 });

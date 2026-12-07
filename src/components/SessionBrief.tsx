@@ -93,7 +93,8 @@ export function BriefSide({
   });
   const { t } = useI18n();
   const b = t.brief;
-  const drag = useRef<{ x: number; width: number } | null>(null);
+  // The drag keeps the way it measured from its start, even if the panel moves side meanwhile.
+  const drag = useRef<{ x: number; width: number; screen: boolean; grows: number } | null>(null);
   if (!open) return null;
   const running = !!view?.running;
   const brief = view?.brief ?? null;
@@ -104,7 +105,6 @@ export function BriefSide({
   // Which way of the pointer widens the panel: away from the card it sits beside. In the card
   // window the pointer is followed on the screen, since the window itself moves as it grows.
   const grows = placement === 'beside' || side === 'left' ? -1 : 1;
-  const at = (e: { clientX: number; screenX: number }) => (outer ? e.screenX : e.clientX);
   return (
     <aside
       className={`brief-side brief-${placement}${outer ? ` brief-at-${side}` : ''}`}
@@ -120,12 +120,18 @@ export function BriefSide({
         aria-label={b.panel.resize}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { x: at(e), width: panel.width };
+          drag.current = {
+            x: outer ? e.screenX : e.clientX,
+            width: panel.width,
+            screen: outer,
+            grows,
+          };
         }}
         onPointerMove={(e) => {
-          if (!drag.current) return;
-          const dx = at(e) - drag.current.x;
-          panel.setWidth(drag.current.width + grows * dx);
+          const d = drag.current;
+          if (!d) return;
+          const dx = (d.screen ? e.screenX : e.clientX) - d.x;
+          panel.setWidth(d.width + d.grows * dx);
         }}
         onPointerUp={() => (drag.current = null)}
         onPointerCancel={() => (drag.current = null)}

@@ -490,7 +490,6 @@ try {
       return [Math.round(r.x), Math.round(r.width)];
     });
   await expect.poll(cardBox).toEqual([side === 'left' ? W : 0, chatB.width]);
-  await b.screenshot({ path: '.local/card-brief-beside.png' });
   // Closed, the window is exactly the card again; opened again, it grows the same way.
   await briefB.getByRole('button', { name: '세션 브리핑 닫기' }).click();
   await expect.poll(() => bounds(b)).toEqual(chatB);

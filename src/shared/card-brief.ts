@@ -1,4 +1,4 @@
-import { CARD_MIN, type Rect } from './dock-geometry.js';
+import { CARD_MIN, clampInto, type Rect } from './dock-geometry.js';
 
 /**
  * The session brief (#462) opened from a card popup (#500). The card window grows outward by the
@@ -65,6 +65,19 @@ export function cardBriefChat(bounds: Rect, brief: CardBrief | null | undefined)
  */
 export function cardBriefResize(bounds: Rect, brief: CardBrief, width: number, area: Rect) {
   return cardBriefOpen(cardBriefChat(bounds, brief), area, width, brief.side);
+}
+
+/**
+ * A window with its brief fitted onto `area` (a restored card, a display that changed): the card
+ * is fitted first, then its brief placed afresh beside it, over it when no side has room.
+ */
+export function cardBriefFit(bounds: Rect, brief: CardBrief, area: Rect) {
+  return cardBriefOpen(
+    clampInto(cardBriefChat(bounds, brief), area),
+    area,
+    brief.width,
+    brief.side,
+  );
 }
 
 /** The smallest the window may be made while the brief is open beside the card. */

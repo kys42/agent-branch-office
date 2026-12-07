@@ -3654,6 +3654,8 @@ app.on('before-quit', (event) => {
   void (async () => {
     await mobile?.close();
     await bridge.close();
+    // The pinned cards written down on the way out (`CardWindows.dispose`) are on disk.
+    await cards?.flushed();
   })().finally(() => {
     collectorClosed = true;
     app.quit();
