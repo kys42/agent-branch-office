@@ -24,6 +24,7 @@ const rpc = async (method: string, ...args: unknown[]) => {
 export const isDesktop = !!window.office;
 export const api: OfficeAPI = window.office ?? {
   quotas: () => rpc('quotas'),
+  sessionUsage: (period) => rpc('sessionUsage', period),
   snapshot: () => rpc('snapshot'),
   detail: (id, page) => rpc('detail', id, page),
   visit: (id) => rpc('visit', id),

@@ -84,6 +84,7 @@ export const settings = {
     readOnly: 'Source never modified',
   },
   office: {
+    extras: 'Optional extras',
     title: 'Office settings',
     body: 'Every timer counts from the last activity. Once work wraps up, teammates go from Standing by → Resting → Off duty. Pinned teammates keep their desks.',
     autoArchive: 'Move to Archive automatically',

@@ -1,6 +1,12 @@
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
-import { summarizeCost } from './pricing.js';
+import {
+  usageSince,
+  type SessionTokenUsage,
+  type SessionUsageById,
+  type UsagePeriod,
+} from '../src/shared/usage-period.js';
+import { RATE_VERSION, entryCost, entryTokens, summarizeCost } from './pricing.js';
 import {
   recoverWorkspace,
   recoverWorkspaces,
@@ -85,6 +91,7 @@ export const DEFAULT_PREFS: Preferences = {
   paused: false,
   reducedMotion: false,
   privacy: false,
+  sessionUsageRanking: true,
   excludedProjects: [],
   enabledProviders: [...PROVIDER_IDS],
   maxSessions: 120,
@@ -94,7 +101,7 @@ export const DEFAULT_PREFS: Preferences = {
   bubbleHours: 3,
   readyMinutes: 30,
 };
-const SCHEMA = `PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, provider TEXT NOT NULL, project TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS personal(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5(id UNINDEXED,title,body,tokenize='unicode61'); CREATE TABLE IF NOT EXISTS notices(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS notices_session ON notices(session_id,at); CREATE TABLE IF NOT EXISTS notice_cursors(session_id TEXT PRIMARY KEY, at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS notice_observed(session_id TEXT NOT NULL,event_id TEXT NOT NULL,version TEXT NOT NULL,PRIMARY KEY(session_id,event_id)); CREATE TABLE IF NOT EXISTS usage_ledger(session_id TEXT NOT NULL, entry_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session_id,entry_id)); CREATE TABLE IF NOT EXISTS bookmarks(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, event_id TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(session_id,event_id)); CREATE INDEX IF NOT EXISTS bookmarks_created ON bookmarks(created_at); PRAGMA user_version=5;`;
+const SCHEMA = `PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, provider TEXT NOT NULL, project TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS personal(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5(id UNINDEXED,title,body,tokenize='unicode61'); CREATE TABLE IF NOT EXISTS notices(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS notices_session ON notices(session_id,at); CREATE TABLE IF NOT EXISTS notice_cursors(session_id TEXT PRIMARY KEY, at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS notice_observed(session_id TEXT NOT NULL,event_id TEXT NOT NULL,version TEXT NOT NULL,PRIMARY KEY(session_id,event_id)); CREATE TABLE IF NOT EXISTS usage_ledger(session_id TEXT NOT NULL, entry_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session_id,entry_id)); CREATE INDEX IF NOT EXISTS usage_ledger_at ON usage_ledger(json_extract(data,'$.at')); CREATE TABLE IF NOT EXISTS bookmarks(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, event_id TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(session_id,event_id)); CREATE INDEX IF NOT EXISTS bookmarks_created ON bookmarks(created_at); PRAGMA user_version=5;`;
 /** A notice read more than 30 days ago is no longer listed. */
 const fresh = (n: OfficeNotice) => !n.seenAt || Date.now() - n.seenAt < 30 * 86400_000;
 const isBusy = (e: unknown) =>
@@ -193,6 +200,7 @@ export class OfficeStore {
           // rows go, once after a build that wrote them (those set version 4). The empty table
           // stays, so an older build still running on the same data keeps writing instead of failing.
           if (version < 5) this.db.exec('DELETE FROM session_search');
+          this.refreshStoredCosts();
           break;
         } catch (e) {
           if (!isBusy(e) || attempt >= 8) throw e;
@@ -212,6 +220,32 @@ export class OfficeStore {
     } else this.db.exec('PRAGMA query_only=ON');
     this.indexedNotices = prepareNoticeIndex(this.db, readOnly);
     this.outputLog = new OutputLog(this.db);
+  }
+  /** Reprice retained ledgers even when their source files are archived or no longer present. */
+  private refreshStoredCosts() {
+    const version = this.db.prepare("SELECT value FROM settings WHERE key='usage_rate_version'");
+    if (version.get()?.value === RATE_VERSION) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (version.get()?.value !== RATE_VERSION) {
+        const save = this.db.prepare(
+          "UPDATE sessions SET data=json_set(data,'$.cost',json(?)) WHERE id=?",
+        );
+        for (const { session_id } of this.db
+          .prepare('SELECT DISTINCT session_id FROM usage_ledger')
+          .iterate()) {
+          const cost = summarizeCost(this.ledgerOnDisk(String(session_id)).all());
+          save.run(JSON.stringify(cost), session_id);
+        }
+        this.db
+          .prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('usage_rate_version',?)")
+          .run(RATE_VERSION);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
   close() {
     // What the hot path showed is written before the store goes (best effort: the next run
@@ -443,7 +477,12 @@ export class OfficeStore {
       const prev = ledger.get(entry.id);
       // Streaming snapshots sometimes regress; preserve the fullest message.
       if (!prev || entry.output >= prev.output)
-        ledger.put({ ...entry, model: entry.model ?? prev?.model ?? null });
+        ledger.put({
+          ...entry,
+          // Repeated snapshots of one response belong to the original usage period.
+          at: Math.min(entry.at, prev?.at ?? entry.at),
+          model: entry.model ?? prev?.model ?? null,
+        });
     }
     const { usageEntries: _transient, outputs: _outputs, ...stored } = s;
     // A partial tail may miss the evidence; keep the last one — but never an old cd-based guess.
@@ -466,6 +505,58 @@ export class OfficeStore {
         taskStartedAt,
       }),
     );
+  }
+  /** Observed local tokens in the period, including entries still waiting for the next disk write. */
+  sessionUsage(period: UsagePeriod, now = Date.now()): SessionUsageById {
+    const prefs = this.preferences();
+    if (prefs.sessionUsageRanking === false || prefs.privacy) return {};
+    const since = usageSince(period, now);
+    const visible = new Set(
+      [...this.placesOf()].filter(([, place]) => this.visible(place, prefs)).map(([id]) => id),
+    );
+    const totals = new Map<string, SessionTokenUsage>();
+    const add = (id: string, entry: UsageEntry) => {
+      const tokens = entryTokens(entry);
+      if (tokens === 0) return;
+      let usage = totals.get(id);
+      if (!usage) {
+        usage = {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          total: 0,
+          usd: null,
+          unpriced: 0,
+        };
+        totals.set(id, usage);
+      }
+      usage.input += entry.input;
+      usage.output += entry.output;
+      usage.cacheRead += entry.cached;
+      usage.cacheWrite += entry.cacheWrite + entry.cacheWriteHour;
+      usage.total += tokens;
+      const usd = entryCost(entry);
+      if (usd === null) usage.unpriced++;
+      else usage.usd = (usage.usd ?? 0) + usd;
+    };
+    const rows = this.db.prepare(
+      "SELECT session_id, entry_id, data FROM usage_ledger WHERE json_extract(data,'$.at') BETWEEN ? AND ?",
+    );
+    for (const row of rows.iterate(since, now)) {
+      const id = String(row.session_id);
+      if (!visible.has(id)) continue;
+      const overlay = this.staged.get(id)?.ledger;
+      const key = String(row.entry_id);
+      if (overlay?.entries.has(key) || (overlay?.dropped && key.startsWith('codex:'))) continue;
+      add(id, JSON.parse(row.data as string));
+    }
+    for (const [id, { ledger }] of this.staged) {
+      if (!ledger || !visible.has(id)) continue;
+      for (const entry of ledger.entries.values())
+        if (entry.at >= since && entry.at <= now) add(id, entry);
+    }
+    return Object.fromEntries(totals);
   }
   private ledgerOnDisk(id: string): LedgerIO {
     return {

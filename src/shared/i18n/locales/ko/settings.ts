@@ -81,6 +81,7 @@ export const settings: Messages['settings'] = {
     readOnly: '원본 수정 없음',
   },
   office: {
+    extras: '재미 기능',
     title: '사무실 설정',
     body: '모든 시점은 마지막 활동부터 계산해요. 일을 마치면 대기 중 → 쉬는 중 → 퇴근 순으로 바뀌어요. 고정한 동료는 자리를 지켜요.',
     autoArchive: '보관 공간 자동 이동',

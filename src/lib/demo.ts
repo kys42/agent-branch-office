@@ -8,6 +8,46 @@ import { helperUnfinishedMs } from '../shared/view-prefs';
 import { allocateSeats, officeZone, attachSessions, seatKey } from '../shared/office';
 import { applyZone } from '../shared/zones';
 import { m } from '../shared/i18n';
+import {
+  usageSince,
+  type SessionTokenUsage,
+  type SessionUsageById,
+  type UsagePeriod,
+} from '../shared/usage-period';
+
+/** One synthetic request per sample session, timestamped relative to the demo's opening. */
+export function demoSessionUsage(
+  period: UsagePeriod,
+  opened: number,
+  now = Date.now(),
+): SessionUsageById {
+  const since = usageSince(period, now);
+  const hoursAgo = [0, 0.5, 1, 2, 3, 4, 5, 9 * 24];
+  const sampleUsd = [0.12, 0.08, null, 0.17, 0.1, 0.24, 0.13, null];
+  return Object.fromEntries(
+    hoursAgo.flatMap((hours, i): [string, SessionTokenUsage][] => {
+      const at = opened - hours * 3600_000;
+      if (at < since || at > now) return [];
+      const input = 4000 + i * 1200;
+      const output = 2300 + i * 200;
+      const cacheRead = 8400;
+      return [
+        [
+          `demo:${i}`,
+          {
+            input,
+            output,
+            cacheRead,
+            cacheWrite: 0,
+            total: input + output + cacheRead,
+            usd: sampleUsd[i],
+            unpriced: sampleUsd[i] === null ? 1 : 0,
+          },
+        ],
+      ];
+    }),
+  );
+}
 export function reconcileDemo(snapshot: Snapshot): Snapshot {
   const sessions = snapshot.sessions.map((s) => ({
     ...applyZone(s, snapshot.preferences.zoneRules),

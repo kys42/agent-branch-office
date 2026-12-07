@@ -15,7 +15,7 @@ import {
 } from '../server/adapters/working-location.js';
 import { OfficeStore } from '../server/store.js';
 import { enrichWorkspaces } from '../server/workspaces.js';
-import { entryCost } from '../server/pricing.js';
+import { entryCost, RATE_VERSION, summarizeCost } from '../server/pricing.js';
 import { branchInfo } from '../src/shared/branch.js';
 import { benchKey } from '../src/shared/office.js';
 import { layoutOffice } from '../src/shared/office-layout.js';
@@ -145,6 +145,72 @@ test('Cost ledger deduplicates streaming snapshots, partial rereads and restart;
     await rm(dir, { recursive: true, force: true });
   }
 });
+test('Current standard prices use each token bucket and the Haiku prompt-length tier', () => {
+  const unit = {
+    id: 'usage',
+    at: now,
+    input: 1_000,
+    output: 2_000,
+    cached: 3_000,
+    cacheWrite: 4_000,
+    cacheWriteHour: 5_000,
+  };
+  const cost = (model: string) => entryCost({ ...unit, model });
+  assert.equal(cost('gpt-6.2-astra'), 0.2292);
+  assert.equal(cost('gpt-6.2-sol'), 0.0573);
+  assert.equal(cost('anthropic/claude-fable-5-2-20261001'), 0.2086);
+  assert.equal(cost('claude-mythos-5-2'), 0.2086);
+  assert.equal(cost('claude-sonnet-5-5'), 0.0523);
+  assert.equal(cost('constructor'), null);
+  const haiku = { ...unit, model: 'claude-haiku-5-5', input: 88_000 };
+  assert.equal(entryCost(haiku), (8800 + 1000 + 30 + 500 + 1000) / 1e6);
+  assert.equal(
+    entryCost({ ...haiku, cached: haiku.cached + 1 }),
+    (44000 + 5000 + 150.05 + 2500 + 5000) / 1e6,
+  );
+});
+
+test('A rate change refreshes retained session costs and excludes zero-token ledger rows', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-reprice-'));
+  let store = new OfficeStore(dir);
+  try {
+    const event = message(30);
+    event.message.model = 'claude-fable-5-2';
+    const session = parse([event]);
+    const entry = session.usageEntries![0];
+    const zero = {
+      ...entry,
+      id: 'synthetic',
+      model: '<synthetic>',
+      at: entry.at - 1,
+      input: 0,
+      output: 0,
+      cached: 0,
+      cacheWrite: 0,
+      cacheWriteHour: 0,
+    };
+    store.upsert([{ ...session, usageEntries: [zero, entry] }], 'claude');
+    const expected = summarizeCost([entry]);
+    store.db.prepare("UPDATE settings SET value='old' WHERE key='usage_rate_version'").run();
+    store.db
+      .prepare("UPDATE sessions SET data=json_set(data,'$.cost',json(?)) WHERE id=?")
+      .run(
+        JSON.stringify({ ...expected, usd: null, priced: 0, unpriced: 2, rateVersion: 'old' }),
+        session.id,
+      );
+    store.close();
+    store = new OfficeStore(dir);
+    assert.equal(store.get(session.id).cost?.rateVersion, RATE_VERSION);
+    assert.deepEqual(store.get(session.id).cost, expected);
+    const usage = store.sessionUsage('7d', now)[session.id];
+    assert.equal(usage.usd, expected.usd);
+    assert.equal(usage.unpriced, 0);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Codex native response usage wins over duplicate token_count; input cache is not double billed', () => {
   const records: any[] = [
     { type: 'session_meta', payload: { id: 'c' } },
@@ -623,6 +689,97 @@ test('A partial reread keeps the last work evidence, never an old cd-based guess
     // A full read that merely has many events (partial, not windowed) and no evidence: home.
     store.upsert([{ ...reread, windowed: undefined, revision: 'full' }], 'claude');
     assert.equal(store.get(base.id).workingLocation, undefined);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Session usage ranks recorded requests within a local day or rolling window, across staging and restart', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-ranking-'));
+  let store = new OfficeStore(dir);
+  try {
+    const day = new Date(2026, 5, 3).getTime();
+    const at = day + 3600_000;
+    const sample = (output: number, id: string, when: number) => ({
+      ...message(output, id),
+      timestamp: new Date(when).toISOString(),
+    });
+    const old = sample(40, 'yesterday', day - 1);
+    const midnight = sample(10, 'midnight', day);
+    const s = parse([old, midnight, sample(40, 'yesterday', at)]);
+    s.project = 'included';
+    const other = { ...s, id: 'another', project: 'excluded' };
+    // A cumulative-only session has no request timestamp to attribute.
+    store.upsert([s, other, { ...s, id: 'unknown', usageEntries: [] }], 'claude');
+    const single = {
+      input: 100,
+      output: 10,
+      cacheRead: 200,
+      cacheWrite: 50,
+      total: 360,
+      usd: 0.0007425,
+      unpriced: 0,
+    };
+    const pair = {
+      input: 200,
+      output: 50,
+      cacheRead: 400,
+      cacheWrite: 100,
+      total: 750,
+      usd: 0.001935,
+      unpriced: 0,
+    };
+    const week = {
+      input: 300,
+      output: 90,
+      cacheRead: 600,
+      cacheWrite: 150,
+      total: 1140,
+      usd: 0.0031275,
+      unpriced: 0,
+    };
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: single, another: single });
+    store.preferences({ sessionUsageRanking: false });
+    assert.deepEqual(store.sessionUsage('today', at), {});
+    store.close();
+    store = new OfficeStore(dir);
+    assert.deepEqual(store.sessionUsage('today', at), {});
+    store.preferences({ sessionUsageRanking: true, excludedProjects: ['excluded'] });
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: single });
+    assert.deepEqual(store.sessionUsage('5h', at), { [s.id]: pair });
+    const staged = parse([
+      sample(20, 'midnight', at),
+      sample(30, 'new', at),
+      sample(90, 'future', at + 1),
+    ]);
+    store.stage([{ ...staged, project: s.project }], 'claude');
+    // One streaming correction replaces the disk version; fresh and future entries are distinct.
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: pair });
+    assert.deepEqual(store.sessionUsage('7d', at), { [s.id]: week });
+    store.close();
+    store = new OfficeStore(dir);
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: pair });
+    const unknown = sample(15, 'no-rate', at);
+    unknown.message.model = 'unknown-model';
+    const mixed = parse([sample(10, 'priced', at), unknown]);
+    const onlyUnknown = parse([unknown]);
+    store.upsert(
+      [
+        { ...mixed, id: 'mixed' },
+        { ...onlyUnknown, id: 'no-price' },
+      ],
+      'claude',
+    );
+    const cost = store.sessionUsage('today', at);
+    assert.equal(cost.mixed.usd, single.usd);
+    assert.equal(cost.mixed.unpriced, 1);
+    assert.equal(cost['no-price'].usd, null);
+    assert.equal(cost['no-price'].unpriced, 1);
+    store.preferences({ privacy: true });
+    assert.deepEqual(store.sessionUsage('today', at), {});
+    store.preferences({ privacy: false, enabledProviders: ['codex'] });
+    assert.deepEqual(store.sessionUsage('7d', at), {});
   } finally {
     store.close();
     await rm(dir, { recursive: true, force: true });

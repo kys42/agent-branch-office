@@ -1406,6 +1406,16 @@ export function Settings({
         </p>
         <p className="helper-lifecycle-note">{s.office.helperNote}</p>
       </section>
+      <section className="settings-section">
+        <h2>{s.office.extras}</h2>
+        <SwitchRow
+          icon={Flame}
+          label={t.usage.ranking.setting}
+          hint={t.usage.ranking.hint}
+          checked={p.sessionUsageRanking !== false}
+          onChange={() => onPrefs({ sessionUsageRanking: p.sessionUsageRanking === false })}
+        />
+      </section>
       <section className="settings-section" data-guide-section="helpers" tabIndex={-1}>
         <h2>{s.helpers.title}</h2>
         <div className="setting-row">
