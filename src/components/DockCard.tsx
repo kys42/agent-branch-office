@@ -137,12 +137,41 @@ export function DockCard() {
         e.target instanceof Element ? e.target.closest('input, textarea, [contenteditable]') : null;
       if (field) void api.card?.('focus');
     };
+    // The pointer on the card: a press may follow, so the desktop app keeps ready to take the keys
+    // at once (it reads which Space its windows are on while the app is not active, #486). Asked
+    // again every second while the pointer stays there, moving or not, so the reading is fresh at
+    // the press; the desktop app skips it whenever a reading could change nothing.
+    let warming: ReturnType<typeof setInterval> | undefined;
+    const warm = () => void api.cardWarm?.();
+    const near = () => {
+      if (warming || !api.cardWarm) return;
+      warm();
+      warming = setInterval(warm, 1000);
+    };
+    const away = () => {
+      clearInterval(warming);
+      warming = undefined;
+    };
+    // A hidden card (the preview put away for reuse) is not about to be pressed.
+    const hidden = () => {
+      if (document.hidden) away();
+    };
+    const root = document.documentElement;
     window.addEventListener('keydown', key);
     window.addEventListener('pointerdown', press, true);
+    root.addEventListener('pointerenter', near);
+    root.addEventListener('pointermove', near, { passive: true });
+    root.addEventListener('pointerleave', away);
+    document.addEventListener('visibilitychange', hidden);
     return () => {
+      document.removeEventListener('visibilitychange', hidden);
       document.body.classList.remove('card-mode');
       window.removeEventListener('keydown', key);
       window.removeEventListener('pointerdown', press, true);
+      root.removeEventListener('pointerenter', near);
+      root.removeEventListener('pointermove', near);
+      root.removeEventListener('pointerleave', away);
+      away();
     };
   }, []);
   const sessions = snapshot?.sessions ?? [];

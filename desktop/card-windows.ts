@@ -13,6 +13,7 @@ import {
 } from '../src/shared/dock-geometry.js';
 import {
   cardActivatesApp,
+  cardWindowsAway,
   cardFloats,
   cardLeftBehind,
   cardOwnWindow,
@@ -28,6 +29,7 @@ import { floatLayer } from '../src/shared/popup-window.js';
 import {
   cardFocusLine,
   cardFocusRetry,
+  cardReadsSpaces,
   cardShowsFirst,
   type CardFocusState,
   type CardOrigin,
@@ -36,7 +38,14 @@ import { writeCardFocusLog } from './card-focus-log.js';
 import { m } from '../src/shared/i18n/index.js';
 import { CardSizeMemory } from './card-size.js';
 import { quiet } from './quiet.js';
-import { onThisSpace, watchSpaces } from './spaces.js';
+import {
+  foregroundChanges,
+  onThisSpace,
+  readSpaces,
+  recentSpaces,
+  spaceGeneration,
+  watchSpaces,
+} from './spaces.js';
 import { cardWindowStyle, dropAppMenu, type CardMaterial } from './window-style.js';
 
 export type { CardMaterial };
@@ -103,6 +112,8 @@ export class CardWindows {
    */
   private pending: PinnedCard[] | null = null;
   private resizeWrite?: ReturnType<typeof setTimeout>;
+  /** The last time any card asked for the keys: an earlier ask's later steps are moot. */
+  private asked?: FocusAttempt;
 
   constructor(
     private options: {
@@ -308,8 +319,10 @@ export class CardWindows {
     if (quiet) return;
     // A card in its own window may be minimized to the Dock or taskbar: brought back first.
     if (e.window.isMinimized()) e.window.restore();
-    const activated =
-      steal && process.platform === 'darwin' && cardActivatesApp(e.pin, otherWindows(e.window));
+    // Where the windows are, as the window server said a moment ago when the pointer came onto
+    // the card (`warm`), else as known.
+    const others = otherWindows(e.window, recentSpaces());
+    const activated = steal && process.platform === 'darwin' && cardActivatesApp(e.pin, others);
     if (activated) app.focus({ steal: true });
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
@@ -322,13 +335,100 @@ export class CardWindows {
     if (showedFirst) this.showActive(e);
     e.window.focus();
     e.window.webContents.focus();
-    if (why) this.checkFocus(e, why, steal, activated, showedFirst);
+    const attempt: FocusAttempt = {
+      why,
+      steal,
+      activated,
+      showedFirst,
+      blurs: e.blurs,
+      resigns: appResigns,
+      space: spaceGeneration(),
+      foreground: foregroundChanges(),
+      away: cardWindowsAway(others),
+    };
+    this.asked = attempt;
+    // Held back only because another window might be on another Space (as every window may, from
+    // the first Space change on): read where they are, and activate as soon as none is elsewhere —
+    // before the person's first keys, which would otherwise go to the app in front.
+    this.activateOnceRead(e, attempt, others);
+    if (why) this.checkFocus(e, why, attempt);
+  }
+  /**
+   * Activates the app for `attempt` once the window server says no other window of the app is on
+   * another Space (`readSpaces`), when that alone held it back (`cardReadsSpaces`) and the ask
+   * still stands then.
+   */
+  private activateOnceRead(
+    e: Entry,
+    attempt: FocusAttempt,
+    others: OtherAppWindow[],
+    again = false,
+  ) {
+    const reads = cardReadsSpaces({
+      platform: process.platform,
+      steal: attempt.steal,
+      quiet,
+      // A retry asks again even when the first activation was asked for: it did not take.
+      activated: attempt.activated && !again,
+      away: cardWindowsAway(others),
+      appActive: active(),
+    });
+    if (!reads) return;
+    void readSpaces().then((listed) => {
+      if (!listed || this.moot(e, attempt) || active() === true) return;
+      if (e.window.isDestroyed() || !e.window.isVisible()) return;
+      const now = otherWindows(e.window, listed);
+      attempt.away = cardWindowsAway(now);
+      if (!cardActivatesApp(e.pin, now)) return;
+      attempt.activated = true;
+      app.focus({ steal: true });
+      e.window.focus();
+      e.window.webContents.focus();
+    });
+  }
+  /**
+   * Since `attempt`, the person left: the card lost the focus, the app stopped being active, the
+   * screen moved to another Space, or another app came to the front.
+   */
+  private left(e: Entry, attempt: FocusAttempt) {
+    return (
+      e.blurs !== attempt.blurs ||
+      appResigns !== attempt.resigns ||
+      spaceGeneration() !== attempt.space ||
+      foregroundChanges() !== attempt.foreground
+    );
+  }
+  /**
+   * macOS: the pointer came onto a card while the app is not active — a press may follow. Reads
+   * where the app's windows are now, so the press can activate the app at once (`recentSpaces`)
+   * instead of after the reading, when the person's first keys may already have gone to the app
+   * in front.
+   */
+  warm(sender: WebContents) {
+    const e = this.require(sender);
+    if (process.platform !== 'darwin' || quiet || active() === true || recentSpaces(1000)) return;
+    // Nothing a reading could change: a card in its own window activates the app anyway, and with
+    // no other window shown on one Space (the big office hidden) a panel does too.
+    if (cardOwnWindow(e.pin) || cardWindowsAway(otherWindows(e.window)) === 0) return;
+    void readSpaces();
+  }
+  /**
+   * `attempt` no longer stands: the person left, a card asked since (this one or another), or
+   * another window of the app is key now.
+   */
+  private moot(e: Entry, attempt: FocusAttempt) {
+    if (this.asked !== attempt || this.left(e, attempt)) return true;
+    const key = BrowserWindow.getFocusedWindow();
+    if (key && key !== e.window) return true;
+    // macOS: a press stands only while the pointer is still on the card: a click back into the app
+    // in front (no blur, no change of app) leaves it.
+    return process.platform === 'darwin' && attempt.why === 'press' && !pointerOn(e.window);
   }
   private showActive(e: Entry) {
     e.window.show();
     e.shownActive = true;
   }
-  private focusState(e: Entry, activated: boolean, showedFirst: boolean): CardFocusState {
+  private focusState(e: Entry, attempt: FocusAttempt): CardFocusState {
     return {
       window: e.window.id,
       origin: e.origin,
@@ -340,48 +440,64 @@ export class CardWindows {
       // Not on Linux.
       focusable: process.platform === 'linux' ? null : e.window.isFocusable(),
       pageFocused: e.window.webContents.isFocused(),
-      appActive,
-      activated,
-      showedFirst,
+      appActive: active(),
+      activated: attempt.activated,
+      away: attempt.away,
+      showedFirst: attempt.showedFirst,
     };
   }
   /**
    * Focus diagnostics (#456): right after the card asked for the keys, whether it became the key
-   * window, tried once more when no window of the app did (`cardFocusRetry`); and a few seconds
-   * later how many keys reached its page. Window state only, never what was typed.
+   * window of an active app, tried once more when it did not (`cardFocusRetry`) — activating the
+   * app again if nothing keeps it from it now — and read again shortly after (`recheck`); and a
+   * few seconds later how many keys reached its page. Window state only, never what was typed.
    */
-  private checkFocus(
-    e: Entry,
-    why: 'press' | 'reveal',
-    steal: boolean,
-    activated: boolean,
-    showedFirst: boolean,
-  ) {
+  private checkFocus(e: Entry, why: 'press' | 'reveal', attempt: FocusAttempt) {
     clearTimeout(e.focusCheck);
     const keys = e.keys;
-    const blurs = e.blurs;
-    const resigns = appResigns;
     e.focusCheck = setTimeout(() => {
       if (e.window.isDestroyed()) return;
-      const state = this.focusState(e, activated, showedFirst);
+      const state = this.focusState(e, attempt);
       writeCardFocusLog(cardFocusLine(why, Date.now(), state));
-      // The card took the focus and the person then went elsewhere: not a focus that failed.
-      const left = e.blurs !== blurs || appResigns !== resigns;
-      if (cardFocusRetry(state, steal, quiet, left)) {
+      // The card took the focus and the person then went elsewhere, or asked again since: not a
+      // focus that failed.
+      const moot = this.moot(e, attempt);
+      if (cardFocusRetry(state, attempt.steal, quiet, moot)) {
+        // A key card in an app that is not active still sends the keys to the app in front: the
+        // app has to become active, unless that could move the screen to another Space (#386) —
+        // read where the windows are first when that alone holds it back.
+        const others = otherWindows(e.window, recentSpaces());
+        attempt.away = cardWindowsAway(others);
+        if (process.platform === 'darwin' && cardActivatesApp(e.pin, others)) {
+          attempt.activated = true;
+          app.focus({ steal: true });
+        } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);
         e.window.focus();
         e.window.webContents.focus();
-        const after = this.focusState(e, activated, showedFirst);
+        const after = this.focusState(e, attempt);
         writeCardFocusLog(cardFocusLine('retry', Date.now(), after));
+        // Activation lands a moment later (`did-become-active`): whether it did.
+        e.focusCheck = setTimeout(() => {
+          if (e.window.isDestroyed()) return;
+          const again = this.focusState(e, attempt);
+          writeCardFocusLog(cardFocusLine('recheck', Date.now(), again));
+          this.countKeys(e, keys);
+        }, 300);
+        return;
       }
-      e.focusCheck = setTimeout(() => {
-        e.focusCheck = undefined;
-        if (e.window.isDestroyed()) return;
-        writeCardFocusLog(
-          cardFocusLine('keys', Date.now(), null, { window: e.window.id, keys: e.keys - keys }),
-        );
-      }, 8000);
+      this.countKeys(e, keys);
     }, 300);
+  }
+  /** A few seconds on, how many keys reached the card's page since it asked for them. */
+  private countKeys(e: Entry, keys: number) {
+    e.focusCheck = setTimeout(() => {
+      e.focusCheck = undefined;
+      if (e.window.isDestroyed()) return;
+      writeCardFocusLog(
+        cardFocusLine('keys', Date.now(), null, { window: e.window.id, keys: e.keys - keys }),
+      );
+    }, 8000);
   }
   private revealEntry(e: Entry) {
     if (!e.target || e.window.isDestroyed()) return;
@@ -787,19 +903,54 @@ export class CardWindows {
   }
 }
 
+/** Whether the pointer is over `window` now. */
+function pointerOn(window: BrowserWindow) {
+  if (window.isDestroyed()) return false;
+  const at = screen.getCursorScreenPoint();
+  const b = window.getBounds();
+  return at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
+}
+
+/** One time a card asked for the keys, as `CardWindows.focus` did it. */
+interface FocusAttempt {
+  /** A press into the card, its reveal, or neither (a closed sheet). */
+  why: 'press' | 'reveal' | null;
+  /** Asked just now by the person (not a late load or a closed sheet). */
+  steal: boolean;
+  /** The app was activated for it (`app.focus({ steal })`), at once or once Spaces were read. */
+  activated: boolean;
+  /** Shown first as a fresh card is (`cardShowsFirst`). */
+  showedFirst: boolean;
+  /**
+   * `Entry.blurs`, `appResigns`, the Space generation and the other apps come to the front then:
+   * whether the person left since.
+   */
+  blurs: number;
+  resigns: number;
+  space: number;
+  foreground: number;
+  /** The other windows that held activation back when it was last decided (`cardWindowsAway`). */
+  away: number;
+}
+
 /** macOS: the app is active (`did-become-active`); null before the first change. */
 let appActive: boolean | null = null;
 /** How often the app stopped being active, for telling a failed focus from the person leaving. */
 let appResigns = 0;
+/** macOS: whether the app is active — asked of AppKit before the first change was heard. */
+const active = () => appActive ?? (process.platform === 'darwin' ? app.isActive() : null);
 
-/** The app's other windows, for whether activating it could move the screen to another Space. */
-export function otherWindows(self: BrowserWindow): OtherAppWindow[] {
+/**
+ * The app's other windows, for whether activating it could move the screen to another Space;
+ * `listed`: the window server's on-screen windows read just now (desktop/spaces.ts `readSpaces`).
+ */
+export function otherWindows(self: BrowserWindow, listed?: Set<number> | null): OtherAppWindow[] {
   return BrowserWindow.getAllWindows()
     .filter((w) => w !== self && !w.isDestroyed())
     .map((w) => ({
       visible: w.isVisible(),
       minimized: w.isMinimized(),
       allSpaces: w.isVisibleOnAllWorkspaces(),
-      here: onThisSpace(w),
+      here: onThisSpace(w, listed),
     }));
 }

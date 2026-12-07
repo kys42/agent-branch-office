@@ -44,16 +44,23 @@ export interface CardFocusState {
   appActive: boolean | null;
   /** `cardActivatesApp` allowed `app.focus({ steal })`. */
   activated: boolean;
+  /**
+   * The app's other windows that kept a card panel from activating the app (`cardWindowsAway`):
+   * shown on one Space and not known to be on this one.
+   */
+  away: number;
   /** Shown first as a fresh card is (`cardShowsFirst`). */
   showedFirst: boolean;
 }
 
 /**
  * Whether a focus that did not take is tried once more: the person asked for the keys (`steal`),
- * the card is still on screen, and no window of the app became key (another of the app's
- * windows being key means the person moved there: left alone). `left`: since asking, the card
- * lost the focus or the app stopped being active — the focus took and the person went to another
- * app, which is never taken back.
+ * the card is still on screen, and either no window of the app became key, or the card did while
+ * the app is not active (macOS then still sends the keys to the app in front: the cursor blinks in
+ * the card and the letters land in the terminal behind it, #486). Another of the app's windows
+ * being key means the person moved there: left alone. `left`: since asking, the card lost the
+ * focus or the app stopped being active — the focus took and the person went to another app,
+ * which is never taken back.
  */
 export function cardFocusRetry(
   state: CardFocusState,
@@ -61,8 +68,34 @@ export function cardFocusRetry(
   quiet: boolean,
   left = false,
 ) {
+  if (!steal || quiet || left || !state.visible) return false;
+  if (state.focusedWindow !== null && state.focusedWindow !== state.window) return false;
+  return !state.focused || state.appActive === false;
+}
+
+/**
+ * macOS: whether a card asked for the keys should read again which Space the app's windows are on
+ * (desktop/spaces.ts `refreshSpaces`) before giving up on activating the app: it was asked for
+ * (`steal`), the app is not known to be active, and activating was held back only because some
+ * other window might be on another Space. Every window counts as maybe elsewhere from the first
+ * Space change on, so without reading again a card could never activate the app (and take the
+ * keys) once the person had switched Spaces, even back.
+ */
+export function cardReadsSpaces(card: {
+  platform: NodeJS.Platform;
+  steal: boolean;
+  quiet: boolean;
+  activated: boolean;
+  away: number;
+  appActive: boolean | null;
+}) {
   return (
-    steal && !quiet && !left && state.visible && !state.focused && state.focusedWindow === null
+    card.platform === 'darwin' &&
+    card.steal &&
+    !card.quiet &&
+    !card.activated &&
+    card.away > 0 &&
+    card.appActive !== true
   );
 }
 
@@ -71,7 +104,7 @@ export function cardFocusRetry(
  * a path or text typed.
  */
 export function cardFocusLine(
-  event: 'press' | 'reveal' | 'retry' | 'keys',
+  event: 'press' | 'reveal' | 'retry' | 'recheck' | 'keys',
   at: number,
   state: CardFocusState | null,
   extra: { keys?: number; window?: number } = {},

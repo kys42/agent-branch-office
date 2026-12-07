@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cardActivatesApp,
+  cardWindowsAway,
+  mediaSourceWindow,
+  readOnScreenWindows,
   cardFloats,
   cardHandAction,
   cardLeftBehind,
@@ -400,4 +403,41 @@ test("A card's old window goes once the moved one shows, unless the person took 
     close: false,
     preview: false,
   });
+});
+
+test('windows away are the shown single-Space ones not known to be on this Space', () => {
+  const office = { visible: true, minimized: false, allSpaces: false };
+  const dock = { visible: true, minimized: false, allSpaces: true };
+  assert.equal(cardWindowsAway([]), 0);
+  assert.equal(cardWindowsAway([dock, { ...office, here: true }]), 0);
+  assert.equal(
+    cardWindowsAway([
+      { ...office, visible: false },
+      { ...office, minimized: true },
+    ]),
+    0,
+  );
+  assert.equal(cardWindowsAway([dock, office, { ...office, here: false }]), 2);
+  // Read again as on screen (desktop/spaces.ts): a card panel may activate the app once more.
+  assert.equal(cardActivatesApp('pinned', [dock, { ...office, here: false }]), false);
+  assert.equal(cardActivatesApp('pinned', [dock, { ...office, here: true }]), true);
+});
+
+test('a macOS media source id gives the window server number', () => {
+  assert.equal(mediaSourceWindow('window:4321:0'), 4321);
+  assert.equal(mediaSourceWindow('window:7:12'), 7);
+  assert.equal(mediaSourceWindow('screen:1:0'), null);
+  assert.equal(mediaSourceWindow('window::0'), null);
+  assert.equal(mediaSourceWindow(''), null);
+});
+
+test('the on-screen window list is read as numbers only', () => {
+  assert.deepEqual([...readOnScreenWindows('[12, 34]\n')!], [12, 34]);
+  assert.deepEqual([...readOnScreenWindows('[]')!], []);
+  assert.equal(readOnScreenWindows(''), null);
+  assert.equal(readOnScreenWindows('nope'), null);
+  assert.equal(readOnScreenWindows('{"a":1}'), null);
+  assert.equal(readOnScreenWindows('[1, "2"]'), null);
+  assert.equal(readOnScreenWindows('[0]'), null);
+  assert.equal(readOnScreenWindows('[1.5]'), null);
 });

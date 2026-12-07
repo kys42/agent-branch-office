@@ -4,6 +4,7 @@ import {
   cardFocusLine,
   cardFocusLogRolls,
   cardFocusRetry,
+  cardReadsSpaces,
   cardShowsFirst,
   type CardFocusState,
 } from '../src/shared/card-focus.js';
@@ -33,6 +34,7 @@ const state: CardFocusState = {
   pageFocused: true,
   appActive: false,
   activated: true,
+  away: 0,
   showedFirst: true,
 };
 
@@ -40,8 +42,11 @@ test('a focus that left no app window key is tried once more', () => {
   assert.equal(cardFocusRetry(state, true, false), true);
 });
 
-test('no retry once the card is key, another app window is, or nobody asked', () => {
-  assert.equal(cardFocusRetry({ ...state, focused: true, focusedWindow: 7 }, true, false), false);
+test('no retry once the card is key in the active app, another app window is, or nobody asked', () => {
+  assert.equal(
+    cardFocusRetry({ ...state, focused: true, focusedWindow: 7, appActive: true }, true, false),
+    false,
+  );
   assert.equal(cardFocusRetry({ ...state, focusedWindow: 3 }, true, false), false);
   assert.equal(cardFocusRetry(state, false, false), false);
   assert.equal(cardFocusRetry(state, true, true), false);
@@ -50,6 +55,60 @@ test('no retry once the card is key, another app window is, or nobody asked', ()
 
 test('no retry when the focus took and the person then went to another app', () => {
   assert.equal(cardFocusRetry(state, true, false, true), false);
+});
+
+test('a key card in an app that is not active is tried once more (#486)', () => {
+  // The cursor blinks in the card, but macOS sends the keys to the app in front.
+  const blind = { ...state, focused: true, focusedWindow: 7, appActive: false };
+  assert.equal(cardFocusRetry(blind, true, false), true);
+  // Once the app is active the key card takes the keys: nothing to try again.
+  assert.equal(cardFocusRetry({ ...blind, appActive: true }, true, false), false);
+  // Not known yet (no activation event since start): left as the window server has it.
+  assert.equal(cardFocusRetry({ ...blind, appActive: null }, true, false), false);
+  // The person left, or did not ask: never taken back.
+  assert.equal(cardFocusRetry(blind, true, false, true), false);
+  assert.equal(cardFocusRetry(blind, false, false), false);
+  assert.equal(cardFocusRetry(blind, true, true), false);
+});
+
+test('another app window key is the person moving there, even with the app not active', () => {
+  assert.equal(
+    cardFocusRetry({ ...state, focused: false, focusedWindow: 3, appActive: false }, true, false),
+    false,
+  );
+});
+
+const spaces = {
+  platform: 'darwin' as NodeJS.Platform,
+  steal: true,
+  quiet: false,
+  activated: false,
+  away: 1,
+  appActive: false as boolean | null,
+};
+
+test('a card held back only by windows maybe on another Space reads the Spaces again', () => {
+  assert.equal(cardReadsSpaces(spaces), true);
+  // Not known active yet counts as not active.
+  assert.equal(cardReadsSpaces({ ...spaces, appActive: null }), true);
+});
+
+test('no Space reading when it could change nothing', () => {
+  // Already activated, or already active: the keys reach the card.
+  assert.equal(cardReadsSpaces({ ...spaces, activated: true }), false);
+  assert.equal(cardReadsSpaces({ ...spaces, appActive: true }), false);
+  // Nothing held it back (not asked, or no window away), a quiet run, or not macOS.
+  assert.equal(cardReadsSpaces({ ...spaces, steal: false }), false);
+  assert.equal(cardReadsSpaces({ ...spaces, away: 0 }), false);
+  assert.equal(cardReadsSpaces({ ...spaces, quiet: true }), false);
+  assert.equal(cardReadsSpaces({ ...spaces, platform: 'linux' }), false);
+  assert.equal(cardReadsSpaces({ ...spaces, platform: 'win32' }), false);
+});
+
+test('the retry and its recheck are focus log events', () => {
+  for (const event of ['retry', 'recheck'] as const)
+    assert.equal(JSON.parse(cardFocusLine(event, 0, state)).event, event);
+  assert.equal(JSON.parse(cardFocusLine('recheck', 0, state)).away, 0);
 });
 
 test('a focus log line is one JSON line of window state only', () => {

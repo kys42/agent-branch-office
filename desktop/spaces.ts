@@ -1,4 +1,6 @@
-import { BrowserWindow, systemPreferences } from 'electron';
+import { app, BrowserWindow, systemPreferences } from 'electron';
+import { execFile } from 'node:child_process';
+import { mediaSourceWindow, readOnScreenWindows } from '../src/shared/card-windows.js';
 
 /**
  * macOS: which of the app's windows are known to be on the Space (desktop) on screen now, for
@@ -6,25 +8,39 @@ import { BrowserWindow, systemPreferences } from 'electron';
  * Electron cannot tell which Space a window is on, and `isVisible()` stays true for a window
  * covered by another app or left on another Space. So: every window counts as here until the
  * person changes Spaces; from then on, only once it is shown or focused again (a window shown
- * from hidden comes onto the Space on screen; focusing one brings the screen to it).
+ * from hidden comes onto the Space on screen; focusing one brings the screen to it). A card held
+ * back by that asks the window server where the windows are (`readSpaces`) — as the pointer comes
+ * onto it, so the answer is there by the press — and goes by that answer alone while it is fresh
+ * (`recentSpaces`): a window can be moved to another Space in Mission Control without the screen
+ * changing Spaces, so an answer is never kept for long.
  *
  * The big office is shown at start on the Space on screen, beside the pinned cards brought back
  * with it: pressing into one of those cards may activate the app, as long as the person has not
  * moved to another Space since.
  */
 const away = new WeakSet<BrowserWindow>();
+const followed = new WeakSet<BrowserWindow>();
 let watching = false;
+/** Counts Space changes: a reading started before the last one says nothing about this Space. */
+let generation = 0;
+let reading: { generation: number; done: Promise<Set<number> | null> } | null = null;
+/** The last answer read (`readSpaces`), with when and on which Space. */
+let last: { generation: number; at: number; ids: Set<number> } | null = null;
+/** Counts other apps coming to the front: a card's ask is moot once the person went to one. */
+let foreground = 0;
 
-function markAway(window: BrowserWindow) {
-  if (window.isDestroyed() || away.has(window)) return;
-  away.add(window);
-  const back = () => {
-    away.delete(window);
-    window.off('show', back);
-    window.off('focus', back);
-  };
+function follow(window: BrowserWindow) {
+  if (followed.has(window)) return;
+  followed.add(window);
+  const back = () => away.delete(window);
   window.on('show', back);
   window.on('focus', back);
+}
+
+function markAway(window: BrowserWindow) {
+  if (window.isDestroyed()) return;
+  follow(window);
+  away.add(window);
 }
 
 /** Starts following Space changes (once, macOS only). */
@@ -34,12 +50,108 @@ export function watchSpaces(platform: NodeJS.Platform = process.platform) {
   systemPreferences.subscribeWorkspaceNotification(
     'NSWorkspaceActiveSpaceDidChangeNotification',
     () => {
+      generation++;
+      last = null;
       for (const window of BrowserWindow.getAllWindows()) markAway(window);
+    },
+  );
+  systemPreferences.subscribeWorkspaceNotification(
+    'NSWorkspaceDidActivateApplicationNotification',
+    // This app coming to the front (a card's own activation) is not the person going elsewhere.
+    () => {
+      if (!app.isActive()) foreground++;
     },
   );
 }
 
-/** Whether `window` is known to be on the Space on screen now (see above). */
-export function onThisSpace(window: BrowserWindow) {
-  return !away.has(window);
+/** How many times another app came to the front. */
+export function foregroundChanges() {
+  return foreground;
+}
+
+/** How many times the person changed Spaces: a card's ask is moot once this moved on. */
+export function spaceGeneration() {
+  return generation;
+}
+
+/**
+ * Whether `window` is known to be on the Space on screen now (see above). `listed`: the window
+ * server's on-screen windows read just now (`readSpaces`); then that answer alone counts, for
+ * every window, over what was known before.
+ */
+export function onThisSpace(window: BrowserWindow, listed?: Set<number> | null) {
+  if (!listed) return !away.has(window);
+  const id = mediaSourceWindow(window.getMediaSourceId());
+  return id === null ? !away.has(window) : listed.has(id);
+}
+
+/**
+ * The last answer `readSpaces` had, while it still holds: read on this Space, at most `maxAge` ms
+ * ago. Null otherwise.
+ */
+export function recentSpaces(maxAge = 2000, now = Date.now()) {
+  return last && last.generation === generation && now - last.at <= maxAge ? last.ids : null;
+}
+
+/**
+ * The window server's list of this app's windows on screen now (`kCGWindowListOptionOnScreenOnly`:
+ * on the Space shown on each display, covered or not; not on another Space, minimized or hidden),
+ * by window number. Read by JavaScript for Automation, which reaches CoreGraphics without a native
+ * module; window numbers and owners need no screen recording permission (names would). Null when
+ * it cannot be read.
+ */
+const ON_SCREEN = `ObjC.import('CoreGraphics');
+function run(argv) {
+  const pid = Number(argv[0]);
+  const ref = $.CGWindowListCopyWindowInfo(
+    $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements,
+    $.kCGNullWindowID,
+  );
+  // Null when the window server cannot be asked: a failed reading, not an empty one.
+  if (!ref) return 'null';
+  const list = ObjC.deepUnwrap(ObjC.castRefToObject(ref));
+  if (!Array.isArray(list)) return 'null';
+  return JSON.stringify(
+    list.filter((w) => w.kCGWindowOwnerPID === pid).map((w) => w.kCGWindowNumber),
+  );
+}`;
+
+type OnScreenReader = () => Promise<Set<number> | null>;
+
+const readOnScreen: OnScreenReader = () =>
+  new Promise((resolve) => {
+    // The card focus smoke stands in for the window server (it cannot move windows across Spaces).
+    const stub = (globalThis as { agentOfficeOnScreen?: () => number[] | null })
+      .agentOfficeOnScreen;
+    if (stub) {
+      const ids = stub();
+      resolve(ids ? new Set(ids) : null);
+      return;
+    }
+    execFile(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', ON_SCREEN, String(process.pid)],
+      { timeout: 2000 },
+      (error, stdout) => resolve(error ? null : readOnScreenWindows(String(stdout))),
+    );
+  });
+
+/**
+ * macOS: asks the window server which of the app's windows are on the Space on screen right now,
+ * by window number (for `onThisSpace`). Null when it cannot be read, or when the person changed
+ * Spaces while it was read (the answer is about the Space left). A reading already under way for
+ * this Space is shared.
+ */
+export function readSpaces(platform: NodeJS.Platform = process.platform) {
+  if (platform !== 'darwin') return Promise.resolve(null);
+  if (reading?.generation === generation) return reading.done;
+  const asked = generation;
+  const done = readOnScreen().then((ids) => {
+    if (reading?.done === done) reading = null;
+    if (asked !== generation) return null;
+    if (ids) last = { generation: asked, at: Date.now(), ids };
+    return ids;
+  });
+  reading = { generation: asked, done };
+  return done;
 }

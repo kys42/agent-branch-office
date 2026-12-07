@@ -277,20 +277,53 @@ try {
     await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
     await b.evaluate(() => window.office.card('focus'));
     assert.ok((await appFocusCalls()) > 0, 'a big office shown on this Space lets a card activate');
+    // The window server is stood in for (desktop/spaces.ts reads it when a card is held back
+    // with the app not active): the big office not on screen, so on another Space.
+    await app.evaluate(() => (globalThis.agentOfficeOnScreen = () => []));
     await app.evaluate(({ systemPreferences }) =>
       systemPreferences.postWorkspaceNotification(
         'NSWorkspaceActiveSpaceDidChangeNotification',
         {},
       ),
     );
-    await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
+    // A press stands while the pointer is on the card: put the card under it.
+    const bId = await bw.evaluate((w) => w.id);
+    const bAt = await bounds(b);
+    await app.evaluate(({ BrowserWindow, screen }, id) => {
+      const at = screen.getCursorScreenPoint();
+      BrowserWindow.fromId(id).setPosition(at.x - 40, at.y - 40);
+    }, bId);
+    // Another app in front (the card only blinks its cursor while the keys go there).
+    await app.evaluate(({ app }) => app.emit('did-resign-active'));
+    await app.evaluate(() => {
+      globalThis.cardAppFocusCalls = 0;
+      const stub = globalThis.agentOfficeOnScreen;
+      globalThis.agentOfficeOnScreenReads = 0;
+      globalThis.agentOfficeOnScreen = () => {
+        globalThis.agentOfficeOnScreenReads++;
+        return stub();
+      };
+    });
     await b.evaluate(() => window.office.card('focus'));
-    await a.evaluate(() => window.office.card('focus'));
+    await expect
+      .poll(() => app.evaluate(() => globalThis.agentOfficeOnScreenReads), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
     assert.equal(
       await appFocusCalls(),
       0,
       'a big office maybe on another Space keeps card panels from activating',
     );
+    // The big office is in fact on this Space (the person came back to it, #486): it still counts
+    // as maybe elsewhere since that Space change, but one press reads the real window server and
+    // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
+    // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
+    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
+    await app.evaluate(({ app }) => app.emit('did-resign-active'));
+    await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
+    await b.evaluate(() => window.office.card('focus'));
+    await expect.poll(() => appFocusCalls(), { timeout: 5_000 }).toBeGreaterThan(0);
+    await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
   }
   assert.equal(await aw.evaluate((w) => w.isAlwaysOnTop()), false, 'other pins stay ordinary');

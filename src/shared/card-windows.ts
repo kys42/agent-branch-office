@@ -117,7 +117,39 @@ export interface OtherAppWindow {
  */
 export function cardActivatesApp(pin: CardPin, others: readonly OtherAppWindow[]) {
   if (cardOwnWindow(pin)) return true;
-  return others.every((w) => !w.visible || w.minimized || w.allSpaces || w.here === true);
+  return cardWindowsAway(others) === 0;
+}
+
+/**
+ * How many of the app's other windows could pull the screen to another Space if the app were
+ * activated: shown, not minimized, on one Space only, and not known to be on this one. For the
+ * focus log too: 0 lets a card panel activate the app (`cardActivatesApp`).
+ */
+export function cardWindowsAway(others: readonly OtherAppWindow[]) {
+  return others.filter((w) => w.visible && !w.minimized && !w.allSpaces && w.here !== true).length;
+}
+
+/**
+ * The window number in a macOS `BrowserWindow.getMediaSourceId()` (`window:<number>:0`), which is
+ * the window server's (CoreGraphics) number for it; null for anything else.
+ */
+export function mediaSourceWindow(id: string): number | null {
+  const match = /^window:(\d{1,10}):/.exec(id);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * The window server's on-screen window numbers as desktop/spaces.ts reads them (a JSON array of
+ * numbers); null when the answer is not that, never trusted further.
+ */
+export function readOnScreenWindows(out: string): Set<number> | null {
+  try {
+    const list: unknown = JSON.parse(out.trim());
+    if (!Array.isArray(list) || !list.every((n) => Number.isSafeInteger(n) && n > 0)) return null;
+    return new Set(list as number[]);
+  } catch {
+    return null;
+  }
 }
 
 /**
