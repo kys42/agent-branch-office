@@ -52,6 +52,8 @@ export const shell = {
     /** Sleeping idle sessions (Settings › Terminal). */
     asleep: 'Asleep',
     asleepTitle: 'Its agent was ended to free memory. Open it to continue the same conversation.',
+    restoredTitle:
+      'Open before the terminal daemon restarted (a Mac restart, the daemon ended). Open it to continue the same conversation.',
     wake: 'Wake',
     wakeTitle: 'Continue this conversation in a new session (same folder)',
     sleepNow: 'Sleep now',
@@ -86,6 +88,7 @@ export const shell = {
     hideTitle: 'Close its own window (the session keeps running)',
     kill: 'End',
     asleep: 'Asleep',
+    restored: 'Before restart',
     wake: 'Wake',
     sleepNow: 'Sleep now',
     forget: 'Remove',

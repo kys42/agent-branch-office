@@ -266,6 +266,9 @@ export const settings = {
   builtinSleepMinutesHint: 'How long a session stays quiet before it sleeps.',
   builtinSleepAfter: (minutes: number) =>
     minutes >= 60 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minutes`,
+  builtinRestore: 'Restore open sessions when the daemon restarts',
+  builtinRestoreHint:
+    'When the Mac restarts or the terminal daemon stops and starts again, the sessions open before it that can be continued are listed again as asleep (before restart). Nothing starts by itself: opening one continues the same conversation in the same folder. Sessions you ended, or that ended by themselves, are not restored.',
   builtinTerminal: 'Built-in terminal (experimental)',
   builtinTerminalHint:
     "Offers the app's own terminal when starting a session, without tmux or Orca. Conversations started there keep running when windows close, and replies from a card reach them like tmux. macOS and Linux.",
@@ -297,6 +300,8 @@ export const settings = {
     managerTitle: 'See every session in one window, one at a time',
     asleep: 'Asleep',
     asleepAt: (when: string) => `Asleep since ${when}`,
+    restored: 'Before restart',
+    restoredAt: (when: string) => `Restored ${when}`,
   },
   builtinOpenIn: 'Go to terminal opens',
   builtinOpenInHint:

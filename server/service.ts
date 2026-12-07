@@ -241,6 +241,7 @@ const prefsSchema = z
     builtinTerminalPreview: z.enum(TERM_PREVIEW_MODES).optional(),
     builtinTerminalSleep: z.boolean().optional(),
     builtinTerminalSleepMinutes: z.literal(BUILTIN_SLEEP_MINUTES).optional(),
+    builtinTerminalRestoreAfterRestart: z.boolean().optional(),
     builtinTerminalDaemonUpdate: z.enum(DAEMON_UPDATE_MODES).optional(),
     textSize: z.enum(['small', 'normal', 'large', 'larger']).optional(),
     readingFont: z.enum(['system', 'pretendard', 'mono']).optional(),

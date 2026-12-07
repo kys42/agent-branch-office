@@ -318,6 +318,13 @@ export interface SleptSession {
    * idle: the handover wakes it once the new daemon runs, and shows it where it was shown.
    */
   handover?: { window?: boolean; manager?: boolean; focused?: boolean };
+  /**
+   * Not put to sleep: it was open in an earlier terminal host daemon that went away (a Mac
+   * restart, a crash, a kill) and is listed again from the app's snapshot of it (#494,
+   * desktop/term-restore.ts). `daemon`: that earlier daemon (pid, start time). Nothing starts
+   * it by itself; opening it wakes it like any asleep session.
+   */
+  restored?: { daemon: { pid: number; startedAt: number } };
 }
 
 /** Longer than an end takes (SIGHUP, then SIGKILL after 3 s): a live session past it is awake. */
@@ -348,8 +355,9 @@ export interface SleepFile {
   write(text: string): void;
 }
 
-export function sleepFile(dataDir: string): SleepFile {
-  const file = path.join(dataDir, 'term-sleep.json');
+/** A small JSON file of the app's data folder (`term-sleep.json`, or another one's name). */
+export function sleepFile(dataDir: string, name = 'term-sleep.json'): SleepFile {
+  const file = path.join(dataDir, name);
   return {
     read: () => {
       try {
@@ -443,7 +451,7 @@ export function asleepRow(r: SleptSession, said = ''): BuiltinSessionRow {
     pid: 0,
     windowOpen: false,
     attached: 0,
-    asleep: { at: r.at },
+    asleep: { at: r.at, ...(r.restored && { restored: true }) },
   };
 }
 

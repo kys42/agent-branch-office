@@ -256,6 +256,9 @@ export const settings: Messages['settings'] = {
   builtinSleepMinutes: '재우기까지',
   builtinSleepMinutesHint: '세션이 이만큼 조용하면 재워요.',
   builtinSleepAfter: (minutes) => (minutes >= 60 ? `${minutes / 60}시간` : `${minutes}분`),
+  builtinRestore: '데몬이 다시 켜지면 열려 있던 세션 복원',
+  builtinRestoreHint:
+    '맥을 다시 켜거나 터미널 데몬이 꺼졌다 다시 켜지면, 그 전에 열려 있던 세션 중 이어서 열 수 있는 것을 목록에 ‘잠듦’(재시작 전)으로 다시 보여 줘요. 저절로 다시 띄우지는 않고, 누르면 같은 폴더에서 그 대화를 이어서 열어요. 직접 종료했거나 스스로 끝난 세션은 복원하지 않아요.',
   builtinTerminal: '내장 터미널(실험)',
   builtinTerminalHint:
     '세션을 시작할 때 tmux·Orca 없이 앱 안의 터미널을 고를 수 있어요. 그곳에서 띄운 대화는 창을 닫아도 계속 실행되고, 카드에서 쓴 답장도 tmux처럼 그 터미널로 가요. macOS·Linux에서 써요.',
@@ -286,6 +289,8 @@ export const settings: Messages['settings'] = {
     managerTitle: '모든 세션을 한 창에서 하나씩 보기',
     asleep: '잠듦',
     asleepAt: (when) => `${when} 잠듦`,
+    restored: '재시작 전',
+    restoredAt: (when) => `${when} 복원`,
   },
   builtinOpenIn: '터미널로 이동 시',
   builtinOpenInHint:
