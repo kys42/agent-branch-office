@@ -123,6 +123,7 @@ export function QuickReply({
           draft={draft}
           sending={sending}
           onJump={target.canFocus ? onJump : undefined}
+          resendHint={reply.resendClears}
           onConfirm={() => void reply.confirm()}
           onSendDraft={() => void reply.sendDraft()}
           onCancel={() => {

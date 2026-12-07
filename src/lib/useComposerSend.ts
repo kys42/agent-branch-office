@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { SendResult } from '../shared/types';
 import { useComposerDraft } from './useComposerDraft';
 import { useComposerImages } from './useComposerImages';
 import { importDraft } from './terminalDraft';
+import { resendAction, resendCanClear, type DraftAsked } from '../shared/resend-over-draft';
 
 export type DraftPrompt = Extract<SendResult, { status: 'needs-confirm' }>;
 
@@ -10,7 +11,9 @@ export type DraftPrompt = Extract<SendResult, { status: 'needs-confirm' }>;
  * What every follow-up box shares (the work card's and the bubble's quick reply): the text being
  * written, sending, the error, and the agent's composer text waiting for a decision. A send that
  * finds text in the composer comes back with it; nothing was typed, the reply stays as written,
- * and [Clear & send] sends again with that exact text to clear. Cancel only drops the question.
+ * and [Clear & send] sends again with that exact text to clear. Pressing send again with the same
+ * reply, once the question has settled, does the same (`resendAction`). Cancel only drops the
+ * question.
  */
 export type ComposerSender = (
   text: string,
@@ -40,6 +43,8 @@ export function useComposerSend(
    * not even an indent — is cleared unasked (`changed` then asks, as for any draft).
    */
   const [replaces, setReplaces] = useState<string | undefined>(undefined);
+  /** The reply that met the shown composer text, and when: a second press of it confirms. */
+  const asked = useRef<DraftAsked | undefined>(undefined);
   /** `instead`: the composer's own text goes out in place of the reply, which then stays. */
   const send = async (
     replaceDraft?: string,
@@ -62,10 +67,14 @@ export function useComposerSend(
         exactDraft,
       );
       if (result.status === 'needs-confirm') {
+        // Only the reply itself: the composer's own text sent as is never confirms by repeating.
+        asked.current =
+          instead === undefined ? { text: message, images: ids, at: Date.now() } : undefined;
         setDraft(result);
         setSending(false);
         return;
       }
+      asked.current = undefined;
       setDraft(null);
       setSending(false);
       if (instead === undefined) {
@@ -74,11 +83,13 @@ export function useComposerSend(
         onSent(message);
       }
     } catch (e) {
+      asked.current = undefined;
       setError((e as Error).message);
       setDraft(null);
       setSending(false);
     }
   };
+  const confirm = () => (draft ? send(draft.draft, undefined, draft.partial === true) : undefined);
   return {
     text,
     setText,
@@ -89,7 +100,18 @@ export function useComposerSend(
     sending,
     error,
     draft,
-    submit: () => (replaces === undefined ? send() : send(replaces, undefined, false, true)),
+    submit: () => {
+      const action = resendAction(draft, asked.current, {
+        text,
+        images: attached.images.map((image) => image.id),
+        at: Date.now(),
+      });
+      if (action === 'ignore') return undefined;
+      if (action === 'confirm') return confirm();
+      return replaces === undefined ? send() : send(replaces, undefined, false, true);
+    },
+    /** A second press of send would clear the shown composer text and send (see `submit`). */
+    resendClears: resendCanClear(draft) && asked.current !== undefined,
     /** The terminal box's rows this box took in to edit, until it is sent. */
     replaces,
     /**
@@ -100,9 +122,12 @@ export function useComposerSend(
       setText(importDraft(text, typed));
       setReplaces(rows);
     },
-    confirm: () => (draft ? send(draft.draft, undefined, draft.partial === true) : undefined),
+    confirm,
     /** The composer's text, sent as it is (typed over itself after the same clearing). */
     sendDraft: () => (draft ? send(draft.draft, draft.draft) : undefined),
-    cancel: () => setDraft(null),
+    cancel: () => {
+      asked.current = undefined;
+      setDraft(null);
+    },
   };
 }

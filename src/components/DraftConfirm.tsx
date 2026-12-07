@@ -6,7 +6,8 @@ import { useI18n } from '../lib/i18n';
  * The agent's composer already holds text: show it, then [Clear & send] or [Cancel]. Shared by
  * the work card and the bubble quick reply. Clearing puts the text on the clipboard first (the
  * desktop app does that), so no append option exists: mixing two instructions is never offered.
- * Focus stays where it was: a second Enter in the reply box only asks again, never clears.
+ * Focus stays where it was. Sending the same reply again once the question settled clears too
+ * (`resendHint` says so first); a repeat of the very first press, or a changed reply, does not.
  * Partially hidden text requires a warning and explicit replacement; the terminal remains an option.
  */
 export function DraftConfirm({
@@ -14,6 +15,7 @@ export function DraftConfirm({
   sending,
   privacy = false,
   blocked = false,
+  resendHint = false,
   onConfirm,
   onSendDraft,
   onCancel,
@@ -24,6 +26,8 @@ export function DraftConfirm({
   privacy?: boolean;
   /** The target is not taking input right now (waiting for an answer, gone): no clearing. */
   blocked?: boolean;
+  /** Pressing send again with the same reply would clear this text and send. */
+  resendHint?: boolean;
   onConfirm: () => void;
   /** Sends the composer's text itself instead of the reply. */
   onSendDraft?: () => void;
@@ -45,6 +49,9 @@ export function DraftConfirm({
         <small>{t.terminal.draftNotWhole}</small>
       ) : (
         draft.maybeSuggestion && <small>{t.terminal.draftMaybeSuggestion}</small>
+      )}
+      {resendHint && !blocked && (
+        <small className="draft-confirm-resend">{t.terminal.resendClears}</small>
       )}
       <div className="draft-confirm-bar">
         <button

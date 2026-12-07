@@ -64,6 +64,8 @@ async function desktop(page: Page, hash = '', maybeSuggestion = false, clearable
           options?: { replaceDraft?: string; allowPartialDraft?: boolean },
         ) => {
           w.sends.push({ id, text, options: options ?? null });
+          // A refusal that is not about the draft (e.g. a permission prompt opened meanwhile).
+          if (options?.replaceDraft && w.refuse) throw new Error(w.refuse);
           if (options?.replaceDraft !== 'half-written idea\nsecond line')
             return {
               status: 'needs-confirm',
@@ -153,6 +155,103 @@ test('The work card asks the same way and empties its box after a confirmed send
   await expect(confirm).toHaveCount(0);
   await expect(field).toHaveValue('');
   await expect(page.locator('.toast')).toContainText('지운 글은 클립보드에 있어요');
+});
+
+test('Sending the same reply again once the question settled clears the prompt and sends', async ({
+  page,
+}) => {
+  await desktop(page);
+  await page.getByRole('button', { name: '코코에게 바로 답장' }).click();
+  const reply = page.locator('.quick-reply');
+  const field = reply.getByRole('textbox', { name: '답장 내용' });
+  await field.fill('테스트를 먼저 돌려 주세요');
+  await field.press('Enter');
+  const confirm = reply.locator('.draft-confirm');
+  // Said before the second press: it clears the terminal prompt (to the clipboard).
+  await expect(confirm).toContainText('보내기를 한 번 더 누르면 터미널 입력창 글을 지우고');
+  // A press right away is the first one repeating: nothing more is sent.
+  await field.press('Enter');
+  await expect(confirm).toBeVisible();
+  expect((await sends(page)).length).toBe(1);
+  await page.waitForTimeout(800);
+  await field.press('Enter');
+  await expect(reply).toHaveCount(0);
+  await expect(page.locator('.toast')).toContainText(
+    'tmux work:1.0에 보냈어요 · 지운 글은 클립보드에 있어요',
+  );
+  expect((await sends(page)).map((s: any) => s.options?.replaceDraft ?? null)).toEqual([
+    null,
+    'half-written idea\nsecond line',
+  ]);
+});
+
+test('The work card button confirms on a second press, but an edited reply asks again', async ({
+  page,
+}) => {
+  await desktop(page);
+  await page.getByRole('button', { name: '코코, 일하는 중', exact: true }).click();
+  const box = page.locator('.terminal-send');
+  const field = box.getByRole('textbox');
+  const send = box.getByRole('button', { name: '보내기', exact: true });
+  const confirm = box.locator('.draft-confirm');
+  await field.fill('리뷰 반영해 주세요');
+  await send.click();
+  await expect(confirm).toContainText('보내기를 한 번 더 누르면');
+  // Edited after the question: a new attempt, which asks about the prompt again.
+  await field.fill('리뷰 반영하고 테스트도 돌려 주세요');
+  await page.waitForTimeout(800);
+  await send.click();
+  await expect(confirm).toBeVisible();
+  expect((await sends(page)).map((s: any) => s.options?.replaceDraft ?? null)).toEqual([
+    null,
+    null,
+  ]);
+  await page.waitForTimeout(800);
+  await send.click();
+  await expect(confirm).toHaveCount(0);
+  await expect(field).toHaveValue('');
+  await expect(page.locator('.toast')).toContainText('지운 글은 클립보드에 있어요');
+  const all = await sends(page);
+  expect(all.at(-1).options.replaceDraft).toBe('half-written idea\nsecond line');
+  expect(all.at(-1).text).toBe('리뷰 반영하고 테스트도 돌려 주세요');
+});
+
+test('A second press still refuses for reasons other than the draft', async ({ page }) => {
+  await desktop(page);
+  await page.evaluate(() => {
+    (window as any).refuse = '지금은 입력을 받을 수 없어요(권한 확인).';
+  });
+  await page.getByRole('button', { name: '코코, 일하는 중', exact: true }).click();
+  const box = page.locator('.terminal-send');
+  const field = box.getByRole('textbox');
+  await field.fill('리뷰 반영해 주세요');
+  await box.getByRole('button', { name: '보내기', exact: true }).click();
+  await expect(box.locator('.draft-confirm')).toBeVisible();
+  await page.waitForTimeout(800);
+  await box.getByRole('button', { name: '보내기', exact: true }).click();
+  await expect(box.getByRole('alert')).toContainText('지금은 입력을 받을 수 없어요');
+  // Nothing was sent past the refusal; the reply stays to send later.
+  await expect(field).toHaveValue('리뷰 반영해 주세요');
+  await expect(page.locator('.toast', { hasText: '보냈어요' })).toHaveCount(0);
+});
+
+test('A partly hidden draft is not cleared by pressing send again', async ({ page }) => {
+  await desktop(page, '', false, false);
+  await page.getByRole('button', { name: '코코, 일하는 중', exact: true }).click();
+  const box = page.locator('.terminal-send');
+  await box.getByRole('textbox').fill('리뷰 반영해 주세요');
+  const send = box.getByRole('button', { name: '보내기', exact: true });
+  await send.click();
+  const confirm = box.locator('.draft-confirm');
+  await expect(confirm).toBeVisible();
+  await expect(confirm).not.toContainText('보내기를 한 번 더 누르면');
+  await page.waitForTimeout(800);
+  await send.click();
+  await expect(confirm).toBeVisible();
+  expect((await sends(page)).map((s: any) => s.options?.replaceDraft ?? null)).toEqual([
+    null,
+    null,
+  ]);
 });
 
 /** The dock windows are exactly the stage: anything outside it is off the window. */
