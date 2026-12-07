@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { focusTests, quietEnv } from './quiet-smoke.mjs';
 
 // Every step here is about which card window holds the OS focus: it only means something when
@@ -286,13 +287,43 @@ try {
         {},
       ),
     );
-    // A press stands while the pointer is on the card: put the card under it.
+    // A press stands while the pointer is on the card (desktop/card-windows.ts `moot`): put the
+    // card under it. The card is kept inside the work area — macOS keeps a window below the menu
+    // bar, and a CI runner may leave the pointer up there (#490: pointer at 10,10, card clamped
+    // to y 25, so the press no longer stood) — and the pointer is moved onto it when it is not.
     const bId = await bw.evaluate((w) => w.id);
     const bAt = await bounds(b);
-    await app.evaluate(({ BrowserWindow, screen }, id) => {
+    const pointer = await app.evaluate(({ BrowserWindow, screen }, id) => {
+      const w = BrowserWindow.fromId(id);
       const at = screen.getCursorScreenPoint();
-      BrowserWindow.fromId(id).setPosition(at.x - 40, at.y - 40);
+      const area = screen.getDisplayNearestPoint(at).workArea;
+      const { width, height } = w.getBounds();
+      const clamp = (v, lo, size, room) => Math.max(lo, Math.min(v, lo + room - size));
+      w.setPosition(
+        clamp(at.x - 40, area.x, width, area.width),
+        clamp(at.y - 40, area.y, height, area.height),
+      );
+      const b = w.getBounds();
+      const on = at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
+      return { on, center: { x: b.x + Math.round(b.width / 2), y: b.y + 60 } };
     }, bId);
+    if (!pointer.on && process.env.CI)
+      // CI only: a hosted runner's pointer, never a person's.
+      execFileSync('/usr/bin/osascript', [
+        '-l',
+        'JavaScript',
+        '-e',
+        `ObjC.import('CoreGraphics'); $.CGWarpMouseCursorPosition({ x: ${pointer.center.x}, y: ${pointer.center.y} });`,
+      ]);
+    const pointerOnCard = () =>
+      app.evaluate(({ BrowserWindow, screen }, id) => {
+        const at = screen.getCursorScreenPoint();
+        const b = BrowserWindow.fromId(id).getBounds();
+        return at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
+      }, bId);
+    await expect
+      .poll(pointerOnCard, { message: 'the pointer is on the card for the press' })
+      .toBe(true);
     // Another app in front (the card only blinks its cursor while the keys go there).
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => {
@@ -336,6 +367,10 @@ try {
     await expect.poll(realRead, { timeout: 8_000 }).not.toBeNull();
     const read = await realRead();
     console.log('card read (real window server):', JSON.stringify(read));
+    // The real reading ran and gave a usable list with the big office on it (so not elsewhere),
+    // and the card acted on it — not a stand-in.
+    assert.equal(read.reading.status, 'ok', `window server read: ${JSON.stringify(read)}`);
+    assert.equal(read.outcome, 'activated', `card read: ${JSON.stringify(read)}`);
     await expect.poll(() => appFocusCalls(), { timeout: 5_000 }).toBeGreaterThan(0);
     await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
