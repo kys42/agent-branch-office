@@ -100,7 +100,9 @@ export function DraftConfirm({
             <button
               type="button"
               className="draft-confirm-clear"
-              onClick={onConfirm}
+              // Opened under a pointer mid double click (the send button was here a moment ago):
+              // the second click of it is not a decision to clear.
+              onClick={(e) => e.detail <= 1 && onConfirm()}
               disabled={sending || blocked}
             >
               {sending ? <Loader size={12} className="now-spin" /> : <Eraser size={12} />}

@@ -265,6 +265,12 @@ test('A double click on send is one press: its second click never clears the pro
   await page.waitForTimeout(300);
   await expect(confirm).toBeVisible();
   expect((await sends(page)).length).toBe(1);
+  // Nor on [Clear & send], which may open right under the pointer.
+  await confirm
+    .getByRole('button', { name: '지우고 내 글 보내기' })
+    .dispatchEvent('click', { detail: 2 });
+  await page.waitForTimeout(300);
+  expect((await sends(page)).length).toBe(1);
   // A single click (detail 1) is a fresh press and confirms.
   await send.dispatchEvent('click', { detail: 1 });
   await expect(confirm).toHaveCount(0);
