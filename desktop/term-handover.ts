@@ -102,6 +102,8 @@ export interface HandoverDeps {
   retryMs?: number[];
   /** Asleep records a handover left, to wake in the new daemon. */
   records(): SleptSession[];
+  /** Converts an eligible moved record to ordinary sleep after a successful update. */
+  keepAsleep(id: string): boolean;
   /** Resumes one in the new daemon; answers the new session's id (null: not seen yet). */
   wake(id: string): Promise<string | null>;
   /** Shows a woken session where the old one (`previous`) showed, in place of it. */
@@ -370,13 +372,19 @@ export class DaemonHandover {
     // Stopped (기다리지 않기) or replaced while it looked: that wait is over.
     if (this.waiting !== waiting) return null;
     if (!plan || !planAllowed(plan, consented)) return null;
-    return this.run({ consented, quietMs });
+    return this.run({ consented, quietMs, expect: waiting.daemon });
   }
 
   /** Wakes every session a handover put to sleep, in the new daemon, where it showed. */
-  async wakeAll(): Promise<WakeResult> {
+  async wakeAll(afterUpdate = false): Promise<WakeResult> {
     const result: WakeResult = { woke: 0, failed: 0, errors: [] };
     for (const record of [...this.deps.records()]) {
+      if (
+        afterUpdate &&
+        record.handover?.idleSince !== undefined &&
+        this.deps.keepAsleep(record.id)
+      )
+        continue;
       this.current = record;
       try {
         const next = await this.deps.wake(record.id);

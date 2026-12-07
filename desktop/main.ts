@@ -1507,6 +1507,7 @@ function setupBuiltinViews(
       }),
       handOver: (id, view, force, quietMs) => sleeper.handOver(id, view, force, quietMs),
       records: () => sleeper.asleep().filter((r) => r.handover),
+      keepAsleep: (id) => sleeper.keepAsleep(id),
       wake: (id) => sleeper.wake(id),
       // In place of the old one: its window (now on an ended session) is replaced by the new
       // session's, and the manager switches to it; both when both showed it.
@@ -2417,6 +2418,7 @@ function setupIPC() {
               : async (options) => (await dialog.showMessageBox(options)).response,
           ),
         diagnose: async (id) => (await daemonControl?.launchMessage(id)) ?? null,
+        spawnFailed: (message, daemon) => daemonControl?.spawnFailed(message, daemon) ?? null,
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).

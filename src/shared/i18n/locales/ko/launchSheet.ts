@@ -43,6 +43,7 @@ export const launchSheet: Messages['launchSheet'] = {
   },
   startCopy: '명령 복사하기',
   start: '시작하기',
+  retryBuiltin: '내장 터미널에서 다시 시도',
   forceStart: (place) => `그래도 ${place}에서 시작`,
   goThere: '그곳으로 이동',
   openTerminal: '터미널에서 열기',

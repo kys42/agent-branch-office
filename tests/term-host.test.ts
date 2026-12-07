@@ -407,9 +407,11 @@ test('create validates its input and refuses duplicates', async () => {
     );
   }
   await client.create({ ...base, id: 'dup', env: { PATH: '/bin', ELECTRON_RUN_AS_NODE: '1' } });
+  const host = (await client.list()).daemon;
   await assert.rejects(
     client.create({ ...base, id: 'dup' }),
-    (e: TermHostError) => e.code === 'exists',
+    (e: TermHostError) =>
+      e.code === 'exists' && e.daemon?.pid === host.pid && e.daemon.startedAt === host.startedAt,
   );
   assert.deepEqual(fake.ptys[0].options.env, { PATH: '/bin' });
 });

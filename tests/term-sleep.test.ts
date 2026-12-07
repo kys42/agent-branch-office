@@ -922,6 +922,28 @@ test('a handover (#458) records where it showed and ends it; work is refused unl
   );
 });
 
+test('a daemon update keeps only hidden sessions past the configured idle window asleep', async () => {
+  for (const [minutes, elapsed, visible, enabled, stays] of [
+    [15, 14, false, true, false],
+    [15, 15, false, true, true],
+    [60, 30, false, true, false],
+    [15, 30, true, true, false],
+    [15, 30, false, false, false],
+  ] as const) {
+    const t = sleeper({ enabled, onConversations: (x) => x.minutes(minutes) });
+    await t.s.look();
+    t.advance(elapsed * MIN);
+    if (visible) t.show(['ao-1']);
+    assert.equal(await t.s.handOver('ao-1', { window: visible }), true);
+    assert.ok(t.store.get('ao-1')?.handover, 'durable until the old daemon has stopped');
+    assert.equal(t.s.keepAsleep('ao-1'), stays);
+    if (stays) {
+      assert.equal(t.store.get('ao-1')?.handover, undefined);
+      assert.equal(await t.s.wake('ao-1'), 'ao-new');
+    }
+  }
+});
+
 test('a handover looks at the quiet again: input since its plan keeps the session', async () => {
   const t = sleeper();
   // First seen now (the tracker counts that as activity): not quiet for a minute yet.

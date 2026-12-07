@@ -412,6 +412,27 @@ test('a create cut off by a closed connection may have started: uncertain and he
   );
 });
 
+test('a PTY spawn failure keeps the identity of the host that rejected the launch', async () => {
+  const host = { pid: 42, startedAt: 5, protocol: TERM_HOST_PROTOCOL };
+  const { deps } = destinationDeps({
+    terminals: {
+      create: async () => {
+        throw new TermHostError('spawn-failed', 'posix_spawnp failed', false, host);
+      },
+      sessions: async () => null,
+    },
+    spawnFailed: (message, daemon) => {
+      assert.deepEqual(daemon, host);
+      return `Update and retry: ${message}`;
+    },
+  });
+  const d = builtinDestination(deps);
+  await assert.rejects(
+    d.start(NEW, { probe: await d.probe(NEW, true), hold: assert.fail }),
+    /Update and retry: posix_spawnp failed/,
+  );
+});
+
 test('the core offers the built-in terminal only while it is on', async () => {
   let on = false;
   const { deps } = destinationDeps({ enabled: () => on });

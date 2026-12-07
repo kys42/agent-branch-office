@@ -317,7 +317,13 @@ export interface SleptSession {
    * Ended to move to a new terminal host daemon (#458, desktop/term-handover.ts), not for being
    * idle: the handover wakes it once the new daemon runs, and shows it where it was shown.
    */
-  handover?: { window?: boolean; manager?: boolean; focused?: boolean };
+  handover?: {
+    window?: boolean;
+    manager?: boolean;
+    focused?: boolean;
+    /** Last activity of a hidden session already eligible for ordinary sleep at migration. */
+    idleSince?: number;
+  };
 }
 
 /** Longer than an end takes (SIGHUP, then SIGKILL after 3 s): a live session past it is awake. */
@@ -389,16 +395,17 @@ export class SleepStore {
     return this.list().find((r) => r.id === id);
   }
 
-  /** Answers whether it was written to the file (it is kept in memory either way). */
-  add(record: SleptSession): boolean {
-    const all = [...this.list().filter((r) => r.id !== record.id), record].sort(
-      (a, b) => a.at - b.at,
-    );
+  /** Durable updates preserve the previous records in memory if writing fails. */
+  add(record: SleptSession, durable = false): boolean {
+    const previous = this.list();
+    const all = [...previous.filter((r) => r.id !== record.id), record].sort((a, b) => a.at - b.at);
     // A handover's records are brief and must come back: never counted against the limit, and
     // never the reason an older asleep conversation's record is dropped.
     const moved = all.filter((r) => r.handover);
     const asleep = all.filter((r) => !r.handover).slice(-SLEPT_MAX);
-    return this.save([...asleep, ...moved].sort((a, b) => a.at - b.at));
+    const kept = this.save([...asleep, ...moved].sort((a, b) => a.at - b.at));
+    if (!kept && durable) this.records = previous;
+    return kept;
   }
 
   remove(id: string): boolean {
@@ -508,6 +515,17 @@ export class TermSleeper {
     return !!this.deps.store.get(id);
   }
 
+  /** Commit an idle session to ordinary sleep once its old daemon has actually stopped. */
+  keepAsleep(id: string): boolean {
+    const record = this.deps.store.get(id);
+    if (this.waking.has(id) || record?.handover?.idleSince === undefined) return false;
+    const { enabled, minutes } = this.deps.prefs();
+    if (!enabled || minutes <= 0 || this.now() - record.handover.idleSince < minutes * 60_000)
+      return false;
+    const { handover, ...asleep } = record;
+    return this.deps.store.add(asleep, true);
+  }
+
   /**
    * Every live session as the decision sees it, fresh (a handover's plan, #458); none when no
    * daemon runs.
@@ -537,7 +555,7 @@ export class TermSleeper {
       // Typed into or printed since the plan: as quiet as the plan asked, looked at again now.
       if (this.now() - found.candidate.lastActivity < quietMs) throw new SleepError('active');
     }
-    return this.put(found.stats, found.candidate, false, { handover: view }, force);
+    return this.put(found.stats, found.candidate, false, view, force);
   }
 
   /**
@@ -649,7 +667,7 @@ export class TermSleeper {
     stats: SessionStats,
     candidate: SleepCandidate,
     auto = false,
-    extra: Partial<SleptSession> = {},
+    view?: SleptSession['handover'],
     force = false,
   ): Promise<boolean> {
     const conversation = resumableConversation(candidate);
@@ -665,7 +683,14 @@ export class TermSleeper {
       if (auto && !this.unchanged(stats, latest, candidate)) return false;
       // 지금 재우기 skips the wait and the window, never activity since it looked: said so.
       if (!auto && !force && counters(latest) !== counters(stats)) throw new SleepError('active');
-      return await this.record(stats, candidate, conversation, extra);
+      // A daemon update can coincide with the next idle-sleep tick. Keep that session
+      // asleep; a recent, visible or explicitly interrupted session should resume.
+      const keepAsleep =
+        view && !force && !view.window && !view.manager && this.unchanged(stats, latest, candidate);
+      const handover = keepAsleep
+        ? { ...view, idleSince: Math.max(candidate.lastActivity, conversation.updatedAt) }
+        : view;
+      return await this.record(stats, candidate, conversation, handover);
     } finally {
       this.putting.delete(stats.id);
     }
@@ -692,28 +717,30 @@ export class TermSleeper {
     stats: SessionStats,
     candidate: SleepCandidate,
     conversation: SleepConversation,
-    extra: Partial<SleptSession> = {},
+    handover: SleptSession['handover'],
   ): Promise<boolean> {
-    const kept = this.deps.store.add({
-      id: stats.id,
-      provider: conversation.provider,
-      nativeId: conversation.nativeId,
-      cwd: stats.cwd,
-      program: candidate.program,
-      startedAt: stats.createdAt,
-      at: this.now(),
-      officeId: conversation.id,
-      name: conversation.name,
-      ...(conversation.alias && { alias: conversation.alias }),
-      ...(conversation.title && { title: conversation.title }),
-      ...(conversation.project && { project: conversation.project }),
-      skipPermissions: agentSkips(conversation.provider, stats.argv),
-      ...extra,
-    });
+    const kept = this.deps.store.add(
+      {
+        id: stats.id,
+        provider: conversation.provider,
+        nativeId: conversation.nativeId,
+        cwd: stats.cwd,
+        program: candidate.program,
+        startedAt: stats.createdAt,
+        at: this.now(),
+        officeId: conversation.id,
+        name: conversation.name,
+        ...(conversation.alias && { alias: conversation.alias }),
+        ...(conversation.title && { title: conversation.title }),
+        ...(conversation.project && { project: conversation.project }),
+        skipPermissions: agentSkips(conversation.provider, stats.argv),
+        ...(handover && { handover }),
+      },
+      !!handover,
+    );
     // A handover's record must survive the app (it is what brings the session back): not
     // written, nothing is ended.
-    if (extra.handover && !kept) {
-      this.deps.store.remove(stats.id);
+    if (handover && !kept) {
       throw new SleepError('unknown', 'record not kept');
     }
     let killed = false;

@@ -419,6 +419,7 @@ export type ResultAction =
   | { kind: 'go'; go: GoThere }
   | { kind: 'open-terminal' }
   | { kind: 'copy-command'; command: string }
+  | { kind: 'retry-builtin' }
   | { kind: 'suggest'; destination: LaunchDestinationId }
   /** Continue it as a new conversation instead: the sheet switches to a fork of it. */
   | { kind: 'fork' };
@@ -439,7 +440,8 @@ export type ResultView =
  * `opens`: the destinations whose own place `open` can bring to the front on this platform.
  * - uncertain: maybe started; only "Open Orca" when it waits in Orca, else the place's hint.
  *   Never another destination: it could start twice.
- * - refused because it runs or is open: go there. Refused otherwise: the other destinations.
+ * - refused because it runs or is open: go there. A failed built-in start can be retried if
+ *   still available; other available destinations are offered as alternatives.
  * - cancelled: back to the form (null).
  */
 export function resultView(
@@ -488,8 +490,12 @@ export function resultView(
       };
     }
     case 'refused': {
-      if (result.duplicate && result.duplicate.state !== 'none') {
-        const view = duplicateView(result.duplicate, opens, ownTmuxCommand(options));
+      const duplicate =
+        result.duplicate && result.duplicate.state !== 'none'
+          ? result.duplicate
+          : options?.duplicate;
+      if (duplicate && duplicate.state !== 'none') {
+        const view = duplicateView(duplicate, opens, ownTmuxCommand(options));
         return {
           close: false,
           tone: 'error',
@@ -497,26 +503,35 @@ export function resultView(
           actions: view.reveal ? [{ kind: 'reveal' }] : duplicateActions(view),
         };
       }
-      const others = (options?.destinations ?? []).filter(
-        (d) => d.id !== result.destination && d.probe.available && !d.probe.running,
+      const available = (options?.destinations ?? []).filter(
+        (d) => d.probe.available && !d.probe.running,
       );
+      const actions: ResultAction[] = [];
+      if (result.destination === 'builtin' && available.some((d) => d.id === 'builtin')) {
+        actions.push({ kind: 'retry-builtin' });
+      }
+      for (const d of available) {
+        if (d.id !== result.destination) actions.push({ kind: 'suggest', destination: d.id });
+      }
       return {
         close: false,
         tone: 'error',
         text: result.reason,
-        actions: others.map((d) => ({ kind: 'suggest', destination: d.id })),
+        actions,
       };
     }
   }
 }
 
 /**
- * Whether "where" stays on screen under a result: only beside suggestions of other places
+ * Whether "where" stays on screen under a result: while another launch can be chosen
  * (with the reasons read again). After an unconfirmed start, a running tmux session or a
  * refusal that points to where it is, the list would read as an offer to start it again.
  */
 export const keepsDestinations = (view: ResultView | null) =>
-  !view || view.close || view.actions.some((a) => a.kind === 'suggest');
+  !view ||
+  view.close ||
+  view.actions.some((a) => a.kind === 'suggest' || a.kind === 'retry-builtin');
 
 const placeName = (id: LaunchDestinationId) => m().launch.destination[id];
 
