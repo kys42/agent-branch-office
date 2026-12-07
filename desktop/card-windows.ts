@@ -343,6 +343,7 @@ export class CardWindows {
       resigns: appResigns,
       space: spaceGeneration(),
       foreground: foregroundChanges(),
+      away: cardWindowsAway(others),
     };
     this.asked = attempt;
     // Held back only because another window might be on another Space (as every window may, from
@@ -369,13 +370,15 @@ export class CardWindows {
       // A retry asks again even when the first activation was asked for: it did not take.
       activated: attempt.activated && !again,
       away: cardWindowsAway(others),
-      appActive,
+      appActive: active(),
     });
     if (!reads) return;
     void readSpaces().then((listed) => {
-      if (!listed || this.moot(e, attempt) || appActive === true) return;
+      if (!listed || this.moot(e, attempt) || active() === true) return;
       if (e.window.isDestroyed() || !e.window.isVisible()) return;
-      if (!cardActivatesApp(e.pin, otherWindows(e.window, listed))) return;
+      const now = otherWindows(e.window, listed);
+      attempt.away = cardWindowsAway(now);
+      if (!cardActivatesApp(e.pin, now)) return;
       attempt.activated = true;
       app.focus({ steal: true });
       e.window.focus();
@@ -402,7 +405,7 @@ export class CardWindows {
    */
   warm(sender: WebContents) {
     this.require(sender);
-    if (process.platform !== 'darwin' || quiet || appActive === true || recentSpaces(1000)) return;
+    if (process.platform !== 'darwin' || quiet || active() === true || recentSpaces(1000)) return;
     void readSpaces();
   }
   /**
@@ -418,7 +421,7 @@ export class CardWindows {
     e.window.show();
     e.shownActive = true;
   }
-  private focusState(e: Entry, activated: boolean, showedFirst: boolean): CardFocusState {
+  private focusState(e: Entry, attempt: FocusAttempt): CardFocusState {
     return {
       window: e.window.id,
       origin: e.origin,
@@ -430,10 +433,10 @@ export class CardWindows {
       // Not on Linux.
       focusable: process.platform === 'linux' ? null : e.window.isFocusable(),
       pageFocused: e.window.webContents.isFocused(),
-      appActive,
-      activated,
-      away: process.platform === 'darwin' ? cardWindowsAway(otherWindows(e.window)) : 0,
-      showedFirst,
+      appActive: active(),
+      activated: attempt.activated,
+      away: attempt.away,
+      showedFirst: attempt.showedFirst,
     };
   }
   /**
@@ -447,7 +450,7 @@ export class CardWindows {
     const keys = e.keys;
     e.focusCheck = setTimeout(() => {
       if (e.window.isDestroyed()) return;
-      const state = this.focusState(e, attempt.activated, attempt.showedFirst);
+      const state = this.focusState(e, attempt);
       writeCardFocusLog(cardFocusLine(why, Date.now(), state));
       // The card took the focus and the person then went elsewhere, or asked again since: not a
       // focus that failed.
@@ -457,6 +460,7 @@ export class CardWindows {
         // app has to become active, unless that could move the screen to another Space (#386) —
         // read where the windows are first when that alone holds it back.
         const others = otherWindows(e.window, recentSpaces());
+        attempt.away = cardWindowsAway(others);
         if (process.platform === 'darwin' && cardActivatesApp(e.pin, others)) {
           attempt.activated = true;
           app.focus({ steal: true });
@@ -464,12 +468,12 @@ export class CardWindows {
         this.showActive(e);
         e.window.focus();
         e.window.webContents.focus();
-        const after = this.focusState(e, attempt.activated, attempt.showedFirst);
+        const after = this.focusState(e, attempt);
         writeCardFocusLog(cardFocusLine('retry', Date.now(), after));
         // Activation lands a moment later (`did-become-active`): whether it did.
         e.focusCheck = setTimeout(() => {
           if (e.window.isDestroyed()) return;
-          const again = this.focusState(e, attempt.activated, attempt.showedFirst);
+          const again = this.focusState(e, attempt);
           writeCardFocusLog(cardFocusLine('recheck', Date.now(), again));
           this.countKeys(e, keys);
         }, 300);
@@ -908,12 +912,16 @@ interface FocusAttempt {
   resigns: number;
   space: number;
   foreground: number;
+  /** The other windows that held activation back when it was last decided (`cardWindowsAway`). */
+  away: number;
 }
 
 /** macOS: the app is active (`did-become-active`); null before the first change. */
 let appActive: boolean | null = null;
 /** How often the app stopped being active, for telling a failed focus from the person leaving. */
 let appResigns = 0;
+/** macOS: whether the app is active — asked of AppKit before the first change was heard. */
+const active = () => appActive ?? (process.platform === 'darwin' ? app.isActive() : null);
 
 /**
  * The app's other windows, for whether activating it could move the screen to another Space;

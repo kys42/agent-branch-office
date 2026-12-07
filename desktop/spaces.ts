@@ -1,4 +1,4 @@
-import { BrowserWindow, systemPreferences } from 'electron';
+import { app, BrowserWindow, systemPreferences } from 'electron';
 import { execFile } from 'node:child_process';
 import { mediaSourceWindow, readOnScreenWindows } from '../src/shared/card-windows.js';
 
@@ -57,11 +57,14 @@ export function watchSpaces(platform: NodeJS.Platform = process.platform) {
   );
   systemPreferences.subscribeWorkspaceNotification(
     'NSWorkspaceDidActivateApplicationNotification',
-    () => foreground++,
+    // This app coming to the front (a card's own activation) is not the person going elsewhere.
+    () => {
+      if (!app.isActive()) foreground++;
+    },
   );
 }
 
-/** How many times an app (another, or this one) came to the front. */
+/** How many times another app came to the front. */
 export function foregroundChanges() {
   return foreground;
 }
@@ -86,7 +89,7 @@ export function onThisSpace(window: BrowserWindow, listed?: Set<number> | null) 
  * The last answer `readSpaces` had, while it still holds: read on this Space, at most `maxAge` ms
  * ago. Null otherwise.
  */
-export function recentSpaces(maxAge = 3000, now = Date.now()) {
+export function recentSpaces(maxAge = 2000, now = Date.now()) {
   return last && last.generation === generation && now - last.at <= maxAge ? last.ids : null;
 }
 
@@ -104,7 +107,10 @@ function run(argv) {
     $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements,
     $.kCGNullWindowID,
   );
-  const list = ObjC.deepUnwrap(ObjC.castRefToObject(ref)) || [];
+  // Null when the window server cannot be asked: a failed reading, not an empty one.
+  if (!ref) return 'null';
+  const list = ObjC.deepUnwrap(ObjC.castRefToObject(ref));
+  if (!Array.isArray(list)) return 'null';
   return JSON.stringify(
     list.filter((w) => w.kCGWindowOwnerPID === pid).map((w) => w.kCGWindowNumber),
   );

@@ -137,17 +137,24 @@ export function DockCard() {
         e.target instanceof Element ? e.target.closest('input, textarea, [contenteditable]') : null;
       if (field) void api.card?.('focus');
     };
-    // The pointer coming onto the card: a press may follow, so the desktop app gets ready to take
-    // the keys at once (it reads which Space its windows are on while the app is not active, #486).
-    const near = () => void api.cardWarm?.();
+    // The pointer on the card: a press may follow, so the desktop app keeps ready to take the keys
+    // at once (it reads which Space its windows are on while the app is not active, #486). Asked
+    // again about every second while the pointer moves there, so the reading is fresh at the press.
+    let warmedAt = 0;
+    const near = () => {
+      const now = Date.now();
+      if (now - warmedAt < 1000) return;
+      warmedAt = now;
+      void api.cardWarm?.();
+    };
     window.addEventListener('keydown', key);
     window.addEventListener('pointerdown', press, true);
-    document.documentElement.addEventListener('pointerenter', near);
+    window.addEventListener('pointermove', near, { passive: true });
     return () => {
       document.body.classList.remove('card-mode');
       window.removeEventListener('keydown', key);
       window.removeEventListener('pointerdown', press, true);
-      document.documentElement.removeEventListener('pointerenter', near);
+      window.removeEventListener('pointermove', near);
     };
   }, []);
   const sessions = snapshot?.sessions ?? [];

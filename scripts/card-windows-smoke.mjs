@@ -299,7 +299,8 @@ try {
     );
     // The big office is in fact on this Space (the person came back to it, #486): it still counts
     // as maybe elsewhere since that Space change, but one press reads the real window server and
-    // activates the app, so the keys reach the card and not the app in front.
+    // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
+    // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
     await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
