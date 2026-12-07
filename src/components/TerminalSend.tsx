@@ -217,6 +217,8 @@ export function TerminalSend({
           <button
             className="button primary"
             type="submit"
+            // A double click is one decision: its second click never confirms clearing the prompt.
+            onClick={(e) => e.detail > 1 && e.preventDefault()}
             disabled={
               sending ||
               !reply.ready ||

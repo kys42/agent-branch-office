@@ -241,6 +241,34 @@ test('Enter held on the focused send button never confirms by repeating', async 
   await expect(confirm).toBeVisible();
   expect((await sends(page)).length).toBe(1);
   await page.keyboard.up('Enter');
+  // The button kept focus: a fresh press there confirms.
+  await expect(send).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(confirm).toHaveCount(0);
+  expect((await sends(page)).at(-1).options.replaceDraft).toBe('half-written idea\nsecond line');
+});
+
+test('A double click on send is one press: its second click never clears the prompt', async ({
+  page,
+}) => {
+  await desktop(page);
+  await page.getByRole('button', { name: '코코, 일하는 중', exact: true }).click();
+  const box = page.locator('.terminal-send');
+  await box.getByRole('textbox').fill('리뷰 반영해 주세요');
+  const send = box.getByRole('button', { name: '보내기', exact: true });
+  await send.click();
+  const confirm = box.locator('.draft-confirm');
+  await expect(confirm).toContainText('보내기를 한 번 더 누르면');
+  await page.waitForTimeout(800);
+  // The second click of a double click (detail 2), however late the system counts it.
+  await send.dispatchEvent('click', { detail: 2 });
+  await page.waitForTimeout(300);
+  await expect(confirm).toBeVisible();
+  expect((await sends(page)).length).toBe(1);
+  // A single click (detail 1) is a fresh press and confirms.
+  await send.dispatchEvent('click', { detail: 1 });
+  await expect(confirm).toHaveCount(0);
+  expect((await sends(page)).length).toBe(2);
 });
 
 test('A prompt that changed before clearing is shown, and the next press confirms that one', async ({

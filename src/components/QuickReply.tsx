@@ -117,6 +117,8 @@ export function QuickReply({
         <button
           type="submit"
           className="quick-reply-send"
+          // A double click is one decision: its second click never confirms clearing the prompt.
+          onClick={(e) => e.detail > 1 && e.preventDefault()}
           aria-label={target.canPrepare ? t.federation.connectAndSend : t.terminal.send}
           disabled={sending || !reply.ready || attached.uploading}
         >

@@ -4,6 +4,7 @@ import { useComposerDraft } from './useComposerDraft';
 import { useComposerImages } from './useComposerImages';
 import { importDraft } from './terminalDraft';
 import { resendAction, type DraftAsked } from '../shared/resend-over-draft';
+import { isPageHidden, onPageVisibility } from './visibility';
 
 export type DraftPrompt = Extract<SendResult, { status: 'needs-confirm' }>;
 
@@ -54,6 +55,14 @@ export function useComposerSend(
   useEffect(() => {
     if (hidden) asked.current = undefined;
   }, [hidden]);
+  // Out of sight (the window hidden): the settle time must pass while the question is seen.
+  useEffect(
+    () =>
+      onPageVisibility(() => {
+        if (isPageHidden()) asked.current = undefined;
+      }),
+    [],
+  );
   /** `instead`: the composer's own text goes out in place of the reply, which then stays. */
   const send = async (
     replaceDraft?: string,
@@ -78,10 +87,11 @@ export function useComposerSend(
       if (result.status === 'needs-confirm') {
         // Only the reply itself, asked about in the open: the composer's own text sent as is, a
         // reply replacing the box's rows taken in to edit (matched exactly, indents too, which
-        // the plain clearing does not), or a question shown covered never confirm by repeating.
+        // the plain clearing does not), or a question shown covered or out of sight (window
+        // hidden) never confirm by repeating.
         // A [Clear & send] that found newer text does: that text is what is shown now.
         asked.current =
-          instead === undefined && !exactDraft && !covered.current
+          instead === undefined && !exactDraft && !covered.current && !isPageHidden()
             ? { text: message, images: ids, at: Date.now() }
             : undefined;
         setDraft(result);
