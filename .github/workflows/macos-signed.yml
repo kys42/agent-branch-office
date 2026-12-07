@@ -43,28 +43,38 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - name: Require successful main CI for the exact release commit
+      - name: Require successful main core checks for the exact release commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Only the fast core job gates signing. The ui job of the same run keeps running and
+          # reporting on main, but the release does not wait for it.
           api="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
-          for i in {1..90}; do
+          for _ in {1..90}; do
             result=$(gh api --method GET "$api" -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -F per_page=1)
             run=$(jq -c --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
               .workflow_runs[0] | select(.head_sha==$sha and .head_branch=="main" and
                 .event=="push" and .head_repository.full_name==$repo)' <<< "$result")
-            if [[ -n "$run" && $(jq -r .status <<< "$run") == completed ]]; then
+            if [[ -n "$run" ]]; then
               id=$(jq -r .id <<< "$run")
-              echo "Main CI: $(jq -r .html_url <<< "$run")" >> "$GITHUB_STEP_SUMMARY"
-              test "$(jq -r .conclusion <<< "$run")" = success
-              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest" |
-                jq -e 'any(.jobs[]; .name=="core" and .conclusion=="success")' >/dev/null
-              exit 0
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100")
+              core=$(jq -c --arg sha "$GITHUB_SHA" --argjson id "$id" '
+                [.jobs[] | select(.name=="core")] |
+                if length==1 and .[0].run_id==$id and .[0].head_sha==$sha then .[0] else empty end' <<< "$jobs")
+              if [[ -n "$core" && $(jq -r .status <<< "$core") == completed ]]; then
+                echo "Main core checks: $(jq -r .html_url <<< "$core")" >> "$GITHUB_STEP_SUMMARY"
+                test "$(jq -r .conclusion <<< "$core")" = success
+                exit 0
+              fi
+              if [[ $(jq -r .status <<< "$run") == completed ]]; then
+                echo "::error::Main CI finished without a completed core job: $(jq -r .html_url <<< "$run")"
+                exit 1
+              fi
             fi
             sleep 20
           done
-          echo "::error::No completed main verification for $GITHUB_SHA"
+          echo "::error::No completed main core checks for $GITHUB_SHA"
           exit 1
       - name: Recheck current runtime dependency advisories
         run: npm audit --package-lock-only --omit=dev --audit-level=high

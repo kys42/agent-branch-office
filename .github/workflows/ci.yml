@@ -9,9 +9,11 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # Fast checks. The macOS signed release requires this job, by name, to have passed in the
+  # main push run for the exact release commit, so keep its name and keep UI tests out of it.
   core:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -32,6 +34,21 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:mcp
+
+  # Playwright UI tests run beside core on every PR and main push and still fail the workflow.
+  # The signed release does not wait for them.
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - name: Read locked Playwright version
         id: browser
         run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
