@@ -128,6 +128,8 @@ try {
       const focus = app.focus.bind(app);
       app.focus = (...args) => {
         globalThis.cardAppFocusCalls++;
+        // The window-server reading the activation went by (desktop/spaces.ts), for the press below.
+        globalThis.cardAppFocusReadings?.push(globalThis.agentOfficeSpacesReading ?? null);
         return focus(...args);
       };
     });
@@ -323,9 +325,13 @@ try {
         const b = BrowserWindow.fromId(id).getBounds();
         return at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
       }, bId);
-    await expect
-      .poll(pointerOnCard, { message: 'the pointer is on the card for the press' })
-      .toBe(true);
+    // Elsewhere (a shared Mac, the pointer over the menu bar or the Dock) the pointer is never
+    // moved: only the press that needs it is skipped below.
+    const pressable = pointer.on || hosted;
+    if (pressable)
+      await expect
+        .poll(pointerOnCard, { message: 'the pointer is on the card for the press' })
+        .toBe(true);
     // Another app in front (the card only blinks its cursor while the keys go there).
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => {
@@ -351,50 +357,54 @@ try {
     // as maybe elsewhere since that Space change, but one press reads the real window server and
     // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
     // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
-    await app.evaluate(() => {
-      delete globalThis.agentOfficeOnScreen;
-      delete globalThis.agentOfficeSpacesReading;
-      delete globalThis.agentOfficeCardRead;
-      globalThis.agentOfficeCardReadProbe = true;
-    });
-    await app.evaluate(({ app }) => app.emit('did-resign-active'));
-    await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
-    await b.evaluate(() => window.office.card('focus'));
-    // The real window server was read (by the press, or as the pointer came onto the card, which
-    // the press then used): a usable list with the big office on it, so nothing on another Space.
-    const realReading = () =>
-      app.evaluate(() =>
-        globalThis.agentOfficeSpacesReading?.source === 'window-server'
-          ? globalThis.agentOfficeSpacesReading
-          : null,
-      );
-    await expect.poll(realReading, { timeout: 8_000 }).not.toBeNull();
-    const reading = await realReading();
-    const office = await mw.evaluate((w) => w.getMediaSourceId());
-    // What the press made of it when it read (desktop/card-windows.ts `noteRead`), printed so a
-    // failure here says why; absent when it used a reading taken as the pointer came on.
-    const diagnosis = () =>
-      app.evaluate(() => ({
-        read: globalThis.agentOfficeCardRead ?? null,
-        reading: globalThis.agentOfficeSpacesReading ?? null,
-      }));
-    console.log('card read (real window server):', office, JSON.stringify(await diagnosis()));
-    assert.equal(reading.status, 'ok', `window server read: ${JSON.stringify(reading)}`);
-    assert.ok(
-      reading.ids.includes(Number(/^window:(\d+):/.exec(office)?.[1])),
-      `the big office is listed on screen: ${office} ${JSON.stringify(reading)}`,
-    );
-    await expect
-      .poll(() => appFocusCalls(), {
-        timeout: 5_000,
-        message: 'the press activates the app once the real reading says the office is here',
-      })
-      .toBeGreaterThan(0)
-      .catch(async (error) => {
-        console.log('card read at failure:', JSON.stringify(await diagnosis()));
-        throw error;
+    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
+    if (pressable) {
+      await app.evaluate(() => {
+        delete globalThis.agentOfficeSpacesReading;
+        delete globalThis.agentOfficeCardRead;
+        globalThis.agentOfficeCardReadProbe = true;
       });
-    await app.evaluate(() => delete globalThis.agentOfficeCardReadProbe);
+      await app.evaluate(({ app }) => app.emit('did-resign-active'));
+      await app.evaluate(() => {
+        globalThis.cardAppFocusCalls = 0;
+        globalThis.cardAppFocusReadings = [];
+      });
+      await b.evaluate(() => window.office.card('focus'));
+      const office = await mw.evaluate((w) => w.getMediaSourceId());
+      // What the press made of it when it read (desktop/card-windows.ts `noteRead`) and the last
+      // reading, printed so a failure here says why.
+      const diagnosis = () =>
+        app.evaluate(() => ({
+          read: globalThis.agentOfficeCardRead ?? null,
+          reading: globalThis.agentOfficeSpacesReading ?? null,
+          activations: globalThis.cardAppFocusReadings,
+        }));
+      await expect
+        .poll(() => appFocusCalls(), {
+          timeout: 8_000,
+          message: 'the press activates the app once the real reading says the office is here',
+        })
+        .toBeGreaterThan(0)
+        .catch(async (error) => {
+          console.log('card read at failure:', office, JSON.stringify(await diagnosis()));
+          throw error;
+        });
+      const seen = await diagnosis();
+      console.log('card read (real window server):', office, JSON.stringify(seen));
+      // The first activation went by a real window-server reading (taken by the press, or as the
+      // pointer came onto the card): a usable list with the big office on it.
+      const [reading] = seen.activations;
+      assert.equal(reading?.source, 'window-server', 'activated on a real reading');
+      assert.equal(reading.status, 'ok', `window server read: ${JSON.stringify(reading)}`);
+      assert.ok(
+        reading.ids.includes(Number(/^window:(\d+):/.exec(office)?.[1])),
+        `the big office is listed on screen: ${office} ${JSON.stringify(reading)}`,
+      );
+      await app.evaluate(() => {
+        delete globalThis.agentOfficeCardReadProbe;
+        delete globalThis.cardAppFocusReadings;
+      });
+    } else console.log('card press on the real window server skipped: pointer off the card');
     await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
   }
@@ -448,6 +458,8 @@ try {
       const focus = app.focus.bind(app);
       app.focus = (...args) => {
         globalThis.cardAppFocusCalls++;
+        // The window-server reading the activation went by (desktop/spaces.ts), for the press below.
+        globalThis.cardAppFocusReadings?.push(globalThis.agentOfficeSpacesReading ?? null);
         return focus(...args);
       };
     });
