@@ -47,6 +47,8 @@ export interface PaletteCommand {
   hint?: string;
   keys?: string;
   keywords?: string;
+  /** A toggle: what choosing it sets (privacy, motion), as its label says. */
+  value?: boolean;
 }
 
 /** What the commands' labels and whether they are offered depend on. */
@@ -59,8 +61,11 @@ export interface PaletteCommandState {
   settingsWindow?: boolean;
   /** Desktop: the built-in terminal's manager window is on (macOS/Linux, content shown). */
   termManager?: boolean;
-  /** The quick switch: the dock's look now, so only the other looks are offered. */
-  dock?: DockLook;
+  /**
+   * The quick switch: the dock's look now and whether it is on screen — shown, only the other
+   * looks (and tiny for the row and the floor); hidden, every look opens it.
+   */
+  dock?: DockLook & { shown?: boolean };
 }
 
 /**
@@ -92,18 +97,21 @@ export function paletteCommands(
     label: state.privacy ? a.showContent : a.hideContent,
     hint: a.privacyHint,
     keywords: a.privacyKeywords,
+    value: !state.privacy,
   };
   const motion: PaletteCommand = {
     id: 'motion',
     label: state.reducedMotion ? a.motionOn : a.motionOff,
     keywords: a.motionKeywords,
+    value: !state.reducedMotion,
   };
   const terminal = state.termManager && !state.privacy;
   if (surface === 'switch') {
     const v = t.dock.view;
     const look = state.dock;
+    const shown = look?.shown !== false;
     const looks: PaletteCommand[] = (['pet', 'row', 'floor'] as const)
-      .filter((mode) => look?.mode !== mode)
+      .filter((mode) => !shown || look?.mode !== mode)
       .map((mode) => ({
         id: `dock-${mode}` as const,
         label: a.look(v[mode]),
@@ -116,7 +124,7 @@ export function paletteCommands(
       { id: 'main', label: v.main, hint: a.mainHint, keywords: a.mainKeywords },
       ...looks,
       // Tiny changes the row and the floor only (the pet keeps its size).
-      ...(look && look.mode !== 'pet'
+      ...(look && shown && look.mode !== 'pet'
         ? [
             {
               id: 'dock-tiny' as const,

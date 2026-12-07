@@ -75,19 +75,28 @@ export function QuickSwitch() {
     };
   }, []);
   const privacy = snapshot?.preferences.privacy ?? true;
+  const known = !!snapshot?.preferences;
   const actions: PaletteAction[] = useMemo(
     () =>
       paletteCommands(t, 'switch', {
         privacy,
         reducedMotion: !!snapshot?.preferences.reducedMotion,
         termManager: !!context?.termManager,
-        dock: context ? { mode: context.mode, tiny: context.tiny } : undefined,
-      }).map((command) => ({
-        ...command,
-        icon: ICONS[command.id as SwitchCommand](privacy),
-        run: () => void api.quickSwitch?.command(command.id).catch((e: Error) => notify(e.message)),
-      })),
-    [t, privacy, snapshot?.preferences.reducedMotion, context, notify],
+        dock: context
+          ? { mode: context.mode, tiny: context.tiny, shown: context.shown }
+          : undefined,
+      })
+        // The toggles say what they set: not before the settings are known.
+        .filter((command) => known || command.value === undefined)
+        .map((command) => ({
+          ...command,
+          icon: ICONS[command.id as SwitchCommand](privacy),
+          run: () =>
+            void api.quickSwitch
+              ?.command(command.id, command.value)
+              .catch((e: Error) => notify(e.message)),
+        })),
+    [t, privacy, known, snapshot?.preferences.reducedMotion, context, notify],
   );
   const sessions = useMemo(
     () => residentsByActivity(model.residents, snapshot?.sessions ?? []),

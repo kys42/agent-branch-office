@@ -374,3 +374,18 @@ test('searching a dock look lists that look first', () => {
   });
   assert.equal(en.find((c) => paletteCommandMatches(c, 'floor'))?.id, 'dock-floor');
 });
+
+test('a hidden dock offers every look and no resize; toggles carry what they set', () => {
+  const hidden = paletteCommands(ko, 'switch', {
+    privacy: true,
+    reducedMotion: false,
+    dock: { mode: 'row', tiny: false, shown: false },
+  });
+  assert.deepEqual(
+    ids(hidden).filter((id) => id.startsWith('dock-')),
+    ['dock-pet', 'dock-row', 'dock-floor'],
+  );
+  assert.equal(hidden.find((c) => c.id === 'privacy')?.value, false);
+  assert.equal(hidden.find((c) => c.id === 'motion')?.value, true);
+  assert.equal(hidden.find((c) => c.id === 'main')?.value, undefined);
+});

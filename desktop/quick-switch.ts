@@ -5,7 +5,7 @@ import { cardFocusLine, cardReadOutcome } from '../src/shared/card-focus.js';
 import type { SwitchCommand } from '../src/shared/palette-commands.js';
 import { floatLayer } from '../src/shared/popup-window.js';
 import { quickSwitchBounds, quickSwitchWanted } from '../src/shared/quick-switch.js';
-import { otherWindows } from './card-windows.js';
+import { otherWindows, type KeyboardAsk } from './card-windows.js';
 import { writeCardFocusLog } from './card-focus-log.js';
 import {
   foregroundChanges,
@@ -41,6 +41,11 @@ export class QuickSwitchWindow {
   /** Times the window lost the focus: a reading that comes back after one is moot. */
   private blurs = 0;
   private handoffTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * Counts choices, opens, closes and lost focus: a choice stands (its card may take the keys, its
+   * handoff may put this window away) only while nothing of these came after it.
+   */
+  private selection = 0;
 
   constructor(
     private options: {
@@ -49,12 +54,15 @@ export class QuickSwitchWindow {
       secure: (window: BrowserWindow) => void;
       watch: (window: BrowserWindow) => void;
       /**
-       * The person chose a session: open it as the dock would, and call `handoff` once its card
-       * asked for the keys (at once when nothing is left to wait for).
+       * The person chose a session: open it as the dock would, telling `ask.handoff` once its card
+       * is the key window (at once when nothing is left to wait for).
        */
-      choose: (id: string, handoff: () => void) => void;
-      /** The person chose a command (`SWITCH_COMMANDS`): run it; rejects when it failed. */
-      command: (id: SwitchCommand) => Promise<void>;
+      choose: (id: string, ask: KeyboardAsk) => void;
+      /**
+       * The person chose a command (`SWITCH_COMMANDS`; `value`: what a toggle is set to): run it;
+       * rejects when it failed.
+       */
+      command: (id: SwitchCommand, value?: boolean) => Promise<void>;
       /** What the switch window's commands depend on, sent with each open. */
       context: () => QuickSwitchContext;
       dismissed: () => void;
@@ -144,6 +152,8 @@ export class QuickSwitchWindow {
 
   open() {
     if (quiet) return;
+    this.selection++;
+    clearTimeout(this.handoffTimer);
     clearTimeout(this.hideTimer);
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const bounds = quickSwitchBounds(display.workArea);
@@ -192,6 +202,9 @@ export class QuickSwitchWindow {
     // The person went to another window or app: put away (not at once, a show can blur on its way).
     w.on('blur', () => {
       this.blurs++;
+      // A card still loading for the last choice no longer takes the keys: the person went to
+      // another window (the chosen card becoming key asked before this).
+      this.selection++;
       clearTimeout(this.hideTimer);
       this.hideTimer = setTimeout(() => {
         if (!w.isDestroyed() && !w.isFocused()) w.hide();
@@ -276,6 +289,8 @@ export class QuickSwitchWindow {
   }
 
   close() {
+    this.selection++;
+    clearTimeout(this.handoffTimer);
     clearTimeout(this.hideTimer);
     this.showWhenReady = false;
     const w = this.window;
@@ -290,23 +305,23 @@ export class QuickSwitchWindow {
   select(id: string) {
     this.showWhenReady = false;
     clearTimeout(this.handoffTimer);
-    let done = false;
+    const mine = ++this.selection;
+    const wanted = () => this.selection === mine;
+    // Only this choice's own handoff puts the window away: not one for an earlier choice, nor
+    // once the window was opened again or closed since.
     const handoff = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(this.handoffTimer);
-      this.close();
+      if (wanted()) this.close();
     };
     // A card that never comes (its window failed to load) does not keep this window up.
     this.handoffTimer = setTimeout(handoff, 10_000);
-    this.options.choose(id, handoff);
+    this.options.choose(id, { handoff, wanted });
   }
   /**
    * A command from the list (settings, the dock's looks…): run, then this window goes. One that
    * failed (a setting not saved) rejects with this window still up to say so.
    */
-  async command(id: SwitchCommand) {
-    await this.options.command(id);
+  async command(id: SwitchCommand, value?: boolean) {
+    await this.options.command(id, value);
     this.close();
   }
 

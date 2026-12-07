@@ -74,13 +74,10 @@ interface Entry {
   shownAt: number;
   askedAt: number;
   /**
-   * The last ask came from the keyboard (the quick switch's choice, #466) and what the person was
-   * doing then (`askMark`): a slow load still gives it the keys unless they left since.
+   * The last ask came from the keyboard (the quick switch's choice, #466), with what the person
+   * was doing then: a slow load still gives it the keys unless they left since.
    */
-  via?: 'switch';
-  askMark?: AskMark;
-  /** Told once the card asked for the keys for that keyboard choice (the switch window goes). */
-  handoff?: () => void;
+  keyboard?: KeyboardAsk & { mark: AskMark };
   dialogs: number;
   placed: { width: number; height: number };
   openingBounds?: Rect;
@@ -626,21 +623,22 @@ export class CardWindows {
     e.window.webContents.send('office:card', e.target);
     e.window.webContents.send('office:card-state', this.state(e.window.webContents));
     e.shownAt = Date.now();
-    const keyboard = e.via === 'switch';
+    const ask = e.keyboard;
+    e.keyboard = undefined;
     const steal = cardRevealSteals({
       ms: Date.now() - e.askedAt,
-      keyboard,
-      left: !!e.askMark && leftSince(e.askMark),
+      keyboard: !!ask,
+      // Left since: another app, another Space, or the switch window lost the focus or was put
+      // away while the card loaded (any platform).
+      left: !!ask && (leftSince(ask.mark) || !ask.wanted()),
     });
-    // A keyboard choice the person has left since (another app, another Space) is shown without
-    // taking the focus at all: no `show()`, no window focus.
-    const lapsed = keyboard && !steal;
+    // A keyboard choice the person has left since is shown without taking the focus at all: no
+    // `show()`, no window focus.
+    const lapsed = !!ask && !steal;
     if (quiet || e.restored || lapsed) e.window.showInactive();
     else this.showActive(e);
-    if (!e.restored && !lapsed) this.focus(e, steal, keyboard ? 'switch' : 'reveal');
-    e.via = undefined;
-    e.askMark = undefined;
-    this.handedOff(e);
+    if (!e.restored && !lapsed) this.focus(e, steal, ask ? 'switch' : 'reveal');
+    if (ask) this.handOffWhenKey(e, ask, lapsed);
     e.restored = false;
     // macOS can reposition a hidden panel while activating it.
     // Place an ordinary popup after activation; pinned cards keep their own position.
@@ -684,51 +682,62 @@ export class CardWindows {
    * Like `open`, but never puts away a card already on screen for that colleague: it is only
    * brought forward (a notification click wants that colleague shown, not toggled).
    */
-  reveal(target: CardTarget, anchor: Rect, via?: 'switch', handoff?: () => void) {
+  reveal(target: CardTarget, anchor: Rect, keyboard?: KeyboardAsk) {
     const e = this.preview;
     if (e?.window.isVisible() && e.target?.id === target.id) {
       this.cancelHide(e);
-      this.asking(e, via, handoff);
+      this.asking(e, keyboard);
       // The quick switch asks for the message box too (#466).
       if (target.compose) e.target = target;
       this.revealEntry(e);
       return;
     }
-    this.open(target, anchor, via, handoff);
+    this.open(target, anchor, keyboard);
   }
   /**
-   * Asked for just now (`via`: from the keyboard), for `revealEntry`'s `cardRevealSteals`.
-   * `handoff` is told once the card asked for the keys (or gave up on them), after its window
-   * loaded if it had to: an earlier one still waiting is told now.
+   * Asked for just now (`keyboard`: the quick switch's choice), for `revealEntry`'s
+   * `cardRevealSteals`. An earlier keyboard choice still waiting for this card is told it is done
+   * (the switch keeps only its latest choice, `KeyboardAsk.handoff`).
    */
-  private asking(e: Entry, via?: 'switch', handoff?: () => void) {
+  private asking(e: Entry, keyboard?: KeyboardAsk) {
     e.askedAt = Date.now();
-    e.via = via;
-    e.askMark = via ? askMark() : undefined;
-    this.handedOff(e);
-    e.handoff = handoff;
+    e.keyboard?.handoff();
+    e.keyboard = keyboard ? { ...keyboard, mark: askMark() } : undefined;
   }
-  private handedOff(e: Entry) {
-    const handoff = e.handoff;
-    e.handoff = undefined;
-    handoff?.();
+  /**
+   * The switch window goes once the card is the key window (`focus`), not merely asked to be:
+   * until then it keeps the keys. A card that does not become key soon (its focus retried, or
+   * not taken) lets it go after a moment all the same; a lapsed choice, at once.
+   */
+  private handOffWhenKey(e: Entry, ask: KeyboardAsk, lapsed: boolean) {
+    if (lapsed || quiet || e.window.isDestroyed() || e.window.isFocused()) return ask.handoff();
+    const done = () => {
+      clearTimeout(timer);
+      if (!e.window.isDestroyed()) e.window.off('focus', done);
+      ask.handoff();
+    };
+    const timer = setTimeout(done, 1000);
+    e.window.once('focus', done);
   }
 
-  open(target: CardTarget, anchor: Rect, via?: 'switch', handoff?: () => void) {
+  open(target: CardTarget, anchor: Rect, keyboard?: KeyboardAsk) {
     const pinned = [...this.entries].find((e) => e.pinned && e.target?.id === target.id);
     if (pinned) {
       this.cancelHide(pinned);
       if (target.bookmark || target.conversation || target.compose) {
-        if (target.compose) this.asking(pinned, via, handoff);
+        if (target.compose) this.asking(pinned, keyboard);
         pinned.target = target;
-        this.revealEntry(pinned);
+        // A pinned card still loading (brought back at start): a keyboard choice waits for the
+        // load (`did-finish-load` reveals it) and replaces the passive restore, so it takes the
+        // keys then.
+        if (keyboard && pinned.window.webContents.isLoadingMainFrame()) pinned.restored = false;
+        else this.revealEntry(pinned);
       } else {
         if (quiet) pinned.window.showInactive();
         else this.showActive(pinned);
-        this.focus(pinned, true, via ?? 'reveal');
+        this.focus(pinned, true, keyboard ? 'switch' : 'reveal');
+        keyboard?.handoff();
       }
-      // Whatever path it took, a waiting keyboard choice is not left hanging.
-      handoff?.();
       return;
     }
     let e = this.preview;
@@ -737,10 +746,12 @@ export class CardWindows {
       if (target.conversation) {
         this.cancelHide(e);
         e.target = target;
-        this.asking(e, via, handoff);
+        this.asking(e, keyboard);
         this.revealEntry(e);
-      } else this.hide(e);
-      handoff?.();
+      } else {
+        this.hide(e);
+        keyboard?.handoff();
+      }
       return;
     }
     const size = this.sizes.size;
@@ -763,7 +774,7 @@ export class CardWindows {
     e.placed = { width: bounds.width, height: bounds.height };
     e.openingBounds = bounds;
     e.target = target;
-    this.asking(e, via, handoff);
+    this.asking(e, keyboard);
     if (!e.window.webContents.isLoadingMainFrame()) this.revealEntry(e);
   }
 
@@ -1086,6 +1097,16 @@ interface FocusAttempt {
   away: number;
   /** Activated only to keep the app active for a keyboard choice (`cardActivation` `keep`). */
   kept?: boolean;
+}
+
+/**
+ * A card asked for from the keyboard (the quick switch, #466): `handoff` is told once the card is
+ * the key window (or gave up on it) so the switch window goes then; `wanted` says whether the
+ * choice still stands (the switch window kept the focus and is still the one that asked).
+ */
+export interface KeyboardAsk {
+  handoff: () => void;
+  wanted: () => boolean;
 }
 
 /** What the person was doing when a card was asked for, to tell later whether they left. */

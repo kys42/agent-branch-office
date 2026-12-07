@@ -585,10 +585,8 @@ try {
       );
       assert.equal(await app.evaluate(({ app }) => app.isActive()), true, 'the app stays active');
     } else console.log('quick switch keep-active skipped: the app was not active on this runner');
-    // The caret is in the message box when the colleague has one.
-    const box = restored.locator('.terminal-send textarea');
-    if ((await box.count()) && (await box.isEnabled())) await expect(box).toBeFocused();
-    else console.log('quick switch caret check skipped: no message box for this colleague');
+    // The caret is in the chosen colleague's message box.
+    await expect(restored.locator('.card-composer textarea')).toBeFocused();
     // The focus log names the keyboard choice (a packaged app writes it).
     if (await app.evaluate(({ app }) => app.isPackaged)) {
       const log = await app.evaluate(({ app }) => app.getPath('logs'));
@@ -627,6 +625,7 @@ try {
       palette.evaluate(() => window.office.quickSwitch.select('claude:claude-test')),
     ]);
     await cold.locator('.inspector-card').waitFor();
+    await expect(cold.locator('.card-composer textarea')).toBeFocused();
     await expect.poll(() => pw.evaluate((w) => w.isVisible())).toBe(false);
     const cw = await app.browserWindow(cold);
     await expect.poll(() => cw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);

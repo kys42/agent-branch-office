@@ -296,15 +296,15 @@ else {
       secure,
       watch,
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
-      choose: (id, handoff) => {
-        if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), 'switch', handoff);
+      choose: (id, ask) => {
+        if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), ask);
         else {
           showMain(id);
-          handoff();
+          ask.handoff();
         }
       },
       command: runSwitchCommand,
-      context: () => ({ ...dockLook(), termManager: termTrayOn() }),
+      context: () => ({ ...dockLook(), shown: dockShown(), termManager: termTrayOn() }),
       // Settings (the page or its window) shows a binding another app holds.
       changed: (status) => {
         for (const w of [main, settingsWindow])
@@ -899,7 +899,7 @@ function syncQuickSwitch(prefs = delivery.latest?.preferences) {
  * A command chosen in the quick switch (src/shared/palette-commands.ts): what the dock's view
  * menu, the tray and the big office's ⌘K do for it.
  */
-async function runSwitchCommand(id: SwitchCommand) {
+async function runSwitchCommand(id: SwitchCommand, value?: boolean) {
   const prefs = delivery.latest?.preferences;
   const docked = dockShown();
   // As the dock's own button does: the big office on the dock's display.
@@ -909,15 +909,20 @@ async function runSwitchCommand(id: SwitchCommand) {
     // As the dock's view menu does: only the look changes, a big office shown beside it stays.
     if (docked) setDockMode(mode);
     else showDock(mode);
-  } else if (id === 'dock-tiny') setDockTiny(!dockTiny);
-  else if (id === 'settings-window') showSettings();
+  } else if (id === 'dock-tiny') {
+    // Resizes the dock on screen only: a hidden dock offers no such command.
+    if (!docked) throw new Error(m().desktop.badRequest);
+    setDockTiny(!dockTiny);
+  } else if (id === 'settings-window') showSettings();
   else if (id === 'term-manager') {
     if (!termTrayOn(prefs) || !openTermManager) throw new Error(m().desktop.badRequest);
     await openTermManager();
   } else if (id === 'privacy' || id === 'motion') {
+    // Set to what the command said it does (its label), never a toggle of what main has.
+    if (typeof value !== 'boolean') throw new Error(m().desktop.badRequest);
     // Awaited: a setting that was not saved says so in the switch window, still open.
     await bridge.call('preferences', [
-      id === 'privacy' ? { privacy: !prefs?.privacy } : { reducedMotion: !prefs?.reducedMotion },
+      id === 'privacy' ? { privacy: value } : { reducedMotion: value },
     ]);
   }
 }
@@ -2250,7 +2255,7 @@ function setupIPC() {
     else if (action === 'room-on' || action === 'room-off') setDockRoom(action === 'room-on');
     else throw new Error(m().desktop.badRequest);
   });
-  ipcMain.handle('office:quick-switch', (e, action: unknown, id: unknown) => {
+  ipcMain.handle('office:quick-switch', (e, action: unknown, id: unknown, value: unknown) => {
     if (!quickSwitch) throw new Error(m().desktop.badRequest);
     // Only the switch window closes itself or picks a session; nothing else of the app's.
     if (!fromSwitch(e)) {
@@ -2263,7 +2268,12 @@ function setupIPC() {
     if (action === 'close') return void quickSwitch.close();
     if (action === 'select' && typeof id === 'string' && id.length && id.length <= 400)
       return void quickSwitch.select(id);
-    if (action === 'command' && isSwitchCommand(id)) return quickSwitch.command(id);
+    if (
+      action === 'command' &&
+      isSwitchCommand(id) &&
+      (value === undefined || typeof value === 'boolean')
+    )
+      return quickSwitch.command(id, value);
     if (action === 'context') return quickSwitch.context();
     throw new Error(m().desktop.badRequest);
   });

@@ -1043,6 +1043,8 @@ export interface ScreenRect {
 export interface QuickSwitchContext {
   mode: DockMode;
   tiny: boolean;
+  /** The dock is on screen (⌘K in a pinned card can open the switch with the dock hidden). */
+  shown: boolean;
   termManager: boolean;
 }
 export interface QuickSwitchStatus {
@@ -1478,8 +1480,11 @@ export interface OfficeAPI {
     open: () => Promise<void>;
     close: () => Promise<void>;
     select: (id: string) => Promise<void>;
-    /** The switch window: run one of its commands (`SWITCH_COMMANDS`). */
-    command: (id: string) => Promise<void>;
+    /**
+     * The switch window: run one of its commands (`SWITCH_COMMANDS`); `value`: what a toggle
+     * (privacy, motion) is set to, as its label said.
+     */
+    command: (id: string, value?: boolean) => Promise<void>;
     /** The switch window: what its commands depend on now. */
     context: () => Promise<QuickSwitchContext>;
     status: () => Promise<QuickSwitchStatus>;
