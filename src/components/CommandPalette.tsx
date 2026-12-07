@@ -56,7 +56,8 @@ export function CommandPalette({
   demo: boolean;
   privacy: boolean;
   onClose: () => void;
-  onSelect: (id: string) => void;
+  /** The quick switch: a rejected choice lets the list be used again. */
+  onSelect: (id: string) => void | Promise<unknown>;
   onDeepSearch?: (query: string) => void;
   variant?: 'office' | 'switch';
   /** `switch`: the colleagues left out before typing (`quickSwitchHelpers`). */
@@ -164,10 +165,15 @@ export function CommandPalette({
     // The quick switch window closes itself once the chosen card has the keys.
     if (!switching) onClose();
     else if (item.kind === 'session' || item.kind === 'hit') setHanding(true);
-    if (item.kind === 'session') onSelect(item.session.id);
-    else if (item.kind === 'hit') onSelect(item.hit.session.id);
-    else if (item.kind === 'deep') onDeepSearch?.(item.query);
-    else item.action.run();
+    const chosen =
+      item.kind === 'session'
+        ? onSelect(item.session.id)
+        : item.kind === 'hit'
+          ? onSelect(item.hit.session.id)
+          : undefined;
+    if (chosen instanceof Promise) chosen.catch(() => setHanding(false));
+    if (item.kind === 'deep') onDeepSearch?.(item.query);
+    else if (item.kind === 'action') item.action.run();
   };
   let index = -1;
   return (

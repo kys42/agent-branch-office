@@ -172,3 +172,30 @@ test('Quick switch leaves subagents out of the recent list but finds them by sea
   await page.keyboard.press('Enter');
   await expect.poll(() => calls(page)).toEqual([['select', helper.id]]);
 });
+
+test('Quick switch lets the list be used again when a choice is refused', async ({ page }) => {
+  const s = fixture();
+  await open(page, s);
+  await page.evaluate(() => {
+    const w = window as any;
+    const select = w.office.quickSwitch.select;
+    let first = true;
+    w.office.quickSwitch.select = async (id: string) => {
+      if (first) {
+        first = false;
+        w.calls.push(['refused', id]);
+        throw new Error('refused');
+      }
+      return select(id);
+    };
+  });
+  const box = page.getByRole('combobox');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page)).toHaveLength(1);
+  await expect(box).not.toHaveAttribute('readonly', '');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await calls(page)).map((c) => c[0]))
+    .toEqual(['refused', 'select']);
+});

@@ -572,7 +572,8 @@ export class CardWindows {
       writeCardFocusLog(cardFocusLine(why, Date.now(), state));
       // The card took the focus and the person then went elsewhere, or asked again since: not a
       // focus that failed.
-      const moot = this.moot(e, attempt);
+      // A keyboard choice the person put away meanwhile is never retried (on any platform).
+      const moot = this.moot(e, attempt) || !!attempt.ask?.cancelled();
       const key = BrowserWindow.getFocusedWindow();
       if (cardFocusRetry(state, attempt.steal, quiet, moot, !!key && asker(attempt, key))) {
         // A key card in an app that is not active still sends the keys to the app in front: the
@@ -1120,6 +1121,8 @@ const asker = (attempt: FocusAttempt, key: BrowserWindow) =>
 export interface KeyboardAsk {
   handoff: () => void;
   wanted: () => boolean;
+  /** The person put the choice away (Esc, another window or app) before it was handed over. */
+  cancelled: () => boolean;
   /** `window` is the switch window that asked. */
   owns: (window: BrowserWindow) => boolean;
 }

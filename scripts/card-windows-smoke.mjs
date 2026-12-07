@@ -530,6 +530,8 @@ try {
   // choice still keeps the app active (`cardActivation` `keep`), with no pointer on the card and
   // no reading to wait for, and the switch window goes only after the card took the keys.
   let quickSwitchFocus = false;
+  // Whether the keep-active step ran (the app active on this runner) or was skipped.
+  let quickSwitchKeep = 'skipped';
   if (process.platform === 'darwin') {
     const mw2 = await app.browserWindow(restarted);
     await mw2.evaluate((w) => w.showInactive());
@@ -584,6 +586,7 @@ try {
         'a keyboard choice keeps the active app active though a window may be on another Space',
       );
       assert.equal(await app.evaluate(({ app }) => app.isActive()), true, 'the app stays active');
+      quickSwitchKeep = true;
     } else console.log('quick switch keep-active skipped: the app was not active on this runner');
     // The caret is in the chosen colleague's message box.
     await expect(restored.locator('.card-composer textarea')).toBeFocused();
@@ -595,7 +598,12 @@ try {
         .poll(async () =>
           (await readFile(path.join(log, 'card-focus.log'), 'utf8').catch(() => ''))
             .split('\n')
-            .some((line) => line.includes('"event":"switch"')),
+            .some(
+              (line) =>
+                line.includes('"event":"switch"') &&
+                // Kept active by the choice itself, the old Space guess notwithstanding.
+                (quickSwitchKeep !== true || line.includes('"kept":true')),
+            ),
         )
         .toBe(true);
     }
@@ -653,6 +661,7 @@ try {
       bookmarkFocus: true,
       uniquePinnedTarget: true,
       quickSwitchFocus,
+      quickSwitchKeep,
     }),
   );
 } finally {

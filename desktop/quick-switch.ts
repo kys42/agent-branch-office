@@ -46,6 +46,8 @@ export class QuickSwitchWindow {
    * handoff may put this window away) only while nothing of these came after it.
    */
   private selection = 0;
+  /** The last choice handed over to its card (not put away by the person). */
+  private handed = 0;
 
   constructor(
     private options: {
@@ -310,13 +312,16 @@ export class QuickSwitchWindow {
     // Only this choice's own handoff puts the window away: not one for an earlier choice, nor
     // once the window was opened again or closed since.
     const handoff = () => {
-      if (wanted()) this.close();
+      if (!wanted()) return;
+      this.handed = mine;
+      this.close();
     };
     // A card that never comes (its window failed to load) does not keep this window up.
     this.handoffTimer = setTimeout(handoff, 10_000);
     this.options.choose(id, {
       handoff,
       wanted,
+      cancelled: () => !wanted() && this.handed !== mine,
       owns: (window) => !!this.window && window === this.window,
     });
   }

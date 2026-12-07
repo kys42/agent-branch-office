@@ -86,8 +86,8 @@ export function QuickSwitch() {
           ? { mode: context.mode, tiny: context.tiny, shown: context.shown }
           : undefined,
       })
-        // The toggles say what they set: not before the settings are known.
-        .filter((command) => known || command.value === undefined)
+        // The setting toggles say what they set: not before the settings are known.
+        .filter((command) => known || (command.id !== 'privacy' && command.id !== 'motion'))
         .map((command) => ({
           ...command,
           icon: ICONS[command.id as SwitchCommand](privacy),
@@ -118,7 +118,12 @@ export function QuickSwitch() {
         demo={false}
         privacy={privacy}
         onClose={() => void api.quickSwitch?.close()}
-        onSelect={(id) => void api.quickSwitch?.select(id).catch((e) => notify(e.message))}
+        onSelect={(id) =>
+          api.quickSwitch?.select(id).catch((e: Error) => {
+            notify(e.message);
+            throw e;
+          })
+        }
       />
       {toast && (
         <div className="dock-toast" role="status">
