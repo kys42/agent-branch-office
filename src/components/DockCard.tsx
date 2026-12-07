@@ -152,13 +152,19 @@ export function DockCard() {
       clearInterval(warming);
       warming = undefined;
     };
+    // A hidden card (the preview put away for reuse) is not about to be pressed.
+    const hidden = () => {
+      if (document.hidden) away();
+    };
     const root = document.documentElement;
     window.addEventListener('keydown', key);
     window.addEventListener('pointerdown', press, true);
     root.addEventListener('pointerenter', near);
     root.addEventListener('pointermove', near, { passive: true });
     root.addEventListener('pointerleave', away);
+    document.addEventListener('visibilitychange', hidden);
     return () => {
+      document.removeEventListener('visibilitychange', hidden);
       document.body.classList.remove('card-mode');
       window.removeEventListener('keydown', key);
       window.removeEventListener('pointerdown', press, true);

@@ -420,9 +420,9 @@ export class CardWindows {
     if (this.asked !== attempt || this.left(e, attempt)) return true;
     const key = BrowserWindow.getFocusedWindow();
     if (key && key !== e.window) return true;
-    // A press stands only while the pointer is still on the card: a click back into the app in
-    // front (no blur, no change of app) leaves it.
-    return attempt.why === 'press' && !pointerOn(e.window);
+    // macOS: a press stands only while the pointer is still on the card: a click back into the app
+    // in front (no blur, no change of app) leaves it.
+    return process.platform === 'darwin' && attempt.why === 'press' && !pointerOn(e.window);
   }
   private showActive(e: Entry) {
     e.window.show();
