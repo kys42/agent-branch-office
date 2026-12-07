@@ -467,10 +467,13 @@ try {
   await b.locator('.card-head').getByRole('button', { name: '세션 브리핑 열기' }).click();
   const briefB = b.getByRole('complementary', { name: '세션 브리핑' });
   await briefB.waitFor();
-  const placedB = (await b.evaluate(() => window.office.cardState())).brief;
+  const stateB = await b.evaluate(() => window.office.cardState());
+  const placedB = stateB.brief;
   const W = placedB.width;
-  const side =
-    chatB.x - W >= areaB.x
+  // Where windows cannot be placed (native Wayland) it always lies over the card.
+  const side = !stateB.briefBeside
+    ? 'over'
+    : chatB.x - W >= areaB.x
       ? 'left'
       : chatB.x + chatB.width + W <= areaB.x + areaB.width
         ? 'right'

@@ -1368,9 +1368,21 @@
   left: auto;
   animation-name: brief-in;
 }
-/* A dialog of the card (its pet, its desk) comes above the brief panel beside or over it. */
+/* A dialog of the card (its pet, its desk) comes above the brief panel beside or over it, and
+   the brief waits until it closes. */
 .dock-card:has(.modal-backdrop) {
   z-index: 60;
+}
+body:has(.dock-card .modal-backdrop) .brief-side {
+  pointer-events: none;
+  opacity: 0.55;
+}
+/* The card's toast, over the card and the brief alike. */
+.dock-card-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  pointer-events: none;
 }
 .brief-over-note {
   margin: 0 0 10px;
@@ -1397,11 +1409,11 @@
   right: -3px;
 }
 .brief-drawer.brief-at-left .brief-resize {
-  left: 0;
+  left: 6px;
   right: auto;
 }
 .brief-drawer.brief-at-right .brief-resize {
-  right: 0;
+  right: 6px;
 }
 .brief-resize:hover,
 .brief-resize:focus-visible {

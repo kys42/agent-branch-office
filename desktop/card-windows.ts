@@ -864,9 +864,10 @@ export class CardWindows {
     if (this.preview === e) this.preview = null;
     // Where it is now; a restored card's saved spot (a display still missing) stays written down.
     const next = this.create(e.window.getBounds(), pin, 'transfer');
-    next.savedBounds = e.savedBounds;
     // The brief stays open beside the card in its new window, which already has the same bounds.
     if (e.brief) this.placeBrief(next, e.brief, e.window.getBounds(), { place: false });
+    // Then the saved spot, as the pair it was saved as.
+    next.savedBounds = e.savedBounds;
     next.savedBrief = e.savedBrief;
     next.target = { id: e.target.id };
     next.replaces = { entry: e, id: e.target.id };

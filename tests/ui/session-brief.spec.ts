@@ -379,7 +379,10 @@ for (const side of ['left', 'right'] as const) {
     await expect(page.locator('body')).toHaveClass(/card-narrow/);
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.screenshot({ path: path.join(SHOTS, `card-brief-${side}-${scheme}.png`) });
+      await page.screenshot({
+        path: path.join(SHOTS, `card-brief-${side}-${scheme}.png`),
+        animations: 'disabled',
+      });
     }
     // Widened from its outer edge (keys here): the desktop app is asked for the new width.
     const handle = panel.getByRole('separator', { name: '세션 브리핑 너비 조절' });
@@ -406,7 +409,10 @@ test('card popup: with no room beside the card the brief lies over it, saying wh
   await expect(panel).toHaveAttribute('data-brief-side', 'over');
   await expect(panel.locator('.brief-over-note')).toContainText('자리가 없어');
   await expect.poll(async () => await chat.boundingBox()).toMatchObject({ x: 0, width: 420 });
-  await page.screenshot({ path: path.join(SHOTS, 'card-brief-over-light.png') });
+  await page.screenshot({
+    path: path.join(SHOTS, 'card-brief-over-light.png'),
+    animations: 'disabled',
+  });
 });
 
 test('card popup: a brief left open for a card without one is closed again', async ({ page }) => {

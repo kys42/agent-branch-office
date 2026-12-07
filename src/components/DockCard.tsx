@@ -345,13 +345,16 @@ export function DockCard() {
             </button>
           </div>
         )}
-        {toast && (
+      </div>
+      {brief}
+      {/* Above the brief beside or over the card, centred on the card. */}
+      {toast && (
+        <div className="dock-card-layer" style={inset}>
           <div className="dock-card-toast" role="status">
             {toast}
           </div>
-        )}
-      </div>
-      {brief}
+        </div>
+      )}
     </>
   );
 
