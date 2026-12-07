@@ -270,6 +270,12 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
   const seen = new Map<string, number>();
   const usageByMessage = new Map<string, Usage>();
   const usageEntries = new Map<string, UsageEntry>();
+  // A repeated response can turn up after midnight. Keep its first observation and fullest usage.
+  const recordUsage = (entry: UsageEntry) => {
+    const previous = usageEntries.get(entry.id);
+    if (!previous || previous.output <= entry.output)
+      usageEntries.set(entry.id, { ...entry, at: previous?.at ?? entry.at });
+  };
   let workingLocation: WorkingLocation | undefined;
   const hasNativeUsage = records.some(
     ({ r }) => r.type === 'token_usage_record' && r.payload?.usage && r.payload?.response_id,
@@ -410,7 +416,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         const cached = num(sample.cached_input_tokens) ?? 0;
         const write = num(sample.cache_write_input_tokens) ?? 0;
         const id = `response:${p.response_id}`;
-        usageEntries.set(id, {
+        recordUsage({
           id,
           at,
           model,
@@ -452,7 +458,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
           num(last.output_tokens) !== null
         ) {
           const cached = num(last.cached_input_tokens) ?? 0;
-          usageEntries.set(`codex:${totalKey}`, {
+          recordUsage({
             id: `codex:${totalKey}`,
             at,
             model,
@@ -648,8 +654,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
               cacheWrite: Math.max(0, write - hour),
               cacheWriteHour: hour,
             };
-            if (!usageEntries.has(entry.id) || usageEntries.get(entry.id)!.output <= output)
-              usageEntries.set(entry.id, entry);
+            recordUsage(entry);
           }
           const prev = usageByMessage.get(key);
           if (!prev || (value.output ?? 0) >= (prev.output ?? 0)) usageByMessage.set(key, value);

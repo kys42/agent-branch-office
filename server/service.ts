@@ -1,6 +1,7 @@
 import { serialize, deserialize } from 'node:v8';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { BoundedCache } from './bounded-cache.js';
+import { USAGE_PERIODS } from '../src/shared/usage-period.js';
 import { QuotaService } from './quotas.js';
 import path from 'node:path';
 import os from 'node:os';
@@ -197,6 +198,7 @@ const prefsSchema = z
     paused: z.boolean().optional(),
     privacy: z.boolean().optional(),
     reducedMotion: z.boolean().optional(),
+    sessionUsageRanking: z.boolean().optional(),
     excludedProjects: z.array(z.string().max(150)).max(100).optional(),
     enabledProviders: z.array(providerSchema).max(PROVIDER_IDS.length).optional(),
     maxSessions: z.number().int().min(10).max(300).optional(),
@@ -1380,6 +1382,8 @@ export class OfficeService extends EventEmitter {
   }
   async call(method: string, args: unknown[] = []): Promise<unknown> {
     switch (method) {
+      case 'sessionUsage':
+        return this.store.sessionUsage(z.enum(USAGE_PERIODS).parse(args[0]));
       case 'quotas':
         return Promise.all(
           this.store.preferences().enabledProviders.map((p) => this.quotaService.read(p)),

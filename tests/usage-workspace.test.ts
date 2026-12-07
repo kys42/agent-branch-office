@@ -628,3 +628,94 @@ test('A partial reread keeps the last work evidence, never an old cd-based guess
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Session usage ranks recorded requests within a local day or rolling window, across staging and restart', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-ranking-'));
+  let store = new OfficeStore(dir);
+  try {
+    const day = new Date(2026, 5, 3).getTime();
+    const at = day + 3600_000;
+    const sample = (output: number, id: string, when: number) => ({
+      ...message(output, id),
+      timestamp: new Date(when).toISOString(),
+    });
+    const old = sample(40, 'yesterday', day - 1);
+    const midnight = sample(10, 'midnight', day);
+    const s = parse([old, midnight, sample(40, 'yesterday', at)]);
+    s.project = 'included';
+    const other = { ...s, id: 'another', project: 'excluded' };
+    // A cumulative-only session has no request timestamp to attribute.
+    store.upsert([s, other, { ...s, id: 'unknown', usageEntries: [] }], 'claude');
+    const single = {
+      input: 100,
+      output: 10,
+      cacheRead: 200,
+      cacheWrite: 50,
+      total: 360,
+      usd: 0.0007425,
+      unpriced: 0,
+    };
+    const pair = {
+      input: 200,
+      output: 50,
+      cacheRead: 400,
+      cacheWrite: 100,
+      total: 750,
+      usd: 0.001935,
+      unpriced: 0,
+    };
+    const week = {
+      input: 300,
+      output: 90,
+      cacheRead: 600,
+      cacheWrite: 150,
+      total: 1140,
+      usd: 0.0031275,
+      unpriced: 0,
+    };
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: single, another: single });
+    store.preferences({ sessionUsageRanking: false });
+    assert.deepEqual(store.sessionUsage('today', at), {});
+    store.close();
+    store = new OfficeStore(dir);
+    assert.deepEqual(store.sessionUsage('today', at), {});
+    store.preferences({ sessionUsageRanking: true, excludedProjects: ['excluded'] });
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: single });
+    assert.deepEqual(store.sessionUsage('5h', at), { [s.id]: pair });
+    const staged = parse([
+      sample(20, 'midnight', at),
+      sample(30, 'new', at),
+      sample(90, 'future', at + 1),
+    ]);
+    store.stage([{ ...staged, project: s.project }], 'claude');
+    // One streaming correction replaces the disk version; fresh and future entries are distinct.
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: pair });
+    assert.deepEqual(store.sessionUsage('7d', at), { [s.id]: week });
+    store.close();
+    store = new OfficeStore(dir);
+    assert.deepEqual(store.sessionUsage('today', at), { [s.id]: pair });
+    const unknown = sample(15, 'no-rate', at);
+    unknown.message.model = 'unknown-model';
+    const mixed = parse([sample(10, 'priced', at), unknown]);
+    const onlyUnknown = parse([unknown]);
+    store.upsert(
+      [
+        { ...mixed, id: 'mixed' },
+        { ...onlyUnknown, id: 'no-price' },
+      ],
+      'claude',
+    );
+    const cost = store.sessionUsage('today', at);
+    assert.equal(cost.mixed.usd, single.usd);
+    assert.equal(cost.mixed.unpriced, 1);
+    assert.equal(cost['no-price'].usd, null);
+    assert.equal(cost['no-price'].unpriced, 1);
+    store.preferences({ privacy: true });
+    assert.deepEqual(store.sessionUsage('today', at), {});
+    store.preferences({ privacy: false, enabledProviders: ['codex'] });
+    assert.deepEqual(store.sessionUsage('7d', at), {});
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

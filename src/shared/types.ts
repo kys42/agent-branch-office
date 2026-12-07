@@ -502,6 +502,8 @@ export interface Connector {
 export interface Preferences {
   paused: boolean;
   reducedMotion: boolean;
+  /** Shows the session ranking crown in the main office window. Missing means on. */
+  sessionUsageRanking?: boolean;
   privacy: boolean;
   excludedProjects: string[];
   enabledProviders: Provider[];
@@ -1093,6 +1095,9 @@ export interface OfficeAPI {
     command: import('./federation').FederationCommand,
   ) => Promise<import('./federation').FederationState>;
   quotas: () => Promise<ProviderQuota[]>;
+  sessionUsage: (
+    period: import('./usage-period').UsagePeriod,
+  ) => Promise<import('./usage-period').SessionUsageById>;
   /** One page of a colleague's conversation; without `page`, the newest one. */
   detail: (id: string, page?: DetailPage) => Promise<SessionDetail>;
   visit: (id: string) => Promise<Snapshot>;

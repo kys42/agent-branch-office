@@ -35,6 +35,9 @@ export function entryCost(entry: UsageEntry): number | null {
     ) / 1e6
   );
 }
+export const entryTokens = (e: UsageEntry) =>
+  e.input + e.output + e.cached + e.cacheWrite + e.cacheWriteHour;
+
 export function summarizeCost(entries: Iterable<UsageEntry>): SessionCost {
   let usd = 0,
     priced = 0,
@@ -49,7 +52,7 @@ export function summarizeCost(entries: Iterable<UsageEntry>): SessionCost {
       usd += amount;
       priced++;
     }
-    tokens += e.input + e.output + e.cached + e.cacheWrite + e.cacheWriteHour;
+    tokens += entryTokens(e);
   }
   return {
     usd: priced ? usd : null,

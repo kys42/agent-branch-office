@@ -5,6 +5,7 @@ import { OfficeGuide, type GuideAction } from './components/OfficeGuide';
 import { hasSeenOnboarding, rememberOnboarding } from './lib/onboarding';
 import { PetAppearanceContext } from './components/PetAppearanceContext';
 import { DeskAppearanceContext } from './components/DeskAppearanceContext';
+import { UsageRanking } from './components/UsageRanking';
 import { UsagePanel } from './components/UsagePanel';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PanelResizer } from './components/PanelResizer';
@@ -17,6 +18,7 @@ import {
   type PanelWidths,
 } from './shared/panel-widths';
 import {
+  Crown,
   Gauge,
   Home,
   BookOpen,
@@ -163,7 +165,12 @@ export default function App() {
     window.addEventListener('resize', resized);
     return () => window.removeEventListener('resize', resized);
   }, []);
-  const [showUsage, setShowUsage] = useState(false);
+  const [officePanel, setOfficePanel] = useState<'ranking' | 'usage' | null>(null);
+  const rankingTrigger = useRef<HTMLButtonElement>(null);
+  const closeRanking = () => {
+    setOfficePanel(null);
+    rankingTrigger.current?.focus();
+  };
   // Bumped when a bubble opens a card: the card shows the conversation, whatever tab it was on.
   const [conversationAt, setConversationAt] = useState(0);
   const [view, setView] = useState<(typeof tabs)[number]['id']>('office');
@@ -243,6 +250,7 @@ export default function App() {
   useEffect(
     () =>
       api.onSelect?.((id, bookmark) => {
+        setOfficePanel(null);
         setView('office');
         setEngaged(true);
         setSelected(id);
@@ -322,6 +330,10 @@ export default function App() {
     if (!demo) api.selected?.(currentId);
   }, [demo, currentId]);
   const prefs = snapshot?.preferences;
+  const rankingEnabled = !!prefs && !prefs.privacy && prefs.sessionUsageRanking !== false;
+  useEffect(() => {
+    if (!rankingEnabled) setOfficePanel((panel) => (panel === 'ranking' ? null : panel));
+  }, [rankingEnabled]);
   // Output lists read again when an output is recorded (keeping what was loaded further down),
   // and start over when the settings that hide some change.
   const outputStamp = snapshot?.outputStamp ?? '';
@@ -421,7 +433,7 @@ export default function App() {
   const choose = (id: string) => {
     setEngaged(true);
     setBookmarkFocus(null);
-    setShowUsage(false);
+    setOfficePanel(null);
     setSelected(id);
     visit(id);
   };
@@ -473,6 +485,7 @@ export default function App() {
     if (e.key === 'Escape') {
       // In a field, Esc leaves the field first; the panels close on the next press.
       if (field) field.blur();
+      else if (officePanel === 'ranking') closeRanking();
       else setSelected(null);
       return;
     }
@@ -501,8 +514,8 @@ export default function App() {
   const guideAction = (action: GuideAction) => {
     closeGuide();
     setSelected(null);
-    setShowUsage(false);
-    if (action === 'usage') setShowUsage(true);
+    setOfficePanel(null);
+    if (action === 'usage') setOfficePanel('usage');
     else if (action === 'card') {
       setView('office');
       if (model.scene[0]) choose(model.scene[0].id);
@@ -662,8 +675,10 @@ export default function App() {
       run: () => setHelp(true),
     },
   ];
-  const docked = !!current || showUsage;
-  // The right column: the office's list, or a card or usage beside any view.
+  const showRanking = rankingEnabled && officePanel === 'ranking';
+  const showUsage = officePanel === 'usage';
+  const docked = !!current || showUsage || showRanking;
+  // The office list gives its column to the selected card or panel.
   const rightColumn = (view === 'office' && !!snapshot) || docked;
   const panels = fitPanels(widths, viewport, { sidebar: !sidebarHidden, dock: rightColumn });
   const sidebarToggle = (
@@ -710,7 +725,7 @@ export default function App() {
               setRoom(id);
               setSelected(null);
               setProjectRequest(null);
-              setShowUsage(false);
+              setOfficePanel(null);
               setView('office');
             }}
             onSettings={() => openSettings('federation')}
@@ -777,7 +792,7 @@ export default function App() {
                   onClick={() => {
                     setSelected(null);
                     // The filtered roster shows where the usage panel would cover it.
-                    setShowUsage(false);
+                    setOfficePanel(null);
                     setView('office');
                     setProjectRequest({ key: p.key, name: p.name, at: Date.now() });
                   }}
@@ -952,12 +967,29 @@ export default function App() {
               <kbd>{platformKeys('⌘K')}</kbd>
             </button>
             <div className="header-actions">
+              {rankingEnabled && (
+                <button
+                  ref={rankingTrigger}
+                  type="button"
+                  className={`icon-btn ranking-button ${showRanking ? 'is-on' : ''}`}
+                  aria-label={t.usage.ranking.setting}
+                  title={t.usage.ranking.setting}
+                  aria-expanded={showRanking}
+                  aria-controls={showRanking ? 'office-ranking-panel' : undefined}
+                  onClick={() => {
+                    setOfficePanel((panel) => (panel === 'ranking' ? null : 'ranking'));
+                    setSelected(null);
+                  }}
+                >
+                  <Crown size={17} aria-hidden="true" />
+                </button>
+              )}
               <button
                 className={`icon-btn usage-button ${showUsage ? 'is-on' : ''}`}
                 aria-label={t.app.header.openUsage}
                 title={t.app.header.usageTitle}
                 onClick={() => {
-                  setShowUsage((v) => !v);
+                  setOfficePanel((panel) => (panel === 'usage' ? null : 'usage'));
                   setSelected(null);
                 }}
               >
@@ -1032,7 +1064,7 @@ export default function App() {
                     choose(digest.sessionIds[0]);
                   } else {
                     setSelected(null);
-                    setShowUsage(false);
+                    setOfficePanel(null);
                     goZone('office');
                   }
                 }}
@@ -1238,11 +1270,20 @@ export default function App() {
             sessionBrief={prefs?.sessionBrief}
           />
         )}
+        {showRanking && snapshot && (
+          <UsageRanking
+            key={JSON.stringify([demo, prefs?.enabledProviders, prefs?.excludedProjects])}
+            demo={demo}
+            snapshot={snapshot}
+            onSelect={choose}
+            onClose={closeRanking}
+          />
+        )}
         {showUsage && (
           <UsagePanel
             demo={demo}
             privacy={prefs?.privacy ?? false}
-            onClose={() => setShowUsage(false)}
+            onClose={() => setOfficePanel(null)}
           />
         )}
       </div>

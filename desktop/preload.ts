@@ -15,6 +15,7 @@ const api: OfficeAPI = {
   remoteLaunch: (id, phase, spec) => action('office:remote-launch', id, phase, spec),
   federation: (command) => action('office:federation', command),
   quotas: () => call('quotas'),
+  sessionUsage: (period) => call('sessionUsage', period),
   snapshot: () => call('snapshot'),
   detail: (id, page) => call('detail', id, page),
   visit: (id) => call('visit', id),
