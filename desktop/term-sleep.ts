@@ -409,7 +409,28 @@ export class SleepStore {
 
   /** Answers whether it was written to the file (it is kept in memory either way). */
   add(record: SleptSession): boolean {
-    const all = [...this.list().filter((r) => r.id !== record.id), record].sort(
+    return this.save(this.withAdded([record]));
+  }
+
+  /**
+   * Adds these records at once (#494's restore): written in one go, and kept only if written;
+   * a failed write leaves the list as it was (nothing it would have pushed out is lost).
+   */
+  addAll(records: SleptSession[]): boolean {
+    const next = this.withAdded(records);
+    try {
+      this.file.write(JSON.stringify(next));
+    } catch {
+      return false;
+    }
+    this.records = next;
+    return true;
+  }
+
+  /** The list with these records in, within its limits. */
+  private withAdded(records: SleptSession[]): SleptSession[] {
+    const ids = new Set(records.map((r) => r.id));
+    const all = [...this.list().filter((r) => !ids.has(r.id)), ...records].sort(
       (a, b) => a.at - b.at,
     );
     // A handover's records are brief and must come back: never counted against the limit, and
@@ -418,7 +439,7 @@ export class SleepStore {
     // Restored ones (#494) are counted apart: they never push out a conversation put to sleep.
     const restored = all.filter((r) => !r.handover && r.restored).slice(-RESTORED_MAX);
     const asleep = all.filter((r) => !r.handover && !r.restored).slice(-SLEPT_MAX);
-    return this.save([...asleep, ...restored, ...moved].sort((a, b) => a.at - b.at));
+    return [...asleep, ...restored, ...moved].sort((a, b) => a.at - b.at);
   }
 
   remove(id: string): boolean {

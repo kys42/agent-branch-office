@@ -1571,9 +1571,10 @@ function setupBuiltinViews(
     // Its conversation by agent and id, known before any list finds it: a resume's own, or the
     // id a new or forked one was started with (resolved once the office has collected it).
     const nativeId = target.kind === 'resume' ? target.nativeId : target.sessionId;
-    if (nativeId) launchedAs.set(session, { provider: target.provider, nativeId });
+    if (nativeId) launchedAs.set(session, { provider: target.provider, nativeId, at: Date.now() });
     const from = target.from;
     if (target.kind !== 'resume' || !from || from.remote) return;
+    ranInAt.set(session, Date.now());
     ranIn.set(session, [
       {
         id: from.id,
@@ -1656,8 +1657,10 @@ function setupBuiltinViews(
    * daemon forgets it a few minutes later by itself (its protocol has no release).
    */
   const ranIn = new Map<string, BuiltinSessionAgent[]>();
+  /** When each `ranIn` was seen (a list found it, a launch started it): newer evidence wins. */
+  const ranInAt = new Map<string, number>();
   /** The conversation a launch started in a session, by agent and id (#458). */
-  const launchedAs = new Map<string, { provider: string; nativeId: string }>();
+  const launchedAs = new Map<string, { provider: string; nativeId: string; at: number }>();
   const dismissed = new Set<string>();
   /** Whether an ended agent asked to be restarted (read once from its kept last screen). */
   const restartAsked = new Map<string, boolean>();
@@ -1723,11 +1726,14 @@ function setupBuiltinViews(
     });
   };
   const knownConversations = (sessions: { id: string }[]) => {
-    const out = new Map<string, SleepConversation[]>();
+    const out = new Map<string, { conversations: SleepConversation[]; at: number }>();
     for (const s of sessions) {
       let agents = ranIn.get(s.id) ?? [];
       const launched = launchedAs.get(s.id);
+      // When it was seen: its agent may have switched since (a newer look wins).
+      let at = ranInAt.get(s.id) ?? 0;
       if (!agents.length && launched) {
+        at = launched.at;
         const c = (delivery.latest?.sessions ?? []).find(
           (x) => !x.remote && x.provider === launched.provider && x.nativeId === launched.nativeId,
         );
@@ -1736,7 +1742,7 @@ function setupBuiltinViews(
       }
       // Not known now (the app restarted, or the office has not collected it yet).
       const conversations = asConversations(agents);
-      if (conversations) out.set(s.id, conversations);
+      if (conversations) out.set(s.id, { conversations, at });
     }
     return out;
   };
@@ -1878,13 +1884,17 @@ function setupBuiltinViews(
       const listed = new Set(result.sessions.map((r) => r.id));
       for (const id of dismissed) if (!listed.has(id)) dismissed.delete(id);
       for (const id of [...ranIn.keys()]) if (!listed.has(id)) ranIn.delete(id);
+      for (const id of [...ranInAt.keys()]) if (!listed.has(id)) ranInAt.delete(id);
       for (const id of [...launchedAs.keys()]) if (!listed.has(id)) launchedAs.delete(id);
       for (const id of [...restartAsked.keys()]) if (!listed.has(id)) restartAsked.delete(id);
     }
     result.sessions = result.sessions.filter((r) => !(r.exit && dismissed.has(r.id)));
     const resumable = delivery.latest?.preferences?.builtinTerminal === true;
     for (const row of result.sessions) {
-      if (!row.exit && !row.asleep && row.agents.length) ranIn.set(row.id, row.agents);
+      if (!row.exit && !row.asleep && row.agents.length) {
+        ranIn.set(row.id, row.agents);
+        ranInAt.set(row.id, Date.now());
+      }
       if (!row.exit) continue;
       if (!result.hidden && !row.agents.length && ranIn.has(row.id)) {
         row.agents = ranIn.get(row.id)!;

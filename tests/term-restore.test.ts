@@ -14,6 +14,10 @@ import {
 import {
   LOCATE_EVERY_MS,
   LOCATE_MAX,
+  LOCATE_MISS_MAX,
+  LOCATE_RECHECK_MS,
+  locateDue,
+  locateResult,
   nextSnapshot,
   parseSnapshot,
   RESTORE_MAX,
@@ -219,6 +223,8 @@ function restorer(
     file?: string;
     /** What `locate` finds (absent: no locate at all). */
     locate?: Map<string, SleepConversation[]>;
+    /** The file of the snapshot (default: in memory, never failing). */
+    snapshotFile?: SleepFile & { text: string | null };
     excluded?: (e: RestoreEntry) => boolean | null;
     storeFile?: SleepFile;
   } = {},
@@ -226,13 +232,18 @@ function restorer(
   let enabled = over.enabled === undefined ? true : over.enabled;
   let known = over.known ?? new Map<string, SleepConversation[]>();
   let now = NOW;
-  const file = memoryFile(over.file ?? null);
+  const file = over.snapshotFile ?? memoryFile(over.file ?? null);
   const store = new SleepStore(over.storeFile ?? memoryFile());
   const located: string[][] = [];
+  let knownAt = NOW;
   const r = new TermRestorer({
     enabled: () => enabled,
     conversations: (sessions) =>
-      new Map([...known].filter(([id]) => sessions.some((s) => s.id === id))),
+      new Map(
+        [...known]
+          .filter(([id]) => sessions.some((s) => s.id === id))
+          .map(([id, conversations]) => [id, { conversations, at: knownAt }]),
+      ),
     ...(over.locate && {
       locate: async (sessions: SessionStats[]) => {
         located.push(sessions.map((s) => s.id));
@@ -252,6 +263,9 @@ function restorer(
     enable: (on: boolean | null) => void (enabled = on),
     know: (next: Map<string, SleepConversation[]>) => void (known = next),
     advance: (ms: number) => void (now += ms),
+    /** When main saw what it knows (epoch ms). */
+    seenAt: (at: number) => void (knownAt = at),
+    now: () => now,
   };
 }
 
@@ -435,18 +449,83 @@ test('a live agent session main does not know is located, a few at a time, now a
   assert.equal(t.located.length, 1);
   assert.equal(t.located[0].length, LOCATE_MAX);
   assert.ok(!t.located[0].includes('sh'));
-  // What it found counts from the next list on.
-  t.r.observe(list([...agents, shell]));
+  // What it found reached the snapshot as soon as the look finished (no other list needed).
   assert.deepEqual(
     t.r.current()!.sessions.map((e) => e.id),
     ['a0'],
   );
-  // Not again before its interval; then the ones still unknown (not those located).
+  // Not again before the next pass; then the never-looked ones first, then the misses due.
+  t.r.observe(list([...agents, shell]));
   assert.equal(t.located.length, 1);
   t.advance(LOCATE_EVERY_MS);
   t.r.observe(list([...agents, shell]));
   await settle();
-  assert.deepEqual(t.located[1], [`a${LOCATE_MAX}`, `a${LOCATE_MAX + 1}`]);
+  assert.deepEqual(t.located[1].slice(0, 2), [`a${LOCATE_MAX}`, `a${LOCATE_MAX + 1}`]);
+  assert.equal(t.located[1].length, LOCATE_MAX);
+  // One found in is not looked at again so soon.
+  assert.ok(!t.located[1].includes('a0'));
+});
+
+test('a session found nothing in is tried again, later each time, a few times at most', async () => {
+  // The pure schedule.
+  const miss1 = locateResult(undefined, undefined, 0);
+  assert.equal(miss1.misses, 1);
+  assert.equal(locateDue(miss1, LOCATE_EVERY_MS - 1), false);
+  assert.equal(locateDue(miss1, LOCATE_EVERY_MS), true);
+  const miss2 = locateResult(miss1, undefined, 0);
+  assert.equal(locateDue(miss2, LOCATE_EVERY_MS), false);
+  assert.equal(locateDue(miss2, 2 * LOCATE_EVERY_MS), true);
+  let state = miss2;
+  for (let i = 2; i < LOCATE_MISS_MAX; i++) state = locateResult(state, undefined, 0);
+  assert.equal(state.misses, LOCATE_MISS_MAX);
+  assert.equal(locateDue(state, 1e12), false, 'given up after a few');
+  const hit = locateResult(state, [conversation()], 0);
+  assert.deepEqual([hit.misses, locateDue(hit, LOCATE_RECHECK_MS - 1)], [0, false]);
+  assert.equal(locateDue(hit, LOCATE_RECHECK_MS), true);
+  // A new conversation the office collects only later (a fresh Codex): found on a retry.
+  const found = new Map<string, SleepConversation[]>();
+  const t = restorer({ locate: found });
+  const one = list([stats({ id: 'new', argv: ['/usr/local/bin/claude'] })]);
+  t.r.observe(one);
+  await settle();
+  assert.equal(t.r.current()?.sessions.length ?? 0, 0);
+  found.set('new', [conversation()]);
+  t.advance(LOCATE_EVERY_MS);
+  t.r.observe(one);
+  await settle();
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['new'],
+  );
+});
+
+test('what a launch started gives way to a newer look; a newer list gives way to nothing older', async () => {
+  const c2 = conversation({ id: 'c2', nativeId: '1f8a3c1e-1111-4222-8333-944455556666' });
+  const found = new Map([['ao-1', [c2]]]);
+  // Main remembers the conversation its launch started, long ago.
+  const t = restorer({ known: new Map([['ao-1', [conversation()]]]), locate: found });
+  t.seenAt(NOW - LOCATE_RECHECK_MS);
+  const one = list([stats({ id: 'ao-1' })]);
+  t.r.observe(one);
+  await settle();
+  // The agent switched (`/resume`): the look found the other conversation, and it wins.
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.officeId),
+    ['c2'],
+  );
+  // A list found the first one again since the look: the newer evidence wins.
+  t.advance(1);
+  t.seenAt(t.now());
+  t.r.observe(one);
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.officeId),
+    ['c1'],
+  );
+  // Seen recently by main: no look of the restore's own.
+  const fresh = restorer({ known: new Map([['ao-1', [conversation()]]]), locate: found });
+  fresh.r.observe(one);
+  await settle();
+  assert.equal(fresh.located.length, 0);
 });
 
 test('a daemon that says it is stopping changes nothing; its absence afterwards restores', () => {
@@ -543,17 +622,107 @@ test('a conversation already resumed in the new daemon is not restored twice', a
   await settle();
   assert.equal(t.store.list().length, 0);
   assert.deepEqual(t.r.current()!.daemon, NEW);
-  // Without any lookup, its command line names it (`--resume <id>`).
-  const plain = restorer({
+});
+
+test('a fork of the conversation in the new daemon does not count as it running', async () => {
+  // `codex fork <old>` names the old conversation in its command line, but runs another one.
+  const t = restorer({
     file: JSON.stringify({ daemon: OLD, sessions: [entry({ id: 'old' })] }),
+    locate: new Map([['fork', [conversation({ id: 'c9', nativeId: 'f' })]]]),
   });
-  plain.r.observe(
+  t.r.observe(
     list(
-      [stats({ id: 'new-1', argv: ['/usr/local/bin/claude', '--resume', entry().nativeId] })],
+      [
+        stats({
+          id: 'fork',
+          argv: ['/usr/local/bin/claude', '--fork-session', '--resume', entry().nativeId],
+        }),
+      ],
       NEW,
     ),
   );
-  assert.equal(plain.store.list().length, 0);
+  await settle();
+  assert.deepEqual(
+    t.store.list().map((r) => r.id),
+    ['old'],
+  );
+});
+
+test('every unknown session of the new daemon is located, in batches, before the restore', async () => {
+  const many = Array.from({ length: LOCATE_MAX * 2 + 3 }, (_, i) =>
+    stats({ id: `n${i}`, argv: ['/usr/local/bin/claude'] }),
+  );
+  const last = many.at(-1)!.id;
+  const t = restorer({
+    file: JSON.stringify({ daemon: OLD, sessions: [entry({ id: 'old' })] }),
+    // The very last one runs the snapshot's conversation again.
+    locate: new Map([[last, [conversation()]]]),
+  });
+  t.r.observe(list(many, NEW));
+  await settle();
+  await settle();
+  assert.deepEqual(
+    t.located.map((b) => b.length),
+    [LOCATE_MAX, LOCATE_MAX, 3],
+  );
+  assert.equal(t.store.list().length, 0, 'found running in the last batch: not restored');
+});
+
+test('a batch of restored records is written once, and a failed write loses nothing', () => {
+  let writes = 0;
+  let failing = false;
+  let text: string | null = null;
+  const store = new SleepStore({
+    read: () => text,
+    write: (t) => {
+      writes++;
+      if (failing) throw new Error('disk full');
+      text = t;
+    },
+  });
+  for (let i = 0; i < RESTORED_MAX; i++)
+    store.add({ ...entry({ id: `r${i}` }), at: i, restored: { daemon: OLD } });
+  writes = 0;
+  const batch = [1, 2, 3].map((i) => ({
+    ...entry({ id: `b${i}` }),
+    at: NOW + i,
+    restored: { daemon: OLD },
+  }));
+  failing = true;
+  assert.equal(store.addAll(batch), false);
+  assert.equal(writes, 1);
+  // Nothing it would have pushed out is gone, and nothing of the batch is in.
+  assert.equal(store.list().length, RESTORED_MAX);
+  assert.ok(store.get('r0'));
+  assert.equal(store.get('b1'), undefined);
+  failing = false;
+  writes = 0;
+  assert.equal(store.addAll(batch), true);
+  assert.equal(writes, 1);
+  assert.ok(store.get('b3'));
+  assert.equal(store.get('r0'), undefined);
+});
+
+test('a clear that could not be written is tried again', () => {
+  let failing = false;
+  const snapshotFile = {
+    text: null as string | null,
+    read: () => snapshotFile.text,
+    write: (t: string) => {
+      if (failing) throw new Error('disk full');
+      snapshotFile.text = t;
+    },
+  };
+  const t = restorer({ known: new Map([['ao-1', [conversation()]]]), snapshotFile });
+  t.r.observe(list([stats({ id: 'ao-1' })]));
+  assert.ok(snapshotFile.text && snapshotFile.text !== 'null');
+  failing = true;
+  t.enable(false);
+  t.r.prefsChanged();
+  assert.notEqual(snapshotFile.text, 'null');
+  failing = false;
+  t.r.observe(list([stats({ id: 'ao-1' })]));
+  assert.equal(snapshotFile.text, 'null');
 });
 
 test('restored records never push out conversations put to sleep', () => {

@@ -52,9 +52,45 @@ export interface RestoreSnapshot {
 /** At most this many sessions are kept in the snapshot. */
 export const RESTORE_MAX = 100;
 
-/** A live agent session main does not know is located at most this often, this many at once. */
-export const LOCATE_EVERY_MS = 5 * 60_000;
+/**
+ * Locating the conversation of a live agent session (`TermRestorerDeps.locate`): at most
+ * `LOCATE_MAX` sessions a pass, a pass at most every `LOCATE_PASS_MS`. A session found nothing in
+ * is tried again after `LOCATE_EVERY_MS`, then twice as long each time, `LOCATE_MISS_MAX` times
+ * at most (a conversation the office has not collected yet shows up later); one found in is
+ * looked at again every `LOCATE_RECHECK_MS` (its agent may have switched conversations).
+ */
 export const LOCATE_MAX = 8;
+export const LOCATE_PASS_MS = 60_000;
+export const LOCATE_EVERY_MS = 5 * 60_000;
+export const LOCATE_RECHECK_MS = 10 * 60_000;
+export const LOCATE_MISS_MAX = 5;
+
+/** What the last looks found in a session: its conversations (null: none found) and when. */
+export interface LocateState {
+  at: number;
+  found: SleepConversation[] | null;
+  /** Looks in a row that found nothing. */
+  misses: number;
+}
+
+/** Whether a session is due to be located (again). */
+export function locateDue(state: LocateState | undefined, now: number): boolean {
+  if (!state) return true;
+  if (state.found) return now - state.at >= LOCATE_RECHECK_MS;
+  if (state.misses >= LOCATE_MISS_MAX) return false;
+  return now - state.at >= LOCATE_EVERY_MS * 2 ** Math.max(0, state.misses - 1);
+}
+
+/** The state after a look: `found` undefined is a miss. */
+export function locateResult(
+  before: LocateState | undefined,
+  found: SleepConversation[] | undefined,
+  now: number,
+): LocateState {
+  return found
+    ? { at: now, found, misses: 0 }
+    : { at: now, found: null, misses: (before?.found ? 0 : (before?.misses ?? 0)) + 1 };
+}
 
 export const sameDaemon = (a: DaemonMark | null, b: DaemonMark | null) =>
   !!a && !!b && a.pid === b.pid && a.startedAt === b.startedAt;
@@ -124,8 +160,6 @@ export interface RestoreContext {
   asleep: Pick<SleptSession, 'id' | 'officeId'>[];
   /** Office conversation ids running in live sessions of the new daemon. */
   running: Iterable<string>;
-  /** The command lines of the new daemon's live sessions (a resume names its conversation). */
-  commands?: string[][];
   /** Excluded from the office now (its project, its agent turned off): never restored. */
   excluded?: (entry: RestoreEntry) => boolean | null;
 }
@@ -145,12 +179,9 @@ export function restoredRecords(
   if (!snapshot || sameDaemon(snapshot.daemon, current)) return [];
   const taken = new Set([...context.asleep.map((r) => r.officeId), ...context.running]);
   const ids = new Set(context.asleep.map((r) => r.id));
-  const commands = context.commands ?? [];
   const out: SleptSession[] = [];
   for (const entry of snapshot.sessions) {
     if (ids.has(entry.id) || taken.has(entry.officeId)) continue;
-    // Resumed already in the new daemon, though main does not know it yet (`--resume <id>`).
-    if (commands.some((argv) => argv.includes(entry.nativeId))) continue;
     if (context.excluded?.(entry) === true) continue;
     taken.add(entry.officeId);
     out.push({ ...entry, at: now, restored: { daemon: snapshot.daemon } });
@@ -189,6 +220,17 @@ export function parseSnapshot(text: string | null): RestoreSnapshot | null {
   }
 }
 
+/** What main knows of a session's conversations, and when it saw that. */
+export interface KnownConversations {
+  conversations: SleepConversation[];
+  /**
+   * When it was seen (a list found it, a launch started it; epoch ms). Its agent may have
+   * switched conversations since (`/resume`, `/new`): a newer look (`locate`) replaces it, and
+   * one older than `LOCATE_RECHECK_MS` is looked at again.
+   */
+  at: number;
+}
+
 export interface TermRestorerDeps {
   /**
    * Settings › 터미널's option, with the built-in terminal on
@@ -197,14 +239,13 @@ export interface TermRestorerDeps {
    */
   enabled(): boolean | null;
   /**
-   * The office conversations main knows run in each of these live sessions; a session left out
-   * is not known now (located later, or its earlier entry kept).
+   * The office conversations main knows run in each of these live sessions (a list found them,
+   * a launch started them), with when; a session left out is not known now.
    */
-  conversations(sessions: SessionStats[]): Map<string, SleepConversation[]>;
+  conversations(sessions: SessionStats[]): Map<string, KnownConversations>;
   /**
-   * Locates the office conversations in these live sessions (cached lookups): only for agent
-   * sessions main does not know, a few at a time (`LOCATE_MAX`), at most every
-   * `LOCATE_EVERY_MS`, and once before a restore when the new daemon runs sessions not known.
+   * Locates the office conversations in these live sessions (cached lookups); a session left
+   * out of the answer had none found. Bounded: see `LOCATE_MAX` and the intervals above.
    */
   locate?(sessions: SessionStats[]): Promise<Map<string, SleepConversation[]>>;
   /** Excluded from the office now (null: not known). */
@@ -219,14 +260,15 @@ export interface TermRestorerDeps {
 /** The snapshot kept up to date from the lists the app reads, and turned into asleep rows. */
 export class TermRestorer {
   private snapshot: RestoreSnapshot | null | undefined;
+  /** The text last written for sure ('' : nothing kept), so a failed write is tried again. */
   private written: string | undefined;
   private readonly now: () => number;
   /** Sessions asked to end (their entries, to put back if the end failed), until seen gone. */
   private ending = new Map<string, RestoreEntry | undefined>();
-  /** What `locate` found in live sessions main did not know. */
-  private located = new Map<string, SleepConversation[]>();
+  /** What the looks (`locate`) found in live sessions. */
+  private located = new Map<string, LocateState>();
   private locating = false;
-  private lastLocate = Number.NEGATIVE_INFINITY;
+  private lastPass = Number.NEGATIVE_INFINITY;
   /** The earlier daemon whose restore has located the new daemon's unknown sessions first. */
   private restoreLocated: string | null = null;
   private last: ListResult | null = null;
@@ -245,15 +287,17 @@ export class TermRestorer {
   }
 
   private save(next: RestoreSnapshot | null) {
+    this.load();
     this.snapshot = next;
-    // Written only when it changed: a list comes every few seconds while one is shown.
+    // Written only when it differs from what was last written for sure (a failed write, a clear
+    // included, is tried again by the next save).
     const text = next && next.sessions.length ? JSON.stringify(next) : '';
     if (text === this.written) return;
     try {
       this.deps.file.write(text || 'null');
       this.written = text;
     } catch {
-      /* kept in memory: the next list tries again */
+      /* kept in memory: the next save tries again */
     }
   }
 
@@ -264,7 +308,27 @@ export class TermRestorer {
 
   /** The settings changed: turned off, nothing is kept (whether or not a daemon answers). */
   prefsChanged() {
-    if (this.deps.enabled() === false && this.load()) this.save(null);
+    if (this.deps.enabled() === false) this.save(null);
+  }
+
+  /** What is known of each live session: main's own knowledge, or a newer look. */
+  private known(live: SessionStats[]) {
+    const main = live.length
+      ? this.deps.conversations(live)
+      : new Map<string, KnownConversations>();
+    const out = new Map<string, SleepConversation[]>();
+    /** Seen recently by main itself: no look of the restore's own needed. */
+    const fresh = new Set<string>();
+    const now = this.now();
+    for (const s of live) {
+      const own = main.get(s.id);
+      const looked = this.located.get(s.id);
+      // The newer evidence wins: what main saw, or what a look found since.
+      if (looked?.found && (!own || looked.at > own.at)) out.set(s.id, looked.found);
+      else if (own) out.set(s.id, own.conversations);
+      if (own && now - own.at < LOCATE_RECHECK_MS) fresh.add(s.id);
+    }
+    return { conversations: out, fresh };
   }
 
   /**
@@ -278,7 +342,7 @@ export class TermRestorer {
     if (on === null) return [];
     if (!on) {
       // Off: nothing is kept, so turning it on later never brings back old sessions.
-      if (this.load()) this.save(null);
+      this.save(null);
       return [];
     }
     // Ending all its sessions with itself: they are not ended one by one, nothing changes.
@@ -291,12 +355,7 @@ export class TermRestorer {
     // Asked to end, now seen gone (ended, forgotten, another daemon): no longer held out.
     for (const id of [...this.ending.keys()]) if (!liveIds.has(id)) this.ending.delete(id);
     for (const id of [...this.located.keys()]) if (!liveIds.has(id)) this.located.delete(id);
-    const found = live.length ? this.deps.conversations(live) : new Map();
-    const conversations = new Map<string, SleepConversation[]>();
-    for (const s of live) {
-      const c = found.get(s.id) ?? this.located.get(s.id);
-      if (c) conversations.set(s.id, c);
-    }
+    const { conversations, fresh } = this.known(live);
     const excluded = (e: RestoreEntry) => this.deps.excluded?.(e) === true;
     const known = new Map<string, RestoreEntry | null>();
     for (const s of live) {
@@ -306,17 +365,18 @@ export class TermRestorer {
         known.set(s.id, entry && !excluded(entry) ? entry : null);
       }
     }
+    const agents = live.filter((s) => anyAgentCli(s.argv[0] ?? '') && !this.ending.has(s.id));
     let added: SleptSession[] = [];
     if (snapshot && snapshot.sessions.length && !sameDaemon(snapshot.daemon, current)) {
-      // The new daemon runs sessions main does not know: located once first (one of them may
-      // be a conversation of the snapshot, resumed already).
+      // The new daemon runs agent sessions main does not know: every one is located first, a
+      // batch at a time (one of them may be a conversation of the snapshot, resumed already).
       const key = `${snapshot.daemon.pid}:${snapshot.daemon.startedAt}`;
-      const unknown = live.filter((s) => !conversations.has(s.id) && anyAgentCli(s.argv[0] ?? ''));
+      const unknown = agents.filter((s) => !conversations.has(s.id) && !this.located.has(s.id));
       if (unknown.length && this.deps.locate && this.restoreLocated !== key) {
         // A look of its own is under way: the next list starts this one.
         if (this.locating) return [];
         this.restoreLocated = key;
-        this.locate(unknown, true);
+        this.locate(unknown.slice(0, RESTORE_MAX));
         return [];
       }
       if (this.locating && this.restoreLocated === key) return [];
@@ -326,69 +386,63 @@ export class TermRestorer {
         {
           asleep: this.deps.store.list(),
           running: [...conversations.values()].flatMap((cs) => cs.map((c) => c.id)),
-          commands: live.map((s) => s.argv),
           excluded,
         },
         this.now(),
       );
-      // Kept for good, or not at all: a record not written is taken back and the snapshot
-      // stays, so the next list tries again.
-      const kept = records.map((r) => this.deps.store.add(r));
-      if (kept.some((ok) => !ok)) {
-        for (const r of records) this.deps.store.remove(r.id);
-        return [];
-      }
+      // Kept for good (one write), or not at all: the snapshot then stays for the next list.
+      if (records.length && !this.deps.store.addAll(records)) return [];
       added = records;
     }
     if (list) {
       const next = nextSnapshot(snapshot, list, known);
       this.save({ ...next, sessions: next.sessions.filter((e) => !excluded(e)) });
-      this.locateUnknown(live, conversations, next);
+      this.locateDue(agents.filter((s) => !fresh.has(s.id)));
     } else this.save(null);
     return added;
   }
 
-  /** Now and then, the live agent sessions neither known nor kept are located (bounded). */
-  private locateUnknown(
-    live: SessionStats[],
-    conversations: Map<string, SleepConversation[]>,
-    snapshot: RestoreSnapshot,
-  ) {
+  /** A pass now and then: the agent sessions due to be located (again), the oldest first. */
+  private locateDue(candidates: SessionStats[]) {
     if (!this.deps.locate || this.locating) return;
-    if (this.now() - this.lastLocate < LOCATE_EVERY_MS) return;
-    const kept = new Set(snapshot.sessions.map((e) => e.id));
-    const unknown = live.filter(
-      (s) =>
-        !conversations.has(s.id) &&
-        !kept.has(s.id) &&
-        !this.ending.has(s.id) &&
-        anyAgentCli(s.argv[0] ?? ''),
-    );
-    if (!unknown.length) return;
-    this.lastLocate = this.now();
-    this.locate(unknown, false);
+    if (this.now() - this.lastPass < LOCATE_PASS_MS) return;
+    const now = this.now();
+    const due = candidates
+      .filter((s) => locateDue(this.located.get(s.id), now))
+      .sort(
+        (a, b) =>
+          (this.located.get(a.id)?.at ?? Number.NEGATIVE_INFINITY) -
+          (this.located.get(b.id)?.at ?? Number.NEGATIVE_INFINITY),
+      );
+    if (!due.length) return;
+    this.lastPass = now;
+    this.locate(due.slice(0, LOCATE_MAX));
   }
 
-  private locate(sessions: SessionStats[], forRestore: boolean) {
-    const some = sessions.slice(0, LOCATE_MAX);
+  /**
+   * Locates these sessions, `LOCATE_MAX` at a time, one batch after another; then looks at the
+   * latest list again, so what was found reaches the snapshot (or the restore waiting for it).
+   */
+  private locate(sessions: SessionStats[]) {
     this.locating = true;
-    void this.deps.locate!(some)
-      .then((found) => {
-        // Every one asked is known now: what was found, or nothing (a shell, no conversation).
-        for (const s of some) this.located.set(s.id, found.get(s.id) ?? []);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        this.locating = false;
-        // The restore waited for it: done now, from the latest list.
-        if (forRestore) {
-          try {
-            this.observe(this.last);
-          } catch {
-            /* the next list tries again */
-          }
-        }
-      });
+    void (async () => {
+      for (let i = 0; i < sessions.length; i += LOCATE_MAX) {
+        const batch = sessions.slice(i, i + LOCATE_MAX);
+        const found = await this.deps.locate!(batch).catch(() => null);
+        if (!found) continue;
+        const now = this.now();
+        for (const s of batch)
+          this.located.set(s.id, locateResult(this.located.get(s.id), found.get(s.id), now));
+      }
+    })().finally(() => {
+      this.locating = false;
+      try {
+        // Only sessions the latest list still has count (`observe` forgets the others).
+        this.observe(this.last);
+      } catch {
+        /* the next list tries again */
+      }
+    });
   }
 
   /** The person ended it (or the app did, to sleep or hand it over): never restored. */
