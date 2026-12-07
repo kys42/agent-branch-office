@@ -386,23 +386,24 @@ export class CardWindows {
       if (listed) attempt.away = cardWindowsAway(now);
       const outcome = cardReadOutcome({
         listed: !!listed,
-        moot: listed ? this.mootReason(e, attempt) : null,
+        moot: this.mootReason(e, attempt),
         appActive: active(),
         visible: e.window.isVisible(),
         activates: cardActivatesApp(e.pin, now),
       });
+      if (outcome === 'activated') {
+        attempt.activated = true;
+        app.focus({ steal: true });
+        e.window.focus();
+        e.window.webContents.focus();
+      }
       this.noteRead(e, outcome, now);
-      if (outcome !== 'activated') return;
-      attempt.activated = true;
-      app.focus({ steal: true });
-      e.window.focus();
-      e.window.webContents.focus();
     });
   }
   /**
    * Logs what a reading of the window server did for a card (#486): whether it could be read, and
    * if so why it did or did not activate the app — so a card that still sends the keys elsewhere
-   * says why. The card smoke reads the same from `agentOfficeCardRead`.
+   * says why. The card smoke, which asks for it, gets a window snapshot too (`agentOfficeCardRead`).
    */
   private noteRead(e: Entry, outcome: CardReadOutcome, others: OtherAppWindow[]) {
     const reading = lastSpacesReading();
@@ -413,7 +414,13 @@ export class CardWindows {
       windows: reading?.ids?.length ?? null,
     };
     writeCardFocusLog(cardFocusLine('read', Date.now(), null, { window: e.window.id, read }));
-    (globalThis as { agentOfficeCardRead?: unknown }).agentOfficeCardRead = {
+    // The window snapshot below is for the card smoke only (it asks for it), never a person's app.
+    const probe = globalThis as {
+      agentOfficeCardReadProbe?: boolean;
+      agentOfficeCardRead?: unknown;
+    };
+    if (!probe.agentOfficeCardReadProbe) return;
+    probe.agentOfficeCardRead = {
       ...read,
       away: cardWindowsAway(others),
       reading,

@@ -158,7 +158,9 @@ test('a window-server reading says what it did for the card', () => {
   assert.equal(cardReadOutcome({ ...read, appActive: null }), 'activated');
   assert.equal(cardReadOutcome({ ...read, activates: false }), 'away');
   // A failed reading never activates, whatever else holds.
-  assert.equal(cardReadOutcome({ ...read, listed: false, moot: 'left' }), 'unread');
+  assert.equal(cardReadOutcome({ ...read, listed: false }), 'unread');
+  // A Space change while reading drops the list too: said as the person leaving, not a failure.
+  assert.equal(cardReadOutcome({ ...read, listed: false, moot: 'left' }), 'left');
   assert.equal(cardReadOutcome({ ...read, moot: 'pointer-off' }), 'pointer-off');
   assert.equal(cardReadOutcome({ ...read, appActive: true }), 'active');
   assert.equal(cardReadOutcome({ ...read, visible: false }), 'hidden');

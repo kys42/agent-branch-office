@@ -307,8 +307,10 @@ try {
       const on = at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height;
       return { on, center: { x: b.x + Math.round(b.width / 2), y: b.y + 60 } };
     }, bId);
-    if (!pointer.on && process.env.CI)
-      // CI only: a hosted runner's pointer, never a person's.
+    // GitHub-hosted runners only: a throwaway machine's pointer, never a person's (AGENTS.md).
+    const hosted =
+      process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+    if (!pointer.on && hosted)
       execFileSync('/usr/bin/osascript', [
         '-l',
         'JavaScript',
@@ -351,27 +353,48 @@ try {
     // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
     await app.evaluate(() => {
       delete globalThis.agentOfficeOnScreen;
+      delete globalThis.agentOfficeSpacesReading;
       delete globalThis.agentOfficeCardRead;
+      globalThis.agentOfficeCardReadProbe = true;
     });
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
     await b.evaluate(() => window.office.card('focus'));
-    // What the real reading returned and what the card made of it (desktop/card-windows.ts
-    // `noteRead`), printed so a failure here says why.
-    const realRead = () =>
+    // The real window server was read (by the press, or as the pointer came onto the card, which
+    // the press then used): a usable list with the big office on it, so nothing on another Space.
+    const realReading = () =>
       app.evaluate(() =>
-        globalThis.agentOfficeCardRead?.reading?.source === 'window-server'
-          ? globalThis.agentOfficeCardRead
+        globalThis.agentOfficeSpacesReading?.source === 'window-server'
+          ? globalThis.agentOfficeSpacesReading
           : null,
       );
-    await expect.poll(realRead, { timeout: 8_000 }).not.toBeNull();
-    const read = await realRead();
-    console.log('card read (real window server):', JSON.stringify(read));
-    // The real reading ran and gave a usable list with the big office on it (so not elsewhere),
-    // and the card acted on it — not a stand-in.
-    assert.equal(read.reading.status, 'ok', `window server read: ${JSON.stringify(read)}`);
-    assert.equal(read.outcome, 'activated', `card read: ${JSON.stringify(read)}`);
-    await expect.poll(() => appFocusCalls(), { timeout: 5_000 }).toBeGreaterThan(0);
+    await expect.poll(realReading, { timeout: 8_000 }).not.toBeNull();
+    const reading = await realReading();
+    const office = await mw.evaluate((w) => w.getMediaSourceId());
+    // What the press made of it when it read (desktop/card-windows.ts `noteRead`), printed so a
+    // failure here says why; absent when it used a reading taken as the pointer came on.
+    const diagnosis = () =>
+      app.evaluate(() => ({
+        read: globalThis.agentOfficeCardRead ?? null,
+        reading: globalThis.agentOfficeSpacesReading ?? null,
+      }));
+    console.log('card read (real window server):', office, JSON.stringify(await diagnosis()));
+    assert.equal(reading.status, 'ok', `window server read: ${JSON.stringify(reading)}`);
+    assert.ok(
+      reading.ids.includes(Number(/^window:(\d+):/.exec(office)?.[1])),
+      `the big office is listed on screen: ${office} ${JSON.stringify(reading)}`,
+    );
+    await expect
+      .poll(() => appFocusCalls(), {
+        timeout: 5_000,
+        message: 'the press activates the app once the real reading says the office is here',
+      })
+      .toBeGreaterThan(0)
+      .catch(async (error) => {
+        console.log('card read at failure:', JSON.stringify(await diagnosis()));
+        throw error;
+      });
+    await app.evaluate(() => delete globalThis.agentOfficeCardReadProbe);
     await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
   }

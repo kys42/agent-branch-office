@@ -143,8 +143,8 @@ export function cardMoot(card: {
 
 /**
  * What one reading of the window server (desktop/spaces.ts `readSpaces`) did for a card held back
- * from activating the app (`activateOnceRead`): `unread` — it could not be read; the ask no longer
- * stood (a `CardMoot`); `active` — the app was active by then; `hidden` — the card was gone;
+ * from activating the app (`activateOnceRead`): the ask no longer stood (a `CardMoot`; a Space
+ * change while reading, which also drops the list, is `left`); `unread` — it could not be read; `active` — the app was active by then; `hidden` — the card was gone;
  * `away` — another window of the app is on another Space indeed; `activated` — it asked macOS to
  * activate the app.
  */
@@ -157,8 +157,9 @@ export function cardReadOutcome(card: {
   visible: boolean;
   activates: boolean;
 }): CardReadOutcome {
-  if (!card.listed) return 'unread';
+  // The ask no longer standing comes first: a Space change while reading also drops the list.
   if (card.moot) return card.moot;
+  if (!card.listed) return 'unread';
   if (card.appActive === true) return 'active';
   if (!card.visible) return 'hidden';
   return card.activates ? 'activated' : 'away';
