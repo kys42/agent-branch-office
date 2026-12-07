@@ -67,6 +67,10 @@ jobs:
                 test "$(jq -r .conclusion <<< "$core")" = success
                 exit 0
               fi
+              if [[ $(jq -r .status <<< "$run") == completed ]]; then
+                echo "::error::Main CI finished without a completed core job: $(jq -r .html_url <<< "$run")"
+                exit 1
+              fi
             fi
             sleep 20
           done
