@@ -96,6 +96,27 @@ export const shell = {
     keys: '⌘1–9 select · ⌘⇧[ ] move · ⌘W close',
     close: 'Close (the sessions keep running)',
   },
+  /** The manager's "+" (#496): a new agent session (the launch sheet) or a plain shell. */
+  managerAdd: {
+    add: 'New session',
+    addTitle: 'Add a session (⌘N)',
+    addIn: (name: string) => `Add a session in ${name}`,
+    sessions: 'Sessions',
+    menu: 'Add a session',
+    agent: 'New agent session…',
+    agentTitle: 'Start an agent here with the launch sheet',
+    shell: 'Empty terminal',
+    shellTitle: 'Open your login shell, no agent, as a new built-in session',
+    folders: 'Open an empty terminal in',
+    back: 'Back',
+    loading: 'Checking…',
+    agentUnavailable: 'No launch destination works on this computer.',
+    noProject:
+      'The office has no conversation in this folder to start from. Use the top + instead.',
+    noProjects: 'The office has no project folder to start in yet.',
+    noFolder: 'This folder cannot be opened now.',
+    opening: 'Opening an empty terminal…',
+  },
   /** Both terminal windows: find bar, right-click menu and text size (⌘F, ⌘=, ⌘-, ⌘0). */
   view: {
     find: 'Find',

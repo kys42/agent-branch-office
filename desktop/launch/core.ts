@@ -47,6 +47,11 @@ export interface LaunchTarget {
   skipPermissions?: boolean;
   /** A remote office's launch: never brings anything to the front of this computer. */
   background?: boolean;
+  /**
+   * Asked from the terminal manager's "+" (#496): a built-in session it starts is shown there,
+   * selected, whatever 터미널로 이동 시 says (the person is already looking at that window).
+   */
+  shownIn?: 'manager';
   /** An agent CLI already resolved by the caller (a remote launch). */
   executable?: string;
   /** new / fork: the conversation id chosen for this start where the agent takes one. */

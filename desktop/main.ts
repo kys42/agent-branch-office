@@ -23,7 +23,8 @@ import {
 } from '../src/shared/launch.js';
 import { clipText, LAUNCH_CONFIRM_LIMITS, type ClipLimits } from '../src/shared/launch-confirm.js';
 import { runCommand } from '../server/adapters/claude-live.js';
-import { describeShell, MiniShells } from './mini-shell.js';
+import { describeShell, loginShell, MiniShells } from './mini-shell.js';
+import { startShell, termAddOptions, type TermShellDeps } from './term-add.js';
 import { ShellWindows } from './shell-windows.js';
 import { TermWindows } from './term-windows.js';
 import { TermManagerWindow } from './term-manager.js';
@@ -83,6 +84,7 @@ import {
 import { popupFloats } from '../src/shared/popup-window.js';
 import { parseShellWindowTarget } from '../src/shared/shell-window.js';
 import { parseShellCommand, validShellInput } from '../src/shared/mini-shell.js';
+import { shellFolders } from '../src/shared/term-add.js';
 import { OrcaLaunch } from './orca-launch.js';
 import { findOrcaTab, focusOrcaTab, lookupOrcaTab, orcaTabTarget } from './orca-tabs.js';
 import { matchSleeping, type SleepingLookup } from './orca-sleeping.js';
@@ -539,8 +541,11 @@ async function terminateDaemon(builtin: TermBuiltin, knownPid?: number): Promise
   }
   return gone(2_000);
 }
-/** Opens the terminal manager (set once the built-in terminal views exist). */
-let openTermManager: (() => Promise<unknown>) | undefined;
+/**
+ * Opens the terminal manager, showing `session` when one is named (set once the built-in
+ * terminal views exist).
+ */
+let openTermManager: ((session?: string) => Promise<unknown>) | undefined;
 /** Remembers which conversation a built-in launch started in a session (#458, set with the views). */
 let rememberLaunch: ((session: string, target: LaunchTarget) => void) | undefined;
 /** The office's settings changed (#494: the restore option turned off clears its snapshot). */
@@ -1052,8 +1057,21 @@ function trustedTerm(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFram
 }
 /** The terminal manager's own IPC (its list, selection, previews) trusts that window only. */
 function trustedManager(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) {
-  if (termManager.owns(e.sender) && e.senderFrame === e.sender.mainFrame) return;
+  if (fromManager(e)) return;
   throw new Error(m().desktop.untrustedWindow);
+}
+/** The terminal manager window, from its own top frame. */
+const fromManager = (e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) =>
+  !!termManager?.owns(e.sender) && e.senderFrame === e.sender.mainFrame;
+/** What the manager window may ask the service: the office, for its "+" launch sheet (#496). */
+const MANAGER_CALLS = new Set(['snapshot']);
+/**
+ * The launch sheet's IPC (launching, its options, going to or copying what it started) also
+ * trusts the terminal manager, whose "+" opens the same sheet (#496).
+ */
+function trustedLauncher(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) {
+  if (fromManager(e)) return;
+  trusted(e);
 }
 /** The mini terminal's IPC also trusts its own windows (and nothing else does). */
 function trustedShell(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) {
@@ -1311,7 +1329,7 @@ function setupBuiltinViews(
     termManager.show(anchor, target, { float, inactive });
     return m().desktop.terminal.builtinOpened;
   };
-  openTermManager = () => showManager();
+  openTermManager = (session) => showManager(session);
   /**
    * "Go to its terminal" for a built-in session: the terminal manager showing it, or its own
    * window, as Settings chose (터미널로 이동 시). Refused while screen content is hidden, or once
@@ -1968,6 +1986,34 @@ function setupBuiltinViews(
     },
   );
   /**
+   * The manager's "빈 터미널" (#496, desktop/term-add.ts): the folders it offers are the built-in
+   * sessions' and the office's local conversations' (newest first), then home.
+   */
+  const shellDeps: TermShellDeps = {
+    supported: builtinSupported(),
+    enabled: () => delivery.latest?.preferences?.builtinTerminal === true,
+    hidden: () => !!delivery.latest?.preferences?.privacy,
+    home: os.homedir(),
+    folders: async () =>
+      shellFolders({
+        rows: ((await builtin.listing(false).catch(() => null))?.sessions ?? []).map((s) => ({
+          cwd: s.cwd,
+          at: s.createdAt,
+        })),
+        sessions: delivery.latest?.sessions ?? [],
+        home: os.homedir(),
+      }),
+    loginShell: () => loginShell(),
+    directory: defaultResumeDeps.directory,
+    terminals: builtin,
+    // An earlier install's daemon cannot read protected folders: handed over first (#458).
+    preflight: (cwd) =>
+      daemonCtl.preflight(
+        { cwd },
+        async (options) => (await dialog.showMessageBox(options)).response,
+      ),
+  };
+  /**
    * The terminal manager's own requests: the same list as Settings, which session it shows
    * (checked against the daemon's list), previews of a few others, and the same actions as
    * Settings (its own window, hiding that window, ending after main's confirmation).
@@ -1977,6 +2023,24 @@ function setupBuiltinViews(
     async (e, op: unknown, arg: unknown, act: unknown): Promise<unknown> => {
       trustedManager(e);
       switch (op) {
+        case 'adds':
+          return termAddOptions(shellDeps);
+        case 'shell': {
+          let session: string;
+          try {
+            session = await startShell(shellDeps, arg);
+          } catch (error) {
+            throw new Error(
+              (error as Error).message === 'bad shell folder'
+                ? m().desktop.badRequest
+                : (error as Error).message,
+            );
+          }
+          // Ended right after it started: said, and the manager shows why.
+          daemonCtl.watchLaunch(session);
+          await showManager(session).catch(() => undefined);
+          return session;
+        }
         case 'list':
           return listing();
         case 'selected':
@@ -2273,7 +2337,7 @@ function setupIPC() {
     return 'revealed';
   });
   ipcMain.handle('office:copy', (e, text) => {
-    trustedReader(e);
+    if (!fromManager(e)) trustedReader(e);
     if (typeof text !== 'string' || text.length > 200_000) throw new Error(m().desktop.badRequest);
     clipboard.writeText(text);
   });
@@ -2300,6 +2364,9 @@ function setupIPC() {
       throw new Error(m().desktop.untrustedWindow);
     if (quickSwitch?.owns(e.sender)) {
       if (!fromSwitch(e) || !SWITCH_CALLS.has(method)) throw new Error(m().desktop.untrustedWindow);
+    } else if (termManager?.owns(e.sender)) {
+      if (!fromManager(e) || !MANAGER_CALLS.has(method))
+        throw new Error(m().desktop.untrustedWindow);
     } else trustedReader(e);
     if (
       typeof method !== 'string' ||
@@ -2572,6 +2639,9 @@ function setupIPC() {
           daemonControl?.watchLaunch(id);
           const wake = waking.get(`${target.provider}:${target.nativeId ?? ''}`);
           if (wake) return wake(id);
+          // Started from the terminal manager's "+" (#496): selected there.
+          if (target.shownIn === 'manager')
+            return void openTermManager?.(id).catch(() => undefined);
           if (delivery.latest?.preferences?.builtinTerminalWindow !== false)
             void builtinTerminals.show?.(id).catch(() => undefined);
         },
@@ -2836,22 +2906,26 @@ function setupIPC() {
     throw new Error(m().desktop.badRequest);
   };
   ipcMain.handle('office:launch', async (e, raw: unknown): Promise<LaunchResult> => {
-    trusted(e);
+    trustedLauncher(e);
     const request = launchRequestSchema.safeParse(raw);
     if (!request.success) throw new Error(m().desktop.badRequest);
     const { destination, action } = request.data;
-    const target = await launchTarget(request.data.intent);
+    const target: LaunchTarget = {
+      ...(await launchTarget(request.data.intent)),
+      // From the terminal manager's "+": a built-in session it starts is selected there.
+      ...(fromManager(e) && { shownIn: 'manager' as const }),
+    };
     if (action === 'probe')
       return { state: 'probed', destination, probe: await launchCore.probe(target, destination) };
     if (action === 'open') return openLaunch(e, target, destination);
     return launchResult(destination, await launch(e, target, destination));
   });
   ipcMain.handle('office:launch-support', (e): LaunchSupport => {
-    trusted(e);
+    trustedLauncher(e);
     return launchCore.support();
   });
   ipcMain.handle('office:launch-options', async (e, raw: unknown): Promise<LaunchOptions> => {
-    trusted(e);
+    trustedLauncher(e);
     return launchCore.options(await launchTarget(raw));
   });
   setupMiniShell();
@@ -2909,7 +2983,7 @@ function setupIPC() {
    * main finds the workspace again, fresh: a window names the conversation, never a folder.
    */
   ipcMain.handle('office:orca-reveal', async (e, id?: unknown): Promise<OrcaRevealResult> => {
-    trusted(e);
+    trustedLauncher(e);
     if (typeof id !== 'string' || id.length > 400 || isRemoteId(id)) return orcaLaunch.reveal();
     const s: Session | undefined = await bridge.call('detail', [id]).catch(() => undefined);
     const found: SleepingLookup = s
@@ -3135,7 +3209,7 @@ function setupIPC() {
     return sendTargets(ids);
   });
   ipcMain.handle('office:jump', async (e, id): Promise<JumpResult> => {
-    trusted(e);
+    trustedLauncher(e);
     const known = await identity(id);
     // The message queue and the visible screen are separate destinations.
     const screen = await screenOf(known, true);

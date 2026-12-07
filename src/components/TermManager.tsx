@@ -3,6 +3,7 @@ import {
   AppWindow,
   EyeOff,
   Moon,
+  Plus,
   Power,
   RotateCcw,
   SquareTerminal,
@@ -16,6 +17,9 @@ import { isMac } from '../lib/platform';
 import { shortPath } from '../lib/format';
 import { OnTopButton, usePopupOnTop } from './WindowPin';
 import { TermDaemonStatus } from './TermDaemonStatus';
+import { TermAddMenu } from './TermAddMenu';
+import { LaunchSheet } from './LaunchSheet';
+import { useTermAdd } from '../lib/useTermAdd';
 import {
   BUILTIN_LIST_REFRESH_MS,
   formatBytes,
@@ -122,6 +126,18 @@ export function TermManagerWindow() {
     },
     [service],
   );
+
+  // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
+  // new session is chosen here.
+  const add = useTermAdd({
+    hidden,
+    groups,
+    notify: setNote,
+    created: (id) => {
+      void refresh();
+      void choose(id);
+    },
+  });
 
   // The list, now and every few seconds while the window is seen.
   useEffect(() => {
@@ -392,6 +408,22 @@ export function TermManagerWindow() {
       <TermDaemonStatus health={listing?.health} variant="banner" onDone={() => void refresh()} />
       <div className="term-manager-body">
         <nav className="term-manager-list" aria-label={s.list}>
+          <div className="term-manager-list-head">
+            <span>{t.shell.managerAdd.sessions}</span>
+            <button
+              type="button"
+              ref={add.headerButton}
+              className="mini-shell-btn icon term-manager-add"
+              aria-label={t.shell.managerAdd.add}
+              title={t.shell.managerAdd.addTitle}
+              aria-haspopup="menu"
+              aria-expanded={add.menu?.scope.at === 'header' || undefined}
+              disabled={add.busy}
+              onClick={(e) => add.toggle({ at: 'header' }, e.currentTarget)}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
           {hidden && <p className="term-manager-hint">{s.hidden}</p>}
           {empty && <p className="term-manager-hint">{empty}</p>}
           <ul>
@@ -409,6 +441,21 @@ export function TermManagerWindow() {
                   >
                     <span>{group.name}</span>
                     <span className="term-manager-group-count">{group.rows.length}</span>
+                    <button
+                      type="button"
+                      className="mini-shell-btn icon term-manager-add"
+                      aria-label={t.shell.managerAdd.addIn(group.name)}
+                      title={t.shell.managerAdd.addIn(group.name)}
+                      aria-haspopup="menu"
+                      aria-expanded={
+                        (add.menu?.scope.at === 'group' && add.menu.scope.key === group.key) ||
+                        undefined
+                      }
+                      disabled={add.busy}
+                      onClick={(e) => add.toggle(add.groupScope(group), e.currentTarget)}
+                    >
+                      <Plus size={11} />
+                    </button>
                   </div>
                 )}
                 <ul>
@@ -644,6 +691,21 @@ export function TermManagerWindow() {
           )}
         </main>
       </div>
+      {add.menu && (
+        <TermAddMenu
+          key={add.menu.scope.at === 'group' ? `g:${add.menu.scope.key}` : 'header'}
+          scope={add.menu.scope}
+          anchor={add.menu.anchor}
+          items={add.items}
+          options={add.options}
+          onAgent={add.agent}
+          onShell={add.shell}
+          onClose={add.close}
+        />
+      )}
+      {add.sheet && (
+        <LaunchSheet entry={add.sheet} privacy={hidden} notify={setNote} onClose={add.closeSheet} />
+      )}
       {note && (
         <footer className="mini-shell-note" role="status">
           {note}

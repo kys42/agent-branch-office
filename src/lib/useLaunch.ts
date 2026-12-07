@@ -37,7 +37,17 @@ export type LaunchEntry =
    * A project "+": a new session in one of its folders, or one of its conversations (the
    * office's, then the lounge's and the archive's: those come back to the office once open).
    */
-  | { from: 'project'; projects: Session[]; choices: ConversationChoice[]; hidden: number };
+  | {
+      from: 'project';
+      projects: Session[];
+      choices: ConversationChoice[];
+      hidden: number;
+      /**
+       * The destination shown chosen first while it is available (the terminal manager's "+":
+       * the built-in terminal); else the core's default, as always.
+       */
+      destination?: LaunchDestinationId;
+    };
 
 export interface LaunchHooks {
   notify: (message: string) => void;
@@ -88,7 +98,8 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
   const [draft, setDraft] = useState<LaunchDraft>(() => initialDraft(entry));
   const [options, setOptions] = useState<{ key: string; value: LaunchOptions } | null>(null);
   const [checking, setChecking] = useState(false);
-  const [picked, setPicked] = useState<LaunchDestinationId | null>(null);
+  const preferred = entry.from === 'project' ? (entry.destination ?? null) : null;
+  const [picked, setPicked] = useState<LaunchDestinationId | null>(preferred);
   const [phase, setPhase] = useState<LaunchPhase>('form');
   const [result, setResult] = useState<ResultView | null>(null);
   const [error, setError] = useState('');
@@ -221,7 +232,7 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
       session,
       ...(!draft.forkName && original && { forkName: forkDefaultName(sessionName(original)) }),
     });
-    setPicked(null);
+    setPicked(preferred);
   };
   const setOpenAfter = (on: boolean) => {
     setOpenAfterState(on);
