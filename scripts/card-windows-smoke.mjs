@@ -277,6 +277,10 @@ try {
     await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
     await b.evaluate(() => window.office.card('focus'));
     assert.ok((await appFocusCalls()) > 0, 'a big office shown on this Space lets a card activate');
+    // The window server is stood in for (desktop/spaces.ts reads it again after each Space
+    // change and when a card is held back): first the big office is not on screen, so on another
+    // Space…
+    await app.evaluate(() => (globalThis.agentOfficeOnScreen = () => []));
     await app.evaluate(({ systemPreferences }) =>
       systemPreferences.postWorkspaceNotification(
         'NSWorkspaceActiveSpaceDidChangeNotification',
@@ -286,11 +290,33 @@ try {
     await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
     await b.evaluate(() => window.office.card('focus'));
     await a.evaluate(() => window.office.card('focus'));
+    await new Promise((resolve) => setTimeout(resolve, 700));
     assert.equal(
       await appFocusCalls(),
       0,
       'a big office maybe on another Space keeps card panels from activating',
     );
+    // …then it is listed on screen again (the person came back to its Space, #486): a press into
+    // a card activates the app once more, so the keys reach the card and not the app in front.
+    const officeNumber = await mw.evaluate((w) => Number(w.getMediaSourceId().split(':')[1]));
+    await app.evaluate((_, id) => (globalThis.agentOfficeOnScreen = () => [id]), officeNumber);
+    await app.evaluate(({ systemPreferences }) =>
+      systemPreferences.postWorkspaceNotification(
+        'NSWorkspaceActiveSpaceDidChangeNotification',
+        {},
+      ),
+    );
+    await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
+    await expect
+      .poll(
+        async () => {
+          await b.evaluate(() => window.office.card('focus'));
+          return appFocusCalls();
+        },
+        { timeout: 5_000 },
+      )
+      .toBeGreaterThan(0);
+    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
     await mw.evaluate((w) => w.hide());
   }
   assert.equal(await aw.evaluate((w) => w.isAlwaysOnTop()), false, 'other pins stay ordinary');
