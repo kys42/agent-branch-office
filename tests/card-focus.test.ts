@@ -248,3 +248,12 @@ test('the focus log names a keyboard choice', () => {
   );
   assert.deepEqual([read.event, read.via, read.switchWindow], ['read', 'switch', true]);
 });
+
+test('the quick switch that asked, still key while the card loads, does not stop a focus retry', () => {
+  const pending = { ...state, focused: false, focusedWindow: 99, appActive: true };
+  // Another window of the app key: the person moved there.
+  assert.equal(cardFocusRetry(pending, true, false, false), false);
+  // That window is the switch whose choice this is: retried.
+  assert.equal(cardFocusRetry(pending, true, false, false, true), true);
+  assert.equal(cardFocusRetry(pending, true, false, true, true), false);
+});

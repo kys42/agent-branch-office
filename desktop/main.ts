@@ -910,9 +910,10 @@ async function runSwitchCommand(id: SwitchCommand, value?: boolean) {
     if (docked) setDockMode(mode);
     else showDock(mode);
   } else if (id === 'dock-tiny') {
-    // Resizes the dock on screen only: a hidden dock offers no such command.
-    if (!docked) throw new Error(m().desktop.badRequest);
-    setDockTiny(!dockTiny);
+    // Resizes the row or the floor on screen only, to the size the command named.
+    if (!docked || dockMode === 'pet' || typeof value !== 'boolean')
+      throw new Error(m().desktop.badRequest);
+    setDockTiny(value);
   } else if (id === 'settings-window') showSettings();
   else if (id === 'term-manager') {
     if (!termTrayOn(prefs) || !openTermManager) throw new Error(m().desktop.badRequest);

@@ -314,15 +314,21 @@ export class QuickSwitchWindow {
     };
     // A card that never comes (its window failed to load) does not keep this window up.
     this.handoffTimer = setTimeout(handoff, 10_000);
-    this.options.choose(id, { handoff, wanted });
+    this.options.choose(id, {
+      handoff,
+      wanted,
+      owns: (window) => !!this.window && window === this.window,
+    });
   }
   /**
    * A command from the list (settings, the dock's looks…): run, then this window goes. One that
    * failed (a setting not saved) rejects with this window still up to say so.
    */
   async command(id: SwitchCommand, value?: boolean) {
+    const mine = ++this.selection;
     await this.options.command(id, value);
-    this.close();
+    // Not when the window was closed and opened again meanwhile (a slow save).
+    if (this.selection === mine) this.close();
   }
 
   dispose() {

@@ -74,6 +74,13 @@ test('Quick switch lists sessions by last activity, the newest chosen, and opens
   await page.keyboard.press('Enter');
   // The window closes itself in main once the card has the keys: only the choice is sent.
   await expect.poll(() => calls(page)).toEqual([['select', ordered[1].id]]);
+  // Handing over to the card: keys typed meanwhile neither search nor choose again.
+  const box = dialog.getByRole('combobox');
+  await page.keyboard.type('설정');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  await expect(box).toHaveValue('');
+  expect(await calls(page)).toEqual([['select', ordered[1].id]]);
 });
 
 test('Quick switch filters as ⌘K does and closes on Esc', async ({ page }) => {

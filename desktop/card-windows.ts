@@ -330,7 +330,7 @@ export class CardWindows {
    * with the big office hidden). A panel made key without it only blinks its cursor while the
    * keys go to the app in front.
    */
-  private focus(e: Entry, steal = true, why: CardAsk | null = null) {
+  private focus(e: Entry, steal = true, why: CardAsk | null = null, ask?: KeyboardAsk) {
     if (e.window.isDestroyed()) return;
     if (quiet) return;
     // A card in its own window may be minimized to the Dock or taskbar: brought back first.
@@ -373,6 +373,7 @@ export class CardWindows {
       foreground: foregroundChanges(),
       away: cardWindowsAway(others),
       kept: activation === 'keep',
+      ask,
     };
     this.asked = attempt;
     // Held back only because another window might be on another Space (as every window may, from
@@ -525,7 +526,9 @@ export class CardWindows {
     return cardMoot({
       current: this.asked === attempt,
       left: this.left(e, attempt),
-      otherKey: !!key && key !== e.window,
+      // The quick switch window that asked keeps the keys until this card has them: not the
+      // person going to another window.
+      otherKey: !!key && key !== e.window && !asker(attempt, key),
       press,
       pointerOn: press && pointerOn(e.window),
     });
@@ -570,7 +573,8 @@ export class CardWindows {
       // The card took the focus and the person then went elsewhere, or asked again since: not a
       // focus that failed.
       const moot = this.moot(e, attempt);
-      if (cardFocusRetry(state, attempt.steal, quiet, moot)) {
+      const key = BrowserWindow.getFocusedWindow();
+      if (cardFocusRetry(state, attempt.steal, quiet, moot, !!key && asker(attempt, key))) {
         // A key card in an app that is not active still sends the keys to the app in front: the
         // app has to become active, unless that could move the screen to another Space (#386) —
         // read where the windows are first when that alone holds it back.
@@ -637,8 +641,11 @@ export class CardWindows {
     const lapsed = !!ask && !steal;
     if (quiet || e.restored || lapsed) e.window.showInactive();
     else this.showActive(e);
-    if (!e.restored && !lapsed) this.focus(e, steal, ask ? 'switch' : 'reveal');
+    if (!e.restored && !lapsed) this.focus(e, steal, ask ? 'switch' : 'reveal', ask);
     if (ask) this.handOffWhenKey(e, ask, lapsed);
+    // Shown without the focus for a choice the person left: a preview goes as on a blur (it
+    // never had the focus, so no blur will come).
+    if (lapsed) this.blurred(e);
     e.restored = false;
     // macOS can reposition a hidden panel while activating it.
     // Place an ordinary popup after activation; pinned cards keep their own position.
@@ -735,7 +742,7 @@ export class CardWindows {
       } else {
         if (quiet) pinned.window.showInactive();
         else this.showActive(pinned);
-        this.focus(pinned, true, keyboard ? 'switch' : 'reveal');
+        this.focus(pinned, true, keyboard ? 'switch' : 'reveal', keyboard);
         keyboard?.handoff();
       }
       return;
@@ -1097,7 +1104,13 @@ interface FocusAttempt {
   away: number;
   /** Activated only to keep the app active for a keyboard choice (`cardActivation` `keep`). */
   kept?: boolean;
+  /** The keyboard choice it was for (the quick switch window that asked). */
+  ask?: KeyboardAsk;
 }
+
+/** `key` is the quick switch window whose choice `attempt` is, and that choice still stands. */
+const asker = (attempt: FocusAttempt, key: BrowserWindow) =>
+  !!attempt.ask && attempt.ask.owns(key) && attempt.ask.wanted();
 
 /**
  * A card asked for from the keyboard (the quick switch, #466): `handoff` is told once the card is
@@ -1107,6 +1120,8 @@ interface FocusAttempt {
 export interface KeyboardAsk {
   handoff: () => void;
   wanted: () => boolean;
+  /** `window` is the switch window that asked. */
+  owns: (window: BrowserWindow) => boolean;
 }
 
 /** What the person was doing when a card was asked for, to tell later whether they left. */

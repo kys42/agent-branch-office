@@ -129,6 +129,7 @@ export function paletteCommands(
             {
               id: 'dock-tiny' as const,
               label: look.tiny ? a.tinyOff : a.tinyOn,
+              value: !look.tiny,
               hint: v.tinyHint,
               keywords: `${a.lookKeywords} ${a.lookNames.tiny}`,
             },

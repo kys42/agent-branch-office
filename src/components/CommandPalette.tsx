@@ -68,6 +68,9 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
+  // The quick switch chose a session whose card is on its way: the window keeps the keys until
+  // the card has them, but no longer searches or runs anything (a second Enter, a new match).
+  const [handing, setHanding] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -157,9 +160,10 @@ export function CommandPalette({
       ?.scrollIntoView({ block: 'nearest' });
   }, [active]);
   const run = (item: Item | undefined) => {
-    if (!item) return;
+    if (!item || handing) return;
     // The quick switch window closes itself once the chosen card has the keys.
     if (!switching) onClose();
+    else if (item.kind === 'session' || item.kind === 'hit') setHanding(true);
     if (item.kind === 'session') onSelect(item.session.id);
     else if (item.kind === 'hit') onSelect(item.hit.session.id);
     else if (item.kind === 'deep') onDeepSearch?.(item.query);
@@ -179,6 +183,11 @@ export function CommandPalette({
         aria-modal="true"
         aria-label={switching ? t.palette.quickSwitch.dialog : t.palette.dialog}
         onKeyDown={(e) => {
+          // Handing over to the chosen card: only Esc still counts.
+          if (handing && e.key !== 'Escape') {
+            e.preventDefault();
+            return;
+          }
           if (e.key === 'Escape') {
             e.stopPropagation();
             e.preventDefault();
@@ -206,6 +215,8 @@ export function CommandPalette({
             aria-label={switching ? t.palette.quickSwitch.search : t.palette.search}
             placeholder={switching ? t.palette.quickSwitch.placeholder : t.palette.placeholder}
             value={query}
+            readOnly={handing}
+            aria-busy={handing || undefined}
             onChange={(e) => setQuery(e.target.value)}
           />
           <kbd>esc</kbd>

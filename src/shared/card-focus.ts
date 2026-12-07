@@ -117,9 +117,15 @@ export function cardFocusRetry(
   steal: boolean,
   quiet: boolean,
   left = false,
+  /**
+   * The key window is the quick switch whose keyboard choice this is, still standing: it keeps
+   * the keys until the card has them, so it is no sign of the person moving there.
+   */
+  switchKey = false,
 ) {
   if (!steal || quiet || left || !state.visible) return false;
-  if (state.focusedWindow !== null && state.focusedWindow !== state.window) return false;
+  if (state.focusedWindow !== null && state.focusedWindow !== state.window && !switchKey)
+    return false;
   return !state.focused || state.appActive === false;
 }
 
