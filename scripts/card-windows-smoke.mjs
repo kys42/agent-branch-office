@@ -336,6 +336,8 @@ try {
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => {
       globalThis.cardAppFocusCalls = 0;
+      delete globalThis.agentOfficeCardRead;
+      globalThis.agentOfficeCardReadProbe = true;
       const stub = globalThis.agentOfficeOnScreen;
       globalThis.agentOfficeOnScreenReads = 0;
       globalThis.agentOfficeOnScreen = () => {
@@ -347,23 +349,31 @@ try {
     await expect
       .poll(() => app.evaluate(() => globalThis.agentOfficeOnScreenReads), { timeout: 5_000 })
       .toBeGreaterThan(0);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    assert.equal(
-      await appFocusCalls(),
-      0,
-      'a big office maybe on another Space keeps card panels from activating',
-    );
+    if (pressable) {
+      // Held back because the office is away, not by the pointer guard (`cardReadOutcome`).
+      await expect
+        .poll(() => app.evaluate(() => globalThis.agentOfficeCardRead?.outcome ?? null), {
+          timeout: 5_000,
+        })
+        .toBe('away');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(
+        await appFocusCalls(),
+        0,
+        'a big office maybe on another Space keeps card panels from activating',
+      );
+    } else console.log('card press held back by another Space skipped: pointer off the card');
     // The big office is in fact on this Space (the person came back to it, #486): it still counts
     // as maybe elsewhere since that Space change, but one press reads the real window server and
     // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
     // (the PR's 사용자 확인 필요): this only proves the activation is asked for.
-    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
+    // In one go: a reading taken from here on (the press's, or the pointer's on the card) is kept.
+    await app.evaluate(() => {
+      delete globalThis.agentOfficeOnScreen;
+      delete globalThis.agentOfficeSpacesReading;
+      delete globalThis.agentOfficeCardRead;
+    });
     if (pressable) {
-      await app.evaluate(() => {
-        delete globalThis.agentOfficeSpacesReading;
-        delete globalThis.agentOfficeCardRead;
-        globalThis.agentOfficeCardReadProbe = true;
-      });
       await app.evaluate(({ app }) => app.emit('did-resign-active'));
       await app.evaluate(() => {
         globalThis.cardAppFocusCalls = 0;
@@ -405,6 +415,7 @@ try {
         delete globalThis.cardAppFocusReadings;
       });
     } else console.log('card press on the real window server skipped: pointer off the card');
+    await app.evaluate(() => delete globalThis.agentOfficeCardReadProbe);
     await bw.evaluate((w, at) => w.setBounds(at), bAt);
     await mw.evaluate((w) => w.hide());
   }
