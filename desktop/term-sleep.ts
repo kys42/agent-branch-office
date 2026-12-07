@@ -46,6 +46,8 @@ export interface SleepConversation {
   alias?: string;
   title?: string;
   project?: TermProject;
+  /** The office's project of it (`Session.project`): what an exclusion names (#494). */
+  officeProject?: string;
 }
 
 /** A built-in session as the decision sees it. */
@@ -325,6 +327,8 @@ export interface SleptSession {
    * it by itself; opening it wakes it like any asleep session.
    */
   restored?: { daemon: { pid: number; startedAt: number } };
+  /** The office's project of its conversation (`Session.project`), when known (#494). */
+  officeProject?: string;
 }
 
 /** Longer than an end takes (SIGHUP, then SIGKILL after 3 s): a live session past it is awake. */
@@ -332,6 +336,12 @@ export const SLEEP_GRACE_MS = 15_000;
 
 /** At most this many asleep sessions are kept (the oldest go first). */
 export const SLEPT_MAX = 100;
+
+/**
+ * At most this many restored sessions (#494) are kept, apart from the asleep ones: a restart
+ * never pushes out a conversation the person or the sleeper put to sleep.
+ */
+export const RESTORED_MAX = 100;
 
 const validRecord = (r: unknown): r is SleptSession => {
   const x = r as SleptSession;
@@ -405,8 +415,10 @@ export class SleepStore {
     // A handover's records are brief and must come back: never counted against the limit, and
     // never the reason an older asleep conversation's record is dropped.
     const moved = all.filter((r) => r.handover);
-    const asleep = all.filter((r) => !r.handover).slice(-SLEPT_MAX);
-    return this.save([...asleep, ...moved].sort((a, b) => a.at - b.at));
+    // Restored ones (#494) are counted apart: they never push out a conversation put to sleep.
+    const restored = all.filter((r) => !r.handover && r.restored).slice(-RESTORED_MAX);
+    const asleep = all.filter((r) => !r.handover && !r.restored).slice(-SLEPT_MAX);
+    return this.save([...asleep, ...restored, ...moved].sort((a, b) => a.at - b.at));
   }
 
   remove(id: string): boolean {

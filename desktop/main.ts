@@ -59,6 +59,7 @@ import {
   type SleptSession,
 } from './term-sleep.js';
 import { TermRestorer } from './term-restore.js';
+import { canonicalProject } from '../src/shared/canonical.js';
 import { parseTermCommand, validTermInput } from '../src/shared/term-view.js';
 import { DaemonControl, HEALTH_TICK_MS, daemonPids, type Ask } from './term-daemon-control.js';
 import { parseDaemonAction } from '../src/shared/term-daemon.js';
@@ -420,6 +421,7 @@ else {
       followGlass(s);
       restorePinned(s);
       delivery.publish(s, windows());
+      builtinPrefsChanged?.();
       notifier.observe(s);
     };
     bridge.on('snapshot', publish);
@@ -430,6 +432,7 @@ else {
         hidePopups(delivery.latest!);
         followGlass(delivery.latest!);
         restorePinned(delivery.latest!);
+        builtinPrefsChanged?.();
         notifier.observe(delivery.latest!);
       }
       // A change that does not start from what is held here (e.g. the collector restarted).
@@ -539,6 +542,8 @@ async function terminateDaemon(builtin: TermBuiltin, knownPid?: number): Promise
 let openTermManager: (() => Promise<unknown>) | undefined;
 /** Remembers which conversation a built-in launch started in a session (#458, set with the views). */
 let rememberLaunch: ((session: string, target: LaunchTarget) => void) | undefined;
+/** The office's settings changed (#494: the restore option turned off clears its snapshot). */
+let builtinPrefsChanged: (() => void) | undefined;
 /** The tray's line while the terminal daemon needs the person (#458): an earlier version, no answer. */
 let trayDaemon: { label: string; click: () => void } | null = null;
 function setTrayDaemon(item: { label: string; click: () => void } | null) {
@@ -1330,6 +1335,20 @@ function setupBuiltinViews(
     officeAgentsIn(sessions, delivery.latest?.sessions ?? [], terminalLocators(fresh));
   const conversationsIn = async (session: string, cwd: string) =>
     ((await agentsIn([{ id: session, cwd }], true)).get(session) ?? []).map((a) => a.name);
+  /**
+   * Ends a session on purpose (the person's 종료, a sleep, a handover): out of the restore's
+   * snapshot (#494) until it is seen gone, and back in if the end failed.
+   */
+  const endAndForget = async (session: string): Promise<boolean> => {
+    restorer.forget(session);
+    let ended = false;
+    try {
+      ended = await builtin.kill(session);
+      return ended;
+    } finally {
+      if (!ended) restorer.keep(session);
+    }
+  };
   /** Asks the person in main's dialog, then ends the session (still the same one). */
   const confirmKill = async (session: string, sender: Electron.WebContents) => {
     const stats = await builtin.session(session);
@@ -1365,9 +1384,8 @@ function setupBuiltinViews(
     if (!(await builtin.session(session))) throw new Error(m().shell.gone);
     // Ended on request: never reported as a launch that failed.
     daemonCtl.endedOnRequest(session);
-    // Ended on purpose: never listed again after a daemon restart (#494).
-    restorer.forget(session);
-    return builtin.kill(session);
+    // Ended on purpose: never listed again after a daemon restart (#494); back if it failed.
+    return endAndForget(session);
   };
   /**
    * Sleeping idle sessions (desktop/term-sleep.ts): with Settings › 터미널's option on, a quiet
@@ -1441,10 +1459,7 @@ function setupBuiltinViews(
       return new Map(pids.map((pid) => [pid, table ? processTree(table, pid) : 'unknown']));
     },
     // Asleep now (its own record), or handed over: never restored as well (#494).
-    kill: (id) => {
-      restorer.forget(id);
-      return builtin.kill(id);
-    },
+    kill: (id) => endAndForget(id),
     resume: (record) => resumeAsleep(record),
     store: sleeperStore,
   });
@@ -1533,6 +1548,11 @@ function setupBuiltinViews(
       },
     },
     prefs: () => delivery.latest?.preferences ?? null,
+    // The restore is set up below (it reads what the lists remember); asked only later.
+    ending: {
+      forget: (id) => restorer.forget(id),
+      keep: (id) => restorer.keep(id),
+    },
     notify: (notice) => notifier?.app(notice),
     openSettings: () => showSettings('builtin'),
     // The manager shows ended sessions too (an own window needs a live one).
@@ -1677,8 +1697,32 @@ function setupBuiltinViews(
    * conversation as remembered above, no lookup of its own); a list from another daemon (or
    * none) lists the snapshot's sessions again as asleep, marked as open before the restart.
    */
-  const knownConversations = (sessions: { id: string }[]) => {
+  /** The office conversations of these agents, as the restore keeps them (null: not known). */
+  const asConversations = (agents: BuiltinSessionAgent[]): SleepConversation[] | null => {
     const office = new Map((delivery.latest?.sessions ?? []).map((c) => [c.id, c]));
+    // Not known now (the office has not collected it yet).
+    if (!agents.length || agents.some((a) => !office.has(a.id))) return null;
+    return agents.flatMap((a) => {
+      const c = office.get(a.id)!;
+      // Known, but another office's: never resumed from here.
+      if (c.remote) return [];
+      return [
+        {
+          id: c.id,
+          provider: c.provider,
+          nativeId: c.nativeId,
+          status: c.status,
+          updatedAt: c.updatedAt,
+          name: a.name,
+          ...(a.alias && { alias: a.alias }),
+          ...(a.title && { title: a.title }),
+          ...(a.project && { project: a.project }),
+          officeProject: c.project,
+        },
+      ];
+    });
+  };
+  const knownConversations = (sessions: { id: string }[]) => {
     const out = new Map<string, SleepConversation[]>();
     for (const s of sessions) {
       let agents = ranIn.get(s.id) ?? [];
@@ -1691,43 +1735,49 @@ function setupBuiltinViews(
           agents = [{ id: c.id, name: c.alias || c.title || c.provider, provider: c.provider }];
       }
       // Not known now (the app restarted, or the office has not collected it yet).
-      if (!agents.length || agents.some((a) => !office.has(a.id))) continue;
-      out.set(
-        s.id,
-        agents.flatMap((a) => {
-          const c = office.get(a.id)!;
-          // Known, but another office's: never resumed from here.
-          if (c.remote) return [];
-          return [
-            {
-              id: c.id,
-              provider: c.provider,
-              nativeId: c.nativeId,
-              status: c.status,
-              updatedAt: c.updatedAt,
-              name: a.name,
-              ...(a.alias && { alias: a.alias }),
-              ...(a.title && { title: a.title }),
-              ...(a.project && { project: a.project }),
-            },
-          ];
-        }),
-      );
+      const conversations = asConversations(agents);
+      if (conversations) out.set(s.id, conversations);
     }
     return out;
   };
   const restorer = new TermRestorer({
     enabled: () => {
+      // Not read yet (the app just started): unknown, never taken as off.
       const p = delivery.latest?.preferences;
-      return p?.builtinTerminal === true && p?.builtinTerminalRestoreAfterRestart !== false;
+      if (!p) return null;
+      return p.builtinTerminal === true && p.builtinTerminalRestoreAfterRestart !== false;
     },
     conversations: knownConversations,
+    // A live agent session main does not know (its conversation found by no list or launch):
+    // the cached lookups the list uses, a few sessions at a time (desktop/term-restore.ts).
+    locate: async (sessions) => {
+      const found = await agentsIn(
+        sessions.map((s) => ({ id: s.id, cwd: s.cwd })),
+        false,
+      );
+      const out = new Map<string, SleepConversation[]>();
+      for (const [id, agents] of found) {
+        const conversations = asConversations(agents);
+        if (conversations) out.set(id, conversations);
+      }
+      return out;
+    },
+    // Excluded from the office (its project, its agent turned off): its row could never wake.
+    excluded: (e) => {
+      const p = delivery.latest?.preferences;
+      if (!p) return null;
+      if (!p.enabledProviders.includes(e.provider as Provider)) return true;
+      if (e.officeProject === undefined) return false;
+      const project = canonicalProject(e.officeProject);
+      return p.excludedProjects.some((x) => canonicalProject(x) === project);
+    },
     store: sleeperStore,
     file: sleepFile(
       process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
       'term-restore.json',
     ),
   });
+  builtinPrefsChanged = () => restorer.prefsChanged();
   // Every list read (the health watch's own minute included) refreshes the snapshot (#494).
   builtin.seen = (list) => {
     try {

@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ListResult, SessionStats } from '../desktop/term-host/protocol.js';
+import { builtinListing } from '../desktop/term-list.js';
 import {
   asleepRow,
+  RESTORED_MAX,
   SLEPT_MAX,
   SleepStore,
   type SleepConversation,
@@ -10,6 +12,8 @@ import {
   type SleptSession,
 } from '../desktop/term-sleep.js';
 import {
+  LOCATE_EVERY_MS,
+  LOCATE_MAX,
   nextSnapshot,
   parseSnapshot,
   RESTORE_MAX,
@@ -173,23 +177,26 @@ test('a different daemon (or none) turns the snapshot into restored asleep recor
     ],
   };
   // The same daemon: nothing.
-  assert.deepEqual(restoredRecords(snapshot, { ...OLD }, [], [], NOW), []);
-  assert.deepEqual(restoredRecords(null, NEW, [], [], NOW), []);
+  const none = { asleep: [], running: [] };
+  assert.deepEqual(restoredRecords(snapshot, { ...OLD }, none, NOW), []);
+  assert.deepEqual(restoredRecords(null, NEW, none, NOW), []);
   const records = restoredRecords(
     snapshot,
     NEW,
-    // `b` was handed over (#458): its record is there already, by id. `c3` asleep elsewhere.
-    [
-      { id: 'b', officeId: 'c2' },
-      { id: 'zz', officeId: 'c3' },
-    ],
-    // `c4` runs in a live session of the new daemon.
-    ['c4'],
+    {
+      // `b` was handed over (#458): its record is there already, by id. `c3` asleep elsewhere.
+      asleep: [
+        { id: 'b', officeId: 'c2' },
+        { id: 'zz', officeId: 'c3' },
+      ],
+      // `c4` runs in a live session of the new daemon.
+      running: ['c4'],
+    },
     NOW,
   );
   assert.deepEqual(records, [{ ...entry({ id: 'a' }), at: NOW, restored: { daemon: OLD } }]);
   // No daemon runs (after a Mac restart, before any launch): restored all the same.
-  assert.equal(restoredRecords(snapshot, null, [], [], NOW).length, 4);
+  assert.equal(restoredRecords(snapshot, null, none, NOW).length, 4);
   assert.equal(sameDaemon(null, null), false);
 });
 
@@ -206,28 +213,50 @@ test('a broken or foreign snapshot file is none; bad entries are skipped', () =>
 
 /** A restorer over in-memory files, with the conversations main would know. */
 function restorer(
-  over: { enabled?: boolean; known?: Map<string, SleepConversation[]>; file?: string } = {},
+  over: {
+    enabled?: boolean | null;
+    known?: Map<string, SleepConversation[]>;
+    file?: string;
+    /** What `locate` finds (absent: no locate at all). */
+    locate?: Map<string, SleepConversation[]>;
+    excluded?: (e: RestoreEntry) => boolean | null;
+    storeFile?: SleepFile;
+  } = {},
 ) {
-  let enabled = over.enabled ?? true;
+  let enabled = over.enabled === undefined ? true : over.enabled;
   let known = over.known ?? new Map<string, SleepConversation[]>();
+  let now = NOW;
   const file = memoryFile(over.file ?? null);
-  const store = new SleepStore(memoryFile());
+  const store = new SleepStore(over.storeFile ?? memoryFile());
+  const located: string[][] = [];
   const r = new TermRestorer({
     enabled: () => enabled,
     conversations: (sessions) =>
       new Map([...known].filter(([id]) => sessions.some((s) => s.id === id))),
+    ...(over.locate && {
+      locate: async (sessions: SessionStats[]) => {
+        located.push(sessions.map((s) => s.id));
+        return new Map([...over.locate!].filter(([id]) => sessions.some((s) => s.id === id)));
+      },
+    }),
+    ...(over.excluded && { excluded: over.excluded }),
     store,
     file,
-    now: () => NOW,
+    now: () => now,
   });
   return {
     r,
     file,
     store,
-    enable: (on: boolean) => void (enabled = on),
+    located,
+    enable: (on: boolean | null) => void (enabled = on),
     know: (next: Map<string, SleepConversation[]>) => void (known = next),
+    advance: (ms: number) => void (now += ms),
   };
 }
+
+/** Lets the restorer's lookups (`locate`) settle. */
+const settle = () => new Promise((r) => setImmediate(r));
 
 test('restart: sessions open in the earlier daemon come back asleep, marked, once', () => {
   const t = restorer({
@@ -318,14 +347,222 @@ test('off: nothing is kept or restored, and turning it on later brings back noth
   assert.equal(t.store.list().length, 0);
 });
 
-test('restored records are ordinary asleep ones in the store’s limit', () => {
-  const store = new SleepStore(memoryFile());
-  for (let i = 0; i < SLEPT_MAX; i++) store.add({ ...entry({ id: `n${i}` }), at: i });
-  store.add({ ...entry({ id: 'r' }), at: NOW, restored: { daemon: OLD } });
-  assert.equal(store.list().length, SLEPT_MAX);
-  assert.ok(store.get('r')?.restored);
-  // Read back from its file with the marker.
+test('restored records are read back from the file with their marker', () => {
   const file = memoryFile();
   new SleepStore(file).add({ ...entry({ id: 'r' }), at: NOW, restored: { daemon: OLD } });
   assert.deepEqual(new SleepStore(file).get('r')?.restored, { daemon: OLD });
+});
+
+// ---- Review fixes (#495) ---------------------------------------------------------------------
+
+test('settings not read yet (cold start): the snapshot is neither cleared nor restored', () => {
+  const first = restorer({ known: new Map([['ao-1', [conversation()]]]) });
+  first.r.observe(list([stats({ id: 'ao-1' })]));
+  const kept = first.file.text;
+  // After a Mac restart: no daemon, and the office's settings not delivered yet.
+  const cold = restorer({ file: kept!, enabled: null });
+  assert.deepEqual(cold.r.observe(null), []);
+  assert.equal(cold.file.text, kept);
+  assert.equal(cold.store.list().length, 0);
+  // Once the settings arrive, the next look restores it.
+  cold.enable(true);
+  assert.equal(cold.r.observe(null).length, 1);
+});
+
+test('turned off, the snapshot is cleared on the change itself, without any daemon list', () => {
+  const t = restorer({ known: new Map([['ao-1', [conversation()]]]) });
+  t.r.observe(list([stats({ id: 'ao-1' })]));
+  t.r.prefsChanged();
+  assert.ok(t.r.current());
+  t.enable(null);
+  t.r.prefsChanged();
+  assert.ok(t.r.current(), 'unknown settings change nothing');
+  t.enable(false);
+  t.r.prefsChanged();
+  assert.equal(t.r.current(), null);
+  assert.equal(t.file.text, 'null');
+});
+
+test('a session asked to end stays out while a list still shows it live; back if the end failed', () => {
+  const t = restorer({
+    known: new Map([
+      ['ao-1', [conversation()]],
+      ['ao-2', [conversation({ id: 'c2', nativeId: '1f8a3c1e-1111-4222-8333-944455556666' })]],
+    ]),
+  });
+  const both = list([stats({ id: 'ao-1' }), stats({ id: 'ao-2' })]);
+  t.r.observe(both);
+  t.r.forget('ao-1');
+  // The kill only signalled: a list right after (or one in flight) still has it live.
+  t.r.observe(both);
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['ao-2'],
+  );
+  // Seen ended: no longer held out (and not in the snapshot either).
+  t.r.observe(
+    list([stats({ id: 'ao-1', exit: { code: 0, signal: 1, at: 9 } }), stats({ id: 'ao-2' })]),
+  );
+  t.r.observe(both);
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['ao-1', 'ao-2'],
+  );
+  // A failed end: listed again at once, even when main no longer knows its conversation.
+  t.know(new Map());
+  t.r.forget('ao-2');
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['ao-1'],
+  );
+  t.r.keep('ao-2');
+  t.r.observe(both);
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['ao-1', 'ao-2'],
+  );
+});
+
+test('a live agent session main does not know is located, a few at a time, now and then', async () => {
+  const agents = Array.from({ length: LOCATE_MAX + 2 }, (_, i) =>
+    stats({ id: `a${i}`, argv: ['/usr/local/bin/claude'] }),
+  );
+  const shell = stats({ id: 'sh', argv: ['/bin/zsh'] });
+  const t = restorer({ locate: new Map([['a0', [conversation()]]]) });
+  t.r.observe(list([...agents, shell]));
+  await settle();
+  // Bounded, and never a shell.
+  assert.equal(t.located.length, 1);
+  assert.equal(t.located[0].length, LOCATE_MAX);
+  assert.ok(!t.located[0].includes('sh'));
+  // What it found counts from the next list on.
+  t.r.observe(list([...agents, shell]));
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['a0'],
+  );
+  // Not again before its interval; then the ones still unknown (not those located).
+  assert.equal(t.located.length, 1);
+  t.advance(LOCATE_EVERY_MS);
+  t.r.observe(list([...agents, shell]));
+  await settle();
+  assert.deepEqual(t.located[1], [`a${LOCATE_MAX}`, `a${LOCATE_MAX + 1}`]);
+});
+
+test('a daemon that says it is stopping changes nothing; its absence afterwards restores', () => {
+  const t = restorer({ known: new Map([['ao-1', [conversation()]]]) });
+  t.r.observe(list([stats({ id: 'ao-1' })]));
+  // SIGTERM: the sessions end with the daemon, seen one by one in its last lists.
+  const stopping = list([stats({ id: 'ao-1', exit: { code: null, signal: 1, at: 9 } })]);
+  stopping.daemon.stopping = true;
+  assert.deepEqual(t.r.observe(stopping), []);
+  assert.equal(t.r.current()!.sessions.length, 1);
+  assert.equal(t.r.observe(null).length, 1);
+});
+
+test('a restore not written is taken back and tried again: the snapshot stays', () => {
+  let failing = true;
+  const storeFile: SleepFile = {
+    read: () => null,
+    write: () => {
+      if (failing) throw new Error('disk full');
+    },
+  };
+  const t = restorer({ known: new Map([['ao-1', [conversation()]]]), storeFile });
+  t.r.observe(list([stats({ id: 'ao-1' })]));
+  assert.deepEqual(t.r.observe(null), []);
+  assert.equal(t.store.list().length, 0);
+  assert.equal(t.r.current()!.sessions.length, 1);
+  failing = false;
+  assert.equal(t.r.observe(null).length, 1);
+  assert.equal(t.r.current(), null);
+});
+
+test('a conversation excluded from the office is neither kept nor restored', () => {
+  let excludedNow = false;
+  const t = restorer({
+    known: new Map([
+      ['ao-1', [conversation({ officeProject: 'secret' })]],
+      ['ao-2', [conversation({ id: 'c2', nativeId: '1f8a3c1e-1111-4222-8333-944455556666' })]],
+    ]),
+    excluded: (e) => (e.officeProject === 'secret' ? excludedNow : false),
+  });
+  const both = list([stats({ id: 'ao-1' }), stats({ id: 'ao-2' })]);
+  t.r.observe(both);
+  assert.equal(t.r.current()!.sessions[0].officeProject, 'secret');
+  // Excluded meanwhile, though main no longer knows it (its earlier entry): dropped.
+  excludedNow = true;
+  t.know(new Map());
+  t.r.observe(both);
+  assert.deepEqual(
+    t.r.current()!.sessions.map((e) => e.id),
+    ['ao-2'],
+  );
+  // And at the restore itself.
+  assert.deepEqual(
+    restoredRecords(
+      { daemon: OLD, sessions: [entry({ officeProject: 'secret' })] },
+      NEW,
+      { asleep: [], running: [], excluded: () => true },
+      NOW,
+    ),
+    [],
+  );
+});
+
+test('the list that restored them shows them at once', async () => {
+  const added: SleptSession[] = [];
+  const result = await builtinListing({
+    supported: true,
+    // The daemon's answer is what restores (`TermBuiltin.seen` runs before the list goes on).
+    listing: async () => {
+      added.push({ ...entry({ id: 'back' }), at: NOW, restored: { daemon: OLD } });
+      return list([], NEW);
+    },
+    hidden: () => false,
+    windowOpen: () => false,
+    agents: async () => new Map(),
+    asleep: () => added.map((r) => asleepRow(r)),
+  });
+  assert.deepEqual(
+    result.sessions.map((r) => [r.id, r.asleep?.restored]),
+    [['back', true]],
+  );
+});
+
+test('a conversation already resumed in the new daemon is not restored twice', async () => {
+  // Main remembers nothing (the app restarted with the new daemon): located before the restore.
+  const t = restorer({
+    file: JSON.stringify({ daemon: OLD, sessions: [entry({ id: 'old' })] }),
+    locate: new Map([['new-1', [conversation()]]]),
+  });
+  const fresh = list([stats({ id: 'new-1', argv: ['/usr/local/bin/claude'] })], NEW);
+  assert.deepEqual(t.r.observe(fresh), []);
+  // Waiting for the lookup: the snapshot is not given up meanwhile.
+  assert.deepEqual(t.r.current()!.daemon, OLD);
+  await settle();
+  assert.equal(t.store.list().length, 0);
+  assert.deepEqual(t.r.current()!.daemon, NEW);
+  // Without any lookup, its command line names it (`--resume <id>`).
+  const plain = restorer({
+    file: JSON.stringify({ daemon: OLD, sessions: [entry({ id: 'old' })] }),
+  });
+  plain.r.observe(
+    list(
+      [stats({ id: 'new-1', argv: ['/usr/local/bin/claude', '--resume', entry().nativeId] })],
+      NEW,
+    ),
+  );
+  assert.equal(plain.store.list().length, 0);
+});
+
+test('restored records never push out conversations put to sleep', () => {
+  const store = new SleepStore(memoryFile());
+  for (let i = 0; i < SLEPT_MAX; i++) store.add({ ...entry({ id: `n${i}` }), at: i });
+  for (let i = 0; i < RESTORED_MAX + 3; i++)
+    store.add({ ...entry({ id: `r${i}` }), at: NOW + i, restored: { daemon: OLD } });
+  assert.equal(store.list().filter((r) => !r.restored).length, SLEPT_MAX);
+  assert.equal(store.list().filter((r) => r.restored).length, RESTORED_MAX);
+  assert.ok(store.get('n0'));
+  assert.equal(store.get('r0'), undefined);
 });

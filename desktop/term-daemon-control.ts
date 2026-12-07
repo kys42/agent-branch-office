@@ -59,6 +59,12 @@ export interface ControlDeps {
     privacy?: boolean;
     paused?: boolean;
   } | null;
+  /**
+   * Sessions a handover's stop may end (moved, or the person agreed to lose them): told before
+   * the stop (`forget`) and again when it did not happen (`keep`), so a session agreed to be
+   * lost is never listed again as open before the restart (#494).
+   */
+  ending?: { forget(session: string): void; keep(session: string): void };
   /** A notification (no screen content). */
   notify(notice: { key: string; title: string; body: string; click?: () => void }): void;
   /** Settings › 터미널. */
@@ -209,12 +215,14 @@ export class DaemonControl {
     this.health.expectStop();
     // A handover's stop is always bound to its daemon and sessions (never unconditional).
     if (allow && !daemon) return false;
+    for (const id of allow ?? []) this.deps.ending?.forget(id);
     let gone = await this.deps.builtin
       .shutdown(undefined, allow && daemon ? { pid: daemon.pid, allow } : undefined)
       .catch(() => false);
     if (!gone && kill && this.health.unresponsive) gone = await this.deps.terminate();
     // Stopped on purpose: no longer "disconnected" (a crash said before is settled).
     if (gone) this.health.settle();
+    else for (const id of allow ?? []) this.deps.ending?.keep(id);
     return gone;
   }
 
