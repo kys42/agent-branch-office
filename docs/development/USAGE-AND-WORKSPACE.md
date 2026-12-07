@@ -18,11 +18,11 @@
 
 Claude/OpenClaw는 message ID별 최대 출력 표본, Codex는 native response ID와 `token_usage_record.usage`가 우선이다. 구버전의 `token_count.last_token_usage`는 cumulative snapshot key로 중복을 제거한다. cumulative 총량 자체를 돈으로 반복 합산하지 않는다. native 기록이 나타나면 같은 세션의 fallback 표본은 제외해 두 포맷을 이중 계산하지 않는다. 따라서 포맷 전환 때 표시 금액이 보정될 수 있다. 비용 표본의 변경도 revision에 반영한다. 최근 구간만 재수집해도 기존 장부는 유지하고, streaming의 작은 값이 완전한 표본을 덮어쓰지 않는다.
 
-`UsageEntry.input`은 캐시 read/write를 제외한 입력이다. Codex input에서 cached/write를 빼며 Claude는 원본이 분리한 입력을 사용한다. cache creation은 5분/1시간을 분리하고 TTL이 없으면 기본 5분으로 환산한다. 알려진 모델만 계산하며 날짜형 모델 suffix만 정규화한다. 임의 내부 별칭을 비슷한 공개 모델로 매핑하지 않는다.
+`UsageEntry.input`은 캐시 read/write를 제외한 입력이다. Codex input에서 cached/write를 빼며 Claude는 원본이 분리한 입력을 사용한다. Claude 캐시 쓰기는 5분과 1시간을 구분하고, Codex에서 보존 기간 없이 기록된 쓰기는 30분 기본 단가로 환산한다. 알려진 모델만 계산하며 날짜형 모델 suffix만 정규화한다. 임의 내부 별칭을 비슷한 공개 모델로 매핑하지 않는다.
 
-표시는 **관측 누적 · API 기본 요금 환산**이다. 구독 사용자의 실제 결제액이 아니며, 수집 전/파일 중간 누락 구간·모델 요금 미확인은 제외한다. 현재 요금표의 표준 기본 단가를 동일하게 적용하는 작업량 척도다. Fast/장문 할증·지역·이미지/검색 등의 도구 요금·할인은 반영하지 않는다. 정확한 청구서나 원본 전체 비용이라고 부르지 않는다. 원본 재작성/삭제가 장부의 과거 관측을 자동 삭제하지 않는다. 요금표 변경 시 파서 캐시 버전도 갱신해 재집계한다.
+표시는 **관측 누적 · API 기본 요금 환산**이다. 구독 사용자의 실제 결제액이 아니며, 수집 전/파일 중간 누락 구간·모델 요금 미확인은 제외한다. 현재 요금표의 표준 기본 단가를 동일하게 적용하는 작업량 척도다. Claude Haiku 5.5는 요청별 전체 입력(일반 입력, 캐시 읽기·쓰기)이 100,000토큰을 넘으면 해당 구간의 단가를 적용한다. 그 외 모델의 장문 할증, Fast·지역·이미지·검색 등의 요금과 할인은 제외한다. 정확한 청구서나 원본 전체 비용이라고 부르지 않는다. 원본 재작성/삭제가 장부의 과거 관측을 자동 삭제하지 않는다. 사용 토큰이 0인 기록은 비용 집계의 요청 수에서 제외한다. 요금표 버전이 바뀌면 저장된 장부에서 세션별 비용을 다시 계산하므로 원본 파일이 없는 세션도 갱신된다.
 
-2026-10-05 확인한 공식 출처: [OpenAI API pricing](https://developers.openai.com/api/docs/pricing), [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing). 단가는 코드의 versioned 표가 정본이다.
+2026-12-07에 확인한 공식 단가는 다음 문서에 있다. [OpenAI API pricing](https://developers.openai.com/api/docs/pricing), [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing). 단가는 코드의 versioned 표가 정본이다.
 
 ## 실제 작업 위치
 

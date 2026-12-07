@@ -6,7 +6,7 @@ import {
   type SessionUsageById,
   type UsagePeriod,
 } from '../src/shared/usage-period.js';
-import { entryCost, entryTokens, summarizeCost } from './pricing.js';
+import { RATE_VERSION, entryCost, entryTokens, summarizeCost } from './pricing.js';
 import {
   recoverWorkspace,
   recoverWorkspaces,
@@ -200,6 +200,7 @@ export class OfficeStore {
           // rows go, once after a build that wrote them (those set version 4). The empty table
           // stays, so an older build still running on the same data keeps writing instead of failing.
           if (version < 5) this.db.exec('DELETE FROM session_search');
+          this.refreshStoredCosts();
           break;
         } catch (e) {
           if (!isBusy(e) || attempt >= 8) throw e;
@@ -219,6 +220,32 @@ export class OfficeStore {
     } else this.db.exec('PRAGMA query_only=ON');
     this.indexedNotices = prepareNoticeIndex(this.db, readOnly);
     this.outputLog = new OutputLog(this.db);
+  }
+  /** Reprice retained ledgers even when their source files are archived or no longer present. */
+  private refreshStoredCosts() {
+    const version = this.db.prepare("SELECT value FROM settings WHERE key='usage_rate_version'");
+    if (version.get()?.value === RATE_VERSION) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (version.get()?.value !== RATE_VERSION) {
+        const save = this.db.prepare(
+          "UPDATE sessions SET data=json_set(data,'$.cost',json(?)) WHERE id=?",
+        );
+        for (const { session_id } of this.db
+          .prepare('SELECT DISTINCT session_id FROM usage_ledger')
+          .iterate()) {
+          const cost = summarizeCost(this.ledgerOnDisk(String(session_id)).all());
+          save.run(JSON.stringify(cost), session_id);
+        }
+        this.db
+          .prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('usage_rate_version',?)")
+          .run(RATE_VERSION);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
   close() {
     // What the hot path showed is written before the store goes (best effort: the next run
@@ -489,6 +516,8 @@ export class OfficeStore {
     );
     const totals = new Map<string, SessionTokenUsage>();
     const add = (id: string, entry: UsageEntry) => {
+      const tokens = entryTokens(entry);
+      if (tokens === 0) return;
       let usage = totals.get(id);
       if (!usage) {
         usage = {
@@ -506,7 +535,7 @@ export class OfficeStore {
       usage.output += entry.output;
       usage.cacheRead += entry.cached;
       usage.cacheWrite += entry.cacheWrite + entry.cacheWriteHour;
-      usage.total += entryTokens(entry);
+      usage.total += tokens;
       const usd = entryCost(entry);
       if (usd === null) usage.unpriced++;
       else usage.usd = (usage.usd ?? 0) + usd;

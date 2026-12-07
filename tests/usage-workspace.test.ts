@@ -15,7 +15,7 @@ import {
 } from '../server/adapters/working-location.js';
 import { OfficeStore } from '../server/store.js';
 import { enrichWorkspaces } from '../server/workspaces.js';
-import { entryCost } from '../server/pricing.js';
+import { entryCost, RATE_VERSION, summarizeCost } from '../server/pricing.js';
 import { branchInfo } from '../src/shared/branch.js';
 import { benchKey } from '../src/shared/office.js';
 import { layoutOffice } from '../src/shared/office-layout.js';
@@ -145,6 +145,72 @@ test('Cost ledger deduplicates streaming snapshots, partial rereads and restart;
     await rm(dir, { recursive: true, force: true });
   }
 });
+test('Current standard prices use each token bucket and the Haiku prompt-length tier', () => {
+  const unit = {
+    id: 'usage',
+    at: now,
+    input: 1_000,
+    output: 2_000,
+    cached: 3_000,
+    cacheWrite: 4_000,
+    cacheWriteHour: 5_000,
+  };
+  const cost = (model: string) => entryCost({ ...unit, model });
+  assert.equal(cost('gpt-6.2-astra'), 0.2292);
+  assert.equal(cost('gpt-6.2-sol'), 0.0573);
+  assert.equal(cost('anthropic/claude-fable-5-2-20261001'), 0.2086);
+  assert.equal(cost('claude-mythos-5-2'), 0.2086);
+  assert.equal(cost('claude-sonnet-5-5'), 0.0523);
+  assert.equal(cost('constructor'), null);
+  const haiku = { ...unit, model: 'claude-haiku-5-5', input: 88_000 };
+  assert.equal(entryCost(haiku), (8800 + 1000 + 30 + 500 + 1000) / 1e6);
+  assert.equal(
+    entryCost({ ...haiku, cached: haiku.cached + 1 }),
+    (44000 + 5000 + 150.05 + 2500 + 5000) / 1e6,
+  );
+});
+
+test('A rate change refreshes retained session costs and excludes zero-token ledger rows', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-reprice-'));
+  let store = new OfficeStore(dir);
+  try {
+    const event = message(30);
+    event.message.model = 'claude-fable-5-2';
+    const session = parse([event]);
+    const entry = session.usageEntries![0];
+    const zero = {
+      ...entry,
+      id: 'synthetic',
+      model: '<synthetic>',
+      at: entry.at - 1,
+      input: 0,
+      output: 0,
+      cached: 0,
+      cacheWrite: 0,
+      cacheWriteHour: 0,
+    };
+    store.upsert([{ ...session, usageEntries: [zero, entry] }], 'claude');
+    const expected = summarizeCost([entry]);
+    store.db.prepare("UPDATE settings SET value='old' WHERE key='usage_rate_version'").run();
+    store.db
+      .prepare("UPDATE sessions SET data=json_set(data,'$.cost',json(?)) WHERE id=?")
+      .run(
+        JSON.stringify({ ...expected, usd: null, priced: 0, unpriced: 2, rateVersion: 'old' }),
+        session.id,
+      );
+    store.close();
+    store = new OfficeStore(dir);
+    assert.equal(store.get(session.id).cost?.rateVersion, RATE_VERSION);
+    assert.deepEqual(store.get(session.id).cost, expected);
+    const usage = store.sessionUsage('7d', now)[session.id];
+    assert.equal(usage.usd, expected.usd);
+    assert.equal(usage.unpriced, 0);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Codex native response usage wins over duplicate token_count; input cache is not double billed', () => {
   const records: any[] = [
     { type: 'session_meta', payload: { id: 'c' } },
