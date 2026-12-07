@@ -33,6 +33,7 @@ import {
   cardBriefFit,
   cardBriefMinWidth,
   cardBriefOpen,
+  cardBriefPlaceable,
   cardBriefResize,
   type CardBrief,
 } from '../src/shared/card-brief.js';
@@ -245,10 +246,11 @@ export class CardWindows {
         this.pending.push(card);
         continue;
       }
-      const area = screen.getDisplayMatching(card.bounds).workArea;
+      // The display the card itself is on, not the one its brief reached over to.
+      const area = screen.getDisplayMatching(cardBriefChat(card.bounds, card.brief)).workArea;
       // The card is fitted to the screen as it is now, and its brief placed afresh beside it (a
       // smaller display may leave room on the other side only, or on neither).
-      const placed = card.brief ? cardBriefFit(card.bounds, card.brief, area) : null;
+      const placed = card.brief ? cardBriefFit(card.bounds, card.brief, area, placeable()) : null;
       const bounds = placed?.bounds ?? clampInto(card.bounds, area);
       // A restored card is pinned from the start (in its own window again when it was), never the
       // replaceable preview. One in its own window opens on the current desktop: Electron cannot
@@ -1020,8 +1022,8 @@ export class CardWindows {
     const chat = cardBriefChat(now, e.brief);
     const area = screen.getDisplayMatching(chat).workArea;
     const next = e.brief
-      ? cardBriefResize(now, e.brief, width, area)
-      : cardBriefOpen(chat, area, width);
+      ? cardBriefResize(now, e.brief, width, area, placeable())
+      : cardBriefOpen(chat, area, width, undefined, placeable());
     if (e.brief?.side === next.brief.side && e.brief.width === next.brief.width) return;
     this.placeBrief(e, next.brief, next.bounds);
   }
@@ -1042,10 +1044,14 @@ export class CardWindows {
     { place = true, remember = place }: { place?: boolean; remember?: boolean } = {},
   ) {
     if (e.window.isDestroyed()) return;
+    const before = cardBriefChat(e.window.getBounds(), e.brief);
     e.brief = brief ?? undefined;
     const chat = cardBriefChat(bounds, brief);
     // The card's own size, so the opening size remembered (`CardSizeMemory`) is never the brief's.
-    e.placed = { width: chat.width, height: chat.height };
+    // Only when the card's size changes: a brief opened or closed beside it leaves the last size
+    // the app gave it, so a resize by the person still settling (Linux) still counts.
+    if (chat.width !== before.width || chat.height !== before.height)
+      e.placed = { width: chat.width, height: chat.height };
     // A lower minimum first, a higher one only after the window grew: the minimum never pushes
     // the window wider than asked.
     const min = cardBriefMinWidth(brief);
@@ -1078,10 +1084,10 @@ export class CardWindows {
   reseat() {
     for (const e of this.entries) {
       const bounds = e.window.getBounds();
-      const area = screen.getDisplayMatching(bounds).workArea;
+      const area = screen.getDisplayMatching(cardBriefChat(bounds, e.brief)).workArea;
       if (e.brief) {
         // The card fitted first, its brief placed afresh beside it (or over it with no room).
-        const next = cardBriefFit(bounds, e.brief, area);
+        const next = cardBriefFit(bounds, e.brief, area, placeable());
         this.placeBrief(e, next.brief, next.bounds, { remember: false });
         continue;
       }
@@ -1111,6 +1117,14 @@ export class CardWindows {
     return this.writes;
   }
 }
+
+/** Whether card windows can grow beside the card here (`cardBriefPlaceable`). */
+const placeable = () =>
+  cardBriefPlaceable(
+    process.platform,
+    process.env,
+    app.commandLine.getSwitchValue('ozone-platform'),
+  );
 
 /** Whether the pointer is over `window` now. */
 function pointerOn(window: BrowserWindow) {

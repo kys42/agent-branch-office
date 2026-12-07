@@ -240,6 +240,23 @@ export function DockCard() {
   }, [placedWidth, settled, briefOk]);
   const aside = briefOk && briefPanel.open ? cardBriefAside(placed) : 0;
   const inset = aside ? { [placed!.side === 'left' ? 'left' : 'right']: aside } : undefined;
+  // Beside the card it is a panel of its own, next to the card element; over the card (no room
+  // beside it) it stays inside, under the card's dialogs as before.
+  const brief = session && target && (
+    // Session brief beta (#462): beside the card, or a drawer over its left side; folded by default.
+    <BriefSide
+      key={`brief:${session.id}`}
+      session={session}
+      settings={prefs?.sessionBrief}
+      stamp={snapshot?.briefStamp}
+      demo={false}
+      privacy={prefs?.privacy ?? false}
+      placement="drawer"
+      outputStamp={snapshot?.outputStamp ?? ''}
+      outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
+      notify={notify}
+    />
+  );
   const content = (
     <>
       <div className="dock-card" style={inset}>
@@ -307,6 +324,7 @@ export function DockCard() {
             onPositionRemember={(on) => void changeWindow(on ? 'position-on' : 'position-off')}
           />
         ) : null}
+        {!aside && brief}
         {!(session && target) && (
           <div className="dock-card-empty">
             <p>{snapshot ? t.dock.card.missing : t.dock.card.opening}</p>
@@ -321,21 +339,7 @@ export function DockCard() {
           </div>
         )}
       </div>
-      {session && target && (
-        // Session brief beta (#462): beside the card, or a drawer over its left side; folded by default.
-        <BriefSide
-          key={`brief:${session.id}`}
-          session={session}
-          settings={prefs?.sessionBrief}
-          stamp={snapshot?.briefStamp}
-          demo={false}
-          privacy={prefs?.privacy ?? false}
-          placement="drawer"
-          outputStamp={snapshot?.outputStamp ?? ''}
-          outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
-          notify={notify}
-        />
-      )}
+      {aside ? brief : null}
     </>
   );
 

@@ -7,6 +7,7 @@ import {
   cardBriefFit,
   cardBriefMinWidth,
   cardBriefOpen,
+  cardBriefPlaceable,
   cardBriefResize,
   clampBriefWidth,
   readCardBrief,
@@ -172,4 +173,15 @@ test('on a smaller display the card is fitted first, its brief placed afresh bes
     bounds: saved,
     brief,
   });
+});
+
+test('where windows cannot be placed (native Wayland) the brief always lies over the card', () => {
+  assert.equal(cardBriefOpen(chat, area, 300, undefined, false).brief.side, 'over');
+  assert.equal(cardBriefPlaceable('darwin', {}, ''), true);
+  assert.equal(cardBriefPlaceable('win32', { WAYLAND_DISPLAY: 'x' }, ''), true);
+  assert.equal(cardBriefPlaceable('linux', {}, ''), true);
+  assert.equal(cardBriefPlaceable('linux', { WAYLAND_DISPLAY: 'wayland-0' }, ''), false);
+  assert.equal(cardBriefPlaceable('linux', { XDG_SESSION_TYPE: 'wayland' }, ''), false);
+  assert.equal(cardBriefPlaceable('linux', { WAYLAND_DISPLAY: 'wayland-0' }, 'x11'), true);
+  assert.equal(cardBriefPlaceable('linux', {}, 'wayland'), false);
 });

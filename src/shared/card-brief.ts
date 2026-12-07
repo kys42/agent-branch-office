@@ -28,17 +28,19 @@ export function clampBriefWidth(width: unknown, fallback: number = BRIEF_WIDTH.d
 /**
  * Where a card window goes when its brief opens: `chat` is the card as it is now, `area` the work
  * area of its display. `prefer` keeps the side the panel is already on while it still fits (a
- * width change), so the panel never jumps across the card.
+ * width change), so the panel never jumps across the card. `placeable: false` where the app
+ * cannot know or set where its windows are (`cardBriefPlaceable`): always over the card.
  */
 export function cardBriefOpen(
   chat: Rect,
   area: Rect,
   width: number,
   prefer?: CardBriefSide,
+  placeable = true,
 ): { bounds: Rect; brief: CardBrief } {
   const w = clampBriefWidth(width);
-  const left = chat.x - w >= area.x;
-  const right = chat.x + chat.width + w <= area.x + area.width;
+  const left = placeable && chat.x - w >= area.x;
+  const right = placeable && chat.x + chat.width + w <= area.x + area.width;
   const side: CardBriefSide =
     prefer === 'right' && right ? 'right' : left ? 'left' : right ? 'right' : 'over';
   const bounds =
@@ -63,21 +65,40 @@ export function cardBriefChat(bounds: Rect, brief: CardBrief | null | undefined)
  * The panel's width changed while open: the card stays where it is, the outer edge moves. The side
  * is kept while it fits; otherwise it is placed afresh (`cardBriefOpen`).
  */
-export function cardBriefResize(bounds: Rect, brief: CardBrief, width: number, area: Rect) {
-  return cardBriefOpen(cardBriefChat(bounds, brief), area, width, brief.side);
+export function cardBriefResize(
+  bounds: Rect,
+  brief: CardBrief,
+  width: number,
+  area: Rect,
+  placeable = true,
+) {
+  return cardBriefOpen(cardBriefChat(bounds, brief), area, width, brief.side, placeable);
 }
 
 /**
  * A window with its brief fitted onto `area` (a restored card, a display that changed): the card
  * is fitted first, then its brief placed afresh beside it, over it when no side has room.
  */
-export function cardBriefFit(bounds: Rect, brief: CardBrief, area: Rect) {
-  return cardBriefOpen(
-    clampInto(cardBriefChat(bounds, brief), area),
-    area,
-    brief.width,
-    brief.side,
-  );
+export function cardBriefFit(bounds: Rect, brief: CardBrief, area: Rect, placeable = true) {
+  const chat = clampInto(cardBriefChat(bounds, brief), area);
+  return cardBriefOpen(chat, area, brief.width, brief.side, placeable);
+}
+
+/**
+ * Whether the app can grow a card window beside the card: it must know where the window is on
+ * screen and be let to move it. Native Wayland gives neither (a window sees itself at 0,0 and the
+ * compositor places it), so there the brief lies over the card; X11 (also XWayland), macOS and
+ * Windows can.
+ */
+export function cardBriefPlaceable(
+  platform: string,
+  env: { WAYLAND_DISPLAY?: string; XDG_SESSION_TYPE?: string },
+  ozone: string,
+) {
+  if (platform !== 'linux') return true;
+  if (ozone === 'x11') return true;
+  if (ozone === 'wayland') return false;
+  return !env.WAYLAND_DISPLAY && env.XDG_SESSION_TYPE !== 'wayland';
 }
 
 /** The smallest the window may be made while the brief is open beside the card. */

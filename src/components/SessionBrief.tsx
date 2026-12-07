@@ -120,12 +120,10 @@ export function BriefSide({
         aria-label={b.panel.resize}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = {
-            x: outer ? e.screenX : e.clientX,
-            width: panel.width,
-            screen: outer,
-            grows,
-          };
+          // A desktop card's whole gesture is on the screen: the window may move as the brief
+          // grows, or move beside the card partway through.
+          const screen = side !== null;
+          drag.current = { x: screen ? e.screenX : e.clientX, width: panel.width, screen, grows };
         }}
         onPointerMove={(e) => {
           const d = drag.current;
