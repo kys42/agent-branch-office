@@ -29,7 +29,12 @@ let watching = false;
 let generation = 0;
 let reading: { generation: number; done: Promise<Set<number> | null> } | null = null;
 /** The last answer read (`readSpaces`), with when and on which Space. */
-let last: { generation: number; at: number; ids: Set<number> } | null = null;
+let last: {
+  generation: number;
+  at: number;
+  ids: Set<number>;
+  reading: SpacesReading | null;
+} | null = null;
 /** Counts other apps coming to the front: a card's ask is moot once the person went to one. */
 let foreground = 0;
 
@@ -94,7 +99,16 @@ export function onThisSpace(window: BrowserWindow, listed?: Set<number> | null) 
  * ago. Null otherwise.
  */
 export function recentSpaces(maxAge = 2000, now = Date.now()) {
-  return last && last.generation === generation && now - last.at <= maxAge ? last.ids : null;
+  return recentLast(maxAge, now)?.ids ?? null;
+}
+
+/** How the reading `recentSpaces` gives was taken (`SpacesReading`), for the focus log. */
+export function recentSpacesReading(maxAge = 2000, now = Date.now()) {
+  return recentLast(maxAge, now)?.reading ?? null;
+}
+
+function recentLast(maxAge: number, now: number) {
+  return last && last.generation === generation && now - last.at <= maxAge ? last : null;
 }
 
 /**
@@ -196,7 +210,7 @@ export function readSpaces(platform: NodeJS.Platform = process.platform) {
   const done = readOnScreen().then((ids) => {
     if (reading?.done === done) reading = null;
     if (asked !== generation) return null;
-    if (ids) last = { generation: asked, at: Date.now(), ids };
+    if (ids) last = { generation: asked, at: Date.now(), ids, reading: lastReading };
     return ids;
   });
   reading = { generation: asked, done };

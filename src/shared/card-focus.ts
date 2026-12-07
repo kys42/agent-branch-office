@@ -175,4 +175,6 @@ export interface CardSpacesRead {
   status: string;
   ms: number;
   windows: number | null;
+  /** Taken a moment before, as the pointer came onto the card (`recentSpaces`), not by this ask. */
+  cached?: boolean;
 }

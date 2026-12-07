@@ -49,7 +49,9 @@ import {
   onThisSpace,
   readSpaces,
   recentSpaces,
+  recentSpacesReading,
   spaceGeneration,
+  type SpacesReading,
   watchSpaces,
 } from './spaces.js';
 import { cardWindowStyle, dropAppMenu, type CardMaterial } from './window-style.js';
@@ -329,7 +331,10 @@ export class CardWindows {
     // the card (`warm`), else as known.
     const others = otherWindows(e.window, recentSpaces());
     const activated = steal && process.platform === 'darwin' && cardActivatesApp(e.pin, others);
-    if (activated) app.focus({ steal: true });
+    if (activated) {
+      this.noteCached(e, others);
+      app.focus({ steal: true });
+    }
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
     const showedFirst = cardShowsFirst({
@@ -391,27 +396,42 @@ export class CardWindows {
         visible: e.window.isVisible(),
         activates: cardActivatesApp(e.pin, now),
       });
-      if (outcome === 'activated') {
-        attempt.activated = true;
-        app.focus({ steal: true });
-        e.window.focus();
-        e.window.webContents.focus();
-      }
-      this.noteRead(e, outcome, now);
+      // Noted first: the smoke checks which reading the activation went by.
+      this.noteRead(e, outcome, now, lastSpacesReading());
+      if (outcome !== 'activated') return;
+      attempt.activated = true;
+      app.focus({ steal: true });
+      e.window.focus();
+      e.window.webContents.focus();
     });
+  }
+  /**
+   * The app is activated for a card on a reading taken a moment before (`recentSpaces`, as the
+   * pointer came onto it): logged like a reading of its own, so the log tells it from an
+   * activation that needed no reading. Nothing when no such reading was used.
+   */
+  private noteCached(e: Entry, others: OtherAppWindow[]) {
+    const reading = recentSpacesReading();
+    if (recentSpaces()) this.noteRead(e, 'activated', others, reading, true);
   }
   /**
    * Logs what a reading of the window server did for a card (#486): whether it could be read, and
    * if so why it did or did not activate the app — so a card that still sends the keys elsewhere
    * says why. The card smoke, which asks for it, gets a window snapshot too (`agentOfficeCardRead`).
    */
-  private noteRead(e: Entry, outcome: CardReadOutcome, others: OtherAppWindow[]) {
-    const reading = lastSpacesReading();
+  private noteRead(
+    e: Entry,
+    outcome: CardReadOutcome,
+    others: OtherAppWindow[],
+    reading: SpacesReading | null,
+    cached = false,
+  ) {
     const read: CardSpacesRead = {
       outcome,
       status: reading?.status ?? 'none',
       ms: reading?.ms ?? 0,
       windows: reading?.ids?.length ?? null,
+      ...(cached ? { cached } : {}),
     };
     writeCardFocusLog(cardFocusLine('read', Date.now(), null, { window: e.window.id, read }));
     // The window snapshot below is for the card smoke only (it asks for it), never a person's app.
@@ -531,6 +551,7 @@ export class CardWindows {
         attempt.away = cardWindowsAway(others);
         if (process.platform === 'darwin' && cardActivatesApp(e.pin, others)) {
           attempt.activated = true;
+          this.noteCached(e, others);
           app.focus({ steal: true });
         } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);

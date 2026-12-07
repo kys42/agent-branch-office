@@ -128,8 +128,10 @@ try {
       const focus = app.focus.bind(app);
       app.focus = (...args) => {
         globalThis.cardAppFocusCalls++;
-        // The window-server reading the activation went by (desktop/spaces.ts), for the press below.
-        globalThis.cardAppFocusReadings?.push(globalThis.agentOfficeSpacesReading ?? null);
+        // The window-server reading the activation went by, as the card noted it just before
+        // (desktop/card-windows.ts `noteRead`), for the press below.
+        const read = globalThis.agentOfficeCardRead;
+        globalThis.cardAppFocusReadings?.push(read?.outcome === 'activated' ? read.reading : null);
         return focus(...args);
       };
     });
@@ -469,8 +471,10 @@ try {
       const focus = app.focus.bind(app);
       app.focus = (...args) => {
         globalThis.cardAppFocusCalls++;
-        // The window-server reading the activation went by (desktop/spaces.ts), for the press below.
-        globalThis.cardAppFocusReadings?.push(globalThis.agentOfficeSpacesReading ?? null);
+        // The window-server reading the activation went by, as the card noted it just before
+        // (desktop/card-windows.ts `noteRead`), for the press below.
+        const read = globalThis.agentOfficeCardRead;
+        globalThis.cardAppFocusReadings?.push(read?.outcome === 'activated' ? read.reading : null);
         return focus(...args);
       };
     });
