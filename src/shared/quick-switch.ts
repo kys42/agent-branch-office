@@ -1,4 +1,16 @@
-import type { Preferences } from './types';
+import type { Preferences, Session } from './types';
+import { isHelper } from './residents';
+
+/**
+ * Whether the quick switch lists a session for an already normalized query. Before typing it is
+ * the person's way back to what they were working in: the main sessions only — a helper another
+ * session started (a Claude Code subagent or agent-team member, a Codex sub-agent, any child
+ * run: `isHelper`) is reached through its parent and would crowd the recent list while it works.
+ * Once a search is typed, a helper it matches is listed like anyone else.
+ */
+export function quickSwitchLists(session: Session, q: string) {
+  return !!q || !isHelper(session);
+}
 
 /**
  * The quick switch's global shortcut (#466), as an Electron accelerator. ⌥⌘K on macOS

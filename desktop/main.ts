@@ -109,6 +109,7 @@ import {
 import { dropAppMenu, windowStyle } from './window-style.js';
 import { QuickSwitchWindow } from './quick-switch.js';
 import { quickSwitchSetting } from '../src/shared/quick-switch.js';
+import { isSwitchCommand, type SwitchCommand } from '../src/shared/palette-commands.js';
 import { glassLevel } from '../src/shared/glass.js';
 import os from 'node:os';
 import path from 'node:path';
@@ -294,10 +295,13 @@ else {
       preload: path.join(__dirname, 'preload.cjs'),
       secure,
       watch,
+      // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
       choose: (id) => {
-        if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!));
+        if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), 'switch');
         else showMain(id);
       },
+      command: runSwitchCommand,
+      context: () => ({ ...dockLook(), termManager: termTrayOn() }),
       // Settings (the page or its window) shows a binding another app holds.
       changed: (status) => {
         for (const w of [main, settingsWindow])
@@ -887,6 +891,30 @@ const dockShown = () => !!dock && !dock.isDestroyed() && dock.isVisible();
 /** Holds the quick switch's global shortcut while it is on and the dock shown (#466). */
 function syncQuickSwitch(prefs = delivery.latest?.preferences) {
   quickSwitch?.sync(quickSwitchSetting(prefs), dockShown());
+}
+/**
+ * A command chosen in the quick switch (src/shared/palette-commands.ts): what the dock's view
+ * menu, the tray and the big office's ⌘K do for it.
+ */
+function runSwitchCommand(id: SwitchCommand) {
+  const prefs = delivery.latest?.preferences;
+  if (id === 'main') showMain();
+  else if (id === 'dock-pet' || id === 'dock-row' || id === 'dock-floor')
+    showDock(id.slice('dock-'.length) as DockMode);
+  else if (id === 'dock-tiny') setDockTiny(!dockTiny);
+  else if (id === 'settings-window') showSettings();
+  else if (id === 'term-manager') {
+    if (termTrayOn(prefs))
+      void openTermManager?.().catch((e: Error) =>
+        dialog.showErrorBox(m().desktop.tray.termManager, e.message),
+      );
+  } else if (id === 'privacy' || id === 'motion') {
+    const patch =
+      id === 'privacy' ? { privacy: !prefs?.privacy } : { reducedMotion: !prefs?.reducedMotion };
+    void bridge
+      .call('preferences', [patch])
+      .catch((e: Error) => console.error('Quick switch command:', e.message));
+  }
 }
 function placeOf(w: BrowserWindow): Rect {
   const b = w.getBounds();
@@ -2230,6 +2258,8 @@ function setupIPC() {
     if (action === 'close') return void quickSwitch.close();
     if (action === 'select' && typeof id === 'string' && id.length && id.length <= 400)
       return void quickSwitch.select(id);
+    if (action === 'command' && isSwitchCommand(id)) return void quickSwitch.command(id);
+    if (action === 'context') return quickSwitch.context();
     throw new Error(m().desktop.badRequest);
   });
   ipcMain.handle('office:card-state', (e) => {

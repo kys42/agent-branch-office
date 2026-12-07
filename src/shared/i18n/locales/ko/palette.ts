@@ -24,7 +24,7 @@ export const palette: Messages['palette'] = {
   quickSwitch: {
     dialog: '빠른 세션 전환',
     search: '옮겨 갈 세션 찾기',
-    placeholder: '동료 이름, 프로젝트, 기억하는 단어…',
+    placeholder: '동료 이름, 프로젝트, 기억하는 단어, 설정…',
     settingTitle: '빠른 세션 전환 단축키',
     settingHint: (keys, inside) =>
       `데스크 펫·책상 줄·바닥을 띄워 둔 동안 어느 앱에서든 ${keys}로 세션 전환 창을 열어요. 데스크나 카드 안에서는 ${inside}로도 열려요.`,
@@ -72,5 +72,11 @@ export const palette: Messages['palette'] = {
     miniHint: '바탕화면에 작게 띄워요 · 마지막에 쓴 모양(펫·책상 줄·바닥)으로',
     miniKeywords: '미니 펫 책상 줄 독',
     keys: '키보드 단축키',
+    look: (name) => `데스크 보기 바꾸기 · ${name}`,
+    lookKeywords: '데스크 보기 모양 모드 전환 펫 책상 줄 바닥 쪼꼬미 dock view',
+    mainHint: '전체 사무실 창',
+    mainKeywords: '큰 사무실 메인 창 열기 office main',
+    tinyOn: '쪼꼬미로 작게',
+    tinyOff: '쪼꼬미 끄기 · 원래 크기로',
   },
 };

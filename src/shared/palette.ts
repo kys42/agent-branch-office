@@ -2,6 +2,7 @@ import type { OfficeNotice, Session } from './types';
 import { PROVIDERS } from './types';
 import { sessionName } from './office';
 import { triageGroup, TRIAGE_ORDER } from './triage';
+import { quickSwitchLists } from './quick-switch';
 
 /**
  * The colleague search shared by the big office's ⌘K palette and the dock's quick switch
@@ -26,8 +27,9 @@ const norm = paletteNorm;
 
 /**
  * `office` (⌘K in the big office): who needs the person first (triage), then the latest; before
- * typing only those worth checking, six at most. `recent` (the quick switch): everyone by their
- * last activity, newest first, so the session just left is one ↓ away.
+ * typing only those worth checking, six at most. `recent` (the quick switch): by their last
+ * activity, newest first, so the session just left is one ↓ away — before typing without the
+ * helpers (subagents, child runs: `quickSwitchLists`), which a search still finds.
  */
 export type PaletteOrder = 'office' | 'recent';
 
@@ -44,7 +46,7 @@ export function paletteSessions(
   const found = sessions.filter((s) => paletteMatches(s, q, privacy));
   if (order === 'recent')
     return found
-      .slice()
+      .filter((s) => quickSwitchLists(s, q))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
       .slice(0, SWITCH_LIMIT);
   const rank = (s: Session) => TRIAGE_ORDER.indexOf(triageGroup(s, notices as OfficeNotice[]));

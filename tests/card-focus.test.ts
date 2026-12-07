@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cardActivation,
   cardFocusLine,
   cardFocusLogRolls,
   cardFocusRetry,
   cardMoot,
   cardReadOutcome,
   cardReadsSpaces,
+  cardRevealSteals,
   cardShowsFirst,
   type CardFocusState,
 } from '../src/shared/card-focus.js';
@@ -177,4 +179,72 @@ test('the focus log has a line for a window-server reading, without names', () =
     window: 3,
     read: { outcome: 'unread', status: 'timeout', ms: 2001, windows: null },
   });
+});
+
+// The quick switch (#466): a card chosen from the keyboard takes the keys at once.
+const ask = {
+  platform: 'darwin' as NodeJS.Platform,
+  steal: true,
+  quiet: false,
+  why: 'switch' as const,
+  activates: false,
+  appActive: true as boolean | null,
+};
+
+test('a keyboard choice keeps the active app active even when an old guess would hold a card back', () => {
+  // The switch window had the keys on this Space: the app is in front there, nothing can move.
+  assert.equal(cardActivation(ask), 'keep');
+  // Nothing on another Space: activated as any card is.
+  assert.equal(cardActivation({ ...ask, activates: true }), 'activate');
+  assert.equal(cardActivation({ ...ask, activates: true, appActive: false }), 'activate');
+});
+
+test('a keyboard choice with the app not active still respects windows on another Space (#386)', () => {
+  assert.equal(cardActivation({ ...ask, appActive: false }), 'none');
+  assert.equal(cardActivation({ ...ask, appActive: null }), 'none');
+});
+
+test('only a keyboard choice keeps the app active: a press or a reveal goes by the Spaces', () => {
+  assert.equal(cardActivation({ ...ask, why: 'press' }), 'none');
+  assert.equal(cardActivation({ ...ask, why: 'reveal' }), 'none');
+  assert.equal(cardActivation({ ...ask, why: null }), 'none');
+  assert.equal(cardActivation({ ...ask, why: 'press', activates: true }), 'activate');
+});
+
+test('no activation off macOS, without an ask, or in a quiet run', () => {
+  assert.equal(cardActivation({ ...ask, platform: 'win32', activates: true }), 'none');
+  assert.equal(cardActivation({ ...ask, steal: false }), 'none');
+  assert.equal(cardActivation({ ...ask, quiet: true }), 'none');
+});
+
+test('the pointer never holds back a keyboard choice: only a press needs it on the card', () => {
+  const standing = { current: true, left: false, otherKey: false, pointerOn: false };
+  // card-windows.ts passes `press` only for a press: a switch reveal stands with the pointer away.
+  assert.equal(cardMoot({ ...standing, press: false }), null);
+  assert.equal(cardMoot({ ...standing, press: true }), 'pointer-off');
+});
+
+test('a keyboard choice waits for a slow first load unless the person left meanwhile', () => {
+  assert.equal(cardRevealSteals({ ms: 1500, keyboard: false, left: false }), true);
+  assert.equal(cardRevealSteals({ ms: 2500, keyboard: false, left: false }), false);
+  assert.equal(cardRevealSteals({ ms: 2500, keyboard: true, left: false }), true);
+  assert.equal(cardRevealSteals({ ms: 9000, keyboard: true, left: false }), true);
+  assert.equal(cardRevealSteals({ ms: 2500, keyboard: true, left: true }), false);
+  assert.equal(cardRevealSteals({ ms: 11_000, keyboard: true, left: false }), false);
+});
+
+test('the focus log names a keyboard choice', () => {
+  const line = JSON.parse(cardFocusLine('switch', 0, { ...state, kept: true }, { via: 'switch' }));
+  assert.equal(line.event, 'switch');
+  assert.equal(line.via, 'switch');
+  assert.equal(line.kept, true);
+  const read = JSON.parse(
+    cardFocusLine('read', 0, null, {
+      window: 3,
+      via: 'switch',
+      switchWindow: true,
+      read: { outcome: 'activated', status: 'ok', ms: 80, windows: 4 },
+    }),
+  );
+  assert.deepEqual([read.event, read.via, read.switchWindow], ['read', 'switch', true]);
 });

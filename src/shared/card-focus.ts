@@ -7,6 +7,54 @@
 export type CardOrigin = 'fresh' | 'restored' | 'transfer';
 
 /**
+ * Why a card asked for the keys: the person pressed into it (`press`), it was brought forward
+ * (`reveal`), or it was brought forward from the keyboard — the quick switch's choice (`switch`,
+ * #466). A keyboard choice is the person's explicit ask to type into the card next: it never
+ * depends on where the pointer is, and it keeps the app active through the handoff from the
+ * switch window.
+ */
+export type CardAsk = 'press' | 'reveal' | 'switch';
+
+/**
+ * Whether a card brought forward a while after it was asked for (its window loading) may still
+ * take the keys (`steal`). A reveal by the pointer or a notification counts for 2 s; a keyboard
+ * choice (`switch`) waits for a slow first load too (10 s), as long as the person has not left
+ * meanwhile (another app came to the front, the app stopped being active, the Space changed).
+ */
+export function cardRevealSteals(ask: { ms: number; keyboard: boolean; left: boolean }) {
+  if (ask.keyboard) return !ask.left && ask.ms < 10_000;
+  return ask.ms < 2000;
+}
+
+/**
+ * macOS: how a card that asks for the keys gets the app active. `activate`: activating cannot
+ * move the screen to another Space (`cardActivatesApp`); `keep`: a keyboard choice from the quick
+ * switch while the app is active — the switch window had the keys on the Space on screen, so the
+ * app is already the one in front there and activating it again moves nothing; it keeps the app
+ * active while the keys pass from the switch window to the card (#386/#444 still hold: an app
+ * that is not active is not activated over a window on another Space); `none`: not activated now
+ * (a Space reading may still allow it, `cardReadsSpaces`). The pointer never counts here: a
+ * press's pointer-on-card rule (`cardMoot`) is about clicks only.
+ */
+export type CardActivation = 'activate' | 'keep' | 'none';
+
+export function cardActivation(card: {
+  platform: NodeJS.Platform;
+  steal: boolean;
+  quiet: boolean;
+  why: CardAsk | null;
+  /** `cardActivatesApp` for the card now. */
+  activates: boolean;
+  /** AppKit's `NSApp.isActive` now. */
+  appActive: boolean | null;
+}): CardActivation {
+  if (card.platform !== 'darwin' || !card.steal || card.quiet) return 'none';
+  if (card.activates) return 'activate';
+  if (card.why === 'switch' && card.appActive === true) return 'keep';
+  return 'none';
+}
+
+/**
  * Whether bringing a card forward shows it the way a freshly opened card is shown first
  * (`BrowserWindow.show()`, which on macOS also activates the app and makes the window key).
  * A card only ever shown inactive (`showInactive`: restored at start, or brought back as its
@@ -51,6 +99,8 @@ export interface CardFocusState {
   away: number;
   /** Shown first as a fresh card is (`cardShowsFirst`). */
   showedFirst: boolean;
+  /** The app was kept active for a keyboard choice (`cardActivation` `keep`). */
+  kept?: boolean;
 }
 
 /**
@@ -104,10 +154,18 @@ export function cardReadsSpaces(card: {
  * a path or text typed.
  */
 export function cardFocusLine(
-  event: 'press' | 'reveal' | 'retry' | 'recheck' | 'keys' | 'read',
+  event: CardAsk | 'retry' | 'recheck' | 'keys' | 'read',
   at: number,
   state: CardFocusState | null,
-  extra: { keys?: number; window?: number; read?: CardSpacesRead } = {},
+  extra: {
+    keys?: number;
+    window?: number;
+    read?: CardSpacesRead;
+    /** A keyboard ask (the quick switch, #466). */
+    via?: CardAsk;
+    /** The reading was the quick switch window's own, not a card's. */
+    switchWindow?: boolean;
+  } = {},
 ) {
   return `${JSON.stringify({ t: new Date(at).toISOString(), event, ...extra, ...(state ?? {}) })}\n`;
 }

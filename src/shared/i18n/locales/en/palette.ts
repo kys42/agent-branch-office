@@ -22,7 +22,7 @@ export const palette = {
   quickSwitch: {
     dialog: 'Quick switch',
     search: 'Search sessions to switch to',
-    placeholder: 'Teammate, project, a word you remember…',
+    placeholder: 'Teammate, project, a word you remember, settings…',
     settingTitle: 'Quick switch shortcut',
     settingHint: (keys: string, inside: string) =>
       `While the desk pet, desk row or floor is shown, ${keys} opens a session switcher from any app. Inside the dock or a card, ${inside} opens it too.`,
@@ -70,5 +70,11 @@ export const palette = {
     miniHint: 'Floats small on your desktop, in the look you used last (pet, desk row or floor)',
     miniKeywords: 'mini pet desk row dock',
     keys: 'Keyboard shortcuts',
+    look: (name: string) => `Switch the dock to ${name}`,
+    lookKeywords: 'dock view look mode pet desk row floor tiny switch',
+    mainHint: 'The full office window',
+    mainKeywords: 'big office main window open',
+    tinyOn: 'Make the dock tiny',
+    tinyOff: 'Back to full-size dock',
   },
 };

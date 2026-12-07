@@ -524,6 +524,87 @@ try {
   await restored.locator('.inspector-card').waitFor();
   const anchored = await bounds(restored);
   assert.notDeepEqual({ x: anchored.x, y: anchored.y }, { x: remembered.x, y: remembered.y });
+  // The quick switch (#466): a session chosen from the keyboard opens its card with the keys in
+  // its message box. The app is active (the switch window had the keys), and the big office counts
+  // as maybe on another Space since a Space change, the window server standing in to say so: the
+  // choice still keeps the app active (`cardActivation` `keep`), with no pointer on the card and
+  // no reading to wait for, and the switch window goes only after the card took the keys.
+  let quickSwitchFocus = false;
+  if (process.platform === 'darwin') {
+    const mw2 = await app.browserWindow(restarted);
+    await mw2.evaluate((w) => w.showInactive());
+    await app.evaluate(({ systemPreferences }) => {
+      globalThis.agentOfficeOnScreen = () => [];
+      systemPreferences.postWorkspaceNotification(
+        'NSWorkspaceActiveSpaceDidChangeNotification',
+        {},
+      );
+    });
+    const [palette] = await Promise.all([
+      app.waitForEvent('window', { predicate: (p) => p.url().endsWith('#switch') }),
+      dock2.evaluate(() => window.office.quickSwitch.open()),
+    ]);
+    await palette.waitForFunction(() => !!window.office);
+    await palette.getByRole('combobox').waitFor();
+    const pw = await app.browserWindow(palette);
+    await expect.poll(() => pw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    const appActive = await app.evaluate(({ app }) => app.isActive());
+    // The card takes the keys before the switch window hides: watched from the main process.
+    await app.evaluate(
+      ({ BrowserWindow }, ids) => {
+        const card = BrowserWindow.fromId(ids.card);
+        const sw = BrowserWindow.fromId(ids.palette);
+        globalThis.switchHandoff = null;
+        sw.once('hide', () => {
+          globalThis.switchHandoff = {
+            cardFocused: card.isFocused(),
+            cardVisible: card.isVisible(),
+          };
+        });
+        globalThis.cardAppFocusCalls = 0;
+      },
+      {
+        card: await (await app.browserWindow(restored)).evaluate((w) => w.id),
+        palette: await pw.evaluate((w) => w.id),
+      },
+    );
+    await palette.evaluate(() => window.office.quickSwitch.select('codex:codex-test'));
+    await expect.poll(() => pw.evaluate((w) => w.isVisible())).toBe(false);
+    const rw = await app.browserWindow(restored);
+    await expect.poll(() => rw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    const handoff = await app.evaluate(() => globalThis.switchHandoff);
+    assert.deepEqual(
+      handoff,
+      { cardFocused: true, cardVisible: true },
+      'the card has the keys before the switch window goes',
+    );
+    if (appActive) {
+      assert.ok(
+        (await appFocusCalls()) > 0,
+        'a keyboard choice keeps the active app active though a window may be on another Space',
+      );
+      assert.equal(await app.evaluate(({ app }) => app.isActive()), true, 'the app stays active');
+    } else console.log('quick switch keep-active skipped: the app was not active on this runner');
+    // The caret is in the message box when the colleague has one.
+    const box = restored.locator('.terminal-send textarea');
+    if ((await box.count()) && (await box.isEnabled())) await expect(box).toBeFocused();
+    else console.log('quick switch caret check skipped: no message box for this colleague');
+    // The focus log names the keyboard choice (a packaged app writes it).
+    if (await app.evaluate(({ app }) => app.isPackaged)) {
+      const log = await app.evaluate(({ app }) => app.getPath('logs'));
+      const { readFile } = await import('node:fs/promises');
+      await expect
+        .poll(async () =>
+          (await readFile(path.join(log, 'card-focus.log'), 'utf8').catch(() => ''))
+            .split('\n')
+            .some((line) => line.includes('"event":"switch"')),
+        )
+        .toBe(true);
+    }
+    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
+    await mw2.evaluate((w) => w.hide());
+    quickSwitchFocus = true;
+  }
   console.log(
     JSON.stringify({
       ok: true,
@@ -538,6 +619,7 @@ try {
       ipcIsolation: true,
       bookmarkFocus: true,
       uniquePinnedTarget: true,
+      quickSwitchFocus,
     }),
   );
 } finally {

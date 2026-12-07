@@ -1036,6 +1036,15 @@ export interface ScreenRect {
 }
 /** What the dock card shows: a colleague, opened from its bubble (news first) or its desk. */
 /** The quick switch's global shortcut as the desktop app holds it (#466). */
+/**
+ * What the quick switch window's commands depend on (#466), from the main process with each
+ * open: the dock's look now, and whether the terminal manager window is on.
+ */
+export interface QuickSwitchContext {
+  mode: DockMode;
+  tiny: boolean;
+  termManager: boolean;
+}
 export interface QuickSwitchStatus {
   enabled: boolean;
   keys: string;
@@ -1469,8 +1478,12 @@ export interface OfficeAPI {
     open: () => Promise<void>;
     close: () => Promise<void>;
     select: (id: string) => Promise<void>;
+    /** The switch window: run one of its commands (`SWITCH_COMMANDS`). */
+    command: (id: string) => Promise<void>;
+    /** The switch window: what its commands depend on now. */
+    context: () => Promise<QuickSwitchContext>;
     status: () => Promise<QuickSwitchStatus>;
-    onOpen: (callback: () => void) => () => void;
+    onOpen: (callback: (context?: QuickSwitchContext) => void) => () => void;
     /** The big office and the settings window: each change of the shortcut's registration. */
     onStatus: (callback: (status: QuickSwitchStatus) => void) => () => void;
   };

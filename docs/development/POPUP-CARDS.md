@@ -85,4 +85,4 @@
 
 ## 빠른 세션 전환으로 열기 (#466)
 
-독 모드의 빠른 세션 전환(⌥⌘K, 독·카드 안에서는 ⌘K)에서 세션을 고르면 main이 `cards.reveal({ id, compose: true }, 독 자리)`를 부른다. 미리보기 카드가 이미 그 동료면 토글로 닫지 않고 앞으로, 고정 카드면 그 창을 앞으로 가져온다. `compose`는 카드에만 전달되고 위치·크기 기억과 무관하다. 카드(`DockCard`)는 `compose`를 받으면 2초 안에 나타나는 `.terminal-send textarea`에 포커스한다. 정책은 `docs/golden/FEATURE-POLICY.md` '빠른 세션 전환'.
+독 모드의 빠른 세션 전환(⌥⌘K, 독·카드 안에서는 ⌘K)에서 세션을 고르면 main이 `cards.reveal({ id, compose: true }, 독 자리, 'switch')`를 부르고, 카드가 포커스를 받은 뒤에 전환 창을 숨긴다. `switch`로 연 카드는 앱이 활성이면 옛 Space 추정과 상관없이 활성 상태를 유지하고(`cardActivation`), 포인터 위치를 보지 않으며, 로드가 늦어도 사람이 떠나지 않았으면 10초까지 키를 가져온다(`cardRevealSteals`). 포커스 로그 줄은 `event: "switch"`다. 미리보기 카드가 이미 그 동료면 토글로 닫지 않고 앞으로, 고정 카드면 그 창을 앞으로 가져온다. `compose`는 카드에만 전달되고 위치·크기 기억과 무관하다. 카드(`DockCard`)는 `compose`를 받으면 2초 안에 나타나는 `.terminal-send textarea`에 포커스한다. 정책은 `docs/golden/FEATURE-POLICY.md` '빠른 세션 전환'.

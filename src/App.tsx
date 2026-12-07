@@ -7,7 +7,15 @@ import { PetAppearanceContext } from './components/PetAppearanceContext';
 import { DeskAppearanceContext } from './components/DeskAppearanceContext';
 import { UsageRanking } from './components/UsageRanking';
 import { UsagePanel } from './components/UsagePanel';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { PanelResizer } from './components/PanelResizer';
 import {
   PANEL,
@@ -71,6 +79,7 @@ import { Settings, type SettingsSection } from './components/Settings';
 import { isAttentionNotice } from './shared/notices';
 import type { OfficeZone } from './shared/types';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
+import { paletteCommands, type PaletteCommandId } from './shared/palette-commands';
 import { Modal } from './components/Modal';
 import { awayDigest, triage, unreadInbox } from './shared/triage';
 import { useI18n } from './lib/i18n';
@@ -542,139 +551,48 @@ export default function App() {
       openSettings(section);
     }
   };
-  const actions: PaletteAction[] = [
-    {
-      id: 'guide',
-      label: t.guide.title,
-      keywords: `${t.guide.tour} ${t.guide.features} onboarding help`,
-      icon: <BookOpen size={15} />,
-      run: () => setGuide('features'),
-    },
-    {
-      id: 'office',
-      label: t.palette.actions.office,
-      keys: '1',
-      icon: <Building2 size={15} />,
-      run: () => goZone('office'),
-    },
-    {
-      id: 'waiting',
-      label: t.palette.actions.lounge,
-      keys: '2',
-      icon: <Armchair size={15} />,
-      keywords: t.palette.actions.loungeKeywords,
-      run: () => goZone('waiting'),
-    },
-    {
-      id: 'archive',
-      label: t.palette.actions.archive,
-      keys: '3',
-      icon: <Archive size={15} />,
-      keywords: t.palette.actions.archiveKeywords,
-      run: () => goZone('archive'),
-    },
-    {
-      id: 'sidebar',
-      label: sidebarHidden ? t.app.showSidebar : t.app.hideSidebar,
+  // The commands come from the list the quick switch shares (src/shared/palette-commands.ts);
+  // here each gets its icon and what it does in the big office.
+  const commandRuns: Partial<Record<PaletteCommandId, { icon: ReactNode; run: () => void }>> = {
+    guide: { icon: <BookOpen size={15} />, run: () => setGuide('features') },
+    office: { icon: <Building2 size={15} />, run: () => goZone('office') },
+    waiting: { icon: <Armchair size={15} />, run: () => goZone('waiting') },
+    archive: { icon: <Archive size={15} />, run: () => goZone('archive') },
+    sidebar: {
       icon: sidebarHidden ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />,
-      keywords: t.palette.actions.sidebarKeywords,
       run: () => setSidebarHidden(!sidebarHidden),
     },
-    {
-      id: 'memory',
-      label: t.palette.actions.memory,
-      hint: t.palette.actions.memoryHint,
-      icon: <BookOpen size={15} />,
-      run: () => setView('memory'),
+    memory: { icon: <BookOpen size={15} />, run: () => setView('memory') },
+    outputs: { icon: <PackageOpen size={15} />, run: () => setView('outputs') },
+    activity: { icon: <Clock3 size={15} />, run: () => setView('activity') },
+    settings: { icon: <Settings2 size={15} />, run: () => setView('settings') },
+    'settings-window': { icon: <AppWindow size={15} />, run: () => void api.settings?.open() },
+    'term-manager': {
+      icon: <PanelsLeftBottom size={15} />,
+      run: () => void api.builtinTerminals?.manager?.().catch((e: Error) => notify(e.message)),
     },
-    {
-      id: 'outputs',
-      label: t.palette.actions.outputs,
-      hint: t.palette.actions.outputsHint,
-      icon: <PackageOpen size={15} />,
-      keywords: t.palette.actions.outputsKeywords,
-      run: () => setView('outputs'),
-    },
-    {
-      id: 'activity',
-      label: t.palette.actions.activity,
-      icon: <Clock3 size={15} />,
-      keywords: t.palette.actions.activityKeywords,
-      run: () => setView('activity'),
-    },
-    {
-      id: 'settings',
-      label: t.palette.actions.settings,
-      icon: <Settings2 size={15} />,
-      keywords: t.palette.actions.settingsKeywords,
-      run: () => setView('settings'),
-    },
-    // Desktop: a separate settings window that stays open beside work (#87).
-    ...(api.settings && !demo
-      ? [
-          {
-            id: 'settings-window',
-            label: t.palette.actions.settingsWindow,
-            hint: t.palette.actions.settingsWindowHint,
-            icon: <AppWindow size={15} />,
-            keywords: t.palette.actions.settingsKeywords,
-            run: () => void api.settings?.open(),
-          },
-        ]
-      : []),
-    // Desktop (macOS/Linux): the built-in terminal's sessions in one window.
-    ...(api.builtinTerminals?.manager && !demo && prefs?.builtinTerminal === true && !prefs?.privacy
-      ? [
-          {
-            id: 'term-manager',
-            label: t.palette.actions.termManager,
-            hint: t.palette.actions.termManagerHint,
-            icon: <PanelsLeftBottom size={15} />,
-            keywords: t.palette.actions.termManagerKeywords,
-            run: () =>
-              void api.builtinTerminals?.manager?.().catch((e: Error) => notify(e.message)),
-          },
-        ]
-      : []),
-    {
-      id: 'privacy',
-      label: prefs?.privacy ? t.palette.actions.showContent : t.palette.actions.hideContent,
-      hint: t.palette.actions.privacyHint,
+    privacy: {
       icon: prefs?.privacy ? <Eye size={15} /> : <EyeOff size={15} />,
-      keywords: t.palette.actions.privacyKeywords,
       run: () => onPrefs({ privacy: !prefs?.privacy }),
     },
-    {
-      id: 'motion',
-      label: prefs?.reducedMotion ? t.palette.actions.motionOn : t.palette.actions.motionOff,
+    motion: {
       icon: <Wind size={15} />,
-      keywords: t.palette.actions.motionKeywords,
       run: () => onPrefs({ reducedMotion: !prefs?.reducedMotion }),
     },
-    {
-      id: 'refresh',
-      label: t.palette.actions.refresh,
-      hint: t.palette.actions.refreshHint,
-      icon: <RotateCw size={15} />,
-      keywords: t.palette.actions.refreshKeywords,
-      run: refresh,
-    },
-    {
-      id: 'mini',
-      label: t.palette.actions.mini,
-      hint: t.palette.actions.miniHint,
-      keywords: t.palette.actions.miniKeywords,
-      icon: <PictureInPicture2 size={15} />,
-      run: () => api.window('mini'),
-    },
-    {
-      id: 'keys',
-      label: t.palette.actions.keys,
-      keys: '?',
-      icon: <Keyboard size={15} />,
-      run: () => setHelp(true),
-    },
-  ];
+    refresh: { icon: <RotateCw size={15} />, run: refresh },
+    mini: { icon: <PictureInPicture2 size={15} />, run: () => api.window('mini') },
+    keys: { icon: <Keyboard size={15} />, run: () => setHelp(true) },
+  };
+  const actions: PaletteAction[] = paletteCommands(t, 'office', {
+    privacy: !!prefs?.privacy,
+    reducedMotion: !!prefs?.reducedMotion,
+    sidebarHidden,
+    settingsWindow: !!api.settings && !demo,
+    termManager: !!api.builtinTerminals?.manager && !demo && prefs?.builtinTerminal === true,
+  }).flatMap((command) => {
+    const how = commandRuns[command.id];
+    return how ? [{ ...command, ...how }] : [];
+  });
   const showRanking = rankingEnabled && officePanel === 'ranking';
   const showUsage = officePanel === 'usage';
   const docked = !!current || showUsage || showRanking;

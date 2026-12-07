@@ -6,6 +6,7 @@ import { PROVIDERS } from '../shared/types';
 import { api } from '../lib/api';
 import { sessionName } from '../shared/office';
 import { paletteNorm, paletteSessions, paletteStep } from '../shared/palette';
+import { paletteCommandMatches, paletteListsCommands } from '../shared/palette-commands';
 import { messageExcerpt } from '../shared/activity';
 import { triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
 import { ago } from '../lib/format';
@@ -31,8 +32,11 @@ const norm = paletteNorm;
 
 /**
  * Jump anywhere without leaving the office: colleagues, recorded text and app actions.
- * `switch`: the dock's quick switch window (#466) — colleagues by their last activity (everyone,
- * before typing too), the records search below them; no app actions or Memory drawer there.
+ * `switch`: the dock's quick switch window (#466) — colleagues by their last activity (before
+ * typing, the main sessions only: helpers show once a search matches them), the commands that
+ * make sense from the dock once something is typed (the same list as here,
+ * src/shared/palette-commands.ts), the records search below; no Memory drawer there. Its window
+ * closes itself after acting on a choice: the chosen card takes the keys before it goes.
  */
 export function CommandPalette({
   sessions,
@@ -115,9 +119,9 @@ export function CommandPalette({
           group: triageGroup(session, notices),
         })),
       });
-    const acts = actions.filter(
-      (a) => !q || norm(`${a.label} ${a.keywords ?? ''} ${a.hint ?? ''}`).includes(q),
-    );
+    const acts = paletteListsCommands(switching ? 'switch' : 'office', q)
+      ? actions.filter((a) => paletteCommandMatches(a, q))
+      : [];
     // A matching command beats a full-text search; record search stays reachable below.
     if (acts.length)
       out.push({
@@ -144,7 +148,8 @@ export function CommandPalette({
   }, [active]);
   const run = (item: Item | undefined) => {
     if (!item) return;
-    onClose();
+    // The quick switch window closes itself once the chosen card has the keys.
+    if (!switching) onClose();
     if (item.kind === 'session') onSelect(item.session.id);
     else if (item.kind === 'hit') onSelect(item.hit.session.id);
     else if (item.kind === 'deep') onDeepSearch?.(item.query);

@@ -28,12 +28,15 @@ import {
 } from '../src/shared/card-windows.js';
 import { floatLayer } from '../src/shared/popup-window.js';
 import {
+  cardActivation,
   cardFocusLine,
   cardFocusRetry,
   cardMoot,
   cardReadOutcome,
   cardReadsSpaces,
+  cardRevealSteals,
   cardShowsFirst,
+  type CardAsk,
   type CardFocusState,
   type CardOrigin,
   type CardReadOutcome,
@@ -70,6 +73,12 @@ interface Entry {
   readonly pinned: boolean;
   shownAt: number;
   askedAt: number;
+  /**
+   * The last ask came from the keyboard (the quick switch's choice, #466) and what the person was
+   * doing then (`askMark`): a slow load still gives it the keys unless they left since.
+   */
+  via?: 'switch';
+  askMark?: AskMark;
   dialogs: number;
   placed: { width: number; height: number };
   openingBounds?: Rect;
@@ -322,19 +331,27 @@ export class CardWindows {
    * with the big office hidden). A panel made key without it only blinks its cursor while the
    * keys go to the app in front.
    */
-  private focus(e: Entry, steal = true, why: 'press' | 'reveal' | null = null) {
+  private focus(e: Entry, steal = true, why: CardAsk | null = null) {
     if (e.window.isDestroyed()) return;
     if (quiet) return;
     // A card in its own window may be minimized to the Dock or taskbar: brought back first.
     if (e.window.isMinimized()) e.window.restore();
     // Where the windows are, as the window server said a moment ago when the pointer came onto
-    // the card (`warm`), else as known.
+    // the card (`warm`) or the quick switch opened, else as known.
     const others = otherWindows(e.window, recentSpaces());
-    const activated = steal && process.platform === 'darwin' && cardActivatesApp(e.pin, others);
-    if (activated) {
-      this.noteCached(e, others);
-      app.focus({ steal: true });
-    }
+    // A keyboard choice from the quick switch while the app is active keeps it active (`keep`):
+    // the switch window had the keys on this Space, so nothing can move the screen.
+    const activation = cardActivation({
+      platform: process.platform,
+      steal,
+      quiet,
+      why,
+      activates: cardActivatesApp(e.pin, others),
+      appActive: appKitActive(),
+    });
+    const activated = activation !== 'none';
+    if (activation === 'activate') this.noteCached(e, others);
+    if (activated) app.focus({ steal: true });
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
     const showedFirst = cardShowsFirst({
@@ -356,6 +373,7 @@ export class CardWindows {
       space: spaceGeneration(),
       foreground: foregroundChanges(),
       away: cardWindowsAway(others),
+      kept: activation === 'keep',
     };
     this.asked = attempt;
     // Held back only because another window might be on another Space (as every window may, from
@@ -433,7 +451,13 @@ export class CardWindows {
       windows: reading?.ids?.length ?? null,
       ...(cached ? { cached } : {}),
     };
-    writeCardFocusLog(cardFocusLine('read', Date.now(), null, { window: e.window.id, read }));
+    writeCardFocusLog(
+      cardFocusLine('read', Date.now(), null, {
+        window: e.window.id,
+        read,
+        ...(this.asked?.why === 'switch' ? { via: 'switch' as const } : {}),
+      }),
+    );
     // The window snapshot below is for the card smoke only (it asks for it), never a person's app.
     const probe = globalThis as {
       agentOfficeCardReadProbe?: boolean;
@@ -525,6 +549,7 @@ export class CardWindows {
       activated: attempt.activated,
       away: attempt.away,
       showedFirst: attempt.showedFirst,
+      ...(attempt.kept ? { kept: true } : {}),
     };
   }
   /**
@@ -533,7 +558,8 @@ export class CardWindows {
    * app again if nothing keeps it from it now — and read again shortly after (`recheck`); and a
    * few seconds later how many keys reached its page. Window state only, never what was typed.
    */
-  private checkFocus(e: Entry, why: 'press' | 'reveal', attempt: FocusAttempt) {
+  private checkFocus(e: Entry, why: CardAsk, attempt: FocusAttempt) {
+    const via = why === 'switch' ? { via: why } : {};
     clearTimeout(e.focusCheck);
     const keys = e.keys;
     e.focusCheck = setTimeout(() => {
@@ -549,21 +575,30 @@ export class CardWindows {
         // read where the windows are first when that alone holds it back.
         const others = otherWindows(e.window, recentSpaces());
         attempt.away = cardWindowsAway(others);
-        if (process.platform === 'darwin' && cardActivatesApp(e.pin, others)) {
+        const activation = cardActivation({
+          platform: process.platform,
+          steal: true,
+          quiet,
+          why,
+          activates: cardActivatesApp(e.pin, others),
+          appActive: appKitActive(),
+        });
+        if (activation !== 'none') {
           attempt.activated = true;
-          this.noteCached(e, others);
+          attempt.kept = activation === 'keep';
+          if (activation === 'activate') this.noteCached(e, others);
           app.focus({ steal: true });
         } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);
         e.window.focus();
         e.window.webContents.focus();
         const after = this.focusState(e, attempt);
-        writeCardFocusLog(cardFocusLine('retry', Date.now(), after));
+        writeCardFocusLog(cardFocusLine('retry', Date.now(), after, via));
         // Activation lands a moment later (`did-become-active`): whether it did.
         e.focusCheck = setTimeout(() => {
           if (e.window.isDestroyed()) return;
           const again = this.focusState(e, attempt);
-          writeCardFocusLog(cardFocusLine('recheck', Date.now(), again));
+          writeCardFocusLog(cardFocusLine('recheck', Date.now(), again, via));
           this.countKeys(e, keys);
         }, 300);
         return;
@@ -589,7 +624,15 @@ export class CardWindows {
     e.shownAt = Date.now();
     if (quiet || e.restored) e.window.showInactive();
     else this.showActive(e);
-    if (!e.restored) this.focus(e, Date.now() - e.askedAt < 2000, 'reveal');
+    const keyboard = e.via === 'switch';
+    const steal = cardRevealSteals({
+      ms: Date.now() - e.askedAt,
+      keyboard,
+      left: !!e.askMark && leftSince(e.askMark),
+    });
+    if (!e.restored) this.focus(e, steal, keyboard ? 'switch' : 'reveal');
+    e.via = undefined;
+    e.askMark = undefined;
     e.restored = false;
     // macOS can reposition a hidden panel while activating it.
     // Place an ordinary popup after activation; pinned cards keep their own position.
@@ -633,31 +676,37 @@ export class CardWindows {
    * Like `open`, but never puts away a card already on screen for that colleague: it is only
    * brought forward (a notification click wants that colleague shown, not toggled).
    */
-  reveal(target: CardTarget, anchor: Rect) {
+  reveal(target: CardTarget, anchor: Rect, via?: 'switch') {
     const e = this.preview;
     if (e?.window.isVisible() && e.target?.id === target.id) {
       this.cancelHide(e);
-      e.askedAt = Date.now();
+      this.asking(e, via);
       // The quick switch asks for the message box too (#466).
       if (target.compose) e.target = target;
       this.revealEntry(e);
       return;
     }
-    this.open(target, anchor);
+    this.open(target, anchor, via);
+  }
+  /** Asked for just now (`via`: from the keyboard), for `revealEntry`'s `cardRevealSteals`. */
+  private asking(e: Entry, via?: 'switch') {
+    e.askedAt = Date.now();
+    e.via = via;
+    e.askMark = via ? askMark() : undefined;
   }
 
-  open(target: CardTarget, anchor: Rect) {
+  open(target: CardTarget, anchor: Rect, via?: 'switch') {
     const pinned = [...this.entries].find((e) => e.pinned && e.target?.id === target.id);
     if (pinned) {
       this.cancelHide(pinned);
       if (target.bookmark || target.conversation || target.compose) {
-        if (target.compose) pinned.askedAt = Date.now();
+        if (target.compose) this.asking(pinned, via);
         pinned.target = target;
         this.revealEntry(pinned);
       } else {
         if (quiet) pinned.window.showInactive();
         else this.showActive(pinned);
-        this.focus(pinned, true, 'reveal');
+        this.focus(pinned, true, via ?? 'reveal');
       }
       return;
     }
@@ -667,7 +716,7 @@ export class CardWindows {
       if (target.conversation) {
         this.cancelHide(e);
         e.target = target;
-        e.askedAt = Date.now();
+        this.asking(e, via);
         this.revealEntry(e);
       } else this.hide(e);
       return;
@@ -692,7 +741,7 @@ export class CardWindows {
     e.placed = { width: bounds.width, height: bounds.height };
     e.openingBounds = bounds;
     e.target = target;
-    e.askedAt = Date.now();
+    this.asking(e, via);
     if (!e.window.webContents.isLoadingMainFrame()) this.revealEntry(e);
   }
 
@@ -995,8 +1044,8 @@ function pointerOn(window: BrowserWindow) {
 
 /** One time a card asked for the keys, as `CardWindows.focus` did it. */
 interface FocusAttempt {
-  /** A press into the card, its reveal, or neither (a closed sheet). */
-  why: 'press' | 'reveal' | null;
+  /** A press into the card, its reveal (by the keyboard: `switch`), or neither (a closed sheet). */
+  why: CardAsk | null;
   /** Asked just now by the person (not a late load or a closed sheet). */
   steal: boolean;
   /** The app was activated for it (`app.focus({ steal })`), at once or once Spaces were read. */
@@ -1013,7 +1062,26 @@ interface FocusAttempt {
   foreground: number;
   /** The other windows that held activation back when it was last decided (`cardWindowsAway`). */
   away: number;
+  /** Activated only to keep the app active for a keyboard choice (`cardActivation` `keep`). */
+  kept?: boolean;
 }
+
+/** What the person was doing when a card was asked for, to tell later whether they left. */
+interface AskMark {
+  resigns: number;
+  space: number;
+  foreground: number;
+}
+const askMark = (): AskMark => ({
+  resigns: appResigns,
+  space: spaceGeneration(),
+  foreground: foregroundChanges(),
+});
+/** Since `mark`: the app stopped being active, the Space changed, or another app came forward. */
+const leftSince = (mark: AskMark) =>
+  appResigns !== mark.resigns ||
+  spaceGeneration() !== mark.space ||
+  foregroundChanges() !== mark.foreground;
 
 /** macOS: the app is active (`did-become-active`); null before the first change. */
 let appActive: boolean | null = null;
@@ -1021,6 +1089,11 @@ let appActive: boolean | null = null;
 let appResigns = 0;
 /** macOS: whether the app is active — asked of AppKit before the first change was heard. */
 const active = () => appActive ?? (process.platform === 'darwin' ? app.isActive() : null);
+/**
+ * macOS: whether the app is active as AppKit says right now (`NSApp.isActive`), not as the last
+ * notification said: a keyboard choice is decided at once, before a pending `did-become-active`.
+ */
+const appKitActive = () => (process.platform === 'darwin' ? app.isActive() : null);
 
 /**
  * The app's other windows, for whether activating it could move the screen to another Space;

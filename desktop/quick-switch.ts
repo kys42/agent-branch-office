@@ -1,9 +1,19 @@
 import { app, BrowserWindow, globalShortcut, screen, type WebContents } from 'electron';
-import type { QuickSwitchStatus } from '../src/shared/types.js';
+import type { QuickSwitchContext, QuickSwitchStatus } from '../src/shared/types.js';
 import { cardActivatesApp } from '../src/shared/card-windows.js';
+import { cardFocusLine, cardReadOutcome } from '../src/shared/card-focus.js';
+import type { SwitchCommand } from '../src/shared/palette-commands.js';
 import { floatLayer } from '../src/shared/popup-window.js';
 import { quickSwitchBounds, quickSwitchWanted } from '../src/shared/quick-switch.js';
 import { otherWindows } from './card-windows.js';
+import { writeCardFocusLog } from './card-focus-log.js';
+import {
+  foregroundChanges,
+  lastSpacesReading,
+  readSpaces,
+  recentSpaces,
+  spaceGeneration,
+} from './spaces.js';
 import { quiet } from './quiet.js';
 import { dropAppMenu } from './window-style.js';
 
@@ -13,7 +23,12 @@ import { dropAppMenu } from './window-style.js';
  * card. It opens on the display under the pointer, in the middle, on the Space on screen (it is on
  * every Space, so showing it never moves the screen), and takes the keys at once: the app is
  * activated as a card panel is (`cardActivatesApp`), only when that cannot switch the Space to the
- * big office's. Losing the focus puts it away; it is kept hidden for the next time.
+ * big office's — read from the window server when only an old guess holds it back, as a card
+ * does. Losing the focus puts it away; it is kept hidden for the next time.
+ *
+ * A choice hands the keys to the card before this window goes (`select`): the app stays active
+ * all the way, so the first letters typed land in the card's message box, never in the app
+ * behind.
  */
 export class QuickSwitchWindow {
   private window: BrowserWindow | null = null;
@@ -32,6 +47,10 @@ export class QuickSwitchWindow {
       watch: (window: BrowserWindow) => void;
       /** The person chose a session: open it as the dock would. */
       choose: (id: string) => void;
+      /** The person chose a command (`SWITCH_COMMANDS`): run it. */
+      command: (id: SwitchCommand) => void;
+      /** What the switch window's commands depend on, sent with each open. */
+      context: () => QuickSwitchContext;
       dismissed: () => void;
       /** Whether the shortcut is held changed (Settings shows a refused binding). */
       changed?: (status: QuickSwitchStatus) => void;
@@ -193,12 +212,53 @@ export class QuickSwitchWindow {
     if (w.isDestroyed()) return;
     // Keys reach a panel only while its app is active; activating never moves the screen to
     // another Space here (the same test as a card's).
-    if (process.platform === 'darwin' && cardActivatesApp('off', otherWindows(w)))
-      app.focus({ steal: true });
-    w.webContents.send('office:quick-switch');
+    // A reading of the window server taken a moment ago counts (`recentSpaces`); held back by an
+    // old guess alone, it reads now and activates once nothing is on another Space — warming the
+    // reading the chosen card goes by as well.
+    if (process.platform === 'darwin') {
+      if (cardActivatesApp('off', otherWindows(w, recentSpaces()))) app.focus({ steal: true });
+      else if (!app.isActive()) this.activateOnceRead(w);
+    }
+    w.webContents.send('office:quick-switch', this.options.context());
     w.show();
     w.focus();
     w.webContents.focus();
+  }
+  context() {
+    return this.options.context();
+  }
+  /** macOS: as a card does (`CardWindows.activateOnceRead`), for the switch window. */
+  private activateOnceRead(w: BrowserWindow) {
+    const mark = { space: spaceGeneration(), foreground: foregroundChanges() };
+    void readSpaces().then((listed) => {
+      if (w.isDestroyed()) return;
+      const left = spaceGeneration() !== mark.space || foregroundChanges() !== mark.foreground;
+      const outcome = cardReadOutcome({
+        listed: !!listed,
+        moot: left ? 'left' : !w.isFocused() ? 'other-key' : null,
+        appActive: app.isActive(),
+        visible: w.isVisible(),
+        activates: !!listed && cardActivatesApp('off', otherWindows(w, listed)),
+      });
+      const reading = lastSpacesReading();
+      writeCardFocusLog(
+        cardFocusLine('read', Date.now(), null, {
+          window: w.id,
+          via: 'switch',
+          switchWindow: true,
+          read: {
+            outcome,
+            status: reading?.status ?? 'none',
+            ms: reading?.ms ?? 0,
+            windows: reading?.ids?.length ?? null,
+          },
+        }),
+      );
+      if (outcome !== 'activated') return;
+      app.focus({ steal: true });
+      w.focus();
+      w.webContents.focus();
+    });
   }
 
   close() {
@@ -208,9 +268,20 @@ export class QuickSwitchWindow {
     if (w && !w.isDestroyed() && w.isVisible()) w.hide();
   }
 
+  /**
+   * The card first, then this window goes: the card becomes key while the app is still active
+   * from this window, so no moment passes with no window of the app holding the keys (when the
+   * app could stop being the one the keys go to).
+   */
   select(id: string) {
-    this.close();
+    this.showWhenReady = false;
     this.options.choose(id);
+    this.close();
+  }
+  /** A command from the list (settings, the dock's looks…): this window goes, then it runs. */
+  command(id: SwitchCommand) {
+    this.close();
+    this.options.command(id);
   }
 
   dispose() {

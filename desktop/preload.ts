@@ -234,9 +234,12 @@ const api: OfficeAPI = {
     open: () => action('office:quick-switch', 'open'),
     close: () => action('office:quick-switch', 'close'),
     select: (id) => action('office:quick-switch', 'select', id),
+    command: (id) => action('office:quick-switch', 'command', id),
+    context: () => action('office:quick-switch', 'context'),
     status: () => action('office:quick-switch', 'status'),
     onOpen: (cb) => {
-      const f = () => cb();
+      const f = (_: unknown, context?: import('../src/shared/types.js').QuickSwitchContext) =>
+        cb(context);
       ipcRenderer.on('office:quick-switch', f);
       return () => ipcRenderer.removeListener('office:quick-switch', f);
     },
