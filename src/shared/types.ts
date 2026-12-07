@@ -1436,6 +1436,11 @@ export interface OfficeAPI {
     target?: CardTarget,
     anchor?: ScreenRect,
   ) => Promise<void>;
+  /**
+   * Desktop card window: the pointer came onto it, so a press may follow. The desktop app gets
+   * ready to take the keys at once (#486).
+   */
+  cardWarm?: () => Promise<void>;
   /** The dock card window: which colleague to show. */
   onCard?: (callback: (target: CardTarget | null) => void) => () => void;
   cardState?: () => Promise<CardWindowState>;

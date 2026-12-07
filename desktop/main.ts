@@ -2236,6 +2236,10 @@ function setupIPC() {
     trusted(e);
     return cards.state(e.sender);
   });
+  ipcMain.handle('office:card-warm', (e) => {
+    trusted(e);
+    cards.warm(e.sender);
+  });
   ipcMain.handle('office:card', async (e, action, target, anchor) => {
     trusted(e);
     if (typeof action !== 'string') throw new Error(m().desktop.badRequest);

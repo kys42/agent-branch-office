@@ -9,9 +9,10 @@ import { mediaSourceWindow, readOnScreenWindows } from '../src/shared/card-windo
  * covered by another app or left on another Space. So: every window counts as here until the
  * person changes Spaces; from then on, only once it is shown or focused again (a window shown
  * from hidden comes onto the Space on screen; focusing one brings the screen to it). A card held
- * back by that asks the window server where the windows are right then (`readSpaces`), and goes by
- * that one answer only: never kept, since a window can be moved to another Space in Mission
- * Control without the screen changing Spaces.
+ * back by that asks the window server where the windows are (`readSpaces`) — as the pointer comes
+ * onto it, so the answer is there by the press — and goes by that answer alone while it is fresh
+ * (`recentSpaces`): a window can be moved to another Space in Mission Control without the screen
+ * changing Spaces, so an answer is never kept for long.
  *
  * The big office is shown at start on the Space on screen, beside the pinned cards brought back
  * with it: pressing into one of those cards may activate the app, as long as the person has not
@@ -23,6 +24,10 @@ let watching = false;
 /** Counts Space changes: a reading started before the last one says nothing about this Space. */
 let generation = 0;
 let reading: { generation: number; done: Promise<Set<number> | null> } | null = null;
+/** The last answer read (`readSpaces`), with when and on which Space. */
+let last: { generation: number; at: number; ids: Set<number> } | null = null;
+/** Counts other apps coming to the front: a card's ask is moot once the person went to one. */
+let foreground = 0;
 
 function follow(window: BrowserWindow) {
   if (followed.has(window)) return;
@@ -46,9 +51,19 @@ export function watchSpaces(platform: NodeJS.Platform = process.platform) {
     'NSWorkspaceActiveSpaceDidChangeNotification',
     () => {
       generation++;
+      last = null;
       for (const window of BrowserWindow.getAllWindows()) markAway(window);
     },
   );
+  systemPreferences.subscribeWorkspaceNotification(
+    'NSWorkspaceDidActivateApplicationNotification',
+    () => foreground++,
+  );
+}
+
+/** How many times an app (another, or this one) came to the front. */
+export function foregroundChanges() {
+  return foreground;
 }
 
 /** How many times the person changed Spaces: a card's ask is moot once this moved on. */
@@ -57,13 +72,22 @@ export function spaceGeneration() {
 }
 
 /**
- * Whether `window` is known to be on the Space on screen now (see above); `listed`: the window
- * server's on-screen windows read just now (`readSpaces`), which count as here too.
+ * Whether `window` is known to be on the Space on screen now (see above). `listed`: the window
+ * server's on-screen windows read just now (`readSpaces`); then that answer alone counts, for
+ * every window, over what was known before.
  */
 export function onThisSpace(window: BrowserWindow, listed?: Set<number> | null) {
-  if (!away.has(window)) return true;
-  const id = listed ? mediaSourceWindow(window.getMediaSourceId()) : null;
-  return id !== null && listed!.has(id);
+  if (!listed) return !away.has(window);
+  const id = mediaSourceWindow(window.getMediaSourceId());
+  return id === null ? !away.has(window) : listed.has(id);
+}
+
+/**
+ * The last answer `readSpaces` had, while it still holds: read on this Space, at most `maxAge` ms
+ * ago. Null otherwise.
+ */
+export function recentSpaces(maxAge = 3000, now = Date.now()) {
+  return last && last.generation === generation && now - last.at <= maxAge ? last.ids : null;
 }
 
 /**
@@ -118,7 +142,9 @@ export function readSpaces(platform: NodeJS.Platform = process.platform) {
   const asked = generation;
   const done = readOnScreen().then((ids) => {
     if (reading?.done === done) reading = null;
-    return asked === generation ? ids : null;
+    if (asked !== generation) return null;
+    if (ids) last = { generation: asked, at: Date.now(), ids };
+    return ids;
   });
   reading = { generation: asked, done };
   return done;

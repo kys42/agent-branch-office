@@ -200,6 +200,7 @@ const api: OfficeAPI = {
     return () => ipcRenderer.removeListener('office:desktop-settings', f);
   },
   card: (what, target, anchor) => ipcRenderer.invoke('office:card', what, target, anchor),
+  cardWarm: () => ipcRenderer.invoke('office:card-warm'),
   onCard: (cb) => {
     const f = (_: unknown, target: CardTarget | null) => cb(target);
     ipcRenderer.on('office:card', f);
