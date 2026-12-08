@@ -232,8 +232,10 @@ export function DockCard() {
   const briefOk =
     !!session && !!target && briefShown(prefs?.sessionBrief, session, prefs?.privacy ?? false);
   // Open for a card that has no brief (the beta turned off, privacy on, another colleague without
-  // one): closed again, so the window shrinks back to the card. Only once the office is known.
-  const settled = !!snapshot;
+  // one): closed again, so the window shrinks back to the card. Only once this colleague is in the
+  // office as read: a card restored at start may load before the office has its sessions, and
+  // its brief stays open meanwhile.
+  const settled = !!snapshot && !!session && !!target;
   const placedWidth = placed?.width ?? 0;
   useEffect(() => {
     if (api.cardBrief && placedWidth && settled && !briefOk)

@@ -1068,6 +1068,9 @@ export class CardWindows {
   ) {
     if (e.window.isDestroyed()) return;
     const before = cardBriefChat(e.window.getBounds(), e.brief);
+    // Opened, closed or moved to another side: written down at once, not after a pause (a quit
+    // right after must not lose it). Only a width being dragged waits to settle.
+    const turned = (e.brief?.side ?? null) !== (brief?.side ?? null);
     e.brief = brief ?? undefined;
     const chat = cardBriefChat(bounds, brief);
     // Before the window moves: its `moved`/`resize` then tell the card stayed (`cardMoved`).
@@ -1097,7 +1100,10 @@ export class CardWindows {
         y: CARD_TRAFFIC_LIGHTS.y,
       });
     e.window.webContents.send('office:card-state', this.state(e.window.webContents));
-    if (remember && e.pinned) this.rememberSoon(e, false);
+    if (remember && e.pinned) {
+      if (turned) this.rememberPinned();
+      else this.rememberSoon(e, false);
+    }
   }
 
   /** Native sheets suspend only their owning card's blur handler. */

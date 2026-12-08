@@ -1,5 +1,5 @@
 import { _electron as electron, expect } from 'playwright/test';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
@@ -512,7 +512,18 @@ try {
   await expect.poll(() => cardsCount(), { timeout: 15_000 }).toBe(1);
   const back = app.windows().find((p) => p.url().endsWith('#card'));
   await back.locator('.inspector-card').waitFor();
-  assert.deepEqual(await bounds(back), pinnedAt, 'a pinned card reopens where it was');
+  const backAt = await bounds(back);
+  if (JSON.stringify(backAt) !== JSON.stringify(pinnedAt))
+    // What was written down and what the card says, for a failure to tell which side lost it.
+    console.log(
+      JSON.stringify({
+        pinnedFile: await readFile(path.join(temp, 'data', 'pinned-cards.json'), 'utf8').catch(
+          (e) => String(e),
+        ),
+        state: await back.evaluate(() => window.office.cardState()).catch((e) => String(e)),
+      }),
+    );
+  assert.deepEqual(backAt, pinnedAt, 'a pinned card reopens where it was');
   assert.equal(
     (await back.evaluate(() => window.office.cardState())).brief?.side,
     side,
