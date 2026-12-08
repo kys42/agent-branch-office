@@ -1,12 +1,18 @@
+<div align="center">
+
+<img src="public/abo-desk.png" width="180" alt="ABO" />
+
 # Agent Branch Office
 
-<img src="public/abo-desk.png" width="320" alt="Agent Branch Office">
+내 바탕화면에 AI 동료들이 지사를 열었습니다.
 
 [English](README.md) · [홈페이지](https://kys42.github.io/agent-branch-office/ko/) · [샘플 사무실 입장](https://kys42.github.io/agent-branch-office/demo/?demo&lang=ko)
 
-[![프로젝트별로 세션을 모아 보여주는 앱 화면 · 샘플 데이터](website/assets/office-ko.webp)](https://kys42.github.io/agent-branch-office/ko/)
+</div>
 
-**내 바탕화면에 AI 동료들이 지사를 열었습니다.** Claude Code, Codex, OpenClaw, Antigravity 세션이 프로젝트와 Git 브랜치별로 모여 앉아요. 나는 웹을 보고, 동료들은 화면 아래에서 일합니다. 말풍선이 뜨면 그 친구를 눌러 대화하거나 터미널을 열 수 있어요.
+[![에디터 위에 데스크 펫과 프로젝트별 책상이 펼쳐지는 샘플 세션](docs/images/ko/desktop.gif)](https://kys42.github.io/agent-branch-office/ko/#desk-modes)
+
+Claude Code, Codex, OpenClaw, Antigravity 세션이 프로젝트와 Git 브랜치별로 모여 앉아요. 나는 웹을 보고, 동료들은 화면 아래에서 일합니다. 말풍선이 뜨면 그 친구를 눌러 대화하거나 터미널을 열 수 있어요.
 
 ## 데스크톱 프리뷰 받기
 
@@ -19,17 +25,58 @@
 
 [릴리스 노트와 SHA-256 체크섬](https://github.com/kys42/agent-branch-office/releases/tag/v0.1.0-preview.1) · [Windows 지원 범위](docs/development/WINDOWS.md) · [28초 데스크톱 하이라이트](https://kys42.github.io/agent-branch-office/assets/showcase/desktop-highlights-ko.mp4)
 
-## 직접 만져보는 바탕화면
+## 데스크 펫 한 마리에서 사무실 전체까지
 
-[![릴리스 메모를 쓰는 바탕화면. 화면 아래에는 쪼꼬미 동료들이 일하고 코코의 대화가 열려 있어요.](website/assets/showcase/features-ko.webp)](https://kys42.github.io/agent-branch-office/ko/#desk-2)
+처음 실행하면 **가이드**를 열어보세요. 설치 전에는 위의 샘플 사무실에서 시작할 수 있어요. 펫을 누르면 팀이 펼쳐지고, 책상을 누르면 그 동료의 업무 카드가 열립니다. 아래 화면은 샘플 세션입니다.
 
-**바탕화면 모드** · 깃발을 끌면 팀 전체가 이동해요. 에디터 밑에 책상을 한 줄로 펼치거나, 작은 상태 점이 붙은 쪼꼬미 책상으로 줄이거나, 구석에 펫 한 마리만 둘 수 있어요. 샘플 컴퓨터에서 릴리스 메모를 쓰다가 코코의 소식을 열어 보세요. 답장 뒤에도 메모와 체크리스트가 그대로예요. ‘이 모드 직접 써보기’에서는 앱과 같은 책상을 조작해요. [직접 보기](https://kys42.github.io/agent-branch-office/ko/#desk-modes)
+<table>
+  <tr>
+    <td width="24%" align="center" valign="middle">
+      <img src="docs/images/ko/desk-pet.png" alt="데스크 펫" /><br/>
+      <sub><b>데스크 펫</b><br/>구석에서 기다리다 소식이 온 동료로 바뀌어요</sub>
+    </td>
+    <td width="76%" valign="middle">
+      <img src="docs/images/ko/desk-row.png" alt="한 줄 사무실" /><br/>
+      <sub><b>한 줄 사무실</b> — 한 번 누르면 팀 전체가 실제 크기로 화면 아래에 쫙 펼쳐져요.</sub><br/><br/>
+      <img src="docs/images/ko/desk-floor.png" alt="바닥 책상" /><br/>
+      <sub><b>바닥 책상</b> — 더 낮게: 화면 맨 아래에 책상만 세우고, 구역은 깃발로.</sub>
+    </td>
+  </tr>
+</table>
 
-**팝업 채팅** · 책상을 누르면 내 요청과 진행 소식, 최종 답변이 작은 창에 모여요. 대화를 고정하고 산출물을 열거나 연결된 터미널에 후속 요청을 보내세요. 쓰던 초안은 동료별로 남아요. [직접 보기](https://kys42.github.io/agent-branch-office/ko/#popup-chat)
+**쪼꼬미 모드**로 줄이면 자료를 읽거나 코딩하는 동안에도 동료들이 화면 가장자리에 남아요. 깃발을 끌어 프로젝트 팀을 통째로 옮기세요. 요청이 오면 책상에 서류가 도착하고, 오래 일하면 열기가 올라오고, 답이 끝나면 확인할 때까지 점이 남습니다. [모드 직접 써보기](https://kys42.github.io/agent-branch-office/ko/#desk-modes)
 
-**내장 터미널** · macOS·Linux의 실험 기능으로 Claude Code나 Codex를 시작해요. 창을 숨겼다가 작업 화면을 복원하고, 관리 창에서 프로젝트별로 세션을 전환하세요. 별도의 폴더 미니 셸은 tmux를 사용해요. [직접 보기](https://kys42.github.io/agent-branch-office/ko/#terminal)
+[![샘플 바탕화면 위의 쪼꼬미 책상. 누르면 모드를 직접 체험할 수 있어요.](website/assets/showcase/tiny-ko.webp)](https://kys42.github.io/agent-branch-office/ko/#desk-modes)
 
-**기억과 연결** · 워크트리와 PR, 사용 한도와 세션별 추정 비용을 확인하세요. 대화 책갈피와 Markdown 인수인계를 남기거나, 동료를 꾸미고 다른 컴퓨터의 오피스를 연결할 수 있어요. [직접 보기](https://kys42.github.io/agent-branch-office/ko/#field-guide)
+## 큰 사무실 둘러보기
+
+바닥 구역은 프로젝트, 긴 책상은 같은 브랜치·워크트리, 옆의 낮은 책상은 지금 일을 돕는 보조 동료예요. 최근에 움직인 동료를 찾으려면 리스트로 전환하세요. 한동안 조용한 동료는 설정한 시간에 라운지와 보관함으로 이동합니다.
+
+![동료의 업무 카드를 열고 명령 팔레트에서 다른 세션을 찾는 모습](docs/images/ko/hero.gif)
+
+| 명령 팔레트로 세션 찾기 | 라운지에서 쉬는 동료들 |
+| --- | --- |
+| ![명령 팔레트로 세션 찾기](docs/images/ko/palette.png) | ![라운지에서 쉬는 동료들](docs/images/ko/lounge.png) |
+
+| 동료의 팝업에서 바로 답장 | 내장 터미널에서 이어서 작업 |
+| --- | --- |
+| ![동료의 팝업에서 바로 답장](website/assets/showcase/chat-ko.webp) | ![내장 터미널에서 이어서 작업](website/assets/showcase/terminal-ko.webp) |
+
+## 하던 일을 이어받는 방법
+
+| 하고 싶은 일 | 사무실에서 하는 방법 |
+| --- | --- |
+| 나를 기다리는 동료에게 답하기 | 책상을 눌러 내 요청·진행·최종 응답을 나눠 읽고 팝업에서 답장하세요. 쓰다 만 초안은 세션마다 남습니다. [팝업 채팅 체험](https://kys42.github.io/agent-branch-office/ko/#popup-chat) |
+| 실행 중인 터미널로 돌아가기 | macOS·Linux의 실험 기능인 내장 터미널에서 지원되는 CLI를 실행하고 창을 숨겼다가 다시 여세요. 기존 세션은 연결이 확인된 Orca 탭이나 tmux 패널로 이동할 수 있어요. [터미널 지원 범위](docs/development/TERMINAL.md) |
+| 다른 동료에게 인계하기 | 기억 서랍에서 도구를 넘나들며 검색하고, 답변에 책갈피를 꽂고, 결정 메모와 산출물을 Markdown으로 넘기세요. MCP 클라이언트도 같은 기록을 검색할 수 있어요. [MCP 연결](docs/development/MCP.md) |
+| 무엇이 바뀌었는지 살피기 | 산출물·PR·이슈를 열고 워크트리와 세션별 토큰·추정 비용을 확인하세요. 계정 한도와 갱신 시각은 공급자가 제공하는 범위에서 표시됩니다. [사용량과 작업 위치](docs/development/USAGE-AND-WORKSPACE.md) |
+| 다른 기기에서 확인하기 | 신뢰하는 네트워크에서 여러 사무실을 연결하세요. 원격 답장은 해당 컴퓨터의 전송 권한이 필요합니다. 모바일 웹을 켜면 Android 클라이언트에서도 볼 수 있어요. [여러 사무실](docs/development/MULTI-OFFICE.md) · [모바일 웹](docs/development/MOBILE-WEB.md) |
+
+[제품 기능 안내 전체 보기](docs/FEATURES.ko.md) · [바탕화면 데모](https://kys42.github.io/agent-branch-office/ko/#desk-2)
+
+## 동작 방식
+
+공급자별 어댑터가 로컬 세션 기록을 읽고, 워커가 이벤트를 공통 형식으로 바꿔 SQLite에 색인합니다. 사무실·팝업·검색은 같은 대화 ID를 사용하므로 이어 쓴 대화는 원래 책상에 남아요. MCP는 이 색인을 읽기 전용으로 엽니다. [아키텍처](docs/development/ARCHITECTURE.md) · [수집기와 재사용 모듈](docs/development/SESSION-INGESTION.md)
 
 ## 데이터가 저장되는 곳
 
@@ -52,6 +99,17 @@ npm start
 ```
 
 화면만 보려면 `npx vite --host 127.0.0.1`을 실행한 뒤 [로컬 샘플 사무실](http://127.0.0.1:5173/?demo&lang=ko)을 여세요. 실제 세션을 읽는 수집기까지 함께 개발할 때는 `npm run dev`를 사용합니다.
+
+### 개발과 검증
+
+저장소 루트에서 아래 명령을 실행하세요. UI 테스트는 Playwright의 헤드리스 모드로, 실제 데스크톱 창 검사는 CI에서 실행합니다. 영어·한국어 문구는 [타입이 지정된 언어 카탈로그](src/shared/i18n/locales)에 있습니다.
+
+```bash
+npm run typecheck
+npm test
+npx playwright install chromium
+npm run test:ui
+```
 
 [아키텍처](docs/development/ARCHITECTURE.md) · [세션 수집](docs/development/SESSION-INGESTION.md) · [상태 표시 정책](docs/golden/STATUS-POLICY.md) · [macOS 서명과 빌드](docs/development/MACOS-RELEASE.md) · [전체 문서](docs/README.md)
 
