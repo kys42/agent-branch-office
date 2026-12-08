@@ -6,7 +6,7 @@
 
 Your coding agents have a branch office. It’s on your desktop.
 
-[한국어](README.ko.md) · [Homepage](https://kys42.github.io/agent-branch-office/) · [Try the sample office](https://kys42.github.io/agent-branch-office/demo/?demo&lang=en)
+[한국어](README.ko.md) · [Homepage](https://kys42.github.io/agent-branch-office/) · [Try the sample office](https://kys42.github.io/agent-branch-office/demo/?demo&lang=en) · [Everyday feature list](#more-things-i-built-for-everyday-use)
 
 </div>
 
@@ -74,20 +74,33 @@ Projects occupy floor zones. Sessions on the same branch or worktree share desks
 
 [Product feature guide (Korean)](docs/FEATURES.ko.md) · [Interactive desktop](https://kys42.github.io/agent-branch-office/#desk-2)
 
-<details>
-<summary><b>More desk controls, conversation tools and session actions</b></summary>
+## More things I built for everyday use
 
-| Task | In the app |
-| --- | --- |
-| Divide a monorepo | Create zones by folder, worktree or branch pattern and drag people between them. A desk distinguishes the recorded branch from the current checkout. |
-| Tidy the floor | Pin a coworker or hide a desk until its next conversation. Clicks in transparent spaces between miniature desks pass through to the app underneath. |
-| Triage results | A dot marks a new result. A call marks a teammate waiting for input. Find a session in the command palette, move with <kbd>J</kbd> / <kbd>K</kbd>, or press <kbd>?</kbd> for shortcuts. |
-| Pass on a conversation | Select a range of bubbles to copy or send to another teammate as a draft. Open a bookmarked conversation in a separate reader while you work. |
-| Inspect outputs | Browse generated documents, pages and images by project or teammate. Read Markdown in the reader or preview HTML with script execution restricted. |
-| Start, resume or fork | Open the launch sheet from a project’s **+** or a work card and choose a supported destination. See [terminal connections](docs/development/TERMINAL.md) for input and permission-prompt support. |
-| Share your screen or change language | Screen masking and project collection exclusions have separate controls. Follow the system language or switch between English and Korean. |
+**Remember yesterday’s work**
 
-</details>
+- **Memory search** — Look up a phrase across providers, even if you forget which agent said it.
+- **Bookmarks and notes** — Save an answer alongside the reason for a decision or the next thing to check.
+- **Session briefs** — Read a short recap of recent requests and replies beside the work card. This opt-in beta uses the CLI you choose.
+- **Handoffs** — Select several messages for another coworker’s draft, or export notes and supporting evidence as Markdown.
+- **Outputs** — Find generated documents, pages and images. Open Markdown in the reader or inspect HTML with scripts restricted.
+- **GitHub cards and activity** — Check linked PR and issue titles and states, then follow requests and replies across teammates in chronological order.
+
+**Spend less time switching windows**
+
+- **Popup replies and saved drafts** — Reply to the same session from its desk. Each coworker keeps unfinished text when you close the popup.
+- **Built-in terminal manager** — Find terminals by project. Use the manager’s + button to launch an agent or an empty terminal. After a host restart, previous entries appear asleep.
+- **External terminals** — Jump back to a supported Orca tab or tmux pane. Start, resume or fork supported sessions from the launch sheet.
+- **Keyboard navigation** — Switch coworkers even in small modes, find projects and sessions in the command palette, or press <kbd>?</kbd> for shortcuts.
+- **MCP access** — Give another agent read-only search over the local office index and let it pick up a handoff.
+- **Remote offices and mobile** — Connect a coworker on another computer and send follow-ups when that office permits it. Check in from mobile web or Android.
+
+**Keep the office open all day**
+
+- **Usage limits and cost rankings** — Check reported Claude and Codex allowances and reset times. Rank sessions by token usage or estimated cost.
+- **Monorepo zones and Git context** — Group teams by folder, worktree or branch pattern. See the recorded branch alongside the current checkout.
+- **Pin, hide and clock out** — Keep a familiar coworker at their desk, hide another until their next conversation, or set when quiet sessions move to the lounge and archive.
+- **Coworker wardrobe** — Give sessions distinctive skins and colors so you can recognize a regular even in tiny mode.
+- **Screen sharing and collection controls** — Mask names and content during a presentation. Choose which projects and providers the collector can read.
 
 ## How it works
 
