@@ -74,6 +74,21 @@ Claude Code, Codex, OpenClaw, Antigravity 세션이 프로젝트와 Git 브랜�
 
 [제품 기능 안내 전체 보기](docs/FEATURES.ko.md) · [바탕화면 데모](https://kys42.github.io/agent-branch-office/ko/#desk-2)
 
+<details>
+<summary><b>책상 배치부터 세션 복제까지 · 세부 기능 펼치기</b></summary>
+
+| 작업 | 사용 방법 |
+| --- | --- |
+| 모노레포 나누기 | 폴더·워크트리·브랜치 패턴으로 구역을 만든 뒤 동료를 끌어 배치하세요. 책상에는 기록 당시 브랜치와 현재 체크아웃을 구분해 표시합니다. |
+| 책상 정리 | 자주 찾는 동료를 고정하거나 다음 대화까지 가려두세요. 쪼꼬미 사이의 투명한 공간을 누르면 뒤의 앱이 클릭을 받습니다. |
+| 결과 훑기 | 새 결과는 동료에 점으로, 확인이 필요한 요청은 호출로 표시됩니다. 명령 팔레트에서 동료를 찾고 <kbd>J</kbd> / <kbd>K</kbd>로 이동하거나 <kbd>?</kbd>로 단축키를 확인하세요. |
+| 지난 대화 인계 | 여러 말풍선을 범위로 골라 복사하거나 다른 동료의 입력 초안으로 넘기세요. 북마크한 대화는 별도 읽기 창에 띄워둘 수 있습니다. |
+| 산출물 읽기 | 생성된 문서·페이지·이미지를 프로젝트나 동료별로 찾고, Markdown은 읽기 창에서, HTML은 스크립트 실행이 제한된 미리보기에서 확인하세요. |
+| 세션 시작·재개·복제 | 프로젝트의 **+** 또는 업무 카드에서 실행 시트를 열어 지원되는 목적지를 고르세요. 입력과 권한 확인에 답하는 조건은 [터미널 연결 안내](docs/development/TERMINAL.md)에 있습니다. |
+| 화면 공유·언어 | 화면 공유용 내용 가림과 프로젝트 수집 제외를 따로 설정하세요. 앱 언어는 시스템 설정을 따르며 한국어·영어로 전환할 수 있습니다. |
+
+</details>
+
 ## 동작 방식
 
 공급자별 어댑터가 로컬 세션 기록을 읽고, 워커가 이벤트를 공통 형식으로 바꿔 SQLite에 색인합니다. 사무실·팝업·검색은 같은 대화 ID를 사용하므로 이어 쓴 대화는 원래 책상에 남아요. MCP는 이 색인을 읽기 전용으로 엽니다. [아키텍처](docs/development/ARCHITECTURE.md) · [수집기와 재사용 모듈](docs/development/SESSION-INGESTION.md)
@@ -83,6 +98,12 @@ Claude Code, Codex, OpenClaw, Antigravity 세션이 프로젝트와 Git 브랜�
 데스크톱 앱은 로컬 세션 기록을 읽어 이 컴퓨터의 SQLite에 색인을 만듭니다. 브라우저 데모는 샘플 세션을 사용합니다. Claude 사용량 조회는 Anthropic에 연결하고, GitHub 카드는 기존 `gh` 로그인으로 조회합니다. 여러 오피스를 연결하면 직접 설정한 컴퓨터 사이에서 데이터를 주고받습니다. **세션 브리핑(베타, 기본 꺼짐)**을 켜면 세션의 최근 메시지를 고른 CLI(Claude Code 또는 Codex, 기존 로그인)의 제공자에게 보내 세션별 요약을 만듭니다. 도구 출력은 보내지 않습니다. 설정에서 수집을 일시 중지하거나 프로젝트를 제외할 수 있습니다.
 
 MCP 서버를 연결하면 에이전트가 같은 색인에서 세션과 북마크를 검색하고 인수인계 자료를 읽을 수 있습니다. 터미널 답장과 원격 공유는 앱에서 별도로 설정합니다. [MCP 연결](docs/development/MCP.md) · [터미널 지원](docs/development/TERMINAL.md) · [원격 오피스](docs/development/MULTI-OFFICE.md)
+
+### 에이전트에서 검색하거나 휴대폰에서 확인하기
+
+MCP 클라이언트는 `office_search`로 세션을 찾고, `office_get_session`으로 작업 근거를 읽고, `office_prepare_handoff`로 그 시점의 인수인계를 만들 수 있습니다. [Claude Code·Codex 설정 예시](docs/development/MCP.md)
+
+휴대폰에서 보려면 컴퓨터에서 모바일 웹을 켜고, 같은 네트워크나 연결된 Tailscale에서 설정에 표시된 주소를 열어 접속 코드를 입력하세요. 컴퓨터끼리 사무실을 연결하는 방식과 권한은 별도로 설정합니다. [모바일 접속](docs/development/MOBILE-WEB.md) · [컴퓨터 간 연결](docs/development/MULTI-OFFICE.md)
 
 <a id="build"></a>
 

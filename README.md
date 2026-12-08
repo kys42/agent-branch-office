@@ -74,6 +74,21 @@ Projects occupy floor zones. Sessions on the same branch or worktree share desks
 
 [Product feature guide (Korean)](docs/FEATURES.ko.md) · [Interactive desktop](https://kys42.github.io/agent-branch-office/#desk-2)
 
+<details>
+<summary><b>More desk controls, conversation tools and session actions</b></summary>
+
+| Task | In the app |
+| --- | --- |
+| Divide a monorepo | Create zones by folder, worktree or branch pattern and drag people between them. A desk distinguishes the recorded branch from the current checkout. |
+| Tidy the floor | Pin a coworker or hide a desk until its next conversation. Clicks in transparent spaces between miniature desks pass through to the app underneath. |
+| Triage results | A dot marks a new result. A call marks a teammate waiting for input. Find a session in the command palette, move with <kbd>J</kbd> / <kbd>K</kbd>, or press <kbd>?</kbd> for shortcuts. |
+| Pass on a conversation | Select a range of bubbles to copy or send to another teammate as a draft. Open a bookmarked conversation in a separate reader while you work. |
+| Inspect outputs | Browse generated documents, pages and images by project or teammate. Read Markdown in the reader or preview HTML with script execution restricted. |
+| Start, resume or fork | Open the launch sheet from a project’s **+** or a work card and choose a supported destination. See [terminal connections](docs/development/TERMINAL.md) for input and permission-prompt support. |
+| Share your screen or change language | Screen masking and project collection exclusions have separate controls. Follow the system language or switch between English and Korean. |
+
+</details>
+
 ## How it works
 
 Provider adapters read local session records. A worker normalizes their events into a shared SQLite index. The office, popups and search use that same session identity, so a continued conversation keeps its desk. MCP opens the index read-only. [Architecture](docs/development/ARCHITECTURE.md) · [Collector and reference modules](docs/development/SESSION-INGESTION.md)
@@ -83,6 +98,12 @@ Provider adapters read local session records. A worker normalizes their events i
 The desktop collector reads local session records and indexes them in SQLite. The browser demo uses sample sessions. Optional features make their own connections: Claude usage checks contact Anthropic, GitHub cards use your existing `gh` login, and multi-office sharing connects the peers you configure. The **session brief (beta, off by default)** sends recent messages of your sessions to the provider of the CLI you pick (Claude Code or Codex, with your existing login) to write a short brief of each; tool output is not sent. You can pause a provider or exclude a project in Settings.
 
 The MCP server exposes read-only search, session details, bookmarks and handoffs over that same local index. Terminal replies and remote sharing have separate controls. [MCP setup](docs/development/MCP.md) · [Terminal support](docs/development/TERMINAL.md) · [Connect offices](docs/development/MULTI-OFFICE.md)
+
+### Search from an agent or check in from your phone
+
+An MCP client can locate a session with `office_search`, read its evidence with `office_get_session`, then use `office_prepare_handoff` to prepare a handoff at that revision. [Claude Code and Codex configuration examples](docs/development/MCP.md)
+
+On your computer, enable mobile web. Open the displayed address on your phone over the same network or a connected tailnet and enter the access code. Desktop-to-desktop office pairing has its own setup and permissions. [Mobile access](docs/development/MOBILE-WEB.md) · [Office pairing](docs/development/MULTI-OFFICE.md)
 
 <a id="build"></a>
 
