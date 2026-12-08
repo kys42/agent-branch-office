@@ -1,5 +1,7 @@
 # Agent Branch Office 문서 지도
 
+사용 방법으로 찾기 → [제품 기능 안내](FEATURES.ko.md)
+
 
 Windows 지원 범위·빌드·플랫폼별 미지원과 검수: [Windows 안내](development/WINDOWS.md).
 
