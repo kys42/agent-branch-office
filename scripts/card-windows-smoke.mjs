@@ -594,18 +594,26 @@ try {
     if (await app.evaluate(({ app }) => app.isPackaged)) {
       const log = await app.evaluate(({ app }) => app.getPath('logs'));
       const { readFile } = await import('node:fs/promises');
+      const lines = async () =>
+        (await readFile(path.join(log, 'card-focus.log'), 'utf8').catch(() => ''))
+          .split('\n')
+          .filter(Boolean);
+      // Printed on failure: what the card did log, so the cause is in the run's output.
+      const tail = async () => (await lines()).slice(-12).join('\n');
       await expect
-        .poll(async () =>
-          (await readFile(path.join(log, 'card-focus.log'), 'utf8').catch(() => ''))
-            .split('\n')
-            .some(
-              (line) =>
-                line.includes('"event":"switch"') &&
-                // Kept active by the choice itself, the old Space guess notwithstanding.
-                (quickSwitchKeep !== true || line.includes('"kept":true')),
-            ),
-        )
-        .toBe(true);
+        .poll(async () => (await lines()).some((line) => line.includes('"event":"switch"')), {
+          timeout: 8_000,
+        })
+        .toBe(true)
+        .catch(async (error) => {
+          console.log('card focus log at failure:', log, '\n' + (await tail()));
+          throw error;
+        });
+      const line = (await lines()).filter((l) => l.includes('"event":"switch"')).at(-1);
+      console.log('quick switch focus line:', line);
+      // Kept active by the choice itself, the old Space guess notwithstanding.
+      if (quickSwitchKeep === true)
+        assert.match(line, /"kept":true/, 'the keyboard choice kept the active app active');
     }
     // A cold card: with no preview window to reuse (the open one pinned), the choice makes a new
     // window and waits for it to load. The switch window keeps the keys meanwhile and goes only
