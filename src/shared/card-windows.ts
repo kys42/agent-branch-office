@@ -1,4 +1,5 @@
 import { cardBounds, clampInto, type Point, type Rect } from './dock-geometry.js';
+import { readCardBrief, type CardBrief } from './card-brief.js';
 
 /** The preferred opening point is local presentation state, not a colleague pin. */
 export function readCardPosition(raw: unknown): Point | null {
@@ -237,7 +238,10 @@ export interface PinnedCard {
   /** Whose card only: a bubble's or bookmark's one-time navigation is not brought back. */
   target: { id: string };
   pin: Exclude<CardPin, 'off'>;
+  /** The whole window: with the session brief open beside the card (`brief`), the brief too. */
   bounds: Rect;
+  /** The session brief was open from this card (#500): it opens again the same way. */
+  brief?: CardBrief;
 }
 /** At most this many cards come back (more would bury the screen after a restart). */
 export const PINNED_CARDS_MAX = 8;
@@ -272,6 +276,7 @@ export function readPinnedCards(raw: unknown): PinnedCard[] {
       cards.some((k) => k.target.id === id)
     )
       continue;
+    const brief = readCardBrief(c.brief);
     cards.push({
       target: { id },
       pin: c.pin,
@@ -281,6 +286,7 @@ export function readPinnedCards(raw: unknown): PinnedCard[] {
         width: Math.round(b.width),
         height: Math.round(b.height),
       },
+      ...(brief ? { brief } : {}),
     });
     if (cards.length >= PINNED_CARDS_MAX) break;
   }

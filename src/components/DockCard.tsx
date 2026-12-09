@@ -7,7 +7,9 @@ import { useTerminalSend } from '../lib/useTerminalSend';
 import type { CardTarget, CardWindowState, ZoneRule } from '../shared/types';
 import type { BookmarkFocus } from '../shared/bookmarks';
 import { Inspector } from './Inspector';
-import { BriefSide } from './SessionBrief';
+import { BriefSide, briefShown } from './SessionBrief';
+import { setCardBrief, useBriefPanel } from '../lib/useBriefPanel';
+import { cardBriefAside, readCardBrief } from '../shared/card-brief';
 import { useI18n } from '../lib/i18n';
 import { cardReadSettings } from '../shared/card-reads';
 import {
@@ -219,101 +221,143 @@ export function DockCard() {
     document.title = title ?? appTitle.current;
   }, [title]);
   const close = () => void api.card?.('close');
+  // Session brief beta (#462, #500): the desktop app grows the window beside the card and says
+  // where the brief went; the card keeps its own spot, inset from the side the brief took.
+  const placed = readCardBrief(windowState.brief);
+  const beside = windowState.briefBeside !== false;
+  useEffect(() => {
+    if (api.cardBrief) setCardBrief(placed, beside);
+  }, [placed?.side, placed?.width, beside]);
+  const briefPanel = useBriefPanel('drawer', false, false);
+  const briefOk =
+    !!session && !!target && briefShown(prefs?.sessionBrief, session, prefs?.privacy ?? false);
+  // Open for a card that has no brief (the beta turned off, privacy on, another colleague without
+  // one): closed again, so the window shrinks back to the card. Only once this colleague is in the
+  // office as read: a card restored at start may load before the office has its sessions, and
+  // its brief stays open meanwhile.
+  const settled = !!snapshot && !!session && !!target;
+  const placedWidth = placed?.width ?? 0;
+  useEffect(() => {
+    if (api.cardBrief && placedWidth && settled && !briefOk)
+      void api.cardBrief({ open: false, width: placedWidth }).catch(() => {});
+  }, [placedWidth, settled, briefOk]);
+  const aside = briefOk && briefPanel.open ? cardBriefAside(placed) : 0;
+  const inset = aside ? { [placed!.side === 'left' ? 'left' : 'right']: aside } : undefined;
+  // The card's own width decides its narrow look (the window is wider by the brief beside it).
+  useEffect(() => {
+    const narrow = () =>
+      document.body.classList.toggle('card-narrow', !!aside && window.innerWidth - aside <= 440);
+    narrow();
+    window.addEventListener('resize', narrow);
+    return () => {
+      window.removeEventListener('resize', narrow);
+      document.body.classList.remove('card-narrow');
+    };
+  }, [aside]);
+  // A panel of its own next to the card element, beside it or over it, kept mounted as it moves
+  // between the two (a drag or the keys widening it keep going); a dialog of the card still comes
+  // above it (panel.css).
+  const brief = session && target && (
+    // Session brief beta (#462): beside the card, or a drawer over its left side; folded by default.
+    <BriefSide
+      key={`brief:${session.id}`}
+      session={session}
+      settings={prefs?.sessionBrief}
+      stamp={snapshot?.briefStamp}
+      demo={false}
+      privacy={prefs?.privacy ?? false}
+      placement="drawer"
+      outputStamp={snapshot?.outputStamp ?? ''}
+      outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
+      notify={notify}
+    />
+  );
   const content = (
-    <div className="dock-card">
-      {session && target ? (
-        <Inspector
-          onPrefs={setPrefs}
-          // A fresh card per colleague: it opens on the conversation.
-          key={`${session.id}:${opened}`}
-          session={session}
-          sessions={sessions}
-          colleagues={model.residents}
-          notices={snapshot?.notices ?? []}
-          memberIds={model.ownerOf(session.id)?.resident?.sessionIds ?? [session.id]}
-          resident={model.ownerOf(session.id)}
-          onReceipt={receipt}
-          onSelect={(id) => select({ id })}
-          // Bubbles handed on: a kept card stays on its conversation (`cardHandAction`).
-          onHandTo={(id) =>
-            void api.card?.(cardHandAction(cardPin), { id }).catch((e) => notify(e.message))
-          }
-          showConversation={conversation}
-          onClose={close}
-          onExpand={() => void api.card?.('expand', { id: session.id })}
-          onPatch={patch}
-          onPin={(s) =>
-            void pin(s)
-              .then((on) => notify(on ? t.app.toast.pinned : t.app.toast.unpinned))
-              .catch((e) => notify((e as Error).message))
-          }
-          onReturn={returnToOffice}
-          notify={notify}
-          demo={false}
-          privacy={prefs?.privacy ?? false}
-          reading={cardReadSettings(prefs)}
-          zoneRules={prefs?.zoneRules ?? []}
-          onZoneRules={async (zoneRules: ZoneRule[]) => {
-            if (await setPrefs({ zoneRules })) notify(t.app.toast.zonesSaved);
-          }}
-          terminalSend={send.enabled}
-          bookmarked={snapshot?.bookmarked?.[session.id]}
-          onBookmark={bookmark}
-          bookmarkMarks={snapshot?.bookmarked}
-          bookmarkStamp={JSON.stringify([
-            snapshot?.bookmarkStamp,
-            snapshot?.bookmarked,
-            prefs?.excludedProjects,
-            prefs?.enabledProviders,
-          ])}
-          showOutputs={prefs?.cardOutputs !== false}
-          showChatOutputs={prefs?.chatOutputs !== false}
-          outputStamp={snapshot?.outputStamp ?? ''}
-          outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
-          sessionBrief={prefs?.sessionBrief}
-          onUnbookmark={unbookmark}
-          onOpenBookmark={(b) =>
-            select({ id: b.sessionId, bookmark: { eventId: b.eventId, at: b.at } })
-          }
-          focus={bookmarkFocus}
-          onFocused={() => setBookmarkFocus(null)}
-          movable
-          cardPin={cardPin}
-          positionRemembered={windowState.positionRemembered}
-          windowBusy={windowBusy}
-          onCardPin={(next) => void changeWindow(cardPinAction(next))}
-          onPositionRemember={(on) => void changeWindow(on ? 'position-on' : 'position-off')}
-        />
-      ) : null}
-      {session && target && (
-        // Session brief beta (#462): a drawer over the card's left side, folded by default.
-        <BriefSide
-          key={`brief:${session.id}`}
-          session={session}
-          settings={prefs?.sessionBrief}
-          stamp={snapshot?.briefStamp}
-          demo={false}
-          privacy={prefs?.privacy ?? false}
-          placement="drawer"
-          outputStamp={snapshot?.outputStamp ?? ''}
-          outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
-          notify={notify}
-        />
-      )}
-      {!(session && target) && (
-        <div className="dock-card-empty">
-          <p>{snapshot ? t.dock.card.missing : t.dock.card.opening}</p>
-          <button className="button subtle" onClick={close}>
-            {t.app.close}
-          </button>
-        </div>
-      )}
+    <>
+      <div className="dock-card" style={inset}>
+        {session && target ? (
+          <Inspector
+            onPrefs={setPrefs}
+            // A fresh card per colleague: it opens on the conversation.
+            key={`${session.id}:${opened}`}
+            session={session}
+            sessions={sessions}
+            colleagues={model.residents}
+            notices={snapshot?.notices ?? []}
+            memberIds={model.ownerOf(session.id)?.resident?.sessionIds ?? [session.id]}
+            resident={model.ownerOf(session.id)}
+            onReceipt={receipt}
+            onSelect={(id) => select({ id })}
+            // Bubbles handed on: a kept card stays on its conversation (`cardHandAction`).
+            onHandTo={(id) =>
+              void api.card?.(cardHandAction(cardPin), { id }).catch((e) => notify(e.message))
+            }
+            showConversation={conversation}
+            onClose={close}
+            onExpand={() => void api.card?.('expand', { id: session.id })}
+            onPatch={patch}
+            onPin={(s) =>
+              void pin(s)
+                .then((on) => notify(on ? t.app.toast.pinned : t.app.toast.unpinned))
+                .catch((e) => notify((e as Error).message))
+            }
+            onReturn={returnToOffice}
+            notify={notify}
+            demo={false}
+            privacy={prefs?.privacy ?? false}
+            reading={cardReadSettings(prefs)}
+            zoneRules={prefs?.zoneRules ?? []}
+            onZoneRules={async (zoneRules: ZoneRule[]) => {
+              if (await setPrefs({ zoneRules })) notify(t.app.toast.zonesSaved);
+            }}
+            terminalSend={send.enabled}
+            bookmarked={snapshot?.bookmarked?.[session.id]}
+            onBookmark={bookmark}
+            bookmarkMarks={snapshot?.bookmarked}
+            bookmarkStamp={JSON.stringify([
+              snapshot?.bookmarkStamp,
+              snapshot?.bookmarked,
+              prefs?.excludedProjects,
+              prefs?.enabledProviders,
+            ])}
+            showOutputs={prefs?.cardOutputs !== false}
+            showChatOutputs={prefs?.chatOutputs !== false}
+            outputStamp={snapshot?.outputStamp ?? ''}
+            outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
+            sessionBrief={prefs?.sessionBrief}
+            onUnbookmark={unbookmark}
+            onOpenBookmark={(b) =>
+              select({ id: b.sessionId, bookmark: { eventId: b.eventId, at: b.at } })
+            }
+            focus={bookmarkFocus}
+            onFocused={() => setBookmarkFocus(null)}
+            movable
+            cardPin={cardPin}
+            positionRemembered={windowState.positionRemembered}
+            windowBusy={windowBusy}
+            onCardPin={(next) => void changeWindow(cardPinAction(next))}
+            onPositionRemember={(on) => void changeWindow(on ? 'position-on' : 'position-off')}
+          />
+        ) : null}
+        {!(session && target) && (
+          <div className="dock-card-empty">
+            <p>{snapshot ? t.dock.card.missing : t.dock.card.opening}</p>
+            <button className="button subtle" onClick={close}>
+              {t.app.close}
+            </button>
+          </div>
+        )}
+      </div>
+      {brief}
+      {/* Above the brief beside or over the card, centred on the card. */}
       {toast && (
-        <div className="dock-card-toast" role="status">
-          {toast}
+        <div className="dock-card-layer" style={inset}>
+          <div className="dock-card-toast" role="status">
+            {toast}
+          </div>
         </div>
       )}
-    </div>
+    </>
   );
 
   return (

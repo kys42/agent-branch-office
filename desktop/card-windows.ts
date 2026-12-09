@@ -28,6 +28,18 @@ import {
 } from '../src/shared/card-windows.js';
 import { floatLayer } from '../src/shared/popup-window.js';
 import {
+  cardBriefAround,
+  cardBriefAside,
+  cardBriefChat,
+  cardBriefFit,
+  cardBriefMinWidth,
+  cardBriefOpen,
+  cardBriefPlaceable,
+  cardBriefResize,
+  sameRect,
+  type CardBrief,
+} from '../src/shared/card-brief.js';
+import {
   cardFocusLine,
   cardFocusRetry,
   cardMoot,
@@ -54,7 +66,12 @@ import {
   type SpacesReading,
   watchSpaces,
 } from './spaces.js';
-import { cardWindowStyle, dropAppMenu, type CardMaterial } from './window-style.js';
+import {
+  CARD_TRAFFIC_LIGHTS,
+  cardWindowStyle,
+  dropAppMenu,
+  type CardMaterial,
+} from './window-style.js';
 
 export type { CardMaterial };
 
@@ -90,6 +107,17 @@ interface Entry {
   focusCheck?: ReturnType<typeof setTimeout>;
   /** A restored card's saved spot, kept until the person moves or resizes it. */
   savedBounds?: Rect;
+  /** The session brief open from this card (#500): beside it (the window grew) or over it. */
+  brief?: CardBrief;
+  /** With `savedBounds`: the brief as it was saved, written back with them. */
+  savedBrief?: CardBrief;
+  /**
+   * Where the app last put the card itself (not its brief): a move or resize that leaves it there
+   * (the brief opening or closing beside it) is not the person moving the card.
+   */
+  chatAt?: Rect;
+  /** The window's width the brief takes beside the card (`cardBriefAside`). */
+  readonly aside: number;
   hide?: ReturnType<typeof setTimeout>;
   drag?: ReturnType<typeof setInterval>;
   /**
@@ -193,6 +221,9 @@ export class CardWindows {
               // Where it was saved until the person moves it: a card pulled onto the screen with
               // a display missing goes back there once the display returns.
               bounds: e.savedBounds ?? e.window.getBounds(),
+              ...((e.savedBounds ? e.savedBrief : e.brief)
+                ? { brief: e.savedBounds ? e.savedBrief : e.brief }
+                : {}),
             },
           ],
     );
@@ -222,25 +253,43 @@ export class CardWindows {
         this.pending.push(card);
         continue;
       }
-      const area = screen.getDisplayMatching(card.bounds).workArea;
-      const bounds = clampInto(card.bounds, area);
+      // The display the card itself is on, not the one its brief reached over to.
+      const area = screen.getDisplayMatching(cardBriefChat(card.bounds, card.brief)).workArea;
+      // The card is fitted to the screen as it is now, and its brief placed afresh beside it (a
+      // smaller display may leave room on the other side only, or on neither).
+      const placed = card.brief ? cardBriefFit(card.bounds, card.brief, area, placeable()) : null;
+      const bounds = placed?.bounds ?? clampInto(card.bounds, area);
       // A restored card is pinned from the start (in its own window again when it was), never the
       // replaceable preview. One in its own window opens on the current desktop: Electron cannot
       // put a window back on the Space it was on.
       const e = this.create(bounds, card.pin, 'restored');
+      // The brief opens again beside the card as it was (the saved bounds hold both); the card
+      // page closes it if this colleague no longer has one.
+      if (placed) this.placeBrief(e, placed.brief, bounds, { place: false, remember: false });
+      e.chatAt = cardBriefChat(bounds, placed?.brief);
       e.restored = true;
       e.savedBounds = card.bounds;
+      e.savedBrief = card.brief;
       e.target = { id: card.target.id };
       opened++;
     }
     if (opened) this.rememberPinned();
   }
-  /** The person moved or resized a pinned card: remember where once it settles. */
-  private rememberSoon(e: Entry) {
+  /**
+   * The person moved or resized a pinned card: remember where once it settles. `moved: false`
+   * when only its brief opened or closed beside it: a restored card's saved spot stays.
+   */
+  private rememberSoon(e: Entry, moved = true) {
     if (this.quitting) return;
-    e.savedBounds = undefined;
+    if (moved) {
+      e.savedBounds = undefined;
+      e.savedBrief = undefined;
+    }
     clearTimeout(this.resizeWrite);
-    this.resizeWrite = setTimeout(() => this.rememberPinned(), 300);
+    this.resizeWrite = setTimeout(() => {
+      this.resizeWrite = undefined;
+      this.rememberPinned();
+    }, 300);
   }
   /** Whether some pinned cards from the last run still wait for their colleague. */
   restoring() {
@@ -282,13 +331,16 @@ export class CardWindows {
   }
   state(sender: WebContents): CardWindowState {
     const e = this.require(sender);
-    const at = e.window.getBounds();
+    // The card's own spot: a brief open on its left is not where the card is.
+    const at = cardBriefChat(e.window.getBounds(), e.brief);
     return {
       pinned: e.pinned,
       pin: e.pin,
       target: e.target,
       positionRemembered:
         !!this.position && (!e.pinned || (at.x === this.position.x && at.y === this.position.y)),
+      brief: e.brief ?? null,
+      briefBeside: placeable(),
     };
   }
   private states() {
@@ -617,6 +669,8 @@ export class CardWindows {
     this.stopDrag(e);
     e.target = null;
     if (e.window.isDestroyed()) return;
+    // The preview put away for reuse opens next time as a card alone, at its own size.
+    if (e.brief && !e.pinned && e === this.preview) this.closeBrief(e);
     e.window.webContents.send('office:card', null);
     // Only the one preview is kept, hidden, for reuse: a pinned card closes for good, and so does
     // an ordinary card left behind by a move (`cardLeftBehind`).
@@ -680,12 +734,16 @@ export class CardWindows {
       area,
       size,
       this.position,
-      [...this.entries].filter((w) => w.pinned).map((w) => w.window.getBounds()),
+      [...this.entries]
+        .filter((w) => w.pinned)
+        .map((w) => cardBriefChat(w.window.getBounds(), w.brief)),
     );
     if (!e) e = this.create(bounds);
     else {
       this.cancelHide(e);
       this.stopDrag(e);
+      // A preview turned to another colleague opens as a card alone, at the popup's spot.
+      if (e.brief) this.placeBrief(e, null, bounds, { place: false });
       e.placed = { width: bounds.width, height: bounds.height };
       e.window.setBounds(bounds);
     }
@@ -734,6 +792,9 @@ export class CardWindows {
       askedAt: Date.now(),
       dialogs: 0,
       placed: bounds,
+      get aside() {
+        return cardBriefAside(this.brief);
+      },
       origin,
       shownActive: false,
       keys: 0,
@@ -767,12 +828,12 @@ export class CardWindows {
     // A pinned card moved or resized (a drag, its edge, the system) is remembered there once it
     // stops moving: a drag moves it every frame.
     window.on('moved', () => {
-      if (e.pinned) this.rememberSoon(e);
+      if (e.pinned) this.rememberSoon(e, this.cardMoved(e));
     });
     // `resized` is macOS/Windows only; a pinned card's size is caught on `resize` everywhere,
     // written once the edge stops moving.
     window.on('resize', () => {
-      if (e.pinned) this.rememberSoon(e);
+      if (e.pinned) this.rememberSoon(e, this.cardMoved(e));
     });
     // An ordinary card resized by the person: the next ones open at that size (on Linux too,
     // where only `resize` exists).
@@ -803,7 +864,11 @@ export class CardWindows {
     if (this.preview === e) this.preview = null;
     // Where it is now; a restored card's saved spot (a display still missing) stays written down.
     const next = this.create(e.window.getBounds(), pin, 'transfer');
+    // The brief stays open beside the card in its new window, which already has the same bounds.
+    if (e.brief) this.placeBrief(next, e.brief, e.window.getBounds(), { place: false });
+    // Then the saved spot, as the pair it was saved as.
     next.savedBounds = e.savedBounds;
+    next.savedBrief = e.savedBrief;
     next.target = { id: e.target.id };
     next.replaces = { entry: e, id: e.target.id };
   }
@@ -856,7 +921,7 @@ export class CardWindows {
     }, 16);
   }
   private async remember(e: Entry, on: boolean) {
-    const { x, y } = e.window.getBounds();
+    const { x, y } = cardBriefChat(e.window.getBounds(), e.brief);
     const point = on ? { x, y } : null;
     await this.save('card-position.json', point ? { enabled: true, ...point } : { enabled: false });
     this.position = point;
@@ -902,6 +967,8 @@ export class CardWindows {
         return;
       }
       if (e.pinned && this.preview?.target?.id === target.id) this.hide(this.preview);
+      // The preview turned to another colleague is a card alone again, as when opened afresh.
+      if (!e.pinned && e.brief && e.target?.id !== target.id) this.closeBrief(e);
       e.target = target;
       e.window.webContents.send('office:card', target);
       if (e.pinned) this.rememberPinned();
@@ -954,6 +1021,91 @@ export class CardWindows {
     this.rememberPinned();
   }
 
+  /**
+   * The card asks to open (at `width`) or close its session brief (#500). The window grows by the
+   * panel beside the card — left when the work area has room there, else right — so the card
+   * keeps its spot and size on screen, and shrinks back to exactly the card when it closes. With
+   * no room on either side the panel lies over the card instead (`cardBriefOpen`).
+   */
+  brief(sender: WebContents, open: boolean, width: number) {
+    const e = this.require(sender);
+    const now = e.window.getBounds();
+    if (!open) {
+      if (e.brief) this.closeBrief(e);
+      return;
+    }
+    const chat = cardBriefChat(now, e.brief);
+    const area = screen.getDisplayMatching(chat).workArea;
+    const next = e.brief
+      ? cardBriefResize(now, e.brief, width, area, placeable())
+      : cardBriefOpen(chat, area, width, undefined, placeable());
+    if (e.brief?.side === next.brief.side && e.brief.width === next.brief.width) return;
+    this.placeBrief(e, next.brief, next.bounds);
+  }
+  /** Whether the card itself is no longer where the app last put it (`chatAt`). */
+  private cardMoved(e: Entry) {
+    if (e.window.isDestroyed()) return true;
+    const chat = cardBriefChat(e.window.getBounds(), e.brief);
+    const moved = !e.chatAt || !sameRect(chat, e.chatAt);
+    if (moved) e.chatAt = undefined;
+    return moved;
+  }
+  /** The brief closes: the window shrinks back to exactly the card. */
+  private closeBrief(e: Entry) {
+    this.placeBrief(e, null, cardBriefChat(e.window.getBounds(), e.brief));
+  }
+  /**
+   * Puts the window at `bounds` with `brief` beside or over the card (none: the card alone), and
+   * tells the card page. `place: false` when the window is already there or is about to be put
+   * (made at those bounds, or placed by the caller); `remember: false` when the caller writes the
+   * pinned cards itself, or a restored card's saved spot must stay.
+   */
+  private placeBrief(
+    e: Entry,
+    brief: CardBrief | null,
+    bounds: Rect,
+    { place = true, remember = place }: { place?: boolean; remember?: boolean } = {},
+  ) {
+    if (e.window.isDestroyed()) return;
+    const before = cardBriefChat(e.window.getBounds(), e.brief);
+    // Opened, closed or moved to another side: written down at once, not after a pause (a quit
+    // right after must not lose it). Only a width being dragged waits to settle.
+    const turned = (e.brief?.side ?? null) !== (brief?.side ?? null);
+    e.brief = brief ?? undefined;
+    const chat = cardBriefChat(bounds, brief);
+    // Before the window moves: its `moved`/`resize` then tell the card stayed (`cardMoved`).
+    e.chatAt = chat;
+    // A restored card's saved spot (its display missing) keeps the card there, the brief as now.
+    if (e.savedBounds) {
+      e.savedBounds = cardBriefAround(cardBriefChat(e.savedBounds, e.savedBrief), brief);
+      e.savedBrief = brief ?? undefined;
+    }
+    // The card's own size, so the opening size remembered (`CardSizeMemory`) is never the brief's.
+    // Only when the card's size changes: a brief opened or closed beside it leaves the last size
+    // the app gave it, so a resize by the person still settling (Linux) still counts.
+    if (chat.width !== before.width || chat.height !== before.height)
+      e.placed = { width: chat.width, height: chat.height };
+    // A lower minimum first, a higher one only after the window grew: the minimum never pushes
+    // the window wider than asked.
+    const min = cardBriefMinWidth(brief);
+    const lower = min < (e.window.getMinimumSize()[0] ?? 0);
+    if (lower) e.window.setMinimumSize(min, CARD_MIN.height);
+    if (place) e.window.setBounds(bounds);
+    if (!lower) e.window.setMinimumSize(min, CARD_MIN.height);
+    // macOS, a card in its own window: its traffic lights stay over the card's header, never the
+    // brief's beside it.
+    if (process.platform === 'darwin' && cardOwnWindow(e.pin))
+      e.window.setWindowButtonPosition({
+        x: CARD_TRAFFIC_LIGHTS.x + (brief?.side === 'left' ? brief.width : 0),
+        y: CARD_TRAFFIC_LIGHTS.y,
+      });
+    e.window.webContents.send('office:card-state', this.state(e.window.webContents));
+    if (remember && e.pinned) {
+      if (turned) this.rememberPinned();
+      else this.rememberSoon(e, false);
+    }
+  }
+
   /** Native sheets suspend only their owning card's blur handler. */
   dialog(sender: WebContents) {
     const e = this.entry(sender);
@@ -968,14 +1120,27 @@ export class CardWindows {
   reseat() {
     for (const e of this.entries) {
       const bounds = e.window.getBounds();
-      const fit = clampInto(bounds, screen.getDisplayMatching(bounds).workArea);
+      const area = screen.getDisplayMatching(cardBriefChat(bounds, e.brief)).workArea;
+      if (e.brief) {
+        // The card fitted first, its brief placed afresh beside it (or over it with no room).
+        const next = cardBriefFit(bounds, e.brief, area, placeable());
+        this.placeBrief(e, next.brief, next.bounds, { remember: false });
+        continue;
+      }
+      const fit = clampInto(bounds, area);
       e.placed = { width: fit.width, height: fit.height };
       e.window.setBounds(fit);
     }
     this.states();
   }
   dispose() {
-    // From here on windows close because the app quits: the pinned cards stay written down.
+    // A change still waiting to be written (a brief just opened, a card just moved) is written
+    // now; from here on windows close because the app quits: the pinned cards stay written down.
+    if (this.resizeWrite && !this.quitting) {
+      clearTimeout(this.resizeWrite);
+      this.resizeWrite = undefined;
+      this.rememberPinned();
+    }
     this.quitting = true;
     clearTimeout(this.resizeWrite);
     for (const e of this.entries) {
@@ -983,7 +1148,19 @@ export class CardWindows {
       this.cancelHide(e);
     }
   }
+  /** Once every file write asked for so far is done (or failed): before the app quits. */
+  flushed() {
+    return this.writes;
+  }
 }
+
+/** Whether card windows can grow beside the card here (`cardBriefPlaceable`). */
+const placeable = () =>
+  cardBriefPlaceable(
+    process.platform,
+    process.env,
+    app.commandLine.getSwitchValue('ozone-platform'),
+  );
 
 /** Whether the pointer is over `window` now. */
 function pointerOn(window: BrowserWindow) {

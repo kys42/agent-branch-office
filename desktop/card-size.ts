@@ -15,6 +15,11 @@ export interface SizedWindow {
 export interface SizedCard {
   placed: Size;
   pinned: boolean;
+  /**
+   * The width of the window taken beside the card by the session brief (#500): not the card's,
+   * so never remembered as its size.
+   */
+  readonly aside?: number;
 }
 
 /** How long `resize` must be still on Linux before the new size counts as settled. */
@@ -53,7 +58,8 @@ export class CardSizeMemory {
   private settled(window: SizedWindow, card: SizedCard) {
     // A pinned card's bounds are remembered with the pinned cards, not as the opening size.
     if (window.isDestroyed() || card.pinned) return;
-    const [width, height] = window.getSize();
+    const [outer, height] = window.getSize();
+    const width = outer - (card.aside ?? 0);
     const next = {
       width: width !== card.placed.width ? width : this.size.width,
       height: height !== card.placed.height ? height : this.size.height,

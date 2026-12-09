@@ -2480,6 +2480,14 @@ function setupIPC() {
     trusted(e);
     cards.warm(e.sender);
   });
+  ipcMain.handle('office:card-brief', (e, request) => {
+    trusted(e);
+    const open = (request as { open?: unknown } | null)?.open;
+    const width = (request as { width?: unknown } | null)?.width;
+    if (typeof open !== 'boolean' || typeof width !== 'number' || !Number.isFinite(width))
+      throw new Error(m().desktop.badRequest);
+    cards.brief(e.sender, open, width);
+  });
   ipcMain.handle('office:card', async (e, action, target, anchor) => {
     trusted(e);
     if (typeof action !== 'string') throw new Error(m().desktop.badRequest);
@@ -3749,6 +3757,8 @@ app.on('before-quit', (event) => {
   void (async () => {
     await mobile?.close();
     await bridge.close();
+    // The pinned cards written down on the way out (`CardWindows.dispose`) are on disk.
+    await cards?.flushed();
   })().finally(() => {
     collectorClosed = true;
     app.quit();
