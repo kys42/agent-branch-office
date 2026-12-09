@@ -40,12 +40,15 @@ import {
   type CardBrief,
 } from '../src/shared/card-brief.js';
 import {
+  cardActivation,
   cardFocusLine,
   cardFocusRetry,
   cardMoot,
   cardReadOutcome,
   cardReadsSpaces,
+  cardRevealSteals,
   cardShowsFirst,
+  type CardAsk,
   type CardFocusState,
   type CardOrigin,
   type CardReadOutcome,
@@ -87,6 +90,11 @@ interface Entry {
   readonly pinned: boolean;
   shownAt: number;
   askedAt: number;
+  /**
+   * The last ask came from the keyboard (the quick switch's choice, #466), with what the person
+   * was doing then: a slow load still gives it the keys unless they left since.
+   */
+  keyboard?: KeyboardAsk & { mark: AskMark };
   dialogs: number;
   placed: { width: number; height: number };
   openingBounds?: Rect;
@@ -374,19 +382,27 @@ export class CardWindows {
    * with the big office hidden). A panel made key without it only blinks its cursor while the
    * keys go to the app in front.
    */
-  private focus(e: Entry, steal = true, why: 'press' | 'reveal' | null = null) {
+  private focus(e: Entry, steal = true, why: CardAsk | null = null, ask?: KeyboardAsk) {
     if (e.window.isDestroyed()) return;
     if (quiet) return;
     // A card in its own window may be minimized to the Dock or taskbar: brought back first.
     if (e.window.isMinimized()) e.window.restore();
     // Where the windows are, as the window server said a moment ago when the pointer came onto
-    // the card (`warm`), else as known.
+    // the card (`warm`) or the quick switch opened, else as known.
     const others = otherWindows(e.window, recentSpaces());
-    const activated = steal && process.platform === 'darwin' && cardActivatesApp(e.pin, others);
-    if (activated) {
-      this.noteCached(e, others);
-      app.focus({ steal: true });
-    }
+    // A keyboard choice from the quick switch while the app is active keeps it active (`keep`):
+    // the switch window had the keys on this Space, so nothing can move the screen.
+    const activation = cardActivation({
+      platform: process.platform,
+      steal,
+      quiet,
+      why,
+      activates: cardActivatesApp(e.pin, others),
+      appActive: appKitActive(),
+    });
+    const activated = activation !== 'none';
+    if (activation === 'activate') this.noteCached(e, others, why);
+    if (activated) app.focus({ steal: true });
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
     const showedFirst = cardShowsFirst({
@@ -408,6 +424,8 @@ export class CardWindows {
       space: spaceGeneration(),
       foreground: foregroundChanges(),
       away: cardWindowsAway(others),
+      kept: activation === 'keep',
+      ask,
     };
     this.asked = attempt;
     // Held back only because another window might be on another Space (as every window may, from
@@ -449,7 +467,7 @@ export class CardWindows {
         activates: cardActivatesApp(e.pin, now),
       });
       // Noted first: the smoke checks which reading the activation went by.
-      this.noteRead(e, outcome, now, lastSpacesReading());
+      this.noteRead(e, outcome, now, lastSpacesReading(), attempt.why);
       if (outcome !== 'activated') return;
       attempt.activated = true;
       app.focus({ steal: true });
@@ -462,9 +480,9 @@ export class CardWindows {
    * pointer came onto it): logged like a reading of its own, so the log tells it from an
    * activation that needed no reading. Nothing when no such reading was used.
    */
-  private noteCached(e: Entry, others: OtherAppWindow[]) {
+  private noteCached(e: Entry, others: OtherAppWindow[], why: CardAsk | null) {
     const reading = recentSpacesReading();
-    if (recentSpaces()) this.noteRead(e, 'activated', others, reading, true);
+    if (recentSpaces()) this.noteRead(e, 'activated', others, reading, why, true);
   }
   /**
    * Logs what a reading of the window server did for a card (#486): whether it could be read, and
@@ -476,6 +494,8 @@ export class CardWindows {
     outcome: CardReadOutcome,
     others: OtherAppWindow[],
     reading: SpacesReading | null,
+    /** The ask the reading was for (not whichever ask came last). */
+    why: CardAsk | null,
     cached = false,
   ) {
     const read: CardSpacesRead = {
@@ -485,7 +505,13 @@ export class CardWindows {
       windows: reading?.ids?.length ?? null,
       ...(cached ? { cached } : {}),
     };
-    writeCardFocusLog(cardFocusLine('read', Date.now(), null, { window: e.window.id, read }));
+    writeCardFocusLog(
+      cardFocusLine('read', Date.now(), null, {
+        window: e.window.id,
+        read,
+        ...(why === 'switch' ? { via: 'switch' as const } : {}),
+      }),
+    );
     // The window snapshot below is for the card smoke only (it asks for it), never a person's app.
     const probe = globalThis as {
       agentOfficeCardReadProbe?: boolean;
@@ -552,7 +578,9 @@ export class CardWindows {
     return cardMoot({
       current: this.asked === attempt,
       left: this.left(e, attempt),
-      otherKey: !!key && key !== e.window,
+      // The quick switch window that asked keeps the keys until this card has them: not the
+      // person going to another window.
+      otherKey: !!key && key !== e.window && !asker(attempt, key),
       press,
       pointerOn: press && pointerOn(e.window),
     });
@@ -577,6 +605,7 @@ export class CardWindows {
       activated: attempt.activated,
       away: attempt.away,
       showedFirst: attempt.showedFirst,
+      ...(attempt.kept ? { kept: true } : {}),
     };
   }
   /**
@@ -585,7 +614,8 @@ export class CardWindows {
    * app again if nothing keeps it from it now — and read again shortly after (`recheck`); and a
    * few seconds later how many keys reached its page. Window state only, never what was typed.
    */
-  private checkFocus(e: Entry, why: 'press' | 'reveal', attempt: FocusAttempt) {
+  private checkFocus(e: Entry, why: CardAsk, attempt: FocusAttempt) {
+    const via = why === 'switch' ? { via: why } : {};
     clearTimeout(e.focusCheck);
     const keys = e.keys;
     e.focusCheck = setTimeout(() => {
@@ -594,28 +624,39 @@ export class CardWindows {
       writeCardFocusLog(cardFocusLine(why, Date.now(), state));
       // The card took the focus and the person then went elsewhere, or asked again since: not a
       // focus that failed.
-      const moot = this.moot(e, attempt);
-      if (cardFocusRetry(state, attempt.steal, quiet, moot)) {
+      // A keyboard choice the person put away meanwhile is never retried (on any platform).
+      const moot = this.moot(e, attempt) || !!attempt.ask?.cancelled();
+      const key = BrowserWindow.getFocusedWindow();
+      if (cardFocusRetry(state, attempt.steal, quiet, moot, !!key && asker(attempt, key))) {
         // A key card in an app that is not active still sends the keys to the app in front: the
         // app has to become active, unless that could move the screen to another Space (#386) —
         // read where the windows are first when that alone holds it back.
         const others = otherWindows(e.window, recentSpaces());
         attempt.away = cardWindowsAway(others);
-        if (process.platform === 'darwin' && cardActivatesApp(e.pin, others)) {
+        const activation = cardActivation({
+          platform: process.platform,
+          steal: true,
+          quiet,
+          why,
+          activates: cardActivatesApp(e.pin, others),
+          appActive: appKitActive(),
+        });
+        if (activation !== 'none') {
           attempt.activated = true;
-          this.noteCached(e, others);
+          attempt.kept = activation === 'keep';
+          if (activation === 'activate') this.noteCached(e, others, why);
           app.focus({ steal: true });
         } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);
         e.window.focus();
         e.window.webContents.focus();
         const after = this.focusState(e, attempt);
-        writeCardFocusLog(cardFocusLine('retry', Date.now(), after));
+        writeCardFocusLog(cardFocusLine('retry', Date.now(), after, via));
         // Activation lands a moment later (`did-become-active`): whether it did.
         e.focusCheck = setTimeout(() => {
           if (e.window.isDestroyed()) return;
           const again = this.focusState(e, attempt);
-          writeCardFocusLog(cardFocusLine('recheck', Date.now(), again));
+          writeCardFocusLog(cardFocusLine('recheck', Date.now(), again, via));
           this.countKeys(e, keys);
         }, 300);
         return;
@@ -639,9 +680,25 @@ export class CardWindows {
     e.window.webContents.send('office:card', e.target);
     e.window.webContents.send('office:card-state', this.state(e.window.webContents));
     e.shownAt = Date.now();
-    if (quiet || e.restored) e.window.showInactive();
+    const ask = e.keyboard;
+    e.keyboard = undefined;
+    const steal = cardRevealSteals({
+      ms: Date.now() - e.askedAt,
+      keyboard: !!ask,
+      // Left since: another app, another Space, or the switch window lost the focus or was put
+      // away while the card loaded (any platform).
+      left: !!ask && (leftSince(ask.mark) || !ask.wanted()),
+    });
+    // A keyboard choice the person has left since is shown without taking the focus at all: no
+    // `show()`, no window focus.
+    const lapsed = !!ask && !steal;
+    if (quiet || e.restored || lapsed) e.window.showInactive();
     else this.showActive(e);
-    if (!e.restored) this.focus(e, Date.now() - e.askedAt < 2000, 'reveal');
+    if (!e.restored && !lapsed) this.focus(e, steal, ask ? 'switch' : 'reveal', ask);
+    if (ask) this.handOffWhenKey(e, ask, lapsed);
+    // Shown without the focus for a choice the person left: a preview goes as on a blur (it
+    // never had the focus, so no blur will come).
+    if (lapsed) this.blurred(e);
     e.restored = false;
     // macOS can reposition a hidden panel while activating it.
     // Place an ordinary popup after activation; pinned cards keep their own position.
@@ -687,31 +744,61 @@ export class CardWindows {
    * Like `open`, but never puts away a card already on screen for that colleague: it is only
    * brought forward (a notification click wants that colleague shown, not toggled).
    */
-  reveal(target: CardTarget, anchor: Rect) {
+  reveal(target: CardTarget, anchor: Rect, keyboard?: KeyboardAsk) {
     const e = this.preview;
     if (e?.window.isVisible() && e.target?.id === target.id) {
       this.cancelHide(e);
-      e.askedAt = Date.now();
+      this.asking(e, keyboard);
       // The quick switch asks for the message box too (#466).
       if (target.compose) e.target = target;
       this.revealEntry(e);
       return;
     }
-    this.open(target, anchor);
+    this.open(target, anchor, keyboard);
+  }
+  /**
+   * Asked for just now (`keyboard`: the quick switch's choice), for `revealEntry`'s
+   * `cardRevealSteals`. An earlier keyboard choice still waiting for this card is told it is done
+   * (the switch keeps only its latest choice, `KeyboardAsk.handoff`).
+   */
+  private asking(e: Entry, keyboard?: KeyboardAsk) {
+    e.askedAt = Date.now();
+    e.keyboard?.handoff();
+    e.keyboard = keyboard ? { ...keyboard, mark: askMark() } : undefined;
+  }
+  /**
+   * The switch window goes once the card is the key window (`focus`), not merely asked to be:
+   * until then it keeps the keys. A card that does not become key soon (its focus retried, or
+   * not taken) lets it go after a moment all the same; a lapsed choice, at once.
+   */
+  private handOffWhenKey(e: Entry, ask: KeyboardAsk, lapsed: boolean) {
+    if (lapsed || quiet || e.window.isDestroyed() || e.window.isFocused()) return ask.handoff();
+    const done = () => {
+      clearTimeout(timer);
+      if (!e.window.isDestroyed()) e.window.off('focus', done);
+      ask.handoff();
+    };
+    const timer = setTimeout(done, 1000);
+    e.window.once('focus', done);
   }
 
-  open(target: CardTarget, anchor: Rect) {
+  open(target: CardTarget, anchor: Rect, keyboard?: KeyboardAsk) {
     const pinned = [...this.entries].find((e) => e.pinned && e.target?.id === target.id);
     if (pinned) {
       this.cancelHide(pinned);
       if (target.bookmark || target.conversation || target.compose) {
-        if (target.compose) pinned.askedAt = Date.now();
+        if (target.compose) this.asking(pinned, keyboard);
         pinned.target = target;
-        this.revealEntry(pinned);
+        // A pinned card still loading (brought back at start): a keyboard choice waits for the
+        // load (`did-finish-load` reveals it) and replaces the passive restore, so it takes the
+        // keys then.
+        if (keyboard && pinned.window.webContents.isLoadingMainFrame()) pinned.restored = false;
+        else this.revealEntry(pinned);
       } else {
         if (quiet) pinned.window.showInactive();
         else this.showActive(pinned);
-        this.focus(pinned, true, 'reveal');
+        this.focus(pinned, true, keyboard ? 'switch' : 'reveal', keyboard);
+        keyboard?.handoff();
       }
       return;
     }
@@ -721,9 +808,12 @@ export class CardWindows {
       if (target.conversation) {
         this.cancelHide(e);
         e.target = target;
-        e.askedAt = Date.now();
+        this.asking(e, keyboard);
         this.revealEntry(e);
-      } else this.hide(e);
+      } else {
+        this.hide(e);
+        keyboard?.handoff();
+      }
       return;
     }
     const size = this.sizes.size;
@@ -750,7 +840,7 @@ export class CardWindows {
     e.placed = { width: bounds.width, height: bounds.height };
     e.openingBounds = bounds;
     e.target = target;
-    e.askedAt = Date.now();
+    this.asking(e, keyboard);
     if (!e.window.webContents.isLoadingMainFrame()) this.revealEntry(e);
   }
 
@@ -1172,8 +1262,8 @@ function pointerOn(window: BrowserWindow) {
 
 /** One time a card asked for the keys, as `CardWindows.focus` did it. */
 interface FocusAttempt {
-  /** A press into the card, its reveal, or neither (a closed sheet). */
-  why: 'press' | 'reveal' | null;
+  /** A press into the card, its reveal (by the keyboard: `switch`), or neither (a closed sheet). */
+  why: CardAsk | null;
   /** Asked just now by the person (not a late load or a closed sheet). */
   steal: boolean;
   /** The app was activated for it (`app.focus({ steal })`), at once or once Spaces were read. */
@@ -1190,7 +1280,46 @@ interface FocusAttempt {
   foreground: number;
   /** The other windows that held activation back when it was last decided (`cardWindowsAway`). */
   away: number;
+  /** Activated only to keep the app active for a keyboard choice (`cardActivation` `keep`). */
+  kept?: boolean;
+  /** The keyboard choice it was for (the quick switch window that asked). */
+  ask?: KeyboardAsk;
 }
+
+/** `key` is the quick switch window whose choice `attempt` is, and that choice still stands. */
+const asker = (attempt: FocusAttempt, key: BrowserWindow) =>
+  !!attempt.ask && attempt.ask.owns(key) && attempt.ask.wanted();
+
+/**
+ * A card asked for from the keyboard (the quick switch, #466): `handoff` is told once the card is
+ * the key window (or gave up on it) so the switch window goes then; `wanted` says whether the
+ * choice still stands (the switch window kept the focus and is still the one that asked).
+ */
+export interface KeyboardAsk {
+  handoff: () => void;
+  wanted: () => boolean;
+  /** The person put the choice away (Esc, another window or app) before it was handed over. */
+  cancelled: () => boolean;
+  /** `window` is the switch window that asked. */
+  owns: (window: BrowserWindow) => boolean;
+}
+
+/** What the person was doing when a card was asked for, to tell later whether they left. */
+interface AskMark {
+  resigns: number;
+  space: number;
+  foreground: number;
+}
+const askMark = (): AskMark => ({
+  resigns: appResigns,
+  space: spaceGeneration(),
+  foreground: foregroundChanges(),
+});
+/** Since `mark`: the app stopped being active, the Space changed, or another app came forward. */
+const leftSince = (mark: AskMark) =>
+  appResigns !== mark.resigns ||
+  spaceGeneration() !== mark.space ||
+  foregroundChanges() !== mark.foreground;
 
 /** macOS: the app is active (`did-become-active`); null before the first change. */
 let appActive: boolean | null = null;
@@ -1198,6 +1327,11 @@ let appActive: boolean | null = null;
 let appResigns = 0;
 /** macOS: whether the app is active — asked of AppKit before the first change was heard. */
 const active = () => appActive ?? (process.platform === 'darwin' ? app.isActive() : null);
+/**
+ * macOS: whether the app is active as AppKit says right now (`NSApp.isActive`), not as the last
+ * notification said: a keyboard choice is decided at once, before a pending `did-become-active`.
+ */
+const appKitActive = () => (process.platform === 'darwin' ? app.isActive() : null);
 
 /**
  * The app's other windows, for whether activating it could move the screen to another Space;

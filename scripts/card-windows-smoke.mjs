@@ -595,6 +595,172 @@ try {
   await restored.locator('.inspector-card').waitFor();
   const anchored = await bounds(restored);
   assert.notDeepEqual({ x: anchored.x, y: anchored.y }, { x: remembered.x, y: remembered.y });
+  // The quick switch (#466): a session chosen from the keyboard opens its card with the keys in
+  // its message box. The app is active (the switch window had the keys), and the big office counts
+  // as maybe on another Space since a Space change, the window server standing in to say so: the
+  // choice still keeps the app active (`cardActivation` `keep`), with no pointer on the card and
+  // no reading to wait for, and the switch window goes only after the card took the keys.
+  let quickSwitchFocus = false;
+  // Whether the keep-active step ran (the app active on this runner) or was skipped.
+  let quickSwitchKeep = 'skipped';
+  if (process.platform === 'darwin') {
+    const mw2 = await app.browserWindow(restarted);
+    await mw2.evaluate((w) => w.showInactive());
+    await expect.poll(() => mw2.evaluate((w) => w.isVisible())).toBe(true);
+    // The big office stands in for one left on another Space. On this runner it is in fact on the
+    // Space on screen, so macOS may still tell it shown (`show` follows the window's occlusion on
+    // macOS) after the Space change below, which counts it as here again (desktop/spaces.ts
+    // `follow`) and the choice takes the plain activate path: a window on another Space never
+    // hears that. Its `show` is held back until the keep step is checked (counted, for the log);
+    // a `focus` is not, as it would be a real failure of the handoff.
+    await app.evaluate(
+      ({ BrowserWindow, systemPreferences }, id) => {
+        const w = BrowserWindow.fromId(id);
+        const emit = w.emit;
+        globalThis.bigOfficeElsewhere = { show: 0, focus: 0 };
+        w.emit = function (event, ...args) {
+          const seen = globalThis.bigOfficeElsewhere;
+          if (seen && event === 'show') {
+            seen.show++;
+            return false;
+          }
+          if (seen && event === 'focus') seen.focus++;
+          return emit.call(this, event, ...args);
+        };
+        globalThis.bigOfficeBack = () => {
+          w.emit = emit;
+          delete globalThis.bigOfficeElsewhere;
+        };
+        globalThis.agentOfficeOnScreen = () => [];
+        systemPreferences.postWorkspaceNotification(
+          'NSWorkspaceActiveSpaceDidChangeNotification',
+          {},
+        );
+      },
+      await mw2.evaluate((w) => w.id),
+    );
+    const [palette] = await Promise.all([
+      app.waitForEvent('window', { predicate: (p) => p.url().endsWith('#switch') }),
+      dock2.evaluate(() => window.office.quickSwitch.open()),
+    ]);
+    await palette.waitForFunction(() => !!window.office);
+    await palette.getByRole('combobox').waitFor();
+    const pw = await app.browserWindow(palette);
+    await expect.poll(() => pw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    const appActive = await app.evaluate(({ app }) => app.isActive());
+    // The card takes the keys before the switch window hides: watched from the main process.
+    await app.evaluate(
+      ({ BrowserWindow }, ids) => {
+        const card = BrowserWindow.fromId(ids.card);
+        const sw = BrowserWindow.fromId(ids.palette);
+        globalThis.switchHandoff = null;
+        sw.once('hide', () => {
+          globalThis.switchHandoff = {
+            cardFocused: card.isFocused(),
+            cardVisible: card.isVisible(),
+          };
+        });
+        globalThis.cardAppFocusCalls = 0;
+      },
+      {
+        card: await (await app.browserWindow(restored)).evaluate((w) => w.id),
+        palette: await pw.evaluate((w) => w.id),
+      },
+    );
+    await palette.evaluate(() => window.office.quickSwitch.select('codex:codex-test'));
+    await expect.poll(() => pw.evaluate((w) => w.isVisible())).toBe(false);
+    const rw = await app.browserWindow(restored);
+    await expect.poll(() => rw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    const handoff = await app.evaluate(() => globalThis.switchHandoff);
+    assert.deepEqual(
+      handoff,
+      { cardFocused: true, cardVisible: true },
+      'the card has the keys before the switch window goes',
+    );
+    if (appActive) {
+      assert.ok(
+        (await appFocusCalls()) > 0,
+        'a keyboard choice keeps the active app active though a window may be on another Space',
+      );
+      assert.equal(await app.evaluate(({ app }) => app.isActive()), true, 'the app stays active');
+      quickSwitchKeep = true;
+    } else console.log('quick switch keep-active skipped: the app was not active on this runner');
+    // The caret is in the chosen colleague's message box.
+    await expect(restored.locator('.card-composer textarea')).toBeFocused();
+    // The focus log names the keyboard choice (a packaged app writes it).
+    if (await app.evaluate(({ app }) => app.isPackaged)) {
+      const log = await app.evaluate(({ app }) => app.getPath('logs'));
+      const { readFile } = await import('node:fs/promises');
+      const lines = async () =>
+        (await readFile(path.join(log, 'card-focus.log'), 'utf8').catch(() => ''))
+          .split('\n')
+          .filter(Boolean);
+      // Printed on failure: what the card did log, so the cause is in the run's output.
+      const tail = async () => (await lines()).slice(-12).join('\n');
+      await expect
+        .poll(async () => (await lines()).some((line) => line.includes('"event":"switch"')), {
+          timeout: 8_000,
+        })
+        .toBe(true)
+        .catch(async (error) => {
+          console.log('card focus log at failure:', log, '\n' + (await tail()));
+          throw error;
+        });
+      const line = (await lines()).filter((l) => l.includes('"event":"switch"')).at(-1);
+      console.log('quick switch focus line:', line);
+      const elsewhere = await app.evaluate(() => globalThis.bigOfficeElsewhere);
+      console.log('big office events held back during the switch:', JSON.stringify(elsewhere));
+      // Kept active by the choice itself, the old Space guess notwithstanding.
+      if (quickSwitchKeep === true)
+        assert.match(
+          line,
+          /"kept":true/,
+          `the keyboard choice kept the active app active (big office ${JSON.stringify(elsewhere)})`,
+        );
+    }
+    await app.evaluate(() => globalThis.bigOfficeBack?.());
+    // A cold card: with no preview window to reuse (the open one pinned), the choice makes a new
+    // window and waits for it to load. The switch window keeps the keys meanwhile and goes only
+    // once the new card asked for them.
+    await restored.evaluate(() => window.office.card('pin-on'));
+    await expect(restored.locator('.card-head .card-pin')).toHaveAttribute('aria-pressed', 'true');
+    // The same switch window, kept hidden since: shown again.
+    await dock2.evaluate(() => window.office.quickSwitch.open());
+    await expect.poll(() => pw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    await app.evaluate(
+      ({ BrowserWindow }, id) => {
+        const sw = BrowserWindow.fromId(id);
+        globalThis.switchHandoff = null;
+        sw.once('hide', () => {
+          const key = BrowserWindow.getFocusedWindow();
+          globalThis.switchHandoff = {
+            cardKey: !!key && key !== sw && key.webContents.getURL().endsWith('#card'),
+          };
+        });
+      },
+      await pw.evaluate((w) => w.id),
+    );
+    const [cold] = await Promise.all([
+      app.waitForEvent('window'),
+      palette.evaluate(() => window.office.quickSwitch.select('claude:claude-test')),
+    ]);
+    await cold.locator('.inspector-card').waitFor();
+    await expect(cold.locator('.card-composer textarea')).toBeFocused();
+    await expect.poll(() => pw.evaluate((w) => w.isVisible())).toBe(false);
+    const cw = await app.browserWindow(cold);
+    await expect.poll(() => cw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
+    assert.deepEqual(
+      await app.evaluate(() => globalThis.switchHandoff),
+      { cardKey: true },
+      'a cold card has the keys before the switch window goes',
+    );
+    await app.evaluate(() => {
+      globalThis.bigOfficeBack?.();
+      delete globalThis.agentOfficeOnScreen;
+    });
+    await mw2.evaluate((w) => w.hide());
+    quickSwitchFocus = true;
+  }
   console.log(
     JSON.stringify({
       ok: true,
@@ -609,6 +775,8 @@ try {
       ipcIsolation: true,
       bookmarkFocus: true,
       uniquePinnedTarget: true,
+      quickSwitchFocus,
+      quickSwitchKeep,
       briefBesideCard: side,
     }),
   );
