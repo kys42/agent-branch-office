@@ -93,7 +93,7 @@ export function OfficeList({
   const { busy, act } = useBringBack(action?.onAct, scrollRef, searchRef);
   return (
     <section
-      className={`office-list ${action ? 'with-action' : ''}`}
+      className={`office-list ${action ? 'with-action' : ''} ${tools ? 'with-tools' : ''}`}
       aria-label={label ?? copy.label}
     >
       <div className="office-list-tools">
@@ -163,9 +163,12 @@ export function OfficeList({
                 <small>{group.sessions.length}</small>
                 {tools &&
                   (() => {
+                    // The whole project, like the zone sign: not just the rows a search left.
                     const ids = zoneVeilIds(
                       model,
-                      group.sessions.filter((s) => !s.attachedTo).map((s) => s.id),
+                      model.seats
+                        .filter((v) => projectKey(v.session) === group.key)
+                        .map((v) => v.session.id),
                     );
                     return (
                       ids.length > 0 && (
@@ -387,7 +390,7 @@ export function OfficeList({
                         veil={veilToggle(model, s.id)}
                         pinned={!!s.pinned}
                         onVeil={tools.onVeil}
-                        onPin={helper || s.remote ? undefined : () => tools.onPin(s)}
+                        onPin={s.attachedTo || s.remote ? undefined : () => tools.onPin(s)}
                       />
                     )}
                     {action && (

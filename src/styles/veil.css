@@ -228,8 +228,12 @@
 .office-list-group h3 .list-zone-veil .veil-tip {
   z-index: 3;
 }
-/* Big office list and roster: a row's desk tools (hide · pin) float over its right end while
-   the row is pointed at or focused, so names and times keep the full width otherwise. */
+/* Big office list and roster: a row's desk tools (hide · pin) show at its right end while the
+   row is pointed at or focused. The list keeps that end free so the time stays readable. */
+.office-list.with-tools .office-list-columns,
+.office-list-group li.row-tools-host .office-list-row {
+  padding-right: calc(18px + 64px);
+}
 .row-tools-host {
   position: relative;
 }

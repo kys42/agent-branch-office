@@ -81,6 +81,9 @@ test('A project heading in the list hides the whole project, like the zone sign'
   await page.goto('/');
   await listView(page);
   await page.getByRole('combobox', { name: '사무실 리스트 정렬' }).selectOption('project');
+  // A search that leaves one of the two still hides the whole project.
+  await page.locator('.office-list').getByRole('textbox').fill('네모');
+  await expect(page.locator('.office-list-row')).toHaveCount(1);
   const heading = page.locator('.office-list-group h3', { hasText: 'agent-office' });
   await heading.hover();
   const eye = heading.getByRole('button', { name: 'agent-office 모두 가리기' });
@@ -170,7 +173,7 @@ test('Big office desks go to the terminal like the desk row, when it can', async
       notices: async () => structuredClone(w.fixture),
       jump: async (id: string) => {
         w.jumps.push(id);
-        return { status: 'focused', message: 'ok' };
+        return { action: 'focused', text: '네모 터미널로 왔어요' };
       },
       terminals: async (ids: string[]) =>
         Object.fromEntries(
@@ -193,6 +196,7 @@ test('Big office desks go to the terminal like the desk row, when it can', async
   await page.locator('.office-map').screenshot({ path: '.local/office-desk-jump.png' });
   await jump.click();
   await expect.poll(() => page.evaluate(() => (window as any).jumps)).toEqual(['demo:1']);
+  await expect(page.locator('.toast')).toContainText('네모 터미널로 왔어요');
   // No terminal found: no jump tool on that desk.
   const other = page.locator('.office-map [data-station-id="demo:2"]');
   await other.hover();

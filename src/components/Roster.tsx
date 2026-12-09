@@ -22,7 +22,6 @@ import { useI18n } from '../lib/i18n';
 import { isPageHidden, onPageVisibility } from '../lib/visibility';
 import { officeLabel } from '../shared/rooms';
 import { veilToggle, type OfficeModel } from '../shared/office-model';
-import { isHelper } from '../shared/residents';
 import { RowTools } from './RowTools';
 function saved(key: string) {
   try {
@@ -358,7 +357,6 @@ export function Roster({
                       </button>
                     );
                     if (!tools) return row;
-                    const helper = isHelper(s) && !s.resident;
                     return (
                       <div key={s.id} className="session-row-item row-tools-host">
                         {row}
@@ -367,7 +365,7 @@ export function Roster({
                           veil={veilToggle(tools.model, s.id)}
                           pinned={!!s.pinned}
                           onVeil={tools.onVeil}
-                          onPin={helper || s.remote ? undefined : () => tools.onPin(s)}
+                          onPin={s.attachedTo || s.remote ? undefined : () => tools.onPin(s)}
                         />
                       </div>
                     );

@@ -264,8 +264,11 @@ export function Office({
   // Helper desks carry no bubble; only the stations' own sessions can be replied to.
   const replyable = quick ? sessions.filter((s) => !s.attachedTo && runsInTerminal(s)) : [];
   // Like the desk row: a desk whose terminal can be brought forward gets a "go to terminal" tool.
-  const deskJump = !!api.jump && !privacy && !preview;
-  const jumpable = deskJump ? sessions.filter((s) => !s.attachedTo && !s.remote) : [];
+  // The demo's sample desks have no terminals: no lookups for them.
+  const deskJump = !!api.jump && !privacy && !preview && !demo;
+  const jumpable = deskJump
+    ? sessions.filter((s) => !s.attachedTo && !s.remote && runsInTerminal(s))
+    : [];
   const { targets: replyTargets, markSent } = useSendTargets(
     [...replyable.map(replyFor), ...jumpable.map((s) => s.id)],
     {
