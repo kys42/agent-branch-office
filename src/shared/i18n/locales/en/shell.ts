@@ -52,6 +52,8 @@ export const shell = {
     /** Sleeping idle sessions (Settings › Terminal). */
     asleep: 'Asleep',
     asleepTitle: 'Its agent was ended to free memory. Open it to continue the same conversation.',
+    restoredTitle:
+      'Open before the terminal daemon restarted (a Mac restart, the daemon ended). Open it to continue the same conversation.',
     wake: 'Wake',
     wakeTitle: 'Continue this conversation in a new session (same folder)',
     sleepNow: 'Sleep now',
@@ -86,12 +88,35 @@ export const shell = {
     hideTitle: 'Close its own window (the session keeps running)',
     kill: 'End',
     asleep: 'Asleep',
+    restored: 'Before restart',
     wake: 'Wake',
     sleepNow: 'Sleep now',
     forget: 'Remove',
     group: (name: string, count: number) => `${name}: ${count} session${count === 1 ? '' : 's'}`,
     keys: '⌘1–9 select · ⌘⇧[ ] move · ⌘W close',
     close: 'Close (the sessions keep running)',
+  },
+  /** The manager's "+" (#496): a new agent session (the launch sheet) or a plain shell. */
+  managerAdd: {
+    add: 'New session',
+    addTitle: 'Add a session (⌘N)',
+    addIn: (name: string) => `Add a session in ${name}`,
+    sessions: 'Sessions',
+    menu: 'Add a session',
+    agent: 'New agent session…',
+    agentTitle: 'Start an agent here with the launch sheet',
+    shell: 'Empty terminal',
+    shellTitle: 'Open your login shell, no agent, as a new built-in session',
+    folders: 'Open an empty terminal in',
+    back: 'Back',
+    loading: 'Checking…',
+    agentUnavailable: 'No launch destination works on this computer.',
+    noProject:
+      'The office has no conversation in this folder to start from. Use the top + instead.',
+    noProjects: 'The office has no project folder to start in yet.',
+    noFolder: 'This folder cannot be opened now.',
+    officeFailed: 'Could not read the office to start from. Try again.',
+    opening: 'Opening an empty terminal…',
   },
   /** Both terminal windows: find bar, right-click menu and text size (⌘F, ⌘=, ⌘-, ⌘0). */
   view: {

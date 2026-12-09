@@ -516,6 +516,9 @@ function control(
     candidates?: SleepCandidate[];
     mode?: 'auto' | 'ask';
     packaged?: boolean;
+    /** The old daemon's stop answers this (default: it stopped). */
+    stops?: boolean;
+    ending?: ControlDeps['ending'];
   } = {},
 ) {
   const { deps: h, calls, records } = handoverDeps(over.candidates ?? [candidate()]);
@@ -528,10 +531,11 @@ function control(
       lastScreen: async () => null,
       shutdown: async () => {
         calls.push('shutdown');
-        return true;
+        return over.stops ?? true;
       },
     },
     handover: h,
+    ...(over.ending && { ending: over.ending }),
     prefs: () => ({ builtinTerminal: true, builtinTerminalDaemonUpdate: over.mode ?? 'auto' }),
     notify: (n) => notified.push(n.title),
     openSettings: () => {},
@@ -1502,4 +1506,34 @@ test('a restore skips the launch check only for the very session it wakes back',
   await handover.restore();
   assert.deepEqual(seen, [true, false]);
   assert.equal(handover.restores({ provider: 'claude', nativeId: 'n1' }), false);
+});
+
+test('a handover’s stop tells which sessions it ends, and takes it back when it did not stop', async () => {
+  for (const stops of [true, false]) {
+    const told: string[] = [];
+    const c = control({
+      stops,
+      ending: {
+        forget: (id) => void told.push(`forget:${id}`),
+        keep: (id) => void told.push(`keep:${id}`),
+      },
+    });
+    // A moved session and one the person agreed to lose (#494: never restored afterwards).
+    const stop = (
+      c.control as unknown as {
+        stop(
+          kill: boolean,
+          allow?: string[],
+          daemon?: { pid: number; startedAt: number },
+        ): Promise<boolean>;
+      }
+    ).stop.bind(c.control);
+    assert.equal(await stop(false, ['ao-1', 'ao-3'], { pid: 9, startedAt: 500 }), stops);
+    assert.deepEqual(
+      told,
+      stops
+        ? ['forget:ao-1', 'forget:ao-3']
+        : ['forget:ao-1', 'forget:ao-3', 'keep:ao-1', 'keep:ao-3'],
+    );
+  }
 });

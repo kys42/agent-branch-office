@@ -54,6 +54,11 @@ const placeOfHost = (
 /** How one agent tells whether its process for a conversation is alive. */
 export interface LivenessAdapter {
   lookup(nativeId: string, fresh: boolean, deps?: TerminalDeps): Promise<Liveness>;
+  /**
+   * Whether a lookup can prove the conversation is not running on this platform (`none`): only
+   * then can a launch that must not start it twice go ahead (a wake, #494). Missing: never.
+   */
+  provesAbsence?(platform: string): boolean;
 }
 
 /**
@@ -74,6 +79,7 @@ export const claudeLiveness: LivenessAdapter = {
     if (holder.kind !== 'found') return { kind: 'unknown' };
     return { kind: 'found', terminal: await claudePlace(holder.terminal, d, fresh) };
   },
+  provesAbsence: () => true,
 };
 
 /**
@@ -95,6 +101,8 @@ export const codexLiveness: LivenessAdapter = {
       return { kind: 'unknown' };
     return screen;
   },
+  // Only macOS terminals are read (above).
+  provesAbsence: (platform) => platform === 'darwin',
 };
 
 /**
@@ -118,6 +126,7 @@ export const antigravityLiveness: LivenessAdapter = {
       return { kind: 'unknown' };
     return live;
   },
+  provesAbsence: (platform) => platform === 'darwin',
 };
 
 const ADAPTERS: Partial<Record<Provider, LivenessAdapter>> = {
@@ -128,6 +137,9 @@ const ADAPTERS: Partial<Record<Provider, LivenessAdapter>> = {
 /** An agent without an adapter can never be shown absent. */
 export const livenessFor = (provider: Provider): LivenessAdapter =>
   ADAPTERS[provider] ?? { lookup: async () => ({ kind: 'unknown' }) };
+/** Whether `provider`'s duplicate check can prove absence on `platform` (a wake can succeed). */
+export const livenessProvesAbsence = (provider: Provider, platform: string): boolean =>
+  livenessFor(provider).provesAbsence?.(platform) ?? false;
 
 /**
  * Where a conversation runs when its agent's process lives but no terminal of it was verified

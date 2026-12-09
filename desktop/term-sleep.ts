@@ -46,6 +46,8 @@ export interface SleepConversation {
   alias?: string;
   title?: string;
   project?: TermProject;
+  /** The office's project of it (`Session.project`): what an exclusion names (#494). */
+  officeProject?: string;
 }
 
 /** A built-in session as the decision sees it. */
@@ -318,6 +320,15 @@ export interface SleptSession {
    * idle: the handover wakes it once the new daemon runs, and shows it where it was shown.
    */
   handover?: { window?: boolean; manager?: boolean; focused?: boolean };
+  /**
+   * Not put to sleep: it was open in an earlier terminal host daemon that went away (a Mac
+   * restart, a crash, a kill) and is listed again from the app's snapshot of it (#494,
+   * desktop/term-restore.ts). `daemon`: that earlier daemon (pid, start time). Nothing starts
+   * it by itself; opening it wakes it like any asleep session.
+   */
+  restored?: { daemon: { pid: number; startedAt: number } };
+  /** The office's project of its conversation (`Session.project`), when known (#494). */
+  officeProject?: string;
 }
 
 /** Longer than an end takes (SIGHUP, then SIGKILL after 3 s): a live session past it is awake. */
@@ -325,6 +336,12 @@ export const SLEEP_GRACE_MS = 15_000;
 
 /** At most this many asleep sessions are kept (the oldest go first). */
 export const SLEPT_MAX = 100;
+
+/**
+ * At most this many restored sessions (#494) are kept, apart from the asleep ones: a restart
+ * never pushes out a conversation the person or the sleeper put to sleep.
+ */
+export const RESTORED_MAX = 100;
 
 const validRecord = (r: unknown): r is SleptSession => {
   const x = r as SleptSession;
@@ -348,8 +365,9 @@ export interface SleepFile {
   write(text: string): void;
 }
 
-export function sleepFile(dataDir: string): SleepFile {
-  const file = path.join(dataDir, 'term-sleep.json');
+/** A small JSON file of the app's data folder (`term-sleep.json`, or another one's name). */
+export function sleepFile(dataDir: string, name = 'term-sleep.json'): SleepFile {
+  const file = path.join(dataDir, name);
   return {
     read: () => {
       try {
@@ -391,14 +409,50 @@ export class SleepStore {
 
   /** Answers whether it was written to the file (it is kept in memory either way). */
   add(record: SleptSession): boolean {
-    const all = [...this.list().filter((r) => r.id !== record.id), record].sort(
-      (a, b) => a.at - b.at,
+    return this.save(this.withAdded([record]));
+  }
+
+  /**
+   * Adds these records at once (#494's restore), taking out `remove` (records they replace):
+   * merged into the file as it is now (another instance of the app may have written it), written
+   * in one go, and kept only if written; a failed write leaves the list as it was (nothing it
+   * would have pushed out is lost).
+   */
+  addAll(records: SleptSession[], remove: string[] = []): boolean {
+    const gone = new Set(remove);
+    const next = this.withAdded(records, this.onDisk() ?? this.list()).filter(
+      (r) => !gone.has(r.id),
     );
+    try {
+      this.file.write(JSON.stringify(next));
+    } catch {
+      return false;
+    }
+    this.records = next;
+    return true;
+  }
+
+  /** The records in the file right now (null: it could not be read as a list). */
+  private onDisk(): SleptSession[] | null {
+    try {
+      const parsed = JSON.parse(this.file.read() ?? '[]') as unknown;
+      return Array.isArray(parsed) ? parsed.filter(validRecord) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The list (by default the one held) with these records in, within its limits. */
+  private withAdded(records: SleptSession[], base = this.list()): SleptSession[] {
+    const ids = new Set(records.map((r) => r.id));
+    const all = [...base.filter((r) => !ids.has(r.id)), ...records].sort((a, b) => a.at - b.at);
     // A handover's records are brief and must come back: never counted against the limit, and
     // never the reason an older asleep conversation's record is dropped.
     const moved = all.filter((r) => r.handover);
-    const asleep = all.filter((r) => !r.handover).slice(-SLEPT_MAX);
-    return this.save([...asleep, ...moved].sort((a, b) => a.at - b.at));
+    // Restored ones (#494) are counted apart: they never push out a conversation put to sleep.
+    const restored = all.filter((r) => !r.handover && r.restored).slice(-RESTORED_MAX);
+    const asleep = all.filter((r) => !r.handover && !r.restored).slice(-SLEPT_MAX);
+    return [...asleep, ...restored, ...moved].sort((a, b) => a.at - b.at);
   }
 
   remove(id: string): boolean {
@@ -443,7 +497,7 @@ export function asleepRow(r: SleptSession, said = ''): BuiltinSessionRow {
     pid: 0,
     windowOpen: false,
     attached: 0,
-    asleep: { at: r.at },
+    asleep: { at: r.at, ...(r.restored && { restored: true }) },
   };
 }
 

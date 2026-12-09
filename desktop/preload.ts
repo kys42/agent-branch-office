@@ -145,6 +145,8 @@ const api: OfficeAPI = {
           preview: (sessions: string[]) => action('office:term-manager', 'preview', sessions),
           act: (session: string, what: string) =>
             action('office:term-manager', 'act', session, what),
+          adds: () => action('office:term-manager', 'adds'),
+          shell: (cwd: string) => action('office:term-manager', 'shell', cwd),
           onSelect: (cb: (session: string) => void) => {
             const f = (_: unknown, session: string) => cb(session);
             ipcRenderer.on('office:term-manager-select', f);
@@ -202,6 +204,7 @@ const api: OfficeAPI = {
   },
   card: (what, target, anchor) => ipcRenderer.invoke('office:card', what, target, anchor),
   cardWarm: () => ipcRenderer.invoke('office:card-warm'),
+  cardBrief: (request) => ipcRenderer.invoke('office:card-brief', request),
   onCard: (cb) => {
     const f = (_: unknown, target: CardTarget | null) => cb(target);
     ipcRenderer.on('office:card', f);

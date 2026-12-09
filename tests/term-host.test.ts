@@ -389,6 +389,18 @@ test('a conditional shutdown (#458) refuses another daemon and any session not p
   assert.equal(fake.idleExits, 1);
 });
 
+test('a list during shutdown says the daemon is stopping (#494); never before', async () => {
+  const fake = fakeTermHost({ killGraceMs: 200 });
+  const { client } = await fake.connect();
+  await client.create({ id: 'a', argv: ['/bin/sh'], cwd: '/', cols: 80, rows: 10 });
+  assert.equal((await client.list()).daemon.stopping, undefined);
+  // The program ignores the hangup for a while: the teardown waits, and a list meanwhile says so.
+  const stopping = fake.host.shutdown();
+  assert.equal((await client.list()).daemon.stopping, true);
+  fake.ptys[0].exit(0, 1);
+  await stopping;
+});
+
 test('create validates its input and refuses duplicates', async () => {
   const fake = fakeTermHost();
   const { client } = await fake.connect();

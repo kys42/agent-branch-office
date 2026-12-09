@@ -90,7 +90,7 @@ export function TerminalSend({
   };
 }) {
   const { t } = useI18n();
-  const reply = useComposerSend(onSend, (sent) => reply.clearText(sent), draftKey);
+  const reply = useComposerSend(onSend, (sent) => reply.clearText(sent), draftKey, privacy);
   const { text, sending, error, draft, attached } = reply;
   // Images only where the destination takes them (desktop, this office, a target that says so).
   const block = imageBlock(target, { desktop: !!api.attachImage, remote: !!remoteOffice });
@@ -168,6 +168,11 @@ export function TerminalSend({
           submit();
         }}
         onKeyDown={(e) => {
+          // A held Enter on a focused button (send, clear) repeats its click: only fresh presses.
+          if (e.key === 'Enter' && e.repeat && e.target instanceof HTMLButtonElement) {
+            e.preventDefault();
+            return;
+          }
           // Esc drops an open question about the composer's text; the message stays.
           if (e.key === 'Escape' && draft && !e.nativeEvent.isComposing) {
             e.stopPropagation();
@@ -187,7 +192,8 @@ export function TerminalSend({
             const sends = chat ? !e.shiftKey : e.metaKey || e.ctrlKey;
             if (e.key === 'Enter' && sends && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              submit();
+              // A held key repeats: only a fresh press sends (or confirms clearing the prompt).
+              if (!e.repeat) submit();
             }
           }}
         />
@@ -211,6 +217,8 @@ export function TerminalSend({
           <button
             className="button primary"
             type="submit"
+            // A double click is one decision: its second click never confirms clearing the prompt.
+            onClick={(e) => e.detail > 1 && e.preventDefault()}
             disabled={
               sending ||
               !reply.ready ||
@@ -247,6 +255,7 @@ export function TerminalSend({
             sending={sending}
             privacy={privacy}
             onJump={target?.canFocus ? onJump : undefined}
+            resendHint={reply.resendClears}
             onConfirm={() => void reply.confirm()}
             onSendDraft={() => void reply.sendDraft()}
             onCancel={reply.cancel}

@@ -534,6 +534,8 @@ export class TermHost implements SessionEvents {
         pid: process.pid,
         protocol: TERM_HOST_PROTOCOL,
         startedAt: this.startedAt,
+        // Its sessions are ending with it (#494): a client tells that from one ending alone.
+        ...((this.stopping || this.closing) && { stopping: true }),
       },
       sessions,
       total: {

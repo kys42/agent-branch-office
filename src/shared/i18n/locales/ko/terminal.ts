@@ -46,6 +46,8 @@ export const terminal: Messages['terminal'] = {
   partialClearedToClipboard:
     '읽을 수 있었던 입력창 내용은 클립보드에 있어요. 가려진 내용은 복원되지 않을 수 있어요.',
   clearAndSend: '지우고 내 글 보내기',
+  resendClears: (backedUp) =>
+    `보내기를 한 번 더 누르면 터미널 입력창 글을 지우고 내 글을 보내요${backedUp ? '(지운 글은 클립보드로)' : ''}.`,
   sendDraft: '이 글 그대로 보내기',
   sendDraftTitle: '입력창의 이 글을 대신 보내요. 내가 쓴 글은 입력칸에 남아요.',
   cancelClear: '취소',

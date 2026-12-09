@@ -64,9 +64,11 @@ export interface BuiltinSessionRow {
   /**
    * Asleep (잠듦): its agent was ended to free memory after sitting idle, and the app keeps it
    * listed; waking it resumes the same conversation in a new session (desktop/term-sleep.ts).
-   * Such a row has no process (`pid` 0, no `rss`) and no window.
+   * Such a row has no process (`pid` 0, no `rss`) and no window. `restored` (#494): not put to
+   * sleep but open in an earlier terminal daemon that went away (a restart, a crash), listed
+   * again so it can be resumed the same way.
    */
-  asleep?: { at: number };
+  asleep?: { at: number; restored?: boolean };
   /**
    * Ended right after it started (#458): why, as far as main has read its last screen
    * (`generic` until then). The terminal's failure card says more.

@@ -1,5 +1,5 @@
 import { _electron as electron, expect } from 'playwright/test';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
@@ -69,6 +69,11 @@ await jsonl(path.join(sources.openclaw, 'agents', 'test', 'sessions', 'claw.json
     },
   },
 ]);
+// The session brief beta (#500) below never asks a model: its engine is Codex, whose provider here
+// is one of the person's own routing, which the brief refuses before running anything
+// (server/brief/engines.ts `codexCustomRouting`).
+await mkdir(sources.codex, { recursive: true });
+await writeFile(path.join(sources.codex, 'config.toml'), 'model_provider = "smoke-offline"\n');
 const launch = () =>
   electron.launch({
     executablePath: process.env.AGENT_OFFICE_EXECUTABLE,
@@ -448,7 +453,53 @@ try {
   await reopened.keyboard.press('Escape');
   await reopened.screenshot({ path: '.local/popup-position-and-pin.png' });
   await b.screenshot({ path: '.local/popup-pinned-colleague.png' });
-  // B is still pinned as the app quits: it comes back where it was.
+  // The session brief (#500) opened from a card grows its window beside the card: left when the
+  // screen has room there, else right, else it lies over the card. The card keeps its spot and
+  // size on screen either way.
+  await main.evaluate(() =>
+    window.office.preferences({
+      sessionBrief: { enabled: true, engine: 'codex', noticeSeen: true },
+    }),
+  );
+  await b.bringToFront();
+  const chatB = await bounds(b);
+  const areaB = await app.evaluate(({ screen }, r) => screen.getDisplayMatching(r).workArea, chatB);
+  await b.locator('.card-head').getByRole('button', { name: '세션 브리핑 열기' }).click();
+  const briefB = b.getByRole('complementary', { name: '세션 브리핑' });
+  await briefB.waitFor();
+  const stateB = await b.evaluate(() => window.office.cardState());
+  const placedB = stateB.brief;
+  const W = placedB.width;
+  // Where windows cannot be placed (native Wayland) it always lies over the card.
+  const side = !stateB.briefBeside
+    ? 'over'
+    : chatB.x - W >= areaB.x
+      ? 'left'
+      : chatB.x + chatB.width + W <= areaB.x + areaB.width
+        ? 'right'
+        : 'over';
+  assert.equal(placedB.side, side, 'the brief opens on the side with room');
+  const grown =
+    side === 'left'
+      ? { ...chatB, x: chatB.x - W, width: chatB.width + W }
+      : side === 'right'
+        ? { ...chatB, width: chatB.width + W }
+        : chatB;
+  await expect.poll(() => bounds(b)).toEqual(grown);
+  // The card inside sits where it was on screen, at its size; the brief beside it, not over it.
+  const cardBox = () =>
+    b.locator('.dock-card').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [Math.round(r.x), Math.round(r.width)];
+    });
+  await expect.poll(cardBox).toEqual([side === 'left' ? W : 0, chatB.width]);
+  // Closed, the window is exactly the card again; opened again, it grows the same way.
+  await briefB.getByRole('button', { name: '세션 브리핑 닫기' }).click();
+  await expect.poll(() => bounds(b)).toEqual(chatB);
+  await expect.poll(cardBox).toEqual([0, chatB.width]);
+  await b.keyboard.press('Meta+Shift+B');
+  await expect.poll(() => bounds(b)).toEqual(grown);
+  // B is still pinned as the app quits, its brief open: both come back as they were.
   const pinnedAt = await bounds(b);
   await app.close();
   app = await launch();
@@ -461,7 +512,27 @@ try {
   await expect.poll(() => cardsCount(), { timeout: 15_000 }).toBe(1);
   const back = app.windows().find((p) => p.url().endsWith('#card'));
   await back.locator('.inspector-card').waitFor();
-  assert.deepEqual(await bounds(back), pinnedAt, 'a pinned card reopens where it was');
+  const backAt = await bounds(back);
+  if (JSON.stringify(backAt) !== JSON.stringify(pinnedAt))
+    // What was written down and what the card says, for a failure to tell which side lost it.
+    console.log(
+      JSON.stringify({
+        pinnedFile: await readFile(path.join(temp, 'data', 'pinned-cards.json'), 'utf8').catch(
+          (e) => String(e),
+        ),
+        state: await back.evaluate(() => window.office.cardState()).catch((e) => String(e)),
+      }),
+    );
+  assert.deepEqual(backAt, pinnedAt, 'a pinned card reopens where it was');
+  assert.equal(
+    (await back.evaluate(() => window.office.cardState())).brief?.side,
+    side,
+    'its brief comes back open beside it',
+  );
+  const briefBack = back.getByRole('complementary', { name: '세션 브리핑' });
+  await briefBack.waitFor();
+  await briefBack.getByRole('button', { name: '세션 브리핑 닫기' }).click();
+  await expect.poll(() => bounds(back)).toEqual(chatB);
   await expect(back.locator('.card-head .card-pin')).toHaveAttribute('data-pin', 'pinned');
   // Brought back without the focus, beside the big office the start showed on this Space: a press
   // into its text box activates the app as for a card just opened, so the keys reach it.
@@ -535,13 +606,39 @@ try {
   if (process.platform === 'darwin') {
     const mw2 = await app.browserWindow(restarted);
     await mw2.evaluate((w) => w.showInactive());
-    await app.evaluate(({ systemPreferences }) => {
-      globalThis.agentOfficeOnScreen = () => [];
-      systemPreferences.postWorkspaceNotification(
-        'NSWorkspaceActiveSpaceDidChangeNotification',
-        {},
-      );
-    });
+    await expect.poll(() => mw2.evaluate((w) => w.isVisible())).toBe(true);
+    // The big office stands in for one left on another Space. On this runner it is in fact on the
+    // Space on screen, so macOS may still tell it shown (`show` follows the window's occlusion on
+    // macOS) after the Space change below, which counts it as here again (desktop/spaces.ts
+    // `follow`) and the choice takes the plain activate path: a window on another Space never
+    // hears that. Its `show` is held back until the keep step is checked (counted, for the log);
+    // a `focus` is not, as it would be a real failure of the handoff.
+    await app.evaluate(
+      ({ BrowserWindow, systemPreferences }, id) => {
+        const w = BrowserWindow.fromId(id);
+        const emit = w.emit;
+        globalThis.bigOfficeElsewhere = { show: 0, focus: 0 };
+        w.emit = function (event, ...args) {
+          const seen = globalThis.bigOfficeElsewhere;
+          if (seen && event === 'show') {
+            seen.show++;
+            return false;
+          }
+          if (seen && event === 'focus') seen.focus++;
+          return emit.call(this, event, ...args);
+        };
+        globalThis.bigOfficeBack = () => {
+          w.emit = emit;
+          delete globalThis.bigOfficeElsewhere;
+        };
+        globalThis.agentOfficeOnScreen = () => [];
+        systemPreferences.postWorkspaceNotification(
+          'NSWorkspaceActiveSpaceDidChangeNotification',
+          {},
+        );
+      },
+      await mw2.evaluate((w) => w.id),
+    );
     const [palette] = await Promise.all([
       app.waitForEvent('window', { predicate: (p) => p.url().endsWith('#switch') }),
       dock2.evaluate(() => window.office.quickSwitch.open()),
@@ -611,10 +708,17 @@ try {
         });
       const line = (await lines()).filter((l) => l.includes('"event":"switch"')).at(-1);
       console.log('quick switch focus line:', line);
+      const elsewhere = await app.evaluate(() => globalThis.bigOfficeElsewhere);
+      console.log('big office events held back during the switch:', JSON.stringify(elsewhere));
       // Kept active by the choice itself, the old Space guess notwithstanding.
       if (quickSwitchKeep === true)
-        assert.match(line, /"kept":true/, 'the keyboard choice kept the active app active');
+        assert.match(
+          line,
+          /"kept":true/,
+          `the keyboard choice kept the active app active (big office ${JSON.stringify(elsewhere)})`,
+        );
     }
+    await app.evaluate(() => globalThis.bigOfficeBack?.());
     // A cold card: with no preview window to reuse (the open one pinned), the choice makes a new
     // window and waits for it to load. The switch window keeps the keys meanwhile and goes only
     // once the new card asked for them.
@@ -650,7 +754,10 @@ try {
       { cardKey: true },
       'a cold card has the keys before the switch window goes',
     );
-    await app.evaluate(() => delete globalThis.agentOfficeOnScreen);
+    await app.evaluate(() => {
+      globalThis.bigOfficeBack?.();
+      delete globalThis.agentOfficeOnScreen;
+    });
     await mw2.evaluate((w) => w.hide());
     quickSwitchFocus = true;
   }
@@ -670,6 +777,7 @@ try {
       uniquePinnedTarget: true,
       quickSwitchFocus,
       quickSwitchKeep,
+      briefBesideCard: side,
     }),
   );
 } finally {

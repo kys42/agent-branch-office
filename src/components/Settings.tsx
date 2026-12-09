@@ -740,6 +740,27 @@ export function Settings({
           {terminalSend !== undefined &&
             !isWindows &&
             snapshot.preferences?.builtinTerminal === true && (
+              <div className="setting-row" data-setting="builtin-terminal-restore">
+                <RotateCw size={18} />
+                <div>
+                  <b>{s.builtinRestore}</b>
+                  <p>{s.builtinRestoreHint}</p>
+                </div>
+                <Toggle
+                  checked={snapshot.preferences?.builtinTerminalRestoreAfterRestart !== false}
+                  label={s.builtinRestore}
+                  onChange={() =>
+                    onPrefs({
+                      builtinTerminalRestoreAfterRestart:
+                        snapshot.preferences?.builtinTerminalRestoreAfterRestart === false,
+                    })
+                  }
+                />
+              </div>
+            )}
+          {terminalSend !== undefined &&
+            !isWindows &&
+            snapshot.preferences?.builtinTerminal === true && (
               <div className="setting-row" data-setting="builtin-terminal-daemon-update">
                 <RefreshCcw size={18} />
                 <div>

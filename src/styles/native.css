@@ -1623,6 +1623,10 @@ body.card-mode:not(.is-mac) .dock-card {
     display: none;
   }
 }
+/* The same for a card whose window is wider by the session brief beside it (#500). */
+body.card-narrow .card-progress-switch span {
+  display: none;
+}
 
 /* Sent, not in the record yet (a busy colleague reads it when it gets to it). */
 .message-pending .message-meta small {
