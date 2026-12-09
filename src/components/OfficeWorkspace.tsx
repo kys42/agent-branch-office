@@ -16,7 +16,7 @@ import {
   List,
 } from 'lucide-react';
 import type { OfficeZone, Provider, ReplySender, Session, Snapshot } from '../shared/types';
-import { zoneVeilIds, type OfficeModel } from '../shared/office-model';
+import { veilToggle, zoneVeilIds, type OfficeModel } from '../shared/office-model';
 import { PROVIDERS } from '../shared/types';
 import { helperName, projectKey, sessionName } from '../shared/office';
 import { ago } from '../lib/format';
@@ -366,6 +366,7 @@ export function OfficeWorkspace({
                   ? undefined
                   : { label: t.office.archive.bringBack, onAct: onReturn }
               }
+              tools={zone === 'office' ? { onVeil, onPin } : undefined}
               note={
                 zone === 'archive'
                   ? (s) => (s.archived ? t.office.archive.byYou : t.office.archive.aged)
@@ -405,8 +406,8 @@ export function OfficeWorkspace({
             onShowWaiting={() => setZone('waiting')}
             spotlight={listHover && model.view(listHover)?.veiled ? null : listHover}
             onHover={setDeskHover}
-            onVeil={(s) => onVeil(s.resident?.sessionIds ?? [s.id], true)}
-            canVeil={(s) => !model.view(s.id)?.needsPerson}
+            onVeil={(s) => onVeil(veilToggle(model, s.id)?.ids ?? [s.id], true)}
+            canVeil={(s) => !!veilToggle(model, s.id)?.ids.length}
             zoneVeilIds={(ids) => zoneVeilIds(model, ids)}
             demo={demo}
             onVeilZone={(ids) => onVeil(ids, true)}
@@ -507,6 +508,7 @@ export function OfficeWorkspace({
           scope={scope}
           sort={sort}
           onSort={setSort}
+          tools={zone === 'office' ? { model, onVeil, onPin } : undefined}
         />
       )}
     </div>

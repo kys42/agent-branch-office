@@ -143,16 +143,20 @@
   background: var(--bg-2);
 }
 .group-head + .session-row,
-.roster-group > .session-row:first-child {
+.roster-group > .session-row:first-child,
+:where(.group-head + .session-row-item, .roster-group > .session-row-item:first-child)
+  > .session-row {
   border-top-left-radius: 10px;
   border-top-right-radius: 10px;
 }
 .session-row:last-child,
-.roster-group > .session-row:last-of-type {
+.roster-group > .session-row:last-of-type,
+:where(.roster-group > .session-row-item:last-child) > .session-row {
   border-bottom-left-radius: 10px;
   border-bottom-right-radius: 10px;
 }
-.session-row + .session-row {
+.session-row + .session-row,
+:where(.session-row-item + .session-row-item) > .session-row {
   box-shadow: inset 52px 0.5px 0 -52px var(--line-2);
 }
 .roster-group {

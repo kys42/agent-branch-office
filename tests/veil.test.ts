@@ -6,9 +6,12 @@ import {
   buildOfficeModel,
   petSummary,
   PET_FRESH_MS,
+  projectVeilIds,
+  veilToggle,
   zoneVeilIds,
 } from '../src/shared/office-model.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
+import { projectKey } from '../src/shared/office.js';
 const now = Date.now();
 const hiddenAt = now - 10 * 60_000;
 const make = (id: string, patch: Partial<Session> = {}): Session => ({
@@ -331,4 +334,88 @@ test('hiding a zone hides everyone shown there except who waits for the person (
     now,
   );
   assert.deepEqual(after.scene.map((s) => s.id).sort(), ['ask', 'c', 'w']);
+});
+
+test('one hide toggle for every view: hide, show again, or nothing for who waits', () => {
+  const helper = (id: string, patch: Partial<Session> = {}) =>
+    make(id, {
+      relation: { kind: 'subagent', parentNativeId: 'h', source: 'fixture' },
+      parentId: 'h',
+      status: 'work',
+      updatedAt: now - 5_000,
+      activity: { text: '조사 중', kind: 'progress', at: now - 5_000 },
+      ...patch,
+    });
+  const shown = buildOfficeModel(
+    snap([make('a', { officeSeat: 0 }), make('c', { officeSeat: 1, status: 'call' })]),
+    now,
+  );
+  assert.deepEqual(veilToggle(shown, 'a'), { veiled: false, ids: ['a'] });
+  assert.deepEqual(veilToggle(shown, 'c'), { veiled: false, ids: [] }, 'waiting: no hide');
+  assert.equal(veilToggle(shown, 'gone'), undefined);
+  // A hidden host comes back with every run; its helper (hidden with it) brings the host back.
+  const hidden = buildOfficeModel(
+    snap([make('h', { officeSeat: 0, hiddenAt }), helper('x'), helper('y', { hiddenAt })]),
+    now,
+  );
+  assert.deepEqual(veilToggle(hidden, 'h'), { veiled: true, ids: ['h'] });
+  assert.deepEqual(veilToggle(hidden, 'x'), { veiled: true, ids: ['h', 'x'] });
+  // A helper hidden on its own while its host is shown comes back alone.
+  const alone = buildOfficeModel(
+    snap([make('h', { officeSeat: 0 }), helper('y', { hiddenAt })]),
+    now,
+  );
+  assert.deepEqual(veilToggle(alone, 'y'), { veiled: true, ids: ['y'] });
+  assert.deepEqual(veilToggle(alone, 'h'), { veiled: false, ids: ['h'] });
+  // Helper desks off: a hidden helper has no desk to bring back, so no "show again" of its own.
+  const off = buildOfficeModel(
+    {
+      ...snap([make('h', { officeSeat: 0, hiddenAt }), helper('x')]),
+      preferences: { ...demoSnapshot().preferences, helperDesks: false },
+    },
+    now,
+  );
+  assert.deepEqual(veilToggle(off, 'x'), { veiled: true, ids: [] });
+  assert.deepEqual(veilToggle(off, 'h'), { veiled: true, ids: ['h'] });
+});
+
+test('hiding a project from the list covers everyone filed under it, helpers moved there too', () => {
+  const helper = (id: string, patch: Partial<Session> = {}) =>
+    make(id, {
+      relation: { kind: 'subagent', parentNativeId: 'h', source: 'fixture' },
+      parentId: 'h',
+      status: 'work',
+      updatedAt: now - 5_000,
+      activity: { text: '조사 중', kind: 'progress', at: now - 5_000 },
+      ...patch,
+    });
+  const area = (key: string) => ({ key, name: key }) as Session['area'];
+  const model = buildOfficeModel(
+    snap([
+      make('h', { officeSeat: 0, area: area('alpha') }),
+      helper('x', { area: area('alpha') }),
+      // Filed under another project than its colleague: hidden with that project too.
+      helper('y', { area: area('beta') }),
+      make('b', { officeSeat: 1, area: area('beta') }),
+      make('c', { officeSeat: 2, area: area('beta'), status: 'call' }),
+    ]),
+    now,
+  );
+  const key = (id: string) => projectKey(model.view(id)!.session);
+  const hides = projectVeilIds(model);
+  assert.deepEqual(hides.get(key('h')), ['h']);
+  assert.deepEqual(hides.get(key('b'))?.sort(), ['b', 'y']);
+  assert.equal(hides.get('nowhere'), undefined);
+  // A waiting colleague alone in its project never reaches a helper filed elsewhere.
+  const waiting = projectVeilIds(
+    buildOfficeModel(
+      snap([
+        make('h', { officeSeat: 0, area: area('alpha'), status: 'call' }),
+        helper('y', { area: area('beta') }),
+      ]),
+      now,
+    ),
+  );
+  assert.equal(waiting.get('alpha'), undefined, 'nothing to hide there: no button');
+  assert.deepEqual(waiting.get('beta'), ['y']);
 });

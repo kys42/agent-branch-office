@@ -141,6 +141,10 @@
 .jump-button {
   top: 160px;
 }
+/* Big office desks are shorter: the same column, right under the pin. */
+.project-area .jump-button {
+  top: 130px;
+}
 /* Zone signs (big office, office row, floor flag): one eye hides the whole project. It sits
    just past the sign; its ::before bridges the gap so the pointer keeps it on the way. */
 .zone-veil {
@@ -200,4 +204,131 @@
 .project-floor-mark:has(.zone-veil:hover, .zone-veil:focus-visible),
 .zone-flag:has(.zone-veil:hover, .zone-veil:focus-visible) {
   z-index: 12;
+}
+/* Big office list: the project heading's eye sits after its count, shown while the heading
+   is pointed at or focused. */
+.office-list.with-tools .office-list-group h3 {
+  /* Its eye stays under the sticky column titles while scrolling. */
+  position: relative;
+  z-index: 2;
+}
+.office-list-group h3 .list-zone-veil {
+  position: relative;
+  left: auto;
+  top: auto;
+  flex: none;
+  transform: none;
+  color: var(--text-2);
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.office-list-group h3:hover .list-zone-veil,
+.office-list-group h3 .list-zone-veil:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.office-list-group h3 .desk-hover-btn.list-zone-veil:hover {
+  transform: scale(1.1);
+}
+.office-list-group h3 .list-zone-veil .veil-tip {
+  z-index: 3;
+}
+/* Big office list and roster: a row's desk tools (hide · pin) show at its right end while the
+   row is pointed at or focused. The list keeps that end free so the time stays readable. */
+.office-list.with-tools .office-list-columns,
+.office-list-group li.row-tools-host .office-list-row {
+  padding-right: calc(18px + 64px);
+}
+.row-tools-host {
+  position: relative;
+}
+.row-tools {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-2);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.12),
+    inset 0 0 0 1px var(--line-2);
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.row-tools-host:hover .row-tools,
+.row-tools-host:focus-within .row-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Touch screens have no pointing at: the tools stay shown and tappable. */
+@media (hover: none) {
+  .row-tools,
+  .office-list-group h3 .list-zone-veil {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .session-row-item .session-copy strong {
+    padding-right: 62px;
+  }
+}
+.row-tool {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+}
+.row-tool:hover {
+  color: var(--text);
+  background: var(--bg-4);
+}
+.row-tool:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.row-tool.is-pinned {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.row-tool.is-veiled {
+  color: var(--accent);
+}
+/* Rows sit at the right edge: explain leftwards, under the button. */
+.row-tool .veil-tip {
+  left: auto;
+  right: -4px;
+}
+.row-tool:hover .veil-tip,
+.row-tool:focus-visible .veil-tip {
+  opacity: 1;
+  visibility: visible;
+}
+/* While its explanation is open, the row draws over the rows below it. */
+.row-tools-host:has(.row-tool:hover, .row-tool:focus-visible) {
+  z-index: 2;
+}
+/* Sticky headings stay above the rows' tools (and their explanations) scrolling under them. */
+.office-list.with-tools .office-list-columns,
+.roster-group:has(.row-tools-host) > .group-head {
+  z-index: 3;
+}
+/* Roster: the name line makes room for the tools while they show, so the unread dot stays. */
+.session-row-item:is(:hover, :focus-within) .session-copy strong {
+  padding-right: 62px;
+}
+/* Roster rows are tall: the tools sit by the name line, not over the summary. */
+.session-row-item > .row-tools {
+  top: 8px;
+  transform: none;
 }

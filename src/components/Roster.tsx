@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { zoneLabel } from '../shared/zones';
-import { CheckCheck, ChevronDown, Pin, Search, X } from 'lucide-react';
+import { CheckCheck, ChevronDown, EyeOff, Pin, Search, X } from 'lucide-react';
 import type { OfficeNotice, OfficeZone, Provider, Session } from '../shared/types';
 import { MOODS, PROVIDER_IDS, PROVIDERS } from '../shared/types';
 import { Sprite } from './Sprite';
@@ -21,6 +21,8 @@ import { isAttentionNotice } from '../shared/notices';
 import { useI18n } from '../lib/i18n';
 import { isPageHidden, onPageVisibility } from '../lib/visibility';
 import { officeLabel } from '../shared/rooms';
+import { veilToggle, type OfficeModel } from '../shared/office-model';
+import { RowTools } from './RowTools';
 function saved(key: string) {
   try {
     return localStorage.getItem(key) === '1';
@@ -47,6 +49,7 @@ export function Roster({
   filter,
   onFilter,
   scope,
+  tools,
   showOffice = false,
 }: {
   showOffice?: boolean;
@@ -69,6 +72,12 @@ export function Roster({
   onFilter: (p: Provider | 'all') => void;
   /** A project chosen in the sidebar; shown as a removable token above the list. */
   scope?: { label: string; onClear: () => void };
+  /** The office's desk tools (hide · pin) on each row, the same actions as the desks'. */
+  tools?: {
+    model: OfficeModel;
+    onVeil: (ids: string[], on: boolean) => void;
+    onPin: (s: Session) => void;
+  };
 }) {
   const { t } = useI18n();
   const [clock, setClock] = useState(Date.now());
@@ -281,7 +290,7 @@ export function Roster({
                     const active =
                       s.id === selected || s.resident?.sessionIds.includes(selected ?? '');
                     const result = zone === 'office' && group === 'results' ? news[0] : undefined;
-                    return (
+                    const row = (
                       <button
                         key={s.id}
                         data-session-id={s.id}
@@ -297,6 +306,9 @@ export function Roster({
                           <strong>
                             <span>{privacy ? PROVIDERS[s.provider].name : sessionName(s)}</span>
                             {s.pinned && <Pin size={10} />}
+                            {tools?.model.view(s.id)?.veiled && (
+                              <EyeOff size={10} aria-label={t.office.veiled.summary} />
+                            )}
                             {/* Only whether its latest result is unseen, never how many. */}
                             {news.length > 0 && (
                               <em className="unread-dot" title={t.roster.unreadTitle} />
@@ -343,6 +355,19 @@ export function Roster({
                           </small>
                         </div>
                       </button>
+                    );
+                    if (!tools) return row;
+                    return (
+                      <div key={s.id} className="session-row-item row-tools-host">
+                        {row}
+                        <RowTools
+                          name={privacy ? PROVIDERS[s.provider].name : sessionName(s)}
+                          veil={veilToggle(tools.model, s.id)}
+                          pinned={!!s.pinned}
+                          onVeil={tools.onVeil}
+                          onPin={s.attachedTo || s.remote ? undefined : () => tools.onPin(s)}
+                        />
+                      </div>
                     );
                   })}
               </section>
