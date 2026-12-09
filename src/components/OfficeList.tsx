@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { Provider, Session } from '../shared/types';
 import { MOODS, PROVIDER_IDS, PROVIDERS } from '../shared/types';
-import { veilToggle, zoneVeilIds, type OfficeModel } from '../shared/office-model';
+import { projectVeilIds, veilToggle, type OfficeModel } from '../shared/office-model';
 import { officeListGroups, type OfficeListOrder } from '../shared/office-list';
 import { helperName, parentSession, projectKey, sessionName } from '../shared/office';
 import { isHelper } from '../shared/residents';
@@ -150,39 +150,30 @@ export function OfficeList({
         </div>
         {groups.map((group) => (
           <section key={group.key} className="office-list-group" style={projectStyle(group.key)}>
-            {order === 'project' && (
-              <h3>
-                <Folder size={14} aria-hidden="true" />
-                <span>
-                  {privacy
-                    ? t.app.sidebar.hiddenProject
-                    : showOffice
-                      ? `${officeLabel(group.sessions[0])} · ${group.label}`
-                      : group.label}
-                </span>
-                <small>{group.sessions.length}</small>
-                {tools &&
-                  (() => {
-                    // The whole project, like the zone sign: not just the rows a search left.
-                    const ids = zoneVeilIds(
-                      model,
-                      model.seats
-                        .filter((v) => projectKey(v.session) === group.key)
-                        .map((v) => v.session.id),
-                    );
-                    return (
-                      ids.length > 0 && (
-                        <VeilButton
-                          zone
-                          className="list-zone-veil"
-                          name={privacy ? t.app.sidebar.hiddenProject : group.label}
-                          onVeil={() => tools.onVeil(ids, true)}
-                        />
-                      )
-                    );
-                  })()}
-              </h3>
-            )}
+            {order === 'project' &&
+              (() => {
+                const heading = privacy
+                  ? t.app.sidebar.hiddenProject
+                  : showOffice
+                    ? `${officeLabel(group.sessions[0])} · ${group.label}`
+                    : group.label;
+                const ids = tools ? projectVeilIds(model, group.key) : [];
+                return (
+                  <h3>
+                    <Folder size={14} aria-hidden="true" />
+                    <span>{heading}</span>
+                    <small>{group.sessions.length}</small>
+                    {tools && ids.length > 0 && (
+                      <VeilButton
+                        zone
+                        className="list-zone-veil"
+                        name={heading}
+                        onVeil={() => tools.onVeil(ids, true)}
+                      />
+                    )}
+                  </h3>
+                );
+              })()}
             <ul>
               {group.sessions.map((s) => {
                 const view = model.view(s.id);

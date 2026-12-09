@@ -256,9 +256,16 @@
   transition: opacity 0.12s;
 }
 .row-tools-host:hover .row-tools,
-.row-tools:focus-within {
+.row-tools-host:focus-within .row-tools {
   opacity: 1;
   pointer-events: auto;
+}
+/* Touch screens have no pointing at: the tools stay shown and tappable. */
+@media (hover: none) {
+  .row-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .row-tool {
   position: relative;

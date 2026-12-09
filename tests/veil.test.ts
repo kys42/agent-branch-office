@@ -6,10 +6,12 @@ import {
   buildOfficeModel,
   petSummary,
   PET_FRESH_MS,
+  projectVeilIds,
   veilToggle,
   zoneVeilIds,
 } from '../src/shared/office-model.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
+import { projectKey } from '../src/shared/office.js';
 const now = Date.now();
 const hiddenAt = now - 10 * 60_000;
 const make = (id: string, patch: Partial<Session> = {}): Session => ({
@@ -365,4 +367,32 @@ test('one hide toggle for every view: hide, show again, or nothing for who waits
   );
   assert.deepEqual(veilToggle(alone, 'y'), { veiled: true, ids: ['y'] });
   assert.deepEqual(veilToggle(alone, 'h'), { veiled: false, ids: ['h'] });
+});
+
+test('hiding a project from the list covers everyone filed under it, helpers moved there too', () => {
+  const helper = (id: string, patch: Partial<Session> = {}) =>
+    make(id, {
+      relation: { kind: 'subagent', parentNativeId: 'h', source: 'fixture' },
+      parentId: 'h',
+      status: 'work',
+      updatedAt: now - 5_000,
+      activity: { text: '조사 중', kind: 'progress', at: now - 5_000 },
+      ...patch,
+    });
+  const area = (key: string) => ({ key, name: key }) as Session['area'];
+  const model = buildOfficeModel(
+    snap([
+      make('h', { officeSeat: 0, area: area('alpha') }),
+      helper('x', { area: area('alpha') }),
+      // Filed under another project than its colleague: hidden with that project too.
+      helper('y', { area: area('beta') }),
+      make('b', { officeSeat: 1, area: area('beta') }),
+      make('c', { officeSeat: 2, area: area('beta'), status: 'call' }),
+    ]),
+    now,
+  );
+  const key = (id: string) => projectKey(model.view(id)!.session);
+  assert.deepEqual(projectVeilIds(model, key('h')), ['h']);
+  assert.deepEqual(projectVeilIds(model, key('b')).sort(), ['b', 'y']);
+  assert.deepEqual(projectVeilIds(model, 'nowhere'), []);
 });

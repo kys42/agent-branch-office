@@ -176,10 +176,11 @@ test('Big office desks go to the terminal like the desk row, when it can', async
         return { action: 'focused', text: '네모 터미널로 왔어요' };
       },
       terminals: async (ids: string[]) =>
+        (w.asked = [...new Set([...(w.asked ?? []), ...ids])]) &&
         Object.fromEntries(
           ids.map((id) => [
             id,
-            id === 'demo:2'
+            id === 'demo:4'
               ? null
               : { kind: 'tmux', label: 'tmux', status: 'idle', canSend: true, canFocus: true },
           ]),
@@ -197,8 +198,9 @@ test('Big office desks go to the terminal like the desk row, when it can', async
   await jump.click();
   await expect.poll(() => page.evaluate(() => (window as any).jumps)).toEqual(['demo:1']);
   await expect(page.locator('.toast')).toContainText('네모 터미널로 왔어요');
-  // No terminal found: no jump tool on that desk.
-  const other = page.locator('.office-map [data-station-id="demo:2"]');
+  // Asked, but no terminal found: no jump tool on that desk.
+  expect(await page.evaluate(() => (window as any).asked)).toContain('demo:4');
+  const other = page.locator('.office-map [data-station-id="demo:4"]');
   await other.hover();
   await expect(other.getByRole('button', { name: /터미널로 이동/ })).toHaveCount(0);
 });

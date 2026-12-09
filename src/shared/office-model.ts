@@ -7,7 +7,7 @@ import type {
   Snapshot,
 } from './types';
 import { officeResidents } from './residents';
-import { officeZone, sessionName } from './office';
+import { officeZone, projectKey, sessionName } from './office';
 import { presentSession } from './presentation';
 import { TRIAGE_ORDER, triageGroup, unreadInbox, type TriageGroup } from './triage';
 import { isAttentionNotice, isFinalNotice, isInboxNotice, unreadNoticeCount } from './notices';
@@ -238,6 +238,22 @@ export function veilToggle(
   const ids = host?.veiled ? [...(host.session.resident?.sessionIds ?? [host.session.id])] : [];
   for (const x of own) if (!ids.includes(x)) ids.push(x);
   return { veiled: true, ids };
+}
+
+/**
+ * What hiding a project from the office list hides: everyone in the office filed under it (the
+ * rows a search leaves don't narrow it), a helper sitting under another project included. The
+ * same hide as the zone sign's. Empty when nobody there can be hidden.
+ */
+export function projectVeilIds(model: OfficeModel, key: string): string[] {
+  const members = model.zones.office.filter((s) => projectKey(s) === key);
+  const here = new Set(members.map((s) => s.id));
+  // A helper whose colleague is here goes with that colleague.
+  const ids = zoneVeilIds(
+    model,
+    members.filter((s) => !s.attachedTo || !here.has(s.attachedTo)).map((s) => s.id),
+  );
+  return [...new Set(ids)];
 }
 
 export const hasNews = (v: ResidentView) => v.unread.length + v.helperUnread.length > 0;
