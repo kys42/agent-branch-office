@@ -87,6 +87,11 @@ export function OfficeList({
   const { t } = useI18n();
   const copy = t.office.list;
   const groups = useMemo(() => officeListGroups(sessions, order), [sessions, order]);
+  // Built once per office, not per heading or keystroke.
+  const projectHides = useMemo(
+    () => (tools && order === 'project' ? projectVeilIds(model) : undefined),
+    [model, !!tools, order],
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Rows being brought back: repeat presses wait, and the focus moves on with the list.
@@ -157,7 +162,7 @@ export function OfficeList({
                   : showOffice
                     ? `${officeLabel(group.sessions[0])} · ${group.label}`
                     : group.label;
-                const ids = tools ? projectVeilIds(model, group.key) : [];
+                const ids = projectHides?.get(group.key) ?? [];
                 return (
                   <h3>
                     <Folder size={14} aria-hidden="true" />

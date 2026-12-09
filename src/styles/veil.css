@@ -241,7 +241,7 @@
   position: absolute;
   right: 10px;
   top: 50%;
-  z-index: 2;
+  z-index: 1;
   display: flex;
   gap: 4px;
   padding: 3px;
@@ -262,9 +262,13 @@
 }
 /* Touch screens have no pointing at: the tools stay shown and tappable. */
 @media (hover: none) {
-  .row-tools {
+  .row-tools,
+  .office-list-group h3 .list-zone-veil {
     opacity: 1;
     pointer-events: auto;
+  }
+  .session-row-item .session-copy strong {
+    padding-right: 62px;
   }
 }
 .row-tool {
@@ -307,7 +311,16 @@
 }
 /* While its explanation is open, the row draws over the rows below it. */
 .row-tools-host:has(.row-tool:hover, .row-tool:focus-visible) {
+  z-index: 2;
+}
+/* Sticky headings stay above the rows' tools (and their explanations) scrolling under them. */
+.office-list.with-tools .office-list-columns,
+.roster-group:has(.row-tools-host) > .group-head {
   z-index: 3;
+}
+/* Roster: the name line makes room for the tools while they show, so the unread dot stays. */
+.session-row-item:is(:hover, :focus-within) .session-copy strong {
+  padding-right: 62px;
 }
 /* Roster rows are tall: the tools sit by the name line, not over the summary. */
 .session-row-item > .row-tools {

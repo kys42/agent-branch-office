@@ -392,7 +392,20 @@ test('hiding a project from the list covers everyone filed under it, helpers mov
     now,
   );
   const key = (id: string) => projectKey(model.view(id)!.session);
-  assert.deepEqual(projectVeilIds(model, key('h')), ['h']);
-  assert.deepEqual(projectVeilIds(model, key('b')).sort(), ['b', 'y']);
-  assert.deepEqual(projectVeilIds(model, 'nowhere'), []);
+  const hides = projectVeilIds(model);
+  assert.deepEqual(hides.get(key('h')), ['h']);
+  assert.deepEqual(hides.get(key('b'))?.sort(), ['b', 'y']);
+  assert.equal(hides.get('nowhere'), undefined);
+  // A waiting colleague alone in its project never reaches a helper filed elsewhere.
+  const waiting = projectVeilIds(
+    buildOfficeModel(
+      snap([
+        make('h', { officeSeat: 0, area: area('alpha'), status: 'call' }),
+        helper('y', { area: area('beta') }),
+      ]),
+      now,
+    ),
+  );
+  assert.equal(waiting.get('alpha'), undefined, 'nothing to hide there: no button');
+  assert.deepEqual(waiting.get('beta'), ['y']);
 });

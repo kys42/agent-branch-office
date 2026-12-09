@@ -241,19 +241,29 @@ export function veilToggle(
 }
 
 /**
- * What hiding a project from the office list hides: everyone in the office filed under it (the
- * rows a search leaves don't narrow it), a helper sitting under another project included. The
- * same hide as the zone sign's. Empty when nobody there can be hidden.
+ * What hiding a project from the office list hides, per project key, in one pass: everyone in
+ * the office filed under it (the rows a search leaves don't narrow it), a helper filed there
+ * while its colleague sits elsewhere included. The same hide as the zone sign's, kept to that
+ * project's own members. A project nobody there can be hidden in has no entry.
  */
-export function projectVeilIds(model: OfficeModel, key: string): string[] {
-  const members = model.zones.office.filter((s) => projectKey(s) === key);
-  const here = new Set(members.map((s) => s.id));
-  // A helper whose colleague is here goes with that colleague.
-  const ids = zoneVeilIds(
-    model,
-    members.filter((s) => !s.attachedTo || !here.has(s.attachedTo)).map((s) => s.id),
-  );
-  return [...new Set(ids)];
+export function projectVeilIds(model: OfficeModel): Map<string, string[]> {
+  const byProject = new Map<string, Session[]>();
+  for (const s of model.zones.office) {
+    const key = projectKey(s);
+    byProject.set(key, [...(byProject.get(key) ?? []), s]);
+  }
+  const out = new Map<string, string[]>();
+  for (const [key, members] of byProject) {
+    const here = new Set(members.map((s) => s.id));
+    const own = new Set(members.flatMap((s) => s.resident?.sessionIds ?? [s.id]));
+    // A helper whose colleague is here goes with that colleague.
+    const ids = zoneVeilIds(
+      model,
+      members.filter((s) => !s.attachedTo || !here.has(s.attachedTo)).map((s) => s.id),
+    ).filter((id) => own.has(id));
+    if (ids.length) out.set(key, [...new Set(ids)]);
+  }
+  return out;
 }
 
 export const hasNews = (v: ResidentView) => v.unread.length + v.helperUnread.length > 0;
