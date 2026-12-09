@@ -220,6 +220,26 @@ export function zoneVeilIds(model: OfficeModel, stationIds: string[]): string[] 
   });
 }
 
+/**
+ * The per-colleague hide toggle every view draws (desk eye, list row, roster row): whether this
+ * colleague is hidden now and which sessions hiding (or showing again) changes. A colleague is
+ * hidden with all its runs; a helper hidden with its colleague comes back with that colleague.
+ * `ids` is empty when nothing can change: someone waiting for the person is never hidden.
+ */
+export function veilToggle(
+  model: OfficeModel,
+  id: string,
+): { veiled: boolean; ids: string[] } | undefined {
+  const v = model.view(id);
+  if (!v) return undefined;
+  const own = v.session.resident?.sessionIds ?? [v.session.id];
+  if (!v.veiled) return { veiled: false, ids: v.needsPerson ? [] : own };
+  const host = v.session.attachedTo ? model.view(v.session.attachedTo) : undefined;
+  const ids = host?.veiled ? [...(host.session.resident?.sessionIds ?? [host.session.id])] : [];
+  for (const x of own) if (!ids.includes(x)) ids.push(x);
+  return { veiled: true, ids };
+}
+
 export const hasNews = (v: ResidentView) => v.unread.length + v.helperUnread.length > 0;
 
 export const PET_LABELS: Record<TriageGroup, string> = liveLabels((t) => t.shared.pet);

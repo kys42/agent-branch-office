@@ -41,6 +41,9 @@ export const desk = {
     zoneTitle: 'Hide this project',
     zoneHint:
       'Hides everyone here now. Each comes back on their next conversation; anyone waiting for you stays.',
+    showLabel: (name: string) => `Show ${name} again`,
+    showTitle: 'Show again',
+    showHint: 'Back in the office now, without waiting for their next conversation.',
   },
   teammate: {
     tag: 'Team agent',

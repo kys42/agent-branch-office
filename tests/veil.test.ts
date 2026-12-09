@@ -6,6 +6,7 @@ import {
   buildOfficeModel,
   petSummary,
   PET_FRESH_MS,
+  veilToggle,
   zoneVeilIds,
 } from '../src/shared/office-model.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
@@ -331,4 +332,37 @@ test('hiding a zone hides everyone shown there except who waits for the person (
     now,
   );
   assert.deepEqual(after.scene.map((s) => s.id).sort(), ['ask', 'c', 'w']);
+});
+
+test('one hide toggle for every view: hide, show again, or nothing for who waits', () => {
+  const helper = (id: string, patch: Partial<Session> = {}) =>
+    make(id, {
+      relation: { kind: 'subagent', parentNativeId: 'h', source: 'fixture' },
+      parentId: 'h',
+      status: 'work',
+      updatedAt: now - 5_000,
+      activity: { text: '조사 중', kind: 'progress', at: now - 5_000 },
+      ...patch,
+    });
+  const shown = buildOfficeModel(
+    snap([make('a', { officeSeat: 0 }), make('c', { officeSeat: 1, status: 'call' })]),
+    now,
+  );
+  assert.deepEqual(veilToggle(shown, 'a'), { veiled: false, ids: ['a'] });
+  assert.deepEqual(veilToggle(shown, 'c'), { veiled: false, ids: [] }, 'waiting: no hide');
+  assert.equal(veilToggle(shown, 'gone'), undefined);
+  // A hidden host comes back with every run; its helper (hidden with it) brings the host back.
+  const hidden = buildOfficeModel(
+    snap([make('h', { officeSeat: 0, hiddenAt }), helper('x'), helper('y', { hiddenAt })]),
+    now,
+  );
+  assert.deepEqual(veilToggle(hidden, 'h'), { veiled: true, ids: ['h'] });
+  assert.deepEqual(veilToggle(hidden, 'x'), { veiled: true, ids: ['h', 'x'] });
+  // A helper hidden on its own while its host is shown comes back alone.
+  const alone = buildOfficeModel(
+    snap([make('h', { officeSeat: 0 }), helper('y', { hiddenAt })]),
+    now,
+  );
+  assert.deepEqual(veilToggle(alone, 'y'), { veiled: true, ids: ['y'] });
+  assert.deepEqual(veilToggle(alone, 'h'), { veiled: false, ids: ['h'] });
 });

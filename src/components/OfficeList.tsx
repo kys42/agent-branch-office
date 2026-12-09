@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { Provider, Session } from '../shared/types';
 import { MOODS, PROVIDER_IDS, PROVIDERS } from '../shared/types';
-import type { OfficeModel } from '../shared/office-model';
+import { veilToggle, zoneVeilIds, type OfficeModel } from '../shared/office-model';
 import { officeListGroups, type OfficeListOrder } from '../shared/office-list';
 import { helperName, parentSession, projectKey, sessionName } from '../shared/office';
 import { isHelper } from '../shared/residents';
@@ -33,6 +33,8 @@ import { useI18n } from '../lib/i18n';
 import { Sprite } from './Sprite';
 import { officeLabel } from '../shared/rooms';
 import { useBringBack } from '../lib/useBringBack';
+import { RowTools } from './RowTools';
+import { VeilButton } from './VeilButton';
 
 const projectStyle = (key: string) => ({ '--project-color': projectColor(key) }) as CSSProperties;
 
@@ -53,6 +55,7 @@ export function OfficeList({
   action,
   note,
   empty,
+  tools,
   showOffice = false,
 }: {
   showOffice?: boolean;
@@ -75,6 +78,11 @@ export function OfficeList({
   /** Replaces the status text for rooms where the mood is not the interesting part. */
   note?: (s: Session) => string | undefined;
   empty?: { icon: ReactNode; title: string; body?: string };
+  /**
+   * The office's desk tools on each row (hide · pin) and on each project heading (hide the
+   * project), the same actions as the desks' hover tools.
+   */
+  tools?: { onVeil: (ids: string[], on: boolean) => void; onPin: (s: Session) => void };
 }) {
   const { t } = useI18n();
   const copy = t.office.list;
@@ -153,6 +161,23 @@ export function OfficeList({
                       : group.label}
                 </span>
                 <small>{group.sessions.length}</small>
+                {tools &&
+                  (() => {
+                    const ids = zoneVeilIds(
+                      model,
+                      group.sessions.filter((s) => !s.attachedTo).map((s) => s.id),
+                    );
+                    return (
+                      ids.length > 0 && (
+                        <VeilButton
+                          zone
+                          className="list-zone-veil"
+                          name={privacy ? t.app.sidebar.hiddenProject : group.label}
+                          onVeil={() => tools.onVeil(ids, true)}
+                        />
+                      )
+                    );
+                  })()}
               </h3>
             )}
             <ul>
@@ -174,7 +199,14 @@ export function OfficeList({
                 const elapsed = workingFor(s, model.now);
                 const noted = note?.(s);
                 return (
-                  <li key={s.id} className={action ? 'with-action' : undefined}>
+                  <li
+                    key={s.id}
+                    className={
+                      [action && 'with-action', tools && 'row-tools-host']
+                        .filter(Boolean)
+                        .join(' ') || undefined
+                    }
+                  >
                     <button
                       className={`office-list-row ${helper ? 'is-helper' : ''} ${active ? 'selected' : ''}`}
                       data-session-id={s.id}
@@ -343,6 +375,21 @@ export function OfficeList({
                         {ago(s.updatedAt)}
                       </time>
                     </button>
+                    {tools && (
+                      <RowTools
+                        name={
+                          privacy
+                            ? PROVIDERS[s.provider].name
+                            : helper
+                              ? helperName(s)
+                              : sessionName(s)
+                        }
+                        veil={veilToggle(model, s.id)}
+                        pinned={!!s.pinned}
+                        onVeil={tools.onVeil}
+                        onPin={helper || s.remote ? undefined : () => tools.onPin(s)}
+                      />
+                    )}
                     {action && (
                       <button
                         className="office-list-action"

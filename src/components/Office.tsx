@@ -8,7 +8,17 @@ import {
   type DragEvent,
   type ReactNode,
 } from 'react';
-import { Pin, GitBranch, Plus, Minus, Maximize2, Armchair, Moon, Sun } from 'lucide-react';
+import {
+  Pin,
+  GitBranch,
+  Plus,
+  Minus,
+  Maximize2,
+  Armchair,
+  Moon,
+  Sun,
+  Terminal,
+} from 'lucide-react';
 import {
   MOODS,
   type Session,
@@ -35,6 +45,8 @@ import { SpeechBubble } from './SpeechBubble';
 import { HelperDesk, HelperStack } from './HelperDesk';
 import { VeilButton } from './VeilButton';
 import { PinButton } from './PinButton';
+import { DeskActionButton } from './DeskActionButton';
+import { focusLine, focusName } from '../shared/terminal-target';
 import { QuotaBadge } from './QuotaBadge';
 import { dimsDesk, type QuotaExhaustion } from '../shared/quota';
 import { arrivalEnds, deskSpeech, hopping, shownSpeech } from '../shared/speech';
@@ -251,12 +263,18 @@ export function Office({
   };
   // Helper desks carry no bubble; only the stations' own sessions can be replied to.
   const replyable = quick ? sessions.filter((s) => !s.attachedTo && runsInTerminal(s)) : [];
-  const { targets: replyTargets, markSent } = useSendTargets(replyable.map(replyFor), {
-    enabled: quick && !preview,
-    // Asks again when a record moves (a turn ended); no 4s polling across the whole floor.
-    stamp: Math.max(0, ...replyable.map((s) => s.updatedAt)),
-    pollBusy: false,
-  });
+  // Like the desk row: a desk whose terminal can be brought forward gets a "go to terminal" tool.
+  const deskJump = !!api.jump && !privacy && !preview;
+  const jumpable = deskJump ? sessions.filter((s) => !s.attachedTo && !s.remote) : [];
+  const { targets: replyTargets, markSent } = useSendTargets(
+    [...replyable.map(replyFor), ...jumpable.map((s) => s.id)],
+    {
+      enabled: (quick || deskJump) && !preview,
+      // Asks again when a record moves (a turn ended); no 4s polling across the whole floor.
+      stamp: Math.max(0, ...replyable.map((s) => s.updatedAt), ...jumpable.map((s) => s.updatedAt)),
+      pollBusy: false,
+    },
+  );
   // The open reply keeps the session and target it was opened for, so new bubbles or a
   // refreshing target list never replace or close a draft in progress.
   const [replying, setReplying] = useState<{
@@ -688,6 +706,16 @@ export function Office({
                             name={privacy ? s.provider : sessionName(s)}
                             pinned={s.pinned}
                             onPin={() => onPin(s)}
+                          />
+                        )}
+                        {deskJump && replyTargets[s.id]?.canFocus && (
+                          <DeskActionButton
+                            className="jump-button"
+                            label={t.terminal.jumpToTerminal(sessionName(s))}
+                            title={t.terminal.jumpTo(focusName(replyTargets[s.id]!))}
+                            hint={t.terminal.jumpHint(focusLine(replyTargets[s.id]!, privacy))}
+                            icon={<Terminal size={13} strokeWidth={2.4} />}
+                            onClick={() => jumpTo(s.id)}
                           />
                         )}
                         <Furniture kind="equipment" look={desk} />
