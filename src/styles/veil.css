@@ -207,6 +207,11 @@
 }
 /* Big office list: the project heading's eye sits after its count, shown while the heading
    is pointed at or focused. */
+.office-list.with-tools .office-list-group h3 {
+  /* Its eye stays under the sticky column titles while scrolling. */
+  position: relative;
+  z-index: 2;
+}
 .office-list-group h3 .list-zone-veil {
   position: relative;
   left: auto;

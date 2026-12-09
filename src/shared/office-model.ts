@@ -234,6 +234,8 @@ export function veilToggle(
   if (!v) return undefined;
   const own = v.session.resident?.sessionIds ?? [v.session.id];
   if (!v.veiled) return { veiled: false, ids: v.needsPerson ? [] : own };
+  // Helper desks switched off: showing it again would bring back only its colleague.
+  if (v.session.attachedTo && !model.display.helperDesks) return { veiled: true, ids: [] };
   const host = v.session.attachedTo ? model.view(v.session.attachedTo) : undefined;
   const ids = host?.veiled ? [...(host.session.resident?.sessionIds ?? [host.session.id])] : [];
   for (const x of own) if (!ids.includes(x)) ids.push(x);
@@ -250,7 +252,9 @@ export function projectVeilIds(model: OfficeModel): Map<string, string[]> {
   const byProject = new Map<string, Session[]>();
   for (const s of model.zones.office) {
     const key = projectKey(s);
-    byProject.set(key, [...(byProject.get(key) ?? []), s]);
+    const bucket = byProject.get(key);
+    if (bucket) bucket.push(s);
+    else byProject.set(key, [s]);
   }
   const out = new Map<string, string[]>();
   for (const [key, members] of byProject) {

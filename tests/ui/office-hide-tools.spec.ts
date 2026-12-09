@@ -84,6 +84,8 @@ test('A project heading in the list hides the whole project, like the zone sign'
   // A search that leaves one of the two still hides the whole project.
   await page.locator('.office-list').getByRole('textbox').fill('네모');
   await expect(page.locator('.office-list-row')).toHaveCount(1);
+  // The heading says the search shows part of the project the eye would hide.
+  await expect(page.locator('.office-list-group h3 small')).toHaveText('1 / 전체 2');
   const heading = page.locator('.office-list-group h3', { hasText: 'agent-office' });
   await heading.hover();
   const eye = heading.getByRole('button', { name: 'agent-office 모두 가리기' });

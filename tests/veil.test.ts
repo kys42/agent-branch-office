@@ -367,6 +367,16 @@ test('one hide toggle for every view: hide, show again, or nothing for who waits
   );
   assert.deepEqual(veilToggle(alone, 'y'), { veiled: true, ids: ['y'] });
   assert.deepEqual(veilToggle(alone, 'h'), { veiled: false, ids: ['h'] });
+  // Helper desks off: a hidden helper has no desk to bring back, so no "show again" of its own.
+  const off = buildOfficeModel(
+    {
+      ...snap([make('h', { officeSeat: 0, hiddenAt }), helper('x')]),
+      preferences: { ...demoSnapshot().preferences, helperDesks: false },
+    },
+    now,
+  );
+  assert.deepEqual(veilToggle(off, 'x'), { veiled: true, ids: [] });
+  assert.deepEqual(veilToggle(off, 'h'), { veiled: true, ids: ['h'] });
 });
 
 test('hiding a project from the list covers everyone filed under it, helpers moved there too', () => {

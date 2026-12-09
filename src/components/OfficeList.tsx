@@ -92,6 +92,14 @@ export function OfficeList({
     () => (tools && order === 'project' ? projectVeilIds(model) : undefined),
     [model, !!tools, order],
   );
+  // A search can leave part of a project; its heading says so, since hiding takes all of it.
+  const projectSizes = useMemo(() => {
+    const sizes = new Map<string, number>();
+    if (tools && order === 'project')
+      for (const s of model.zones.office)
+        sizes.set(projectKey(s), (sizes.get(projectKey(s)) ?? 0) + 1);
+    return sizes;
+  }, [model, !!tools, order]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Rows being brought back: repeat presses wait, and the focus moves on with the list.
@@ -167,7 +175,11 @@ export function OfficeList({
                   <h3>
                     <Folder size={14} aria-hidden="true" />
                     <span>{heading}</span>
-                    <small>{group.sessions.length}</small>
+                    <small>
+                      {ids.length > 0 && (projectSizes.get(group.key) ?? 0) > group.sessions.length
+                        ? copy.shownOf(group.sessions.length, projectSizes.get(group.key)!)
+                        : group.sessions.length}
+                    </small>
                     {tools && ids.length > 0 && (
                       <VeilButton
                         zone
