@@ -148,6 +148,23 @@ export function cardAwayKinds(others: readonly OtherAppWindow[]) {
 }
 
 /**
+ * Where the card anchor (desktop/card-anchor.ts, #510) goes: 8 px into the part of the card on
+ * `display` (the display the card is mostly on), so on that display even when the card hangs off
+ * it or over the next one. Null when no part of the card is on it.
+ */
+export function cardAnchorPoint(card: Rect, display: Rect): { x: number; y: number } | null {
+  const left = Math.max(card.x, display.x);
+  const top = Math.max(card.y, display.y);
+  const right = Math.min(card.x + card.width, display.x + display.width);
+  const bottom = Math.min(card.y + card.height, display.y + display.height);
+  if (right - left < 4 || bottom - top < 4) return null;
+  return {
+    x: Math.round(Math.min(left + 8, right - 3)),
+    y: Math.round(Math.min(top + 8, bottom - 3)),
+  };
+}
+
+/**
  * The window number in a macOS `BrowserWindow.getMediaSourceId()` (`window:<number>:0`), which is
  * the window server's (CoreGraphics) number for it; null for anything else.
  */

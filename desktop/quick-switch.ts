@@ -250,12 +250,14 @@ export class QuickSwitchWindow {
     // Otherwise (#510) the shortcut is the person's explicit ask to type here: the app is
     // activated with an anchor on this Space (desktop/card-anchor.ts), so the screen stays.
     // Shown once loaded (the first time): when the person left meanwhile (another app, another
-    // Space) the shortcut no longer stands, and it is shown without taking anything.
+    // Space) the shortcut no longer stands.
     const opened = this.opened;
     const stale =
       !!opened && (spaceGeneration() !== opened.space || foregroundChanges() !== opened.foreground);
+    // The open is dropped then: never shown, the keys stay where the person went.
+    if (stale) return;
     let anchored: OtherAppWindow[] | null = null;
-    if (process.platform === 'darwin' && !stale) {
+    if (process.platform === 'darwin') {
       const others = otherWindows(w, recentSpaces());
       if (cardActivatesApp('off', others)) app.focus({ steal: true });
       else if (!app.isActive()) {
@@ -271,7 +273,7 @@ export class QuickSwitchWindow {
   }
   /** macOS: activates the app for the switch window with the anchor (#510), as a card does. */
   private anchor(w: BrowserWindow, others: OtherAppWindow[]) {
-    const mark = { space: spaceGeneration(), foreground: foregroundChanges(), blurs: this.blurs };
+    const mark = { foreground: foregroundChanges(), blurs: this.blurs };
     const stands = () =>
       this.window === w && foregroundChanges() === mark.foreground && this.blurs === mark.blurs;
     void activateAnchored(w, stands).then(({ outcome, anchor }) => {

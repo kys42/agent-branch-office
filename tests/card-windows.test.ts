@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cardActivatesApp,
+  cardAnchorPoint,
   cardAwayKinds,
   cardWindowsAway,
   mediaSourceWindow,
@@ -471,4 +472,23 @@ test('the kinds of windows away are counted by kind, unknown as other (#510)', (
     { office: 1, term: 2, other: 1 },
   );
   assert.deepEqual(cardAwayKinds([]), {});
+});
+
+test('the card anchor goes inside the part of the card on its display (#510)', () => {
+  const display = { x: 0, y: 0, width: 1440, height: 900 };
+  assert.deepEqual(cardAnchorPoint({ x: 100, y: 200, width: 400, height: 500 }, display), {
+    x: 108,
+    y: 208,
+  });
+  // Hanging off the left edge, or over the next display: still on this one.
+  assert.deepEqual(cardAnchorPoint({ x: -300, y: 100, width: 400, height: 500 }, display), {
+    x: 8,
+    y: 108,
+  });
+  assert.deepEqual(cardAnchorPoint({ x: 1400, y: 100, width: 400, height: 500 }, display), {
+    x: 1437,
+    y: 108,
+  });
+  // No part of it there.
+  assert.equal(cardAnchorPoint({ x: 1500, y: 100, width: 400, height: 500 }, display), null);
 });

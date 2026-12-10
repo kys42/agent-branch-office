@@ -412,10 +412,11 @@ export class CardWindows {
       appActive: appKitActive(),
       anchors: cardAnchorsNow(),
     });
-    const activated = activation !== 'none';
+    // An anchor (#510) waits for the window server to list it: activated once the ask stands
+    // (`anchor`), counted as activated only then.
+    const activated = activation === 'activate' || activation === 'keep';
     if (activation === 'activate') this.noteCached(e, others, why);
-    // An anchor (#510) waits for the window server to list it: activated once the ask stands.
-    if (activated && activation !== 'anchor') app.focus({ steal: true });
+    if (activated) app.focus({ steal: true });
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
     const showedFirst = cardShowsFirst({
@@ -439,15 +440,15 @@ export class CardWindows {
       away: cardWindowsAway(others),
       awayKinds: cardAwayKinds(others),
       kept: activation === 'keep',
-      anchored: activation === 'anchor',
       ask,
     };
     this.asked = attempt;
     if (activation === 'anchor') this.anchor(e, attempt);
     // Held back only because another window might be on another Space (as every window may, from
     // the first Space change on): read where they are, and activate as soon as none is elsewhere —
-    // before the person's first keys, which would otherwise go to the app in front.
-    this.activateOnceRead(e, attempt, others);
+    // before the person's first keys, which would otherwise go to the app in front. An anchor
+    // under way reads already.
+    else this.activateOnceRead(e, attempt, others);
     if (why) this.checkFocus(e, why, attempt);
   }
   /**
@@ -457,25 +458,26 @@ export class CardWindows {
    * activated (desktop/card-anchor.ts), so macOS stays on this Space. Logged as an `anchor` line.
    */
   private anchor(e: Entry, attempt: FocusAttempt) {
-    void activateAnchored(e.window, () => !this.mootReason(e, attempt)).then(
-      ({ outcome, anchor }) => {
-        if (e.window.isDestroyed()) return;
-        if (!anchor) {
-          attempt.activated = false;
-          attempt.anchored = false;
-        }
-        writeCardFocusLog(
-          cardFocusLine('anchor', Date.now(), null, {
-            window: e.window.id,
-            anchor: outcome,
-            ...(attempt.why === 'switch' ? { via: 'switch' as const } : {}),
-          }),
-        );
-        if (!anchor) return;
-        this.noteAnchor(e, anchor);
-        e.window.webContents.focus();
-      },
-    );
+    // A keyboard choice put away meanwhile no longer stands either (as for `checkFocus`).
+    const stands = () => !this.mootReason(e, attempt) && !attempt.ask?.cancelled();
+    attempt.pending = activateAnchored(e.window, stands).then(({ outcome, anchor }) => {
+      attempt.pending = undefined;
+      if (anchor) {
+        attempt.activated = true;
+        attempt.anchored = true;
+      }
+      if (e.window.isDestroyed()) return;
+      writeCardFocusLog(
+        cardFocusLine('anchor', Date.now(), null, {
+          window: e.window.id,
+          anchor: outcome,
+          ...(attempt.why === 'switch' ? { via: 'switch' as const } : {}),
+        }),
+      );
+      if (!anchor) return;
+      this.noteAnchor(e, anchor);
+      e.window.webContents.focus();
+    });
   }
   /** The card smoke, which asks for it, gets where the anchor was put (`agentOfficeCardAnchor`). */
   private noteAnchor(e: Entry, anchor: BrowserWindow) {
@@ -685,7 +687,16 @@ export class CardWindows {
     const via = why === 'switch' ? { via: why } : {};
     clearTimeout(e.focusCheck);
     const keys = e.keys;
+    // An anchor still under way (#510) is waited for: what it did is the first try.
     e.focusCheck = setTimeout(() => {
+      // Not when another ask came meanwhile: that one has its own check.
+      if (attempt.pending)
+        void attempt.pending.then(() => {
+          if (this.asked === attempt) check();
+        });
+      else check();
+    }, 300);
+    const check = () => {
       if (e.window.isDestroyed()) return;
       const state = this.focusState(e, attempt);
       writeCardFocusLog(cardFocusLine(why, Date.now(), state));
@@ -710,13 +721,14 @@ export class CardWindows {
           appActive: appKitActive(),
           anchors: cardAnchorsNow(),
         });
-        if (activation !== 'none') {
+        // The anchor put there for this ask is still on screen: activated again over it.
+        const anchorHolds = activation === 'anchor' && !!attempt.anchored && cardAnchorShown();
+        if (activation === 'anchor' && !anchorHolds) this.anchor(e, attempt);
+        else if (activation !== 'none') {
           attempt.activated = true;
           attempt.kept = activation === 'keep';
-          attempt.anchored = activation === 'anchor';
           if (activation === 'activate') this.noteCached(e, others, why);
-          if (activation === 'anchor') this.anchor(e, attempt);
-          else app.focus({ steal: true });
+          app.focus({ steal: true });
         } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);
         e.window.focus();
@@ -733,7 +745,7 @@ export class CardWindows {
         return;
       }
       this.countKeys(e, keys);
-    }, 300);
+    };
   }
   /** A few seconds on, how many keys reached the card's page since it asked for them. */
   private countKeys(e: Entry, keys: number) {
@@ -1356,6 +1368,8 @@ interface FocusAttempt {
   kept?: boolean;
   /** Activated with an anchor on this Space (`cardActivation` `anchor`, #510). */
   anchored?: boolean;
+  /** An anchored activation under way: the window server is being read. */
+  pending?: Promise<void>;
   /** The kinds of the windows counted in `away` (`cardAwayKinds`). */
   awayKinds?: Record<string, number>;
   /** The keyboard choice it was for (the quick switch window that asked). */

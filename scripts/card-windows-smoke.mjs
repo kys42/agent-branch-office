@@ -357,15 +357,26 @@ try {
     // the card key afterwards, so the keys reach the card.
     // A press stands only while the pointer is on the card (`cardMoot`): skipped otherwise.
     if (pressable) {
-      if (hosted)
-        execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to activate']);
-      // AppKit's answer is stood in for during a press, so the decision is the same on a runner
-      // whose app stays in front.
+      // Another app in front: on a hosted runner for real (Finder, and the app seen inactive);
+      // elsewhere AppKit's answer is stood in for, never another app brought forward on a
+      // person's Mac.
       const pressInactive = async () => {
-        await app.evaluate(({ app }) => {
+        await app.evaluate(() => {
           globalThis.cardAppFocusCalls = 0;
           globalThis.agentOfficeCardReadProbe = true;
           delete globalThis.agentOfficeCardAnchor;
+        });
+        if (hosted) {
+          execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to activate']);
+          await expect
+            .poll(() => app.evaluate(({ app }) => app.isActive()), {
+              message: 'Finder in front: the app is not active',
+            })
+            .toBe(false);
+          await b.evaluate(() => window.office.card('focus'));
+          return;
+        }
+        await app.evaluate(({ app }) => {
           globalThis.agentOfficeRealIsActive = app.isActive;
           app.isActive = () => false;
           app.emit('did-resign-active');

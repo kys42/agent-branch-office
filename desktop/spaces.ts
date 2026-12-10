@@ -35,6 +35,9 @@ let last: {
   ids: Set<number>;
   reading: SpacesReading | null;
 } | null = null;
+/** Readings started, and the latest one kept in `last`, in the order they were started. */
+let started = 0;
+let kept = 0;
 /** Counts other apps coming to the front: a card's ask is moot once the person went to one. */
 let foreground = 0;
 
@@ -216,10 +219,16 @@ export function readSpaces(platform: NodeJS.Platform = process.platform, fresh =
   // `fresh`: a reading started before now may miss a window just ordered in (the card anchor).
   if (!fresh && reading?.generation === generation) return reading.done;
   const asked = generation;
+  const order = ++started;
   const done = readOnScreen().then((ids) => {
     if (reading?.done === done) reading = null;
     if (asked !== generation) return null;
-    if (ids) last = { generation: asked, at: Date.now(), ids, reading: lastReading };
+    // Only the latest reading started is kept for others (`recentSpaces`): one started earlier
+    // that ends later says less about now.
+    if (ids && order > kept) {
+      kept = order;
+      last = { generation: asked, at: Date.now(), ids, reading: lastReading };
+    }
     return ids;
   });
   reading = { generation: asked, done };
