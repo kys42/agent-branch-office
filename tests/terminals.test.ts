@@ -3191,11 +3191,51 @@ test('Send as is presses nothing when the box changed, closed, or Claude is not 
   });
 });
 
-test('Send as is says so when Enter left the text in the box, and never presses twice', async () => {
+test('Send as is says so when Enter left the text in the box, after at most three Enters', async () => {
+  // Nothing on screen ever moved: each Enter visibly never arrived, so it went again, three in
+  // all, the box checked right before each (#508).
   await withSessions({ '4242.json': record(4242) }, async (dir) => {
     const box = draftBox('go on', { taken: false });
     const { deps, calls } = fakeDeps(dir, { screen: box.screen, fail: box.fail });
     await assert.rejects(submitTerminalDraft(tmuxLive(), 'go on', deps), /같은 글이 그대로예요/);
+    assert.equal(enters(calls), 3);
+    assert.ok(!typedAny(calls) && !calls.some((c) => clears(c.args)));
+  });
+});
+
+test('Send as is: a first Enter that never arrived goes again and is sent (#508)', async () => {
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    // The first Enter left the screen exactly as it was; the second one took the text.
+    let presses = 0;
+    let held = 'ㅇㅇ 그걸로 문서 다시 써줘';
+    const { deps, calls } = fakeDeps(dir, {
+      screen: () => claudeScreen(held),
+      fail: (_file, args) => {
+        if (args.includes('send-keys') && args.includes('Enter') && ++presses === 2) held = '';
+        return undefined;
+      },
+    });
+    const result = await submitTerminalDraft(tmuxLive(), 'ㅇㅇ 그걸로 문서 다시 써줘', deps);
+    assert.equal(result.status, 'sent');
+    assert.equal(enters(calls), 2);
+  });
+  // Taken, but drawn late (a long transcript, a hook): its turn shows above while the box still
+  // draws the text for well over the old three reads. Waited for, one Enter only, sent.
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    let since = -1;
+    const { deps, calls } = fakeDeps(dir, {
+      screen: () => {
+        if (since < 0) return claudeScreen('go on');
+        if (since++ > 8) return claudeScreen('');
+        return claudeScreen('go on').replace('⏺ Done.', '⏺ Done.\n\n❯ go on\n\n✻ Thinking…');
+      },
+      fail: (_file, args) => {
+        if (args.includes('send-keys') && args.includes('Enter')) since = 0;
+        return undefined;
+      },
+    });
+    const result = await submitTerminalDraft(tmuxLive(), 'go on', deps);
+    assert.equal(result.status, 'sent');
     assert.equal(enters(calls), 1);
   });
 });
@@ -3355,7 +3395,9 @@ test('Send as is on Orca text that stayed after Enter says it may be a suggestio
       submitTerminalDraft(orcaLive(), '커밋해줘', deps),
       /Claude 추천 글이면 Enter로는 보내지지 않아요/,
     );
-    assert.equal(enters(calls), 1);
+    // Nothing moved after each: pressed again, three in all (Enter on a box that holds only the
+    // suggestion submits nothing, so the retries are harmless either way).
+    assert.equal(enters(calls), 3);
     assert.equal(accepts(calls) + tabs(calls), 0);
   });
 });

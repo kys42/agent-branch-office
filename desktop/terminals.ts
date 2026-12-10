@@ -737,12 +737,18 @@ async function submitDraftNow(
   let status: string | undefined;
   let outcome: Awaited<ReturnType<NonNullable<ComposerAdapter['submitDraft']>>>;
   try {
-    outcome = await submit(io, expected, async () => {
-      // The record and the foreground last, as before a send's Enter; then the setting.
-      const again = await current();
-      status = again?.status;
-      return !!again && (await (options.allowed?.() ?? true));
-    });
+    outcome = await submit(
+      io,
+      expected,
+      async () => {
+        // The record and the foreground last, as before a send's Enter; then the setting.
+        const again = await current();
+        status = again?.status;
+        return !!again && (await (options.allowed?.() ?? true));
+      },
+      // The adapter watches its box after Enter and knows when another Enter is safe (#508).
+      { confirm: true },
+    );
   } catch (error) {
     // Enter itself failed: the text is still in the box, as it was.
     if (error instanceof TerminalInputError)
@@ -796,10 +802,12 @@ async function submitDraftNow(
     went.kind === 'draft' && went.logical !== undefined ? { logical: went.logical } : {};
   // Whatever the app once typed there and left is gone with it.
   typedMemory(deps).drop(live.process.sessionId);
-  // The box empties as Claude takes it (mid-turn too: queued above the box). Still holding
-  // exactly the text after a moment, it was not taken: said so, never pressed again.
-  let taken = false;
-  for (let tries = 0; !taken && tries < 3; tries++) {
+  // The box empties as Claude takes it (mid-turn too: queued above the box). The adapter
+  // watched it after Enter (`taken`), pressing again only an Enter that visibly never arrived.
+  // An adapter that does not watch: still holding exactly the text after a moment, it was not
+  // taken — said so, never pressed again.
+  let taken = outcome.taken ?? false;
+  for (let tries = 0; outcome.taken === undefined && !taken && tries < 3; tries++) {
     await deps.wait(150);
     const state = await composer.inspect(io);
     taken = !(holdsText(state) && (state.rows ?? state.text) === expected);

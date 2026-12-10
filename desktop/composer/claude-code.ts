@@ -8,6 +8,7 @@ import {
   type ComposerHost,
   type ComposerState,
   type DraftSubmitOutcome,
+  type SubmitConfirmOptions,
 } from './types.js';
 
 export { drawn };
@@ -831,17 +832,19 @@ async function submitDraft(
   host: ComposerHost,
   expected: string,
   proceed: () => Promise<boolean>,
+  options: SubmitConfirmOptions = {},
 ): Promise<DraftSubmitOutcome> {
   let seen: ComposerState = { kind: 'unreadable' };
+  let screen: Screen | null = null;
   const check = async (): Promise<DraftSubmitOutcome | null> => {
-    const state = (seen = await inspect(host));
+    screen = await host.read();
+    const state = (seen = screen ? classifyPrompt(screen) : { kind: 'unreadable' });
     // A cut box shows one row of its text at most, and nothing of what is below it.
     if (state.kind === 'closed' || state.kind === 'cut' || state.kind === 'unreadable')
       return { status: 'refused', reason: state.kind };
     // Exactly as previewed, indents and wrapping included (`rows`, untrimmed): an indent
     // changed there (Python, YAML) or a resized box re-wrapping is another text, shown again.
-    if (!holdsText(state) || (state.rows ?? state.text) !== expected)
-      return { status: 'changed', state };
+    if (!holdsExactly(state, expected)) return { status: 'changed', state };
     if (!state.whole) return { status: 'refused', reason: 'partial' };
     return null;
   };
@@ -851,7 +854,94 @@ async function submitDraft(
   const again = await check();
   if (again) return again;
   await host.submit();
-  return { status: 'submitted', state: seen };
+  if (!options.confirm) return { status: 'submitted', state: seen };
+  const taken = await confirmTaken(host, expected, proceed, still(screen!));
+  return { status: 'submitted', state: seen, taken };
+}
+
+/** The box holds exactly `expected`, indents and wrapping included (`rows`, untrimmed). */
+function holdsExactly(
+  state: ComposerState,
+  expected: string,
+): state is Extract<ComposerState, { kind: 'draft' | 'unknown' }> {
+  return holdsText(state) && (state.rows ?? state.text) === expected;
+}
+
+/** Reads after Enter, this far apart, for the box to let go of the text. */
+const TAKE_POLL_MS = 150;
+/**
+ * Reads in all (about 3 s): as long as a send itself allows the box to keep drawing what it
+ * submitted (`SUBMIT_SETTLE`). Claude Code clears the box on the frame that takes the message,
+ * but that frame can come late: a long transcript to redraw, `prompt.submit` hooks and mods, a
+ * built-in terminal's screen read going through its daemon. Three reads (0.45 s), as before,
+ * called such a message "not taken" while it was on its way (#508).
+ */
+const TAKE_POLLS = 20;
+/** Reads of a screen that did not move at all, after Enter, before Enter may go once more. */
+const QUIET_POLLS = 6;
+/** Enter, the first included, at most this many times. */
+const MAX_ENTERS = 3;
+
+/**
+ * The screen as compared for "nothing happened": what animates while Claude works (the
+ * spinner's glyph, elapsed seconds, token counts) and trailing spaces are left out, so a busy
+ * turn's spinner alone is no reaction, while a message taken in (its row in the transcript, the
+ * spinner showing up, a queued row, a dialog, the box emptied) always is. The composer reported
+ * apart (Orca's `draft`) counts as part of it.
+ */
+function still(screen: Screen): string {
+  return `${screen.text}\n${screen.composer ?? ''}`
+    .replace(/[0-9·✢✳✶✻✽✺*]/g, '')
+    .replace(/[ \t\u00a0]+$/gm, '');
+}
+
+/**
+ * After Enter: whether Claude let go of `expected` (`before`: the screen right before the key, as
+ * `still` reads it). The box emptying, a queued row taking its place, a dialog or anything else
+ * where the text was: taken. Still holding exactly it, the screen otherwise moved (the
+ * transcript, a hook's line, a spinner's words): Claude is at it, so it is only waited for.
+ * Still holding exactly it with nothing on screen moved at all for `QUIET_POLLS` reads: that
+ * Enter never reached the prompt (dropped while the program was busy redrawing, as reported in
+ * #508). Only then Enter goes once more, right after `proceed` and a fresh look that finds the
+ * box still exactly as it was, up to `MAX_ENTERS` in all. Since a message Claude took in shows
+ * on screen at once (the box, or the transcript), and Enter on a box it already emptied submits
+ * nothing, the text never goes twice.
+ */
+async function confirmTaken(
+  host: ComposerHost,
+  expected: string,
+  proceed: () => Promise<boolean>,
+  before: string,
+): Promise<boolean> {
+  let enters = 1;
+  let quiet = 0;
+  let moved = false;
+  for (let poll = 0; poll < TAKE_POLLS; poll++) {
+    await host.wait(TAKE_POLL_MS);
+    const screen = await host.read();
+    // Unreadable now: nothing tells it is still there (as before: counted as taken).
+    if (!screen) return true;
+    if (!holdsExactly(classifyPrompt(screen), expected)) return true;
+    if (moved || still(screen) !== before) {
+      moved = true;
+      continue;
+    }
+    if (++quiet < QUIET_POLLS || enters >= MAX_ENTERS) continue;
+    if (!(await proceed())) return false;
+    // Right before the key, once more: the same box, the same screen, nothing else open.
+    const fresh = await host.read();
+    if (!fresh) return true;
+    const state = classifyPrompt(fresh);
+    if (!holdsExactly(state, expected)) return true;
+    if (!state.whole || still(fresh) !== before) {
+      moved = true;
+      continue;
+    }
+    await host.submit();
+    enters++;
+    quiet = 0;
+  }
+  return false;
 }
 
 /** Reads after the accept key, for the box to show the suggestion taken in. */
@@ -887,6 +977,7 @@ async function submitSuggestion(
   host: ComposerHost,
   expected: string,
   proceed: () => Promise<boolean>,
+  options: SubmitConfirmOptions = {},
 ): Promise<DraftSubmitOutcome> {
   if (expected.includes('\n')) return { status: 'refused', reason: 'unsupported' };
   const exact = (state: ComposerState) =>
@@ -924,7 +1015,7 @@ async function submitSuggestion(
     return state.kind === 'closed' || state.kind === 'cut' || state.kind === 'unreadable'
       ? { status: 'refused', reason: state.kind, accepted: true }
       : { status: 'changed', state, accepted: true };
-  const sent = await submitDraft(host, expected, proceed);
+  const sent = await submitDraft(host, expected, proceed, options);
   return sent.status === 'submitted' ? sent : { ...sent, accepted: true };
 }
 

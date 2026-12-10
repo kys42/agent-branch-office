@@ -129,13 +129,33 @@ export type ClearResult =
  * box may now hold the suggestion as typed text; nothing more was pressed.
  */
 export type DraftSubmitOutcome =
-  | { status: 'submitted'; state: ComposerState }
+  | {
+      status: 'submitted';
+      state: ComposerState;
+      /**
+       * Only when asked to `confirm`: whether the box let go of `expected` after Enter (emptied,
+       * queued, replaced). `false`: it still holds exactly that text once the adapter's wait is
+       * over, every Enter it dared to press included. Absent: not watched (the caller checks).
+       */
+      taken?: boolean;
+    }
   | { status: 'changed'; state: ComposerState; accepted?: boolean }
   | {
       status: 'refused';
       reason: 'partial' | 'lost' | 'closed' | 'cut' | 'unreadable' | 'unsupported';
       accepted?: boolean;
     };
+
+/**
+ * `confirm`: after Enter, the adapter watches the box until the agent lets go of the text (the
+ * outcome's `taken`). An Enter the agent visibly never got (the box and the whole screen stay
+ * exactly as they were) may be pressed again, a bounded number of times, each right after the
+ * box is seen holding exactly `expected` again and `proceed` says yes: never once anything on
+ * screen moved, so a message the agent took in but has not cleared yet never goes twice.
+ */
+export interface SubmitConfirmOptions {
+  confirm?: boolean;
+}
 
 export interface ComposerAdapter {
   /** The agent's name as shown to the person ("Claude", "Codex"). A brand, never translated. */
@@ -165,6 +185,7 @@ export interface ComposerAdapter {
     host: ComposerHost,
     expected: string,
     proceed: () => Promise<boolean>,
+    options?: SubmitConfirmOptions,
   ): Promise<DraftSubmitOutcome>;
   /**
    * Submits the agent's own suggestion: only while the box holds just `expected` as the
@@ -177,6 +198,7 @@ export interface ComposerAdapter {
     host: ComposerHost,
     expected: string,
     proceed: () => Promise<boolean>,
+    options?: SubmitConfirmOptions,
   ): Promise<DraftSubmitOutcome>;
   /**
    * `text` may be typed into a box cut off by the bottom edge of the screen (`cut` with `room`),

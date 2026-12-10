@@ -12,6 +12,7 @@ import {
   parseProcessEnv,
   promptHost,
   sendToTerminal,
+  submitTerminalDraft,
   terminalTarget,
   type LiveTerminal,
   type RunOptions,
@@ -358,6 +359,44 @@ test('a suspended Claude or a draft in the box gets nothing typed', async () => 
     assert.deepEqual(drafted.writes, []);
     const inspected = await inspectTerminalDraft(liveD, undefined, d.deps);
     assert.equal(inspected?.draft, 'my draft');
+  });
+});
+
+test('Send as is in the built-in terminal: an Enter that never arrived goes again (#508)', async () => {
+  const draft = 'ㅇㅇ 그걸로 문서 다시 써줘';
+  /** The draft sits in the box; `takes(n)`: whether the n-th Enter is taken (the box empties). */
+  const boxed = (takes: (n: number) => boolean) => {
+    let enters = 0;
+    let held = draft;
+    const fake = fakeBuiltin({ screen: () => claudeScreen(held) });
+    const write = fake.builtin.write.bind(fake.builtin);
+    fake.builtin.write = async (id, data) => {
+      await write(id, data);
+      if (data === '\r' && takes(++enters)) held = '';
+    };
+    return fake;
+  };
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    // The reported case: the first `\r` left the screen exactly as it was. Pressed once more,
+    // the box checked right before it; taken, and said so.
+    const fake = boxed((n) => n === 2);
+    const { deps } = fakeDeps(dir, fake.builtin);
+    const live = (await locateTerminal(SESSION, { deps, fresh: true }))!;
+    const result = await submitTerminalDraft(live, draft, deps);
+    assert.equal(result.status, 'sent');
+    assert.equal(result.status === 'sent' && result.message, '내장 터미널 proj에 보냈어요');
+    assert.deepEqual(fake.writes, ['\r', '\r'], 'Enter only: nothing typed or deleted');
+  });
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    // Never taken: three Enters at most, then the old message.
+    const fake = boxed(() => false);
+    const { deps } = fakeDeps(dir, fake.builtin);
+    const live = (await locateTerminal(SESSION, { deps, fresh: true }))!;
+    await assert.rejects(
+      submitTerminalDraft(live, draft, deps),
+      /내장 터미널 proj에 Enter를 눌렀지만 입력창에 같은 글이 그대로예요/,
+    );
+    assert.deepEqual(fake.writes, ['\r', '\r', '\r']);
   });
 });
 

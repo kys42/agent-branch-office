@@ -327,6 +327,157 @@ test('An indent changed after the preview is a change: no Enter (Python, YAML)',
   );
 });
 
+/**
+ * A box watched after Enter (#508). `after(enters, read)`: what the screen shows once `enters`
+ * Enters went in, at the `read`-th look since the last of them (0 = the first look after it).
+ * Before any Enter, `before`.
+ */
+function watched(before: Screen, after: (enters: number, read: number) => Screen | null) {
+  let submitted = 0;
+  let since = 0;
+  let waited = 0;
+  const host: ComposerHost = {
+    styled: true,
+    read: async () => (submitted ? after(submitted, since++) : before),
+    wait: async (ms) => void (waited += ms),
+    press: async () => {
+      throw new Error('nothing is typed or deleted');
+    },
+    submit: async () => {
+      submitted++;
+      since = 0;
+    },
+  };
+  return { host, submitted: () => submitted, waited: () => waited };
+}
+
+/** The draft reported in #508, as Claude Code draws it with its turn above (tmux, faint-free). */
+const KOREAN = 'ㅇㅇ 그걸로 문서 다시 써줘';
+const idle = (prompt: string, ...above: string[]) =>
+  tmux(
+    [
+      '⏺ 문서 초안을 정리했어요.',
+      ...above,
+      `\x1b[38;5;244m${RULE}`,
+      prompt,
+      `\x1b[38;5;244m${RULE}`,
+      '',
+      FOOT,
+      '',
+    ].join('\n'),
+  );
+const holding = idle(`\x1b[39m❯\xa0${KOREAN}`);
+const emptied = idle('\x1b[38;5;246m❯\xa0\x1b[39m', `\x1b[39m❯ ${KOREAN}`, '', '✻ Thinking… (1s)');
+/** A turn under way: only the spinner's glyph and counters move. */
+const busy = (glyph: string, seconds: number, prompt = `\x1b[39m❯\xa0${KOREAN}`) =>
+  idle(prompt, '', `${glyph} Writing… (${seconds}s · ↓ ${seconds * 31} tokens · esc to interrupt)`);
+
+test('After Enter, a box slow to let go is waited for, not called "not taken" (#508)', async () => {
+  // Claude took it at once but redrew late: its turn shows above, the box still drawn full for
+  // well over the old three reads. One Enter only, and it went.
+  const slow = watched(holding, (_n, read) =>
+    read < 12 ? idle(`\x1b[39m❯\xa0${KOREAN}`, `\x1b[39m❯ ${KOREAN}`) : emptied,
+  );
+  const result = await claudeCodeComposer.submitDraft!(slow.host, KOREAN, async () => true, {
+    confirm: true,
+  });
+  assert.deepEqual(result, { status: 'submitted', state: classifyPrompt(holding), taken: true });
+  assert.equal(slow.submitted(), 1, 'the screen moved: Enter never pressed again');
+
+  // Not asked to confirm: Enter, and nothing watched (the caller checks, as before).
+  const plain = watched(holding, () => emptied);
+  assert.deepEqual(await claudeCodeComposer.submitDraft!(plain.host, KOREAN, async () => true), {
+    status: 'submitted',
+    state: classifyPrompt(holding),
+  });
+  assert.equal(plain.waited(), 0);
+
+  // Queued mid-turn: the box shows the queued-message hint at once. Taken.
+  const queued = watched(busy('✻', 4), () =>
+    busy('✶', 5, '\x1b[39m❯\xa0\x1b[2mPress up to edit queued messages\x1b[0m'),
+  );
+  assert.equal(
+    (
+      await claudeCodeComposer.submitDraft!(queued.host, KOREAN, async () => true, {
+        confirm: true,
+      })
+    ).status === 'submitted' && queued.submitted(),
+    1,
+  );
+});
+
+test('An Enter that visibly never arrived is pressed again, only while nothing moved', async () => {
+  // Dropped: the whole screen stays exactly as it was. The second Enter takes it.
+  const dropped = watched(holding, (n) => (n === 1 ? holding : emptied));
+  assert.deepEqual(
+    await claudeCodeComposer.submitDraft!(dropped.host, KOREAN, async () => true, {
+      confirm: true,
+    }),
+    { status: 'submitted', state: classifyPrompt(holding), taken: true },
+  );
+  assert.equal(dropped.submitted(), 2);
+
+  // Mid-turn, only the spinner animating: still nothing happened to the box. Pressed again.
+  const spinning = watched(busy('✻', 4), (n, read) =>
+    n === 1 ? busy(read % 2 ? '✶' : '✳', 5 + read) : busy('✶', 9, '\x1b[38;5;246m❯\xa0\x1b[39m'),
+  );
+  const mid = await claudeCodeComposer.submitDraft!(spinning.host, KOREAN, async () => true, {
+    confirm: true,
+  });
+  assert.equal(mid.status === 'submitted' && mid.taken, true);
+  assert.equal(spinning.submitted(), 2);
+
+  // Never taken: at most three Enters in all, then said so.
+  const stuck = watched(holding, () => holding);
+  assert.deepEqual(
+    await claudeCodeComposer.submitDraft!(stuck.host, KOREAN, async () => true, {
+      confirm: true,
+    }),
+    { status: 'submitted', state: classifyPrompt(holding), taken: false },
+  );
+  assert.equal(stuck.submitted(), 3);
+  // Watched about as long as a send's own settling moment, no longer.
+  assert.ok(stuck.waited() >= 2500 && stuck.waited() <= 3500, `${stuck.waited()}`);
+});
+
+test('Enter is never pressed again once the screen reacted, or when it is no longer safe', async () => {
+  // Claude reacted (its turn row, a hook line) while the box still draws the text: it is at it.
+  // Waited for, never pressed again, then reported as still there.
+  const reacting = watched(holding, () =>
+    idle(`\x1b[39m❯\xa0${KOREAN}`, '  ⎿  UserPromptSubmit hook running…'),
+  );
+  const result = await claudeCodeComposer.submitDraft!(reacting.host, KOREAN, async () => true, {
+    confirm: true,
+  });
+  assert.equal(result.status === 'submitted' && result.taken, false);
+  assert.equal(reacting.submitted(), 1);
+
+  // Moved once and back again: still no second Enter (it may be on its way).
+  const flicker = watched(holding, (_n, read) =>
+    read === 1 ? idle(`\x1b[39m❯\xa0${KOREAN}`, '✻ Thinking…') : holding,
+  );
+  await claudeCodeComposer.submitDraft!(flicker.host, KOREAN, async () => true, { confirm: true });
+  assert.equal(flicker.submitted(), 1);
+
+  // The same Claude is no longer in front (or sending was turned off): no second key.
+  let asks = 0;
+  const gone = watched(holding, () => holding);
+  const lost = await claudeCodeComposer.submitDraft!(gone.host, KOREAN, async () => ++asks <= 1, {
+    confirm: true,
+  });
+  assert.equal(lost.status === 'submitted' && lost.taken, false);
+  assert.equal(gone.submitted(), 1);
+
+  // A dialog or another text right before the second key: no key, the box let go of the text.
+  for (const shown of [tmux(SCREENS.permission), idle(`\x1b[39m❯\xa0${KOREAN}!`)]) {
+    const changed = watched(holding, (_n, read) => (read < 6 ? holding : shown));
+    await claudeCodeComposer.submitDraft!(changed.host, KOREAN, async () => true, {
+      confirm: true,
+    });
+    assert.equal(changed.submitted(), 1);
+  }
+});
+
 const target = (over: Partial<TerminalTarget> = {}): TerminalTarget => ({
   kind: 'tmux',
   label: 'work:1.0',
