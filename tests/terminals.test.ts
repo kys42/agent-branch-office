@@ -3419,7 +3419,7 @@ test('Send as is on Orca text that stayed after Enter says it may be a suggestio
     // Orca reports the suggestion in `draft` like typing; Enter alone submits nothing.
     const { deps, calls } = fakeDeps(dir, { orcaDraft: () => '커밋해줘' });
     await assert.rejects(
-      submitTerminalDraft(orcaLive(), '커밋해줘', deps),
+      submitTerminalDraft(orcaLive(), '커밋해줘', clocked(deps)),
       /Claude 추천 글이면 Enter로는 보내지지 않아요/,
     );
     assert.equal(enters(calls), 1);

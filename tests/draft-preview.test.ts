@@ -445,6 +445,44 @@ test('A failed read after Enter is no answer: never taken for sent', async () =>
   const late = watched(holding, (read) => (read < 3 ? null : emptied));
   const went = await go(late.host);
   assert.equal(went.status === 'submitted' && went.taken, true);
+  // Still there early on, then the reads fail to the end: an old look is no answer, not known.
+  const stale = watched(holding, (read) => (read < 3 ? holding : null));
+  const old = await go(stale.host);
+  assert.equal(old.status === 'submitted' && old.taken, null);
+});
+
+test('A blank screen after Enter (tmux copy mode) is no answer, never a dialog taken for sent', async () => {
+  // tmux reports a pane scrolled back as no text: read as `closed` it would count as taken.
+  const blank: Screen = { text: '' };
+  assert.equal(classifyPrompt(blank).kind, 'closed');
+  const scrolled = watched(holding, (read) => (read < 4 ? blank : holding));
+  const held = await go(scrolled.host);
+  assert.equal(held.status === 'submitted' && held.taken, false);
+  const always = watched(holding, () => blank);
+  const none = await go(always.host);
+  assert.equal(none.status === 'submitted' && none.taken, null);
+  // A real dialog in the box's place still counts as taken.
+  const dialog = watched(holding, () => tmux(SCREENS.permission));
+  const asked = await go(dialog.host);
+  assert.equal(asked.status === 'submitted' && asked.taken, true);
+});
+
+test('A read that hangs after Enter ends with the watch, as no answer', async () => {
+  // The clock is near the deadline when the read goes out; it never answers.
+  let clock = 0;
+  let entered = false;
+  const host: ComposerHost = {
+    styled: true,
+    read: async () => (entered ? new Promise<Screen>(() => {}) : holding),
+    wait: async (ms) => void (clock += ms === 150 ? 2950 : ms),
+    now: () => clock,
+    press: async () => {},
+    submit: async () => void (entered = true),
+  };
+  const started = Date.now();
+  const result = await go(host);
+  assert.equal(result.status === 'submitted' && result.taken, null);
+  assert.ok(Date.now() - started < 1000, 'bounded by the budget left, not by the read');
 });
 
 const target = (over: Partial<TerminalTarget> = {}): TerminalTarget => ({

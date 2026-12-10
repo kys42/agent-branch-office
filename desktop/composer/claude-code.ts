@@ -878,10 +878,33 @@ const TAKE_POLL_MS = 150;
 const TAKE_MS = 3000;
 
 /**
+ * One screen read after Enter, given at most `ms` (the watch's budget left): a read still out
+ * when it runs out is no answer (`null`), so the session's send lock is never held long past the
+ * deadline by a slow host. A failed read is no answer either.
+ */
+async function readWithin(host: ComposerHost, ms: number): Promise<Screen | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ms)));
+  try {
+    return await Promise.race([host.read().catch(() => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A screen that shows nothing at all: no answer about the box. tmux reports a pane scrolled back
+ * (copy mode) this way, and a host may draw a blank frame; a dialog that took the box's place
+ * always shows something.
+ */
+const blank = (screen: Screen) => !screen.text.trim() && !screen.composer;
+
+/**
  * After Enter: whether Claude let go of `expected`. `true`: a look found the box without exactly
- * it (emptied, a queued-message hint, a dialog, other text). `false`: every look that could read
- * the box until the deadline found exactly it. `null`: no look could read the screen at all, so
- * nothing is known. A failed read is no answer either way: the watch goes on.
+ * it (emptied, a queued-message hint, a dialog, other text). `false`: the latest look found
+ * exactly it when the deadline came. `null`: not known — no look could read the box, or the last
+ * ones could not (an earlier "still there" is no answer about the moment the watch ended). A
+ * failed, late or blank read is no answer either way: the watch goes on.
  *
  * Enter is never pressed again here. A screen that did not move cannot tell an Enter that never
  * arrived from one waiting in the input while Claude's event loop is busy (a hook, a long
@@ -891,14 +914,17 @@ const TAKE_MS = 3000;
 async function confirmTaken(host: ComposerHost, expected: string): Promise<boolean | null> {
   const now = host.now ?? Date.now;
   const deadline = now() + TAKE_MS;
+  /** What the latest look said: still there (`true`), or no answer (`false`). */
   let held = false;
   while (now() < deadline) {
     await host.wait(TAKE_POLL_MS);
     if (now() >= deadline) break;
-    const screen = await host.read().catch(() => null);
-    if (!screen) continue;
-    const state = classifyPrompt(screen);
-    if (state.kind === 'unreadable') continue;
+    const screen = await readWithin(host, deadline - now());
+    const state = screen && !blank(screen) ? classifyPrompt(screen) : null;
+    if (!state || state.kind === 'unreadable') {
+      held = false;
+      continue;
+    }
     if (!holdsExactly(state, expected)) return true;
     held = true;
   }
