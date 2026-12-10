@@ -137,6 +137,8 @@ export const desktop: Messages['desktop'] = {
     draftNotSubmitted: (host) => `${host}에 Enter를 보내지 못했어요. 글은 입력창에 그대로 있어요.`,
     draftNotTaken: (host) =>
       `${host}에 Enter를 눌렀지만 입력창에 같은 글이 그대로예요. 터미널을 확인해 주세요.`,
+    draftUnconfirmed: (host) =>
+      `${host}에 Enter를 눌렀지만 화면을 읽지 못해 보내졌는지 확인하지 못했어요. 터미널을 확인해 주세요.`,
     draftNotTakenSuggestion: (host) =>
       `${host}에 Enter를 눌렀지만 입력창에 같은 글이 그대로예요. Claude 추천 글이면 Enter로는 보내지지 않아요. 터미널에서 Tab으로 받은 뒤 보내 주세요.`,
     suggestionUnsupported:

@@ -835,10 +835,8 @@ async function submitDraft(
   options: SubmitConfirmOptions = {},
 ): Promise<DraftSubmitOutcome> {
   let seen: ComposerState = { kind: 'unreadable' };
-  let screen: Screen | null = null;
   const check = async (): Promise<DraftSubmitOutcome | null> => {
-    screen = await host.read();
-    const state = (seen = screen ? classifyPrompt(screen) : { kind: 'unreadable' });
+    const state = (seen = await inspect(host));
     // A cut box shows one row of its text at most, and nothing of what is below it.
     if (state.kind === 'closed' || state.kind === 'cut' || state.kind === 'unreadable')
       return { status: 'refused', reason: state.kind };
@@ -855,7 +853,7 @@ async function submitDraft(
   if (again) return again;
   await host.submit();
   if (!options.confirm) return { status: 'submitted', state: seen };
-  const taken = await confirmTaken(host, expected, proceed, still(screen!));
+  const taken = await confirmTaken(host, expected);
   return { status: 'submitted', state: seen, taken };
 }
 
@@ -870,78 +868,41 @@ function holdsExactly(
 /** Reads after Enter, this far apart, for the box to let go of the text. */
 const TAKE_POLL_MS = 150;
 /**
- * Reads in all (about 3 s): as long as a send itself allows the box to keep drawing what it
- * submitted (`SUBMIT_SETTLE`). Claude Code clears the box on the frame that takes the message,
- * but that frame can come late: a long transcript to redraw, `prompt.submit` hooks and mods, a
- * built-in terminal's screen read going through its daemon. Three reads (0.45 s), as before,
- * called such a message "not taken" while it was on its way (#508).
+ * How long after Enter the box is watched, by the clock (reads included): as long as a send
+ * itself allows the box to keep drawing what it submitted (`SUBMIT_SETTLE`). Claude Code clears
+ * the box on the frame that takes the message, but that frame can come late: a long transcript
+ * to redraw, `prompt.submit` hooks and mods, a built-in terminal's screen read going through its
+ * daemon. Three reads (0.45 s), as before, called such a message "not taken" while it was on its
+ * way (#508).
  */
-const TAKE_POLLS = 20;
-/** Reads of a screen that did not move at all, after Enter, before Enter may go once more. */
-const QUIET_POLLS = 6;
-/** Enter, the first included, at most this many times. */
-const MAX_ENTERS = 3;
+const TAKE_MS = 3000;
 
 /**
- * The screen as compared for "nothing happened": what animates while Claude works (the
- * spinner's glyph, elapsed seconds, token counts) and trailing spaces are left out, so a busy
- * turn's spinner alone is no reaction, while a message taken in (its row in the transcript, the
- * spinner showing up, a queued row, a dialog, the box emptied) always is. The composer reported
- * apart (Orca's `draft`) counts as part of it.
+ * After Enter: whether Claude let go of `expected`. `true`: a look found the box without exactly
+ * it (emptied, a queued-message hint, a dialog, other text). `false`: every look that could read
+ * the box until the deadline found exactly it. `null`: no look could read the screen at all, so
+ * nothing is known. A failed read is no answer either way: the watch goes on.
+ *
+ * Enter is never pressed again here. A screen that did not move cannot tell an Enter that never
+ * arrived from one waiting in the input while Claude's event loop is busy (a hook, a long
+ * redraw): a second one could send the text twice, send queued messages at once, or pick a
+ * menu's default. Still there at the end, it is said so; [Send as is] stays for the person.
  */
-function still(screen: Screen): string {
-  return `${screen.text}\n${screen.composer ?? ''}`
-    .replace(/[0-9·✢✳✶✻✽✺*]/g, '')
-    .replace(/[ \t\u00a0]+$/gm, '');
-}
-
-/**
- * After Enter: whether Claude let go of `expected` (`before`: the screen right before the key, as
- * `still` reads it). The box emptying, a queued row taking its place, a dialog or anything else
- * where the text was: taken. Still holding exactly it, the screen otherwise moved (the
- * transcript, a hook's line, a spinner's words): Claude is at it, so it is only waited for.
- * Still holding exactly it with nothing on screen moved at all for `QUIET_POLLS` reads: that
- * Enter never reached the prompt (dropped while the program was busy redrawing, as reported in
- * #508). Only then Enter goes once more, right after `proceed` and a fresh look that finds the
- * box still exactly as it was, up to `MAX_ENTERS` in all. Since a message Claude took in shows
- * on screen at once (the box, or the transcript), and Enter on a box it already emptied submits
- * nothing, the text never goes twice.
- */
-async function confirmTaken(
-  host: ComposerHost,
-  expected: string,
-  proceed: () => Promise<boolean>,
-  before: string,
-): Promise<boolean> {
-  let enters = 1;
-  let quiet = 0;
-  let moved = false;
-  for (let poll = 0; poll < TAKE_POLLS; poll++) {
+async function confirmTaken(host: ComposerHost, expected: string): Promise<boolean | null> {
+  const now = host.now ?? Date.now;
+  const deadline = now() + TAKE_MS;
+  let held = false;
+  while (now() < deadline) {
     await host.wait(TAKE_POLL_MS);
-    const screen = await host.read();
-    // Unreadable now: nothing tells it is still there (as before: counted as taken).
-    if (!screen) return true;
-    if (!holdsExactly(classifyPrompt(screen), expected)) return true;
-    if (moved || still(screen) !== before) {
-      moved = true;
-      continue;
-    }
-    if (++quiet < QUIET_POLLS || enters >= MAX_ENTERS) continue;
-    if (!(await proceed())) return false;
-    // Right before the key, once more: the same box, the same screen, nothing else open.
-    const fresh = await host.read();
-    if (!fresh) return true;
-    const state = classifyPrompt(fresh);
+    if (now() >= deadline) break;
+    const screen = await host.read().catch(() => null);
+    if (!screen) continue;
+    const state = classifyPrompt(screen);
+    if (state.kind === 'unreadable') continue;
     if (!holdsExactly(state, expected)) return true;
-    if (!state.whole || still(fresh) !== before) {
-      moved = true;
-      continue;
-    }
-    await host.submit();
-    enters++;
-    quiet = 0;
+    held = true;
   }
-  return false;
+  return held ? false : null;
 }
 
 /** Reads after the accept key, for the box to show the suggestion taken in. */
