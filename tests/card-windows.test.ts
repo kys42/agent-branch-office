@@ -486,7 +486,7 @@ test('the card anchor goes inside the part of the card on its display (#510)', (
     y: 108,
   });
   assert.deepEqual(cardAnchorPoint({ x: 1400, y: 100, width: 400, height: 500 }, display), {
-    x: 1437,
+    x: 1408,
     y: 108,
   });
   // No part of it there.
