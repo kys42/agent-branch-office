@@ -1,6 +1,6 @@
 import { app, BrowserWindow, globalShortcut, screen, type WebContents } from 'electron';
 import type { QuickSwitchContext, QuickSwitchStatus } from '../src/shared/types.js';
-import { cardActivatesApp } from '../src/shared/card-windows.js';
+import { cardActivatesApp, cardAwayKinds } from '../src/shared/card-windows.js';
 import { cardFocusLine, cardReadOutcome } from '../src/shared/card-focus.js';
 import type { SwitchCommand } from '../src/shared/palette-commands.js';
 import { floatLayer } from '../src/shared/popup-window.js';
@@ -15,6 +15,8 @@ import {
   spaceGeneration,
 } from './spaces.js';
 import { quiet } from './quiet.js';
+import { activateAnchored, cardAnchorsNow } from './card-anchor.js';
+import { tagWindow } from './window-kinds.js';
 import { dropAppMenu } from './window-style.js';
 
 /**
@@ -189,6 +191,7 @@ export class QuickSwitchWindow {
         sandbox: true,
       },
     });
+    tagWindow(w, 'switch');
     this.window = w;
     this.ready = false;
     this.showWhenReady = true;
@@ -237,12 +240,29 @@ export class QuickSwitchWindow {
     // A reading of the window server taken a moment ago counts (`recentSpaces`); held back by an
     // old guess alone, it reads now and activates once nothing is on another Space — warming the
     // reading the chosen card goes by as well.
+    // Otherwise (#510) the shortcut is the person's explicit ask to type here: the app is
+    // activated with an anchor on this Space (desktop/card-anchor.ts), so the screen stays.
+    let anchored = false;
     if (process.platform === 'darwin') {
-      if (cardActivatesApp('off', otherWindows(w, recentSpaces()))) app.focus({ steal: true });
-      else if (!app.isActive()) this.activateOnceRead(w);
+      const others = otherWindows(w, recentSpaces());
+      if (cardActivatesApp('off', others)) app.focus({ steal: true });
+      else if (!app.isActive()) {
+        anchored = cardAnchorsNow();
+        if (!anchored) this.activateOnceRead(w);
+        else
+          writeCardFocusLog(
+            cardFocusLine('switch', Date.now(), null, {
+              window: w.id,
+              switchWindow: true,
+              anchored: true,
+              awayKinds: cardAwayKinds(others),
+            }),
+          );
+      }
     }
     w.webContents.send('office:quick-switch', this.options.context());
     w.show();
+    if (anchored) activateAnchored(w);
     w.focus();
     w.webContents.focus();
   }

@@ -103,6 +103,8 @@ export interface OtherAppWindow {
    * (desktop/spaces.ts, #442). Optional: unknown counts as maybe elsewhere.
    */
   here?: boolean;
+  /** What kind of window it is (desktop/window-kinds.ts), for the focus log only. */
+  kind?: string;
 }
 
 /**
@@ -127,7 +129,22 @@ export function cardActivatesApp(pin: CardPin, others: readonly OtherAppWindow[]
  * focus log too: 0 lets a card panel activate the app (`cardActivatesApp`).
  */
 export function cardWindowsAway(others: readonly OtherAppWindow[]) {
-  return others.filter((w) => w.visible && !w.minimized && !w.allSpaces && w.here !== true).length;
+  return others.filter(isAway).length;
+}
+
+const isAway = (w: OtherAppWindow) => w.visible && !w.minimized && !w.allSpaces && w.here !== true;
+
+/**
+ * The kinds of the windows `cardWindowsAway` counts, by how many of each (`office: 1, term: 1`),
+ * for the focus log: which windows held a card back. A window of no known kind is `other`.
+ */
+export function cardAwayKinds(others: readonly OtherAppWindow[]) {
+  const kinds: Record<string, number> = {};
+  for (const w of others.filter(isAway)) {
+    const kind = w.kind ?? 'other';
+    kinds[kind] = (kinds[kind] ?? 0) + 1;
+  }
+  return kinds;
 }
 
 /**

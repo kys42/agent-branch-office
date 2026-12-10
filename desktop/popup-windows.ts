@@ -20,6 +20,7 @@ import {
 import { m } from '../src/shared/i18n/index.js';
 import { quiet } from './quiet.js';
 import { dropAppMenu } from './window-style.js';
+import { tagWindow, type WindowKind } from './window-kinds.js';
 
 /** One kind of popup window: what it shows, its sizes and its own options. */
 export interface PopupKind {
@@ -232,6 +233,7 @@ export class PopupWindows<Target> {
       inactive,
     };
     this.entries.add(e);
+    tagWindow(window, this.kind.hash as WindowKind);
     this.options.secure(window);
     this.options.created?.(window);
     this.setFloat(e, float);

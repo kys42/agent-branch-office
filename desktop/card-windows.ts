@@ -13,6 +13,7 @@ import {
 } from '../src/shared/dock-geometry.js';
 import {
   cardActivatesApp,
+  cardAwayKinds,
   cardWindowsAway,
   cardFloats,
   cardLeftBehind,
@@ -48,6 +49,7 @@ import {
   cardReadsSpaces,
   cardRevealSteals,
   cardShowsFirst,
+  type CardActivation,
   type CardAsk,
   type CardFocusState,
   type CardOrigin,
@@ -75,6 +77,14 @@ import {
   dropAppMenu,
   type CardMaterial,
 } from './window-style.js';
+import {
+  activateAnchored,
+  cardAnchorShown,
+  cardAnchorsNow,
+  isCardAnchor,
+  watchCardAnchor,
+} from './card-anchor.js';
+import { tagWindow, windowKind } from './window-kinds.js';
 
 export type { CardMaterial };
 
@@ -184,6 +194,8 @@ export class CardWindows {
       appActive = false;
       appResigns++;
     });
+    // The anchor goes as the app stops being active or the Space changes (#510).
+    watchCardAnchor();
     this.position = readCardPosition(this.read('card-position.json'));
     this.sizes = new CardSizeMemory(
       readCardSize(this.read('card-size.json')) ?? CARD_SIZE,
@@ -399,10 +411,11 @@ export class CardWindows {
       why,
       activates: cardActivatesApp(e.pin, others),
       appActive: appKitActive(),
+      anchors: cardAnchorsNow(),
     });
     const activated = activation !== 'none';
     if (activation === 'activate') this.noteCached(e, others, why);
-    if (activated) app.focus({ steal: true });
+    if (activated) this.activateApp(e, activation);
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
     const showedFirst = cardShowsFirst({
@@ -424,7 +437,9 @@ export class CardWindows {
       space: spaceGeneration(),
       foreground: foregroundChanges(),
       away: cardWindowsAway(others),
+      awayKinds: cardAwayKinds(others),
       kept: activation === 'keep',
+      anchored: activation === 'anchor',
       ask,
     };
     this.asked = attempt;
@@ -433,6 +448,33 @@ export class CardWindows {
     // before the person's first keys, which would otherwise go to the app in front.
     this.activateOnceRead(e, attempt, others);
     if (why) this.checkFocus(e, why, attempt);
+  }
+  /**
+   * Activates the app for a card (`app.focus({ steal })`). `anchor` (#510): another window of the
+   * app may be on another Space, so an ordinary window of the app is put on the Space on screen
+   * first (desktop/card-anchor.ts) and the card made key, so macOS stays on this Space.
+   */
+  private activateApp(e: Entry, activation: Exclude<CardActivation, 'none'>) {
+    if (activation === 'anchor') this.noteAnchor(e, activateAnchored(e.window));
+    else app.focus({ steal: true });
+  }
+  /** The card smoke, which asks for it, gets where the anchor was put (`agentOfficeCardAnchor`). */
+  private noteAnchor(e: Entry, anchor: BrowserWindow) {
+    const probe = globalThis as {
+      agentOfficeCardReadProbe?: boolean;
+      agentOfficeCardAnchor?: unknown;
+    };
+    if (!probe.agentOfficeCardReadProbe) return;
+    probe.agentOfficeCardAnchor = {
+      id: anchor.id,
+      number: mediaSourceWindow(anchor.getMediaSourceId()),
+      bounds: anchor.getBounds(),
+      visible: cardAnchorShown(),
+      allSpaces: anchor.isVisibleOnAllWorkspaces(),
+      focusable: anchor.isFocusable(),
+      card: mediaSourceWindow(e.window.getMediaSourceId()),
+      cardKey: e.window.isFocused(),
+    };
   }
   /**
    * Activates the app for `attempt` once the window server says no other window of the app is on
@@ -524,8 +566,9 @@ export class CardWindows {
       reading,
       // The app's other windows by window-server number, against what the reading listed.
       windows: BrowserWindow.getAllWindows()
-        .filter((w) => w !== e.window && !w.isDestroyed())
+        .filter((w) => w !== e.window && !w.isDestroyed() && !isCardAnchor(w))
         .map((w) => ({
+          kind: windowKind(w) ?? 'other',
           number: mediaSourceWindow(w.getMediaSourceId()),
           visible: w.isVisible(),
           allSpaces: w.isVisibleOnAllWorkspaces(),
@@ -606,6 +649,8 @@ export class CardWindows {
       away: attempt.away,
       showedFirst: attempt.showedFirst,
       ...(attempt.kept ? { kept: true } : {}),
+      ...(attempt.anchored ? { anchored: true } : {}),
+      ...(attempt.away > 0 ? { awayKinds: attempt.awayKinds } : {}),
     };
   }
   /**
@@ -633,6 +678,7 @@ export class CardWindows {
         // read where the windows are first when that alone holds it back.
         const others = otherWindows(e.window, recentSpaces());
         attempt.away = cardWindowsAway(others);
+        attempt.awayKinds = cardAwayKinds(others);
         const activation = cardActivation({
           platform: process.platform,
           steal: true,
@@ -640,12 +686,14 @@ export class CardWindows {
           why,
           activates: cardActivatesApp(e.pin, others),
           appActive: appKitActive(),
+          anchors: cardAnchorsNow(),
         });
         if (activation !== 'none') {
           attempt.activated = true;
           attempt.kept = activation === 'keep';
+          attempt.anchored = activation === 'anchor';
           if (activation === 'activate') this.noteCached(e, others, why);
-          app.focus({ steal: true });
+          this.activateApp(e, activation);
         } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);
         e.window.focus();
@@ -871,6 +919,7 @@ export class CardWindows {
     // Like the big window: no app Edit menu of its own on Windows/Linux, so Ctrl keys reach the
     // page.
     dropAppMenu(window);
+    tagWindow(window, cardOwnWindow(pin) ? 'card-window' : 'card');
     const e: Entry = {
       window,
       target: null,
@@ -1282,6 +1331,10 @@ interface FocusAttempt {
   away: number;
   /** Activated only to keep the app active for a keyboard choice (`cardActivation` `keep`). */
   kept?: boolean;
+  /** Activated with an anchor on this Space (`cardActivation` `anchor`, #510). */
+  anchored?: boolean;
+  /** The kinds of the windows counted in `away` (`cardAwayKinds`). */
+  awayKinds?: Record<string, number>;
   /** The keyboard choice it was for (the quick switch window that asked). */
   ask?: KeyboardAsk;
 }
@@ -1338,12 +1391,16 @@ const appKitActive = () => (process.platform === 'darwin' ? app.isActive() : nul
  * `listed`: the window server's on-screen windows read just now (desktop/spaces.ts `readSpaces`).
  */
 export function otherWindows(self: BrowserWindow, listed?: Set<number> | null): OtherAppWindow[] {
-  return BrowserWindow.getAllWindows()
-    .filter((w) => w !== self && !w.isDestroyed())
-    .map((w) => ({
-      visible: w.isVisible(),
-      minimized: w.isMinimized(),
-      allSpaces: w.isVisibleOnAllWorkspaces(),
-      here: onThisSpace(w, listed),
-    }));
+  return (
+    BrowserWindow.getAllWindows()
+      // The anchor is only ever on the Space on screen, while the app is active (#510).
+      .filter((w) => w !== self && !w.isDestroyed() && !isCardAnchor(w))
+      .map((w) => ({
+        visible: w.isVisible(),
+        minimized: w.isMinimized(),
+        allSpaces: w.isVisibleOnAllWorkspaces(),
+        here: onThisSpace(w, listed),
+        kind: windowKind(w),
+      }))
+  );
 }

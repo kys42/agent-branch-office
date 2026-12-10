@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cardActivatesApp,
+  cardAwayKinds,
   cardWindowsAway,
   mediaSourceWindow,
   onScreenFailure,
@@ -453,4 +454,21 @@ test('a window-server reading that gave no list says why', () => {
   assert.equal(onScreenFailure({ code: 'ENOENT' }, ''), 'spawn ENOENT');
   assert.equal(onScreenFailure({ signal: 'SIGKILL' }, ''), 'signal SIGKILL');
   assert.equal(onScreenFailure({}, '[1]'), 'failed');
+});
+
+test('the kinds of windows away are counted by kind, unknown as other (#510)', () => {
+  const away = { visible: true, minimized: false, allSpaces: false };
+  assert.deepEqual(
+    cardAwayKinds([
+      { ...away, kind: 'office' },
+      { ...away, kind: 'term' },
+      { ...away, kind: 'term' },
+      { ...away },
+      { ...away, kind: 'office', here: true },
+      { ...away, kind: 'dock', allSpaces: true },
+      { ...away, kind: 'settings', visible: false },
+    ]),
+    { office: 1, term: 2, other: 1 },
+  );
+  assert.deepEqual(cardAwayKinds([]), {});
 });

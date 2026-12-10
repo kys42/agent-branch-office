@@ -52,6 +52,13 @@ function markAway(window: BrowserWindow) {
   away.add(window);
 }
 
+const spaceListeners: (() => void)[] = [];
+
+/** Calls `listener` on every Space change (macOS, once `watchSpaces` started). */
+export function onSpaceChange(listener: () => void) {
+  spaceListeners.push(listener);
+}
+
 /** Starts following Space changes (once, macOS only). */
 export function watchSpaces(platform: NodeJS.Platform = process.platform) {
   if (watching || platform !== 'darwin') return;
@@ -62,6 +69,7 @@ export function watchSpaces(platform: NodeJS.Platform = process.platform) {
       generation++;
       last = null;
       for (const window of BrowserWindow.getAllWindows()) markAway(window);
+      for (const listener of spaceListeners) listener();
     },
   );
   systemPreferences.subscribeWorkspaceNotification(
