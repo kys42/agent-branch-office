@@ -75,6 +75,26 @@ export function cardAnchors(app: { platform: NodeJS.Platform; quiet: boolean; ya
 }
 
 /**
+ * What came of putting the anchor on screen for a card or the quick switch (desktop/card-anchor.ts):
+ * `anchored` — the window server lists it on screen (on the Space shown on its display) and the ask
+ * still stands, so the app was activated; `moot` — the ask no longer stands; `unread` — the window
+ * server could not be read; `elsewhere` — it is not on screen, as over another app's full-screen
+ * Space, where an ordinary window cannot go: not activated, since that could leave the full-screen
+ * Space for another.
+ */
+export type CardAnchorOutcome = 'anchored' | 'moot' | 'unread' | 'elsewhere';
+
+export function cardAnchorOutcome(anchor: {
+  stands: boolean;
+  listed: boolean;
+  onScreen: boolean;
+}): CardAnchorOutcome {
+  if (!anchor.stands) return 'moot';
+  if (!anchor.listed) return 'unread';
+  return anchor.onScreen ? 'anchored' : 'elsewhere';
+}
+
+/**
  * Whether the screen moved to another Space because of an anchored activation: the Space changed
  * within `window` ms of it. The person changing Spaces themselves right after pressing into a card
  * counts too (it cannot be told apart): anchoring then stops for the run, which is only ever the
@@ -201,7 +221,7 @@ export function cardReadsSpaces(card: {
  * a path or text typed.
  */
 export function cardFocusLine(
-  event: CardAsk | 'retry' | 'recheck' | 'keys' | 'read' | 'anchor-yank',
+  event: CardAsk | 'retry' | 'recheck' | 'keys' | 'read' | 'anchor' | 'anchor-yank',
   at: number,
   state: CardFocusState | null,
   extra: {
@@ -212,8 +232,8 @@ export function cardFocusLine(
     via?: CardAsk;
     /** The reading was the quick switch window's own, not a card's. */
     switchWindow?: boolean;
-    /** The quick switch window activated the app with an anchor (#510). */
-    anchored?: boolean;
+    /** What came of an anchor (#510), and the kinds of windows that called for it. */
+    anchor?: CardAnchorOutcome;
     awayKinds?: Record<string, number>;
   } = {},
 ) {

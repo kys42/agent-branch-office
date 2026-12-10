@@ -211,9 +211,10 @@ const readOnScreen: OnScreenReader = () =>
  * Spaces while it was read (the answer is about the Space left). A reading already under way for
  * this Space is shared.
  */
-export function readSpaces(platform: NodeJS.Platform = process.platform) {
+export function readSpaces(platform: NodeJS.Platform = process.platform, fresh = false) {
   if (platform !== 'darwin') return Promise.resolve(null);
-  if (reading?.generation === generation) return reading.done;
+  // `fresh`: a reading started before now may miss a window just ordered in (the card anchor).
+  if (!fresh && reading?.generation === generation) return reading.done;
   const asked = generation;
   const done = readOnScreen().then((ids) => {
     if (reading?.done === done) reading = null;

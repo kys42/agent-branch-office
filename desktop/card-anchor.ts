@@ -1,9 +1,15 @@
 import { app, BrowserWindow } from 'electron';
 import type { Rect } from '../src/shared/dock-geometry.js';
-import { cardAnchors, cardAnchorYanked, cardFocusLine } from '../src/shared/card-focus.js';
+import {
+  cardAnchorOutcome,
+  cardAnchors,
+  cardAnchorYanked,
+  cardFocusLine,
+} from '../src/shared/card-focus.js';
+import { mediaSourceWindow } from '../src/shared/card-windows.js';
 import { writeCardFocusLog } from './card-focus-log.js';
 import { quiet } from './quiet.js';
-import { onSpaceChange, spaceGeneration, watchSpaces } from './spaces.js';
+import { onSpaceChange, readSpaces, spaceGeneration, watchSpaces } from './spaces.js';
 import { tagWindow } from './window-kinds.js';
 
 /**
@@ -112,13 +118,33 @@ export function cardAnchorsNow() {
 
 /**
  * Activates the app for `window` (a card panel, the quick switch) with the anchor on the Space on
- * screen: the anchor first, then `window` made key, then the app activated. Returns the anchor.
+ * screen: the anchor is put there, then the window server is read afresh, and only once it lists
+ * the anchor on screen and `stands()` still holds is `window` made key and the app activated
+ * (`cardAnchorOutcome`). Over another app's full-screen Space an ordinary window cannot join it:
+ * nothing is activated then, and the anchor goes.
  */
-export function activateAnchored(window: BrowserWindow) {
+export async function activateAnchored(window: BrowserWindow, stands: () => boolean) {
   watchCardAnchor();
   const placed = placeCardAnchor(window.getBounds());
-  anchoredAt = { at: Date.now(), space: spaceGeneration(), window: window.id };
+  const space = spaceGeneration();
+  const number = mediaSourceWindow(placed.getMediaSourceId());
+  const listed = await readSpaces(process.platform, true);
+  const outcome = cardAnchorOutcome({
+    stands:
+      !window.isDestroyed() &&
+      window.isVisible() &&
+      !placed.isDestroyed() &&
+      spaceGeneration() === space &&
+      stands(),
+    listed: !!listed,
+    onScreen: number !== null && !!listed?.has(number),
+  });
+  if (outcome !== 'anchored') {
+    dropCardAnchor();
+    return { outcome, anchor: null };
+  }
+  anchoredAt = { at: Date.now(), space, window: window.id };
   window.focus();
   app.focus({ steal: true });
-  return placed;
+  return { outcome, anchor: placed };
 }

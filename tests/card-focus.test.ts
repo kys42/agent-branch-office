@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cardActivation,
+  cardAnchorOutcome,
   cardAnchors,
   cardAnchorYanked,
   cardFocusLine,
@@ -333,4 +334,13 @@ test('the focus log names the kinds of windows away and an anchored activation, 
   assert.deepEqual(line.awayKinds, { office: 1, term: 1 });
   const yank = JSON.parse(cardFocusLine('anchor-yank', 0, null, { window: 4 }));
   assert.deepEqual(Object.keys(yank).sort(), ['event', 't', 'window']);
+});
+
+test('the app is activated over an anchor only once the window server lists it here', () => {
+  const ok = { stands: true, listed: true, onScreen: true };
+  assert.equal(cardAnchorOutcome(ok), 'anchored');
+  // Over another app's full-screen Space an ordinary window does not join it: not activated.
+  assert.equal(cardAnchorOutcome({ ...ok, onScreen: false }), 'elsewhere');
+  assert.equal(cardAnchorOutcome({ ...ok, listed: false, onScreen: false }), 'unread');
+  assert.equal(cardAnchorOutcome({ ...ok, stands: false }), 'moot');
 });

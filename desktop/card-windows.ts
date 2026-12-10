@@ -49,7 +49,6 @@ import {
   cardReadsSpaces,
   cardRevealSteals,
   cardShowsFirst,
-  type CardActivation,
   type CardAsk,
   type CardFocusState,
   type CardOrigin,
@@ -415,7 +414,8 @@ export class CardWindows {
     });
     const activated = activation !== 'none';
     if (activation === 'activate') this.noteCached(e, others, why);
-    if (activated) this.activateApp(e, activation);
+    // An anchor (#510) waits for the window server to list it: activated once the ask stands.
+    if (activated && activation !== 'anchor') app.focus({ steal: true });
     // A card only shown inactive so far (restored, or brought back with its colleague) is shown
     // now as a fresh card is in `revealEntry`, so it takes the keys the same way (#456).
     const showedFirst = cardShowsFirst({
@@ -443,6 +443,7 @@ export class CardWindows {
       ask,
     };
     this.asked = attempt;
+    if (activation === 'anchor') this.anchor(e, attempt);
     // Held back only because another window might be on another Space (as every window may, from
     // the first Space change on): read where they are, and activate as soon as none is elsewhere —
     // before the person's first keys, which would otherwise go to the app in front.
@@ -450,13 +451,31 @@ export class CardWindows {
     if (why) this.checkFocus(e, why, attempt);
   }
   /**
-   * Activates the app for a card (`app.focus({ steal })`). `anchor` (#510): another window of the
-   * app may be on another Space, so an ordinary window of the app is put on the Space on screen
-   * first (desktop/card-anchor.ts) and the card made key, so macOS stays on this Space.
+   * Activates the app for a card with the anchor (#510): another window of the app may be on
+   * another Space, so an ordinary window of the app is put on the Space on screen first and, once
+   * the window server lists it there and the ask still stands, the card made key and the app
+   * activated (desktop/card-anchor.ts), so macOS stays on this Space. Logged as an `anchor` line.
    */
-  private activateApp(e: Entry, activation: Exclude<CardActivation, 'none'>) {
-    if (activation === 'anchor') this.noteAnchor(e, activateAnchored(e.window));
-    else app.focus({ steal: true });
+  private anchor(e: Entry, attempt: FocusAttempt) {
+    void activateAnchored(e.window, () => !this.mootReason(e, attempt)).then(
+      ({ outcome, anchor }) => {
+        if (e.window.isDestroyed()) return;
+        if (!anchor) {
+          attempt.activated = false;
+          attempt.anchored = false;
+        }
+        writeCardFocusLog(
+          cardFocusLine('anchor', Date.now(), null, {
+            window: e.window.id,
+            anchor: outcome,
+            ...(attempt.why === 'switch' ? { via: 'switch' as const } : {}),
+          }),
+        );
+        if (!anchor) return;
+        this.noteAnchor(e, anchor);
+        e.window.webContents.focus();
+      },
+    );
   }
   /** The card smoke, which asks for it, gets where the anchor was put (`agentOfficeCardAnchor`). */
   private noteAnchor(e: Entry, anchor: BrowserWindow) {
@@ -500,7 +519,10 @@ export class CardWindows {
     void readSpaces().then((listed) => {
       if (e.window.isDestroyed()) return;
       const now = listed ? otherWindows(e.window, listed) : others;
-      if (listed) attempt.away = cardWindowsAway(now);
+      if (listed) {
+        attempt.away = cardWindowsAway(now);
+        attempt.awayKinds = cardAwayKinds(now);
+      }
       const outcome = cardReadOutcome({
         listed: !!listed,
         moot: this.mootReason(e, attempt),
@@ -693,7 +715,8 @@ export class CardWindows {
           attempt.kept = activation === 'keep';
           attempt.anchored = activation === 'anchor';
           if (activation === 'activate') this.noteCached(e, others, why);
-          this.activateApp(e, activation);
+          if (activation === 'anchor') this.anchor(e, attempt);
+          else app.focus({ steal: true });
         } else this.activateOnceRead(e, attempt, others, true);
         this.showActive(e);
         e.window.focus();
