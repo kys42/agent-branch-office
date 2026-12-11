@@ -334,9 +334,31 @@ test('An option that cannot be answered from here says why when pressed, and sen
   // Shown, not offered: no checkbox or radio, yet a press is never silent.
   await expect(card.getByRole('radio')).toHaveCount(0);
   await expect(card.getByRole('checkbox')).toHaveCount(0);
-  await card.locator('.request-option.static', { hasText: 'Large' }).click();
+  // A disabled control, reachable by keyboard: Enter says why as a click does, read out too.
+  const large = card.getByRole('button', { name: 'Large' });
+  await expect(large).toHaveAttribute('aria-disabled', 'true');
+  await expect(large).toHaveClass(/blocked/);
+  // Playwright waits for an aria-disabled control to enable: the press is forced, as a person can.
+  await large.click({ force: true });
   await expect(page.locator('.toast')).toContainText('이 요청인지 확실하지 않아요');
+  await page.locator('.toast .icon-btn').click();
+  await card.getByRole('button', { name: 'Small' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.toast')).toContainText('이 요청인지 확실하지 않아요');
+  await expect(card.locator('[aria-live="polite"]')).toContainText('이 요청인지 확실하지 않아요');
   expect(await answers(page)).toEqual([]);
+});
+
+test('While the screen is still being read, the options are shown plainly, not as unanswerable', async ({
+  page,
+}) => {
+  // No view yet: the card is checking, so nothing looks blocked and nothing claims to be a button.
+  await desktop(page, TWO, { view: null as unknown as PromptView });
+  await openCoco(page);
+  const card = page.locator('.request-card');
+  await expect(card).toContainText('Pick a size');
+  await expect(card.locator('.request-option.blocked')).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Large' })).toHaveCount(0);
 });
 
 const planView = (extra: Partial<Extract<PromptView, { status: 'ready' }>> = {}) =>

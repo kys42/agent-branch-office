@@ -12,7 +12,9 @@ export const terminal = {
     busy: 'Working · what you send is queued and picked up as it goes',
     notWaiting: 'Not waiting for input right now',
     /** Its terminal shows a question, plan approval or permission prompt (`waiting`). */
-    prompt: 'A prompt is open in its terminal · answer it on the card or in the terminal',
+    prompt: 'A prompt is open in its terminal · answer it there',
+    /** The card beside the box answers the request (a local Claude session, desktop). */
+    promptCard: 'A prompt is open in its terminal · answer it on the card or in the terminal',
     /** Only its Orca tab was found: jump there, nothing is typed. */
     tabOnly: 'Its Orca tab is still open, but the agent is not running there · nothing can be sent',
     direct: (host: string) => `Typed straight into the ${host} terminal`,

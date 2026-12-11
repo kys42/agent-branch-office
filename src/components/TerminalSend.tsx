@@ -1,7 +1,6 @@
 import { useRef } from 'react';
 import { CornerDownLeft, Loader, Terminal } from 'lucide-react';
 import type { SendResult, TerminalTarget } from '../shared/types';
-import { m } from '../shared/i18n';
 import { useI18n } from '../lib/i18n';
 import { platformKeys } from '../lib/platform';
 import { useComposerSend, type ComposerSender } from '../lib/useComposerSend';
@@ -13,41 +12,11 @@ import { TerminalDraftPreview } from './TerminalDraftPreview';
 import { useTerminalDraft } from '../lib/useTerminalDraft';
 import { previewsTarget } from '../lib/terminalDraft';
 
+import { HOSTS, targetLine, targetPlaceholder } from '../lib/terminalTargetText';
+
+export { HOSTS, targetLine, targetPlaceholder } from '../lib/terminalTargetText';
+
 const quiet = () => {};
-
-export const HOSTS: Record<TerminalTarget['kind'], string> = {
-  orca: 'Orca',
-  tmux: 'tmux',
-  codex: 'Codex',
-  get builtin() {
-    return m().launch.destination.builtin;
-  },
-};
-
-/** One line naming where the text goes, shared by the card and the bubble quick reply. */
-export function targetLine(target: TerminalTarget, privacy: boolean) {
-  const host = target.codexRemote
-    ? m().federation.codexRemoteRoute
-    : target.desktop
-      ? 'Codex Desktop'
-      : HOSTS[target.kind];
-  if (target.remoteOffice)
-    return `${privacy ? m().federation.remoteOffice : target.remoteOffice} · ${host}`;
-  if (target.desktop) return host;
-  if (target.queues) return m().terminal.queueLine(host);
-  return privacy || !target.label ? host : `${host} · ${target.label}`;
-}
-
-export function targetPlaceholder(target: TerminalTarget) {
-  const text = m().terminal.placeholder;
-  if (target.desktop) return text.desktop;
-  if (target.queues) return text.queues;
-  if (target.tabOnly) return text.tabOnly;
-  // A question or approval on its screen: answered on the card (or there), not by a message.
-  if (!target.canSend) return target.status === 'waiting' ? text.prompt : text.notWaiting;
-  // Mid-turn Claude queues what is typed, so a follow-up can steer the work in progress.
-  return target.status === 'busy' ? text.busy : text.direct(HOSTS[target.kind]);
-}
 
 /**
  * A follow-up typed into the colleague's live terminal, exactly as if typed there.
@@ -66,6 +35,7 @@ export function TerminalSend({
   remoteOffice,
   onRefresh,
   draftPreview,
+  answersHere = false,
 }: {
   /** Where it goes, as last seen; null while none was found (the send looks again). */
   target: TerminalTarget | null;
@@ -80,6 +50,8 @@ export function TerminalSend({
   draftKey: string;
   remoteOffice?: string;
   onRefresh?: () => void;
+  /** The card beside this box answers the open request (see `targetPlaceholder`). */
+  answersHere?: boolean;
   /**
    * Shows what sits in the session's terminal input box (typed there, not sent) above this box,
    * with [Send as is] and [Edit in card]. `onSubmitted` gets the text that went, for its receipt.
@@ -187,7 +159,7 @@ export function TerminalSend({
           rows={chat ? 1 : 2}
           maxLength={4000}
           value={text}
-          placeholder={`${target ? targetPlaceholder(target) : t.terminal.placeholder.unknown} · ${chat ? t.terminal.replyKeys : platformKeys(t.terminal.sendShortcut)}`}
+          placeholder={`${target ? targetPlaceholder(target, { answersHere }) : t.terminal.placeholder.unknown} · ${chat ? t.terminal.replyKeys : platformKeys(t.terminal.sendShortcut)}`}
           onChange={(e) => reply.setText(e.target.value)}
           onKeyDown={(e) => {
             const sends = chat ? !e.shiftKey : e.metaKey || e.ctrlKey;

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckSquare,
   ClipboardList,
@@ -46,14 +46,20 @@ export function RequestCard({
   target,
   notify,
   demo = false,
+  onAnswerable,
 }: {
   session: Session;
   /** The live terminal as last seen; null when none was found. */
   target: TerminalTarget | null;
   notify: (message: string) => void;
   demo?: boolean;
+  /** Told whether the card shows answer controls now (the chat box below says so). */
+  onAnswerable?: (answerable: boolean) => void;
 }) {
   const asking = openRequest(session);
+  useEffect(() => {
+    if (!asking) onAnswerable?.(false);
+  }, [!asking, onAnswerable]);
   if (!asking) return null;
   // A new request starts with nothing picked.
   return (
@@ -65,6 +71,7 @@ export function RequestCard({
       target={target}
       notify={notify}
       demo={demo}
+      onAnswerable={onAnswerable}
     />
   );
 }
@@ -76,6 +83,7 @@ function RequestBody({
   target,
   notify,
   demo,
+  onAnswerable,
 }: {
   sessionId: string;
   eventId: string;
@@ -83,6 +91,7 @@ function RequestBody({
   target: TerminalTarget | null;
   notify: (message: string) => void;
   demo: boolean;
+  onAnswerable?: (answerable: boolean) => void;
 }) {
   const { t } = useI18n();
   const c = t.prompts.card;
@@ -99,6 +108,12 @@ function RequestBody({
       : null;
   const answered = !!shown && sent.includes(shown.callId);
   const ready = shown && !answered ? shown : null;
+  // What a press on an option that cannot be answered said, for screen readers too.
+  const [explained, setExplained] = useState<{ text: string; n: number } | null>(null);
+  useEffect(() => {
+    onAnswerable?.(!!ready);
+  }, [!!ready, onAnswerable]);
+  useEffect(() => () => onAnswerable?.(false), [onAnswerable]);
   const send = async (picked: Picked) => {
     // Once per call, and one at a time (a double click never sends twice).
     if (!ready || busy.current || sent.includes(ready.callId)) return;
@@ -131,6 +146,8 @@ function RequestBody({
               : view.status === 'unavailable'
                 ? view.message
                 : t.prompts.unavailable.mismatch;
+  // Still reading the screen, or already sent: shown plainly, not as unanswerable.
+  const blocked = why && why !== c.checking && why !== c.sent ? why : null;
   return (
     <div className={`request-card kind-${request.kind}`} role="group" aria-label={c.region}>
       {request.kind === 'question' ? (
@@ -142,9 +159,12 @@ function RequestBody({
           noText={ready?.noText ?? []}
           chat={!!ready?.chat}
           sending={sending}
-          why={why}
+          why={blocked}
           onAnswer={send}
-          onBlocked={(message) => notify(message)}
+          onBlocked={(message) => {
+            notify(message);
+            setExplained((last) => ({ text: message, n: (last?.n ?? 0) + 1 }));
+          }}
         />
       ) : request.kind === 'plan' ? (
         <Plan request={request} />
@@ -184,6 +204,10 @@ function RequestBody({
         </small>
       )}
       {!sending && why && <small className="request-status">{why}</small>}
+      {/* Announced on every press (the key makes a repeat a new announcement). */}
+      <span className="sr-only" aria-live="polite">
+        {explained && <span key={explained.n}>{explained.text}</span>}
+      </span>
     </div>
   );
 }
@@ -292,15 +316,28 @@ function Questions({
                       >
                         {body}
                       </button>
-                    ) : (
-                      // Not a button (nothing is sent), yet a press is never silent: it says why.
+                    ) : why ? (
+                      // Not offered (nothing is sent), yet a press is never silent: it says why.
+                      // A disabled-looking control rather than a button, so no option reads as
+                      // answerable; focusable, and Enter or Space say why as a click does.
                       <div
-                        className="request-option static"
-                        title={why ?? undefined}
-                        onClick={why ? () => onBlocked(why) : undefined}
+                        className="request-option static blocked"
+                        role="button"
+                        tabIndex={0}
+                        aria-disabled="true"
+                        aria-description={why}
+                        title={why}
+                        onClick={() => onBlocked(why)}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter' && e.key !== ' ') return;
+                          e.preventDefault();
+                          onBlocked(why);
+                        }}
                       >
                         {body}
                       </div>
+                    ) : (
+                      <div className="request-option static">{body}</div>
                     )}
                     <Preview option={o} />
                   </li>
