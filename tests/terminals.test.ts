@@ -3191,11 +3191,78 @@ test('Send as is presses nothing when the box changed, closed, or Claude is not 
   });
 });
 
+/** A clock that moves only by the deps' waits: a watch after Enter ends at once in tests. */
+function clocked(deps: TerminalDeps) {
+  let clock = 0;
+  deps.wait = async (ms) => void (clock += ms);
+  deps.now = () => clock;
+  return deps;
+}
+
 test('Send as is says so when Enter left the text in the box, and never presses twice', async () => {
   await withSessions({ '4242.json': record(4242) }, async (dir) => {
     const box = draftBox('go on', { taken: false });
     const { deps, calls } = fakeDeps(dir, { screen: box.screen, fail: box.fail });
-    await assert.rejects(submitTerminalDraft(tmuxLive(), 'go on', deps), /같은 글이 그대로예요/);
+    await assert.rejects(
+      submitTerminalDraft(tmuxLive(), 'go on', clocked(deps)),
+      /같은 글이 그대로예요/,
+    );
+    // Watched about 3 s by the clock (#508), one Enter only: a screen cannot tell an Enter lost
+    // from one waiting in a busy program.
+    assert.equal(enters(calls), 1);
+    assert.ok(captures(calls) > 10);
+    assert.ok(!typedAny(calls) && !calls.some((c) => clears(c.args)));
+  });
+});
+
+test('Send as is waits for a box that lets go late: one Enter, sent (#508)', async () => {
+  // Taken, but drawn late (a long transcript, a hook): its turn shows above while the box still
+  // draws the text well past the old three reads.
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    let since = -1;
+    const { deps, calls } = fakeDeps(dir, {
+      screen: () => {
+        if (since < 0) return claudeScreen('go on');
+        if (since++ > 8) return claudeScreen('');
+        return claudeScreen('go on').replace('⏺ Done.', '⏺ Done.\n\n❯ go on\n\n✻ Thinking…');
+      },
+      fail: (_file, args) => {
+        if (args.includes('send-keys') && args.includes('Enter')) since = 0;
+        return undefined;
+      },
+    });
+    const result = await submitTerminalDraft(tmuxLive(), 'go on', clocked(deps));
+    assert.equal(result.status, 'sent');
+    assert.equal(result.status === 'sent' && result.message, 'tmux work:1.0에 보냈어요');
+    assert.equal(enters(calls), 1);
+  });
+  // Mid-turn: queued, told by the record as checked before Enter.
+  await withSessions({ '4242.json': record(4242, { status: 'busy' }) }, async (dir) => {
+    const box = draftBox('go on');
+    const { deps, calls } = fakeDeps(dir, { screen: box.screen, fail: box.fail });
+    const result = await submitTerminalDraft(tmuxLive('busy'), 'go on', clocked(deps));
+    assert.equal(result.status, 'sent');
+    assert.match(result.status === 'sent' ? result.message : '', /대기열/);
+    assert.equal(enters(calls), 1);
+  });
+});
+
+test('Send as is never reports a screen it could not read after Enter as sent', async () => {
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    // The two looks before Enter read; every one after fails.
+    let entered = false;
+    const { deps, calls } = fakeDeps(dir, {
+      screen: () => claudeScreen('go on'),
+      fail: (_file, args) => {
+        if (args.includes('send-keys') && args.includes('Enter')) entered = true;
+        else if (entered && args.includes('capture-pane')) return new Error('gone');
+        return undefined;
+      },
+    });
+    await assert.rejects(
+      submitTerminalDraft(tmuxLive(), 'go on', clocked(deps)),
+      /화면을 읽지 못해 보내졌는지 확인하지 못했어요/,
+    );
     assert.equal(enters(calls), 1);
   });
 });
@@ -3352,7 +3419,7 @@ test('Send as is on Orca text that stayed after Enter says it may be a suggestio
     // Orca reports the suggestion in `draft` like typing; Enter alone submits nothing.
     const { deps, calls } = fakeDeps(dir, { orcaDraft: () => '커밋해줘' });
     await assert.rejects(
-      submitTerminalDraft(orcaLive(), '커밋해줘', deps),
+      submitTerminalDraft(orcaLive(), '커밋해줘', clocked(deps)),
       /Claude 추천 글이면 Enter로는 보내지지 않아요/,
     );
     assert.equal(enters(calls), 1);

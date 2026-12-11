@@ -327,6 +327,164 @@ test('An indent changed after the preview is a change: no Enter (Python, YAML)',
   );
 });
 
+/**
+ * A box watched after Enter (#508). `after(read)`: what the screen shows at the `read`-th look
+ * since Enter (0 = the first), `null` for a failed read, `'throw'` for a read that throws.
+ * Before Enter, `before`. The clock moves only by waits and by `readMs` per read after Enter.
+ */
+function watched(before: Screen, after: (read: number) => Screen | null | 'throw', readMs = 0) {
+  let submitted = 0;
+  let since = 0;
+  let clock = 0;
+  const host: ComposerHost = {
+    styled: true,
+    read: async () => {
+      if (!submitted) return before;
+      clock += readMs;
+      const shown = after(since++);
+      if (shown === 'throw') throw new Error('the daemon did not answer');
+      return shown;
+    },
+    wait: async (ms) => void (clock += ms),
+    now: () => clock,
+    press: async () => {
+      throw new Error('nothing is typed or deleted');
+    },
+    submit: async () => {
+      submitted++;
+      since = 0;
+    },
+  };
+  return { host, submitted: () => submitted, clock: () => clock, reads: () => since };
+}
+
+/** The draft reported in #508, as Claude Code draws it with its turn above (tmux). */
+const KOREAN = 'ㅇㅇ 그걸로 문서 다시 써줘';
+const idle = (prompt: string, ...above: string[]) =>
+  tmux(
+    [
+      '⏺ 문서 초안을 정리했어요.',
+      ...above,
+      `\x1b[38;5;244m${RULE}`,
+      prompt,
+      `\x1b[38;5;244m${RULE}`,
+      '',
+      FOOT,
+      '',
+    ].join('\n'),
+  );
+const holding = idle(`\x1b[39m❯\xa0${KOREAN}`);
+const emptied = idle('\x1b[38;5;246m❯\xa0\x1b[39m', `\x1b[39m❯ ${KOREAN}`, '', '✻ Thinking… (1s)');
+const confirm = { confirm: true };
+const go = (host: ComposerHost) =>
+  claudeCodeComposer.submitDraft!(host, KOREAN, async () => true, confirm);
+
+test('After Enter, a box slow to let go is waited for, not called "not taken" (#508)', async () => {
+  // Taken at once but redrawn late: its turn shows above (a row at column 0, never the box), the
+  // box still drawn full well past the old three reads. One Enter, and it went.
+  const slow = watched(holding, (read) =>
+    read < 12 ? idle(`\x1b[39m❯\xa0${KOREAN}`, `\x1b[39m❯ ${KOREAN}`) : emptied,
+  );
+  assert.deepEqual(await go(slow.host), {
+    status: 'submitted',
+    state: classifyPrompt(holding),
+    taken: true,
+  });
+  assert.equal(slow.submitted(), 1);
+
+  // Queued mid-turn: the box shows the queued-message hint. Taken, with one Enter.
+  const queued = watched(holding, () =>
+    idle('\x1b[39m❯\xa0\x1b[2mPress up to edit queued messages\x1b[0m', '✶ Writing… (5s)'),
+  );
+  const mid = await go(queued.host);
+  assert.equal(mid.status, 'submitted');
+  assert.equal(mid.status === 'submitted' && mid.taken, true);
+  assert.equal(queued.submitted(), 1);
+
+  // Not asked to confirm: Enter, nothing watched (the caller checks, as before).
+  const plain = watched(holding, () => emptied);
+  assert.deepEqual(await claudeCodeComposer.submitDraft!(plain.host, KOREAN, async () => true), {
+    status: 'submitted',
+    state: classifyPrompt(holding),
+  });
+  assert.equal(plain.reads(), 0);
+});
+
+test('Still there when the watch ends: not taken, and Enter is never pressed again', async () => {
+  // A screen that never moved cannot tell a lost Enter from one waiting in a busy program: one
+  // Enter only, then said so.
+  const stuck = watched(holding, () => holding);
+  assert.deepEqual(await go(stuck.host), {
+    status: 'submitted',
+    state: classifyPrompt(holding),
+    taken: false,
+  });
+  assert.equal(stuck.submitted(), 1);
+  assert.ok(stuck.clock() >= 3000 && stuck.clock() < 3300, `${stuck.clock()}`);
+
+  // The deadline is the clock's, slow reads included: no more looks once 3 s are over.
+  const slowReads = watched(holding, () => holding, 1000);
+  await go(slowReads.host);
+  assert.ok(slowReads.reads() <= 3, `${slowReads.reads()} reads`);
+  assert.ok(slowReads.clock() < 4500, `${slowReads.clock()}`);
+});
+
+test('A failed read after Enter is no answer: never taken for sent', async () => {
+  // Reads failing (null, or throwing) then the box still full: not taken.
+  const flaky = watched(holding, (read) => (read < 4 ? (read % 2 ? 'throw' : null) : holding));
+  const held = await go(flaky.host);
+  assert.equal(held.status === 'submitted' && held.taken, false);
+  // Nothing could be read at all: not known (null), never `true`.
+  for (const fail of [() => null, () => 'throw' as const]) {
+    const blind = watched(holding, fail);
+    const result = await go(blind.host);
+    assert.equal(result.status === 'submitted' && result.taken, null);
+    assert.equal(blind.submitted(), 1);
+  }
+  // A failed read, then the box emptied: taken.
+  const late = watched(holding, (read) => (read < 3 ? null : emptied));
+  const went = await go(late.host);
+  assert.equal(went.status === 'submitted' && went.taken, true);
+  // Still there early on, then the reads fail to the end: an old look is no answer, not known.
+  const stale = watched(holding, (read) => (read < 3 ? holding : null));
+  const old = await go(stale.host);
+  assert.equal(old.status === 'submitted' && old.taken, null);
+});
+
+test('A blank screen after Enter (tmux copy mode) is no answer, never a dialog taken for sent', async () => {
+  // tmux reports a pane scrolled back as no text: read as `closed` it would count as taken.
+  const blank: Screen = { text: '' };
+  assert.equal(classifyPrompt(blank).kind, 'closed');
+  const scrolled = watched(holding, (read) => (read < 4 ? blank : holding));
+  const held = await go(scrolled.host);
+  assert.equal(held.status === 'submitted' && held.taken, false);
+  const always = watched(holding, () => blank);
+  const none = await go(always.host);
+  assert.equal(none.status === 'submitted' && none.taken, null);
+  // A real dialog in the box's place still counts as taken.
+  const dialog = watched(holding, () => tmux(SCREENS.permission));
+  const asked = await go(dialog.host);
+  assert.equal(asked.status === 'submitted' && asked.taken, true);
+});
+
+test('A read that hangs after Enter ends with the watch, as no answer', async () => {
+  // The clock is near the deadline when the read goes out; it never answers.
+  let clock = 0;
+  let entered = false;
+  const host: ComposerHost = {
+    styled: true,
+    read: async () => (entered ? new Promise<Screen>(() => {}) : holding),
+    wait: async (ms) => void (clock += ms === 150 ? 2950 : ms),
+    now: () => clock,
+    press: async () => {},
+    submit: async () => void (entered = true),
+  };
+  const started = Date.now();
+  const result = await go(host);
+  assert.equal(result.status === 'submitted' && result.taken, null);
+  assert.ok(Date.now() - started < 1000, 'bounded by the budget left, not by the read');
+});
+
 const target = (over: Partial<TerminalTarget> = {}): TerminalTarget => ({
   kind: 'tmux',
   label: 'work:1.0',

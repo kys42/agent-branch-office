@@ -89,6 +89,8 @@ export interface TerminalDeps extends ClaudeLiveDeps {
   codexHome: string;
   bin: (name: 'orca' | 'tmux' | 'codex') => string;
   wait: (ms: number) => Promise<void>;
+  /** The clock a watch after Enter keeps its deadline by (absent: `Date.now`). */
+  now?: () => number;
   /** The built-in terminal (#401): looked up and typed into, never started from here. */
   builtin?: BuiltinTerminals;
   /** Claude's process-record folder, read by the absence check (tests count the reads). */
@@ -735,14 +737,29 @@ async function submitDraftNow(
       options.suggestion ? t.suggestionUnsupported : t.unsupportedAgent(composer.agent),
     );
   let status: string | undefined;
+  /** The record's state as last checked before the first Enter: queued or not is told by it. */
+  let entered: string | undefined;
+  const keyed: ComposerHost = {
+    ...io,
+    submit: async () => {
+      entered ??= status;
+      await io.submit();
+    },
+  };
   let outcome: Awaited<ReturnType<NonNullable<ComposerAdapter['submitDraft']>>>;
   try {
-    outcome = await submit(io, expected, async () => {
-      // The record and the foreground last, as before a send's Enter; then the setting.
-      const again = await current();
-      status = again?.status;
-      return !!again && (await (options.allowed?.() ?? true));
-    });
+    outcome = await submit(
+      keyed,
+      expected,
+      async () => {
+        // The record and the foreground last, as before a send's Enter; then the setting.
+        const again = await current();
+        status = again?.status;
+        return !!again && (await (options.allowed?.() ?? true));
+      },
+      // The adapter watches its box after Enter, by the clock, a few seconds (#508).
+      { confirm: true },
+    );
   } catch (error) {
     // Enter itself failed: the text is still in the box, as it was.
     if (error instanceof TerminalInputError)
@@ -796,14 +813,22 @@ async function submitDraftNow(
     went.kind === 'draft' && went.logical !== undefined ? { logical: went.logical } : {};
   // Whatever the app once typed there and left is gone with it.
   typedMemory(deps).drop(live.process.sessionId);
-  // The box empties as Claude takes it (mid-turn too: queued above the box). Still holding
-  // exactly the text after a moment, it was not taken: said so, never pressed again.
-  let taken = false;
-  for (let tries = 0; !taken && tries < 3; tries++) {
-    await deps.wait(150);
-    const state = await composer.inspect(io);
-    taken = !(holdsText(state) && (state.rows ?? state.text) === expected);
+  // The box empties as Claude takes it (mid-turn too: queued above the box). The adapter
+  // watched it after Enter (`taken`); one that does not is checked here a moment. Enter is never
+  // pressed again: a screen cannot tell an Enter lost from one waiting in a busy program (#508).
+  let taken = outcome.taken;
+  if (taken === undefined) {
+    taken = null;
+    for (let tries = 0; taken !== true && tries < 3; tries++) {
+      await deps.wait(150);
+      const state = await composer.inspect(io).catch(() => ({ kind: 'unreadable' }) as const);
+      // An unreadable look is no answer either way: never a receipt.
+      if (state.kind !== 'unreadable')
+        taken = !(holdsText(state) && (state.rows ?? state.text) === expected);
+    }
   }
+  // Nothing on screen could be read after Enter: not known to have gone.
+  if (taken === null) throw new TerminalInputError(t.draftUnconfirmed(where));
   if (!taken)
     throw new TerminalInputError(
       // Text this screen cannot tell from the suggestion: Enter does not take a suggestion.
@@ -815,7 +840,7 @@ async function submitDraftNow(
   const message =
     after?.status === 'waiting'
       ? t.sentThenPrompt(where)
-      : status === 'busy'
+      : entered === 'busy'
         ? t.queued(where)
         : sentTo(host);
   return { status: 'sent', message, ...logical };
@@ -1084,6 +1109,7 @@ export function composerHost(host: TerminalHost, deps: TerminalDeps): ComposerHo
     styled: io.styled,
     read: () => io.read(),
     wait: deps.wait,
+    ...(deps.now && { now: deps.now }),
     async press(keys) {
       if (!keys.length) return;
       await io.keys(keys);

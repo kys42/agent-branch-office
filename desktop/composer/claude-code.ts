@@ -8,6 +8,7 @@ import {
   type ComposerHost,
   type ComposerState,
   type DraftSubmitOutcome,
+  type SubmitConfirmOptions,
 } from './types.js';
 
 export { drawn };
@@ -831,6 +832,7 @@ async function submitDraft(
   host: ComposerHost,
   expected: string,
   proceed: () => Promise<boolean>,
+  options: SubmitConfirmOptions = {},
 ): Promise<DraftSubmitOutcome> {
   let seen: ComposerState = { kind: 'unreadable' };
   const check = async (): Promise<DraftSubmitOutcome | null> => {
@@ -840,8 +842,7 @@ async function submitDraft(
       return { status: 'refused', reason: state.kind };
     // Exactly as previewed, indents and wrapping included (`rows`, untrimmed): an indent
     // changed there (Python, YAML) or a resized box re-wrapping is another text, shown again.
-    if (!holdsText(state) || (state.rows ?? state.text) !== expected)
-      return { status: 'changed', state };
+    if (!holdsExactly(state, expected)) return { status: 'changed', state };
     if (!state.whole) return { status: 'refused', reason: 'partial' };
     return null;
   };
@@ -851,7 +852,83 @@ async function submitDraft(
   const again = await check();
   if (again) return again;
   await host.submit();
-  return { status: 'submitted', state: seen };
+  if (!options.confirm) return { status: 'submitted', state: seen };
+  const taken = await confirmTaken(host, expected);
+  return { status: 'submitted', state: seen, taken };
+}
+
+/** The box holds exactly `expected`, indents and wrapping included (`rows`, untrimmed). */
+function holdsExactly(
+  state: ComposerState,
+  expected: string,
+): state is Extract<ComposerState, { kind: 'draft' | 'unknown' }> {
+  return holdsText(state) && (state.rows ?? state.text) === expected;
+}
+
+/** Reads after Enter, this far apart, for the box to let go of the text. */
+const TAKE_POLL_MS = 150;
+/**
+ * How long after Enter the box is watched, by the clock (reads included): as long as a send
+ * itself allows the box to keep drawing what it submitted (`SUBMIT_SETTLE`). Claude Code clears
+ * the box on the frame that takes the message, but that frame can come late: a long transcript
+ * to redraw, `prompt.submit` hooks and mods, a built-in terminal's screen read going through its
+ * daemon. Three reads (0.45 s), as before, called such a message "not taken" while it was on its
+ * way (#508).
+ */
+const TAKE_MS = 3000;
+
+/**
+ * One screen read after Enter, given at most `ms` (the watch's budget left): a read still out
+ * when it runs out is no answer (`null`), so the session's send lock is never held long past the
+ * deadline by a slow host. A failed read is no answer either.
+ */
+async function readWithin(host: ComposerHost, ms: number): Promise<Screen | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ms)));
+  try {
+    return await Promise.race([host.read().catch(() => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A screen that shows nothing at all: no answer about the box. tmux reports a pane scrolled back
+ * (copy mode) this way, and a host may draw a blank frame; a dialog that took the box's place
+ * always shows something.
+ */
+const blank = (screen: Screen) => !screen.text.trim() && !screen.composer;
+
+/**
+ * After Enter: whether Claude let go of `expected`. `true`: a look found the box without exactly
+ * it (emptied, a queued-message hint, a dialog, other text). `false`: the latest look found
+ * exactly it when the deadline came. `null`: not known — no look could read the box, or the last
+ * ones could not (an earlier "still there" is no answer about the moment the watch ended). A
+ * failed, late or blank read is no answer either way: the watch goes on.
+ *
+ * Enter is never pressed again here. A screen that did not move cannot tell an Enter that never
+ * arrived from one waiting in the input while Claude's event loop is busy (a hook, a long
+ * redraw): a second one could send the text twice, send queued messages at once, or pick a
+ * menu's default. Still there at the end, it is said so; [Send as is] stays for the person.
+ */
+async function confirmTaken(host: ComposerHost, expected: string): Promise<boolean | null> {
+  const now = host.now ?? Date.now;
+  const deadline = now() + TAKE_MS;
+  /** What the latest look said: still there (`true`), or no answer (`false`). */
+  let held = false;
+  while (now() < deadline) {
+    await host.wait(TAKE_POLL_MS);
+    if (now() >= deadline) break;
+    const screen = await readWithin(host, deadline - now());
+    const state = screen && !blank(screen) ? classifyPrompt(screen) : null;
+    if (!state || state.kind === 'unreadable') {
+      held = false;
+      continue;
+    }
+    if (!holdsExactly(state, expected)) return true;
+    held = true;
+  }
+  return held ? false : null;
 }
 
 /** Reads after the accept key, for the box to show the suggestion taken in. */
@@ -887,6 +964,7 @@ async function submitSuggestion(
   host: ComposerHost,
   expected: string,
   proceed: () => Promise<boolean>,
+  options: SubmitConfirmOptions = {},
 ): Promise<DraftSubmitOutcome> {
   if (expected.includes('\n')) return { status: 'refused', reason: 'unsupported' };
   const exact = (state: ComposerState) =>
@@ -924,7 +1002,7 @@ async function submitSuggestion(
     return state.kind === 'closed' || state.kind === 'cut' || state.kind === 'unreadable'
       ? { status: 'refused', reason: state.kind, accepted: true }
       : { status: 'changed', state, accepted: true };
-  const sent = await submitDraft(host, expected, proceed);
+  const sent = await submitDraft(host, expected, proceed, options);
   return sent.status === 'submitted' ? sent : { ...sent, accepted: true };
 }
 
