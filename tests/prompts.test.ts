@@ -357,8 +357,8 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
     oneOf(dialog('d1-open'), [call('p', 'ExitPlanMode', { ...PLAN_INPUT, plan: edited })]),
     'none',
   );
-  // A long label wrapped in a narrow pane: only its start on the row's line is compared (#513),
-  // so the record's missing descriptions do not matter; the row's number says which option.
+  // A long label wrapped in a narrow pane, descriptions under it: what is under it is not exactly
+  // the label, and a label is never told by its start: none.
   assert.equal(
     oneOf(dialog('g1-narrow'), [
       call('n', 'AskUserQuestion', {
@@ -380,7 +380,7 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
         ],
       }),
     ]),
-    'n',
+    'none',
   );
 });
 
@@ -2390,7 +2390,10 @@ test('#513: a question beside anything at the right is read from its rows’ lef
       name,
     );
     assert.equal(d.tabs.length, 2, name);
-    assert.equal(oneOf(d, askCall(Q513(emoji))), 'toolu_q', name);
+    // A label wrapped onto the next line with a description under it (narrow, left-wrap) is not
+    // read whole: never told by its start, so left to the terminal.
+    const wraps = name === 'q513-pane-narrow' || name === 'q513-left-wrap';
+    assert.equal(oneOf(d, askCall(Q513(emoji))), wraps ? 'none' : 'toolu_q', name);
     assert.ok(claudeCodePrompts.chats!(d), name);
     assert.deepEqual(claudeCodePrompts.takesText(d, QUESTION(Q513(emoji))), [true, true], name);
   }
@@ -2407,35 +2410,32 @@ test('#513: a question beside anything at the right is read from its rows’ lef
   );
 });
 
-test('#513: a row is the option its number says; its start must agree, and nothing else', () => {
-  const narrow = asQuestion(parseDialog(plainScreen('q513-pane-narrow')));
+test('#513: a row is the option its number says, and must show its whole label', () => {
+  const boxes = asQuestion(parseDialog(plainScreen('q513-pane-boxes')));
   const with_ = (change: (q: ReturnType<typeof Q513>) => void) => {
     const q = Q513();
     change(q);
     return askCall(q);
   };
-  // What follows a row's start is never compared: another description, a longer label.
+  // Descriptions are not compared.
   assert.equal(
     oneOf(
-      narrow,
+      boxes,
       with_((q) => {
         q.questions[0].options[1].description = '두 달 치만 남깁니다.';
       }),
     ),
     'toolu_q',
   );
-  assert.equal(
-    oneOf(
-      narrow,
-      with_((q) => {
-        q.questions[0].options[1].label = '최근 30일 안에 고친 문서만 남기기 (추천)';
-      }),
-    ),
-    'toolu_q',
-  );
-  // A label that starts otherwise, the options in another order, one more or one fewer, or
-  // another question: not this dialog.
+  // A label shown whole that is a start of the recorded one, another label, the options in
+  // another order, one more or one fewer, another question or header: not this dialog.
   for (const [why, change] of [
+    [
+      'longer',
+      (q: ReturnType<typeof Q513>) => {
+        q.questions[0].options[1].label = '최근 30일 안에 고친 문서만 남기기 (추천)';
+      },
+    ],
     [
       'label',
       (q: ReturnType<typeof Q513>) => {
@@ -2463,7 +2463,7 @@ test('#513: a row is the option its number says; its start must agree, and nothi
     [
       'question',
       (q: ReturnType<typeof Q513>) => {
-        q.questions[0].question = '업무일지를 모을 때 타인 페이지는 어떻게 처리할까요?';
+        q.questions[0].question += ' 추가 설명';
       },
     ],
     [
@@ -2473,50 +2473,92 @@ test('#513: a row is the option its number says; its start must agree, and nothi
       },
     ],
   ] as const)
-    assert.equal(oneOf(narrow, with_(change)), 'none', why);
-  // A wrapped label with or without descriptions in the record: the same option (g1-narrow).
-  const G1 = {
-    question:
-      'Which deployment strategy should we use for the staging environment rollout this week?',
-    header: 'Deploy',
-    multiSelect: false,
-    options: [
-      { label: 'Blue-green deployment with automatic traffic switching after health checks pass' },
-      { label: 'Canary release to five percent of users first then gradually increase' },
-      { label: 'Rolling update' },
-    ],
-  };
-  assert.equal(oneOf(dialog('g1-narrow'), askCall({ questions: [G1] })), 'toolu_q');
-  // Codex review: `Keep` over `all files` and a record of `Keep all` + `files`. `Keep` is read
-  // whole (its line is far from the edge, no pane cut it), so it must be the label exactly: none.
-  // A record that starts otherwise or orders them otherwise is another dialog too.
-  const keep = (options: { label: string; description: string }[]) =>
-    askCall({
-      questions: [{ question: 'What to keep?', header: 'Keep', multiSelect: false, options }],
-    });
+    assert.equal(oneOf(boxes, with_(change)), 'none', why);
+  // A label wrapped onto the lines under it: not pieced together (what is under a row may be its
+  // description), so none: left to the terminal.
+  const wrapped = parseDialog({
+    text: listScreen('Which one?', [
+      '❯ 1. Blue-green deployment with automatic traffic',
+      '     switching after health checks pass',
+      '  2. Rolling update',
+      '  3. Type something.',
+    ]),
+  }) as Dialog;
+  assert.equal(
+    oneOf(
+      wrapped,
+      pickCall('Which one?', [
+        'Blue-green deployment with automatic traffic switching after health checks pass',
+        'Rolling update',
+      ]),
+    ),
+    'none',
+  );
+});
+
+test('#513 r5: shown in part is never enough, for a question or an option', () => {
+  // A question whose recorded text goes on: none.
+  const settings = parseDialog({
+    text: listScreen('Use the saved settings?', ['❯ 1. Yes', '  2. No', '  3. Type something.']),
+  }) as Dialog;
+  assert.equal(oneOf(settings, pickCall('Use the saved settings?', ['Yes', 'No'])), 'toolu_q');
+  assert.equal(
+    oneOf(settings, pickCall('Use the saved settings? They were saved yesterday.', ['Yes', 'No'])),
+    'none',
+  );
+  // A short third option against a longer recorded label: none (narrow beside its pane, and the
+  // unwrapped boxes screen, where the rest of the record would otherwise match).
+  for (const name of ['q513-pane-narrow', 'q513-pane-boxes']) {
+    const longer = Q513();
+    longer.questions[0].options[2].label = '그대로 두기 (나중에 다시 보기)';
+    assert.equal(oneOf(asQuestion(parseDialog(plainScreen(name))), askCall(longer)), 'none', name);
+  }
+  // `Keep` over `all files` on a wide screen against `Keep all files`: none.
   const wide = parseDialog({
-    text: [
-      '─'.repeat(100),
-      ' ☐ Keep',
-      '',
-      'What to keep?',
-      '',
+    text: listScreen('What to keep?', [
       '❯ 1. Keep',
       '     all files',
       '  2. Drop',
-      '     nothing',
       '  3. Type something.',
-      '─'.repeat(100),
-      '  4. Chat about this',
-      '',
-      'Enter to select · ↑/↓ to navigate · Esc to cancel',
-    ].join('\n'),
+    ]),
   }) as Dialog;
-  const drop = { label: 'Drop', description: 'nothing' };
-  assert.equal(oneOf(wide, keep([{ label: 'Keep all', description: 'files' }, drop])), 'none');
-  assert.equal(oneOf(wide, keep([{ label: 'Keep', description: 'all files' }, drop])), 'toolu_q');
-  assert.equal(oneOf(wide, keep([drop, { label: 'Keep all', description: 'files' }])), 'none');
-  assert.equal(oneOf(wide, keep([{ label: 'Kept', description: '' }, drop])), 'none');
+  assert.equal(oneOf(wide, pickCall('What to keep?', ['Keep all files', 'Drop'])), 'none');
+  assert.equal(oneOf(wide, pickCall('What to keep?', ['Keep all', 'Drop'])), 'none');
+  assert.equal(oneOf(wide, pickCall('What to keep?', ['Keep', 'Drop'])), 'toolu_q');
+});
+
+test('#513 r5: a command indented far in is never taken for a pane', () => {
+  const raw = JSON.parse(readFileSync(path.join(FIXTURES, 'o5-orca-bash.json'), 'utf8'));
+  const body = ['cd /tmp', 'ls -la', 'cat notes.txt', 'echo done'];
+  const tail = (raw.result.terminal.tail as string[]).flatMap((line) =>
+    line === ' echo hi > hello3.txt' ? body.map((l) => `${' '.repeat(24)}${l}`) : [line],
+  );
+  const d = parseDialog({ text: tail.join('\n') });
+  assert.equal(d.kind, 'permission');
+  assert.equal(
+    subjectOf(d as Extract<Dialog, { kind: 'permission' }>)?.command,
+    'cd /tmp ls -la cat notes.txt echo done',
+  );
+});
+
+test('#513 r5: a cut-short call vetoes only dialogs of its own kind', () => {
+  const long = call('toolu_long', 'AskUserQuestion', {
+    questions: [
+      {
+        question: 'x'.repeat(5000),
+        header: 'Long',
+        multiSelect: false,
+        options: [{ label: 'a' }, { label: 'b' }],
+      },
+    ],
+  });
+  const plan = call('p', 'ExitPlanMode', PLAN_INPUT);
+  // A plan dialog is still that plan beside a cut-short question call; a question is not answered.
+  assert.equal(oneOf(dialog('d1-open'), [plan, long]), 'p');
+  assert.equal(
+    oneOf(asQuestion(parseDialog(plainScreen('q513-pane-boxes'))), [...askCall(Q513()), long]),
+    'none',
+  );
 });
 
 test('#513: a focused Submit row above an unnumbered chat row stays in the dialog', () => {
@@ -2594,7 +2636,7 @@ test('#513: anything at the right never starts the dialog’s rows or ends its l
     ['Stacked', 'Side by side', 'Type something.'],
   );
   // A literal `│` inside a label (no space after it) stays: only its start is compared anyway.
-  const lines = plainScreen('q513-left-wrap').text.split('\n');
+  const lines = plainScreen('q513-other-pane').text.split('\n');
   const i3 = lines.findIndex((l) => l.startsWith('  3. 그대로 두기'));
   lines[i3] = '  3. a│b 그대로 두기';
   const literal = Q513();
@@ -2679,7 +2721,7 @@ const pickCall = (question: string, labels: string[]) =>
     ],
   });
 
-test('#513 r3: options sharing a start are told apart by their whole labels, never by order alone', () => {
+test('#513 r3: options sharing a start are told apart only by their whole labels', () => {
   const both = ['Deploy the service to staging', 'Deploy the service to production'];
   // Drawn in the other order: row 1 is production, so staging must not press it.
   const reversed = parseDialog({
@@ -2691,8 +2733,7 @@ test('#513 r3: options sharing a start are told apart by their whole labels, nev
   }) as Dialog;
   assert.equal(oneOf(reversed, pickCall('Where to?', both)), 'none');
   assert.equal(oneOf(reversed, pickCall('Where to?', [...both].reverse())), 'toolu_q');
-  // Wrapped after the shared start: the next line makes it whole, so it counts; a start both
-  // options share, with nothing that tells them apart, does not.
+  // Wrapped after the shared start: never pieced together or told by its start, so none.
   const wrapped = (rest1: string, rest2: string) =>
     parseDialog({
       text: listScreen('Where to?', [
@@ -2703,7 +2744,7 @@ test('#513 r3: options sharing a start are told apart by their whole labels, nev
         '  3. Type something.',
       ]),
     }) as Dialog;
-  assert.equal(oneOf(wrapped('staging', 'production'), pickCall('Where to?', both)), 'toolu_q');
+  assert.equal(oneOf(wrapped('staging', 'production'), pickCall('Where to?', both)), 'none');
   assert.equal(oneOf(wrapped('production', 'staging'), pickCall('Where to?', both)), 'none');
   assert.equal(oneOf(wrapped('somewhere', 'else'), pickCall('Where to?', both)), 'none');
 });
@@ -2850,7 +2891,7 @@ test('#513 r3: an answer that could read as cut beside a pane is refused before 
 });
 
 test('#513 r3: an open question call the record cut short means nothing is answered from here', () => {
-  const d = asQuestion(parseDialog(plainScreen('q513-pane-narrow')));
+  const d = asQuestion(parseDialog(plainScreen('q513-pane-boxes')));
   const long = askCall({
     questions: [
       {

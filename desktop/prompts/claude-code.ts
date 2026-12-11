@@ -100,7 +100,7 @@ import type {
  * bar and the footer. What decides an answer (labels and question compared with the record, a
  * permission's or plan's choice, the review's answers, typed words) is read whole, cut only
  * where a pane is proven (`paneColumn`, `shownPart`). A row is the option its number says; its
- * label must show whole, or a start no other option shares (`rowShows`). A `│` divider on every
+ * label and the question must show whole and exactly (`rowShows`). A `│` divider on every
  * row is still cut first where it is plain to see (`withoutSidePane`, measured on 2.1.322).
  * Later list layouts (#513) draw "Chat about this" without a number too, and a footer such as
  * `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`.
@@ -188,8 +188,12 @@ function startsOf(line: string): { col: number; at: number }[] {
  * must be met there too (`PANE_OUTSIDE` lines), so labels aligned in columns (`Region   us-east`)
  * never make one.
  */
-function paneColumn(lines: string[], outside: (i: number) => boolean): number | undefined {
-  const starts = lines.map((line) => startsOf(line).map((s) => s.col));
+function paneColumn(
+  lines: string[],
+  outside: (i: number) => boolean,
+  counts: (i: number) => boolean,
+): number | undefined {
+  const starts = lines.map((line, i) => (counts(i) ? startsOf(line).map((s) => s.col) : []));
   const near = (at: number[], col: number) => at.some((c) => c <= col && c >= col - PANE_SLACK);
   let best: { col: number; n: number } | undefined;
   for (const col of new Set(starts.flat().filter((c) => c >= PANE_COL_MIN))) {
@@ -307,9 +311,6 @@ function parseRows(
     if (found && found.col === block.col) {
       const m = ROW.exec(whole) ?? found.m;
       const box = CHECKBOX.exec(m[4]);
-      // The label may go on out of sight: its line reaches the dialog's edge, or a proven pane
-      // cut it.
-      const clipped = whole !== lines[i].trimEnd() || cells(whole) >= width - 2;
       rows.push({
         number: Number(m[3]),
         label: (box ? box[2] : m[4]).trim(),
@@ -317,7 +318,6 @@ function parseRows(
         cursor: !!m[2],
         ...(box ? { checked: box[1] !== ' ' } : {}),
         ...(aside ? { aside: true } : {}),
-        ...(clipped ? { clipped: true } : {}),
       });
       continue;
     }
@@ -628,10 +628,18 @@ export function parseDialog(screen: Screen | null): DialogState {
   const footText = foot.join(' ');
   // A pane proven on the dialog's lines: text that decides an answer is cut only there.
   // (The divider `withoutSidePane` cut is one: a row it shifted keeps a `│` just left of it.)
+  // A permission's or plan's payload (a command, a path, the plan) is the agent's text, however it
+  // is indented: never evidence of a pane. Only the dialog's own lines are (rule, rows, footer).
   const from = Math.max(0, top);
+  const payloadAbove =
+    /^\s*Do you want\b/.test(own(head.at(-1) ?? '')) ||
+    /ready\s+to\s+execute|Would\s+you\s+like\s+to\s+proceed\?/i.test(headText);
   const pane =
-    paneColumn(lines.slice(from), (i) => i + from < block.start || i + from > block.end) ??
-    cut.divider;
+    paneColumn(
+      lines.slice(from),
+      (i) => i + from < block.start || i + from > block.end,
+      (i) => !payloadAbove || i + from <= top || i + from >= block.start,
+    ) ?? cut.divider;
   const { rows, submit } = parseRows(lines, block, pane);
   if (!rows.length) return { kind: 'unknown' };
   if (/Ready to submit your answers?\?/i.test(headText)) {
@@ -830,20 +838,14 @@ function shownQuestion(
   return questionIndex(d.question, r);
 }
 
-/** Visible text this short is no evidence of which question it starts. */
-const CUT_MIN = 8;
-
 /**
  * Which recorded question this text shows: the one it is exactly (spacing and markdown left
- * out; the first, when several are the same, which `answerQuestions` refuses as `ambiguous`), or,
- * when the screen shows only a start (cut short), the only one starting so. Else -1.
+ * out; the first, when several are the same, which `answerQuestions` refuses as `ambiguous`).
+ * A question shown only in part is none: never told by its start.
  */
 function questionIndex(text: string, r: Extract<InputRequest, { kind: 'question' }>): number {
   const shown = plain(text);
-  const exact = r.questions.findIndex((q) => plain(q.question) === shown);
-  if (exact >= 0 || shown.length < CUT_MIN) return exact;
-  const starts = r.questions.flatMap((q, i) => (plain(q.question).startsWith(shown) ? [i] : []));
-  return starts.length === 1 ? starts[0] : -1;
+  return r.questions.findIndex((q) => plain(q.question) === shown);
 }
 
 /**
@@ -864,27 +866,12 @@ function tabShows(label: string, header: string): boolean {
 }
 
 /**
- * Row `i` shows option `i` of `labels` (each `plain`): its whole label on the row's line; or a
- * label wrapped onto the lines under it, read whole across them; or the row shows only a start
- * of it (cut short, the rest wrapped into what reads as its description) that no other option
- * starts with. Text that could be more than one option is none.
+ * The row shows this label exactly on its own line (spacing and markdown left out), as before
+ * #513. A label wrapped onto the next line, or shown only in part, is none: never told by its
+ * start or pieced together with what is under it (that may be its description).
  */
-function rowShows(row: DialogRow, i: number, labels: string[]): boolean {
-  const want = labels[i];
-  const shown = plain(row.label);
-  if (shown === want) return true;
-  let joined = shown;
-  for (const line of row.description ? row.description.split('\n') : []) {
-    joined += plain(line);
-    if (joined === want) return true;
-    if (!want.startsWith(joined)) break;
-  }
-  return (
-    !!row.clipped &&
-    !!shown &&
-    want.startsWith(shown) &&
-    labels.filter((l) => l.startsWith(shown)).length === 1
-  );
+function rowShows(row: DialogRow, want: string): boolean {
+  return plain(row.label) === want;
 }
 
 /**
@@ -906,7 +893,7 @@ function questionMatches(
   const options = d.rows.filter((row) => !row.aside && !row.input);
   if (options.length !== q.options.length) return false;
   const labels = q.options.map((o) => plain(o.label));
-  if (!options.every((row, i) => row.number === i + 1 && rowShows(row, i, labels))) return false;
+  if (!options.every((row, i) => row.number === i + 1 && rowShows(row, labels[i]))) return false;
   if (d.tabs.length) {
     if (d.tabs.length !== r.questions.length) return false;
     if (
@@ -995,7 +982,9 @@ function identify(d: Dialog, calls: readonly OpenCall[]): Identified {
       if (!request || request.kind === 'permission') continue;
       // A request a cap cut cannot be compared whole: nothing is answered from here while one is
       // open (the dialog might be that one).
-      if (request.truncated) return { status: 'none' };
+      // (Only a call of the kind this dialog asks: a question or its review, or a plan.)
+      if (request.truncated && (request.kind === 'plan') === (d.kind === 'plan'))
+        return { status: 'none' };
       if (asks(d, request, call)) found.push({ call, request });
     }
   if (found.length === 1) return { status: 'one', asked: found[0] };
