@@ -43,7 +43,8 @@ export function targetPlaceholder(target: TerminalTarget) {
   if (target.desktop) return text.desktop;
   if (target.queues) return text.queues;
   if (target.tabOnly) return text.tabOnly;
-  if (!target.canSend) return text.notWaiting;
+  // A question or approval on its screen: answered on the card (or there), not by a message.
+  if (!target.canSend) return target.status === 'waiting' ? text.prompt : text.notWaiting;
   // Mid-turn Claude queues what is typed, so a follow-up can steer the work in progress.
   return target.status === 'busy' ? text.busy : text.direct(HOSTS[target.kind]);
 }

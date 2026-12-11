@@ -94,7 +94,9 @@ import type {
  * clarify; it takes no words itself. A tab chip shows `☒` once its question has an answer.
  *
  * Claude Code may also draw a plugin pane at the right of the screen, behind a `│` divider in
- * one column on every row: it is cut off before anything is read (`withoutSidePane`).
+ * one column on every row, or as boxes whose left sides line up: it is cut off before anything
+ * is read (`withoutSidePane`). Later list layouts (#513) draw "Chat about this" without a number
+ * too, and a footer such as `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`.
  */
 
 /** A numbered row: `❯ 1. Red`, `  2. Green`, ` ❯ 1. Yes`, `   ❯ 1. Yes, and use auto mode`. */
@@ -297,19 +299,28 @@ function cutAt(line: string, width: number): [string, string] {
   return [line.slice(0, i), line.slice(i)];
 }
 
-/** Where every `│` of a line is drawn, in cells. */
-function barsOf(line: string): number[] {
+/**
+ * What a pane's left edge is drawn with: the divider (`│`), or, where a pane draws its boxes
+ * without one, their left sides and corners.
+ */
+const EDGE = new Set(['│', '╭', '╰', '┌', '└', '├']);
+
+/** Where every edge glyph (`EDGE`) of a line is drawn, in cells. */
+function edgesOf(line: string): number[] {
   const at: number[] = [];
   let col = 0;
   for (const char of line) {
-    if (char === '│') at.push(col);
+    if (EDGE.has(char)) at.push(col);
     col += cells(char);
   }
   return at;
 }
 
-/** A plugin pane never sits closer to the left than this. */
-const PANE_MIN = 40;
+/**
+ * A plugin pane never sits closer to the left than this. Claude Code docks a pane from about 110
+ * columns, about 74 of them the pane's: the main area left of it can be under 40 (#513).
+ */
+const PANE_MIN = 24;
 /**
  * A `│` drawn left of where it is: a character the terminal draws two cells wide that `cells`
  * counts as one (emoji such as ✅) shifts the rest of its line this far at most.
@@ -317,26 +328,36 @@ const PANE_MIN = 40;
 const PANE_SLACK = 3;
 
 /**
- * The screen without the plugin pane Claude Code may draw at its right (measured on 2.1.322 in
- * Orca: a `│` divider in one column on every row, another box to its right). The divider is the
- * column where most rows draw a `│`, at least PANE_MIN cells in; it must be on nearly every
- * non-blank row, the last ones included. Each row is cut at its own `│` in that column (or up to
- * PANE_SLACK cells left of it). A screen without such a column is returned as it is.
+ * The screen without the plugin pane Claude Code may draw at its right. Measured on 2.1.322 in
+ * Orca: a `│` divider in one column on every row, the pane's boxes right of it (`│╭─╮`, `││ … │`).
+ * A pane may also draw its boxes with no divider (#513): then its edge is their left sides and
+ * corners (`╭ │ ╰ ┌ └`), and the rows between and below its boxes draw nothing there.
+ *
+ * The edge is the column where most rows draw an edge glyph, at least PANE_MIN cells in. Every
+ * row drawn across that column must have the edge there (80% of them at least, the last three
+ * included); a row that ends before it (the pane draws nothing beside it) says nothing either
+ * way. Each row is cut at its first edge glyph in that column or up to PANE_SLACK cells left of it
+ * (a shifted row of `││` keeps neither `│`). A screen without such a column is returned as it is.
  */
 export function withoutSidePane(lines: string[]): string[] {
-  const bars = lines.map(barsOf);
+  const edges = lines.map(edgesOf);
   const count = new Map<number, number>();
-  for (const at of bars)
+  for (const at of edges)
     for (const col of new Set(at)) if (col >= PANE_MIN) count.set(col, (count.get(col) ?? 0) + 1);
+  // The divider, not the box drawn right next to it (`││`), when both are on as many rows.
   let divider = -1;
-  for (const [col, n] of count) if (n > (count.get(divider) ?? 0)) divider = col;
+  for (const [col, n] of count) {
+    const best = count.get(divider) ?? 0;
+    if (n > best || (n === best && col < divider)) divider = col;
+  }
   if (divider < 0) return lines;
-  const filled = lines.map((line, i) => (line.trim() ? i : -1)).filter((i) => i >= 0);
-  const near = (i: number) =>
-    bars[i].filter((col) => col <= divider && col >= divider - PANE_SLACK).at(-1);
-  const on = filled.filter((i) => near(i) !== undefined);
-  if (filled.length < 5 || on.length < filled.length * 0.8) return lines;
-  if (!filled.slice(-3).every((i) => near(i) !== undefined)) return lines;
+  const near = (i: number) => edges[i].find((col) => col <= divider && col >= divider - PANE_SLACK);
+  const across = lines
+    .map((line, i) => (line.trim() && (near(i) !== undefined || cells(line) > divider) ? i : -1))
+    .filter((i) => i >= 0);
+  const on = across.filter((i) => near(i) !== undefined);
+  if (on.length < 5 || on.length < across.length * 0.8) return lines;
+  if (!across.slice(-3).every((i) => near(i) !== undefined)) return lines;
   return lines.map((line, i) => {
     const col = near(i);
     return col === undefined ? line : cutAt(line, col)[0].trimEnd();
@@ -537,12 +558,25 @@ export function parseDialog(screen: Screen | null): DialogState {
     const { tabs, question } = readHead(head);
     // The question's text row is the last one above the inner rule.
     const lastAnswer = rows.findLastIndex((row) => !row.aside);
+    const listed = rows.map((row, i) => (i === lastAnswer ? { ...row, input: true } : row));
+    // Later list layouts draw "Chat about this" right under the inner rule without a number
+    // (#513), as the preview layout does: the same aside row, the last stop of the marker.
+    const chat = !rows.some((row) => row.aside) && RULE.test(foot[0] ?? '') && foot[1];
+    const plainChat = chat ? CHAT_PLAIN.exec(chat) : null;
+    if (plainChat)
+      listed.push({
+        number: Math.max(...rows.map((row) => row.number)) + 1,
+        label: 'Chat about this',
+        description: '',
+        cursor: !!plainChat[1],
+        aside: true,
+      });
     return {
       kind: 'question',
       tabs,
       question,
       multi: rows.some((row) => row.checked !== undefined),
-      rows: rows.map((row, i) => (i === lastAnswer ? { ...row, input: true } : row)),
+      rows: listed,
       ...(submit ? { submit } : {}),
       ...(screen.height ? { height: screen.height } : {}),
     };
@@ -640,6 +674,23 @@ function tabShows(label: string, header: string): boolean {
   return cut.length > 0 && plain(header).startsWith(cut);
 }
 
+/**
+ * A row shows this option: the same label. A label too long for a narrow pane wraps onto the
+ * lines under it, where its description goes on too, at the same indent (#513: Korean labels
+ * beside a plugin pane): then the row's start must begin the label, and everything drawn on
+ * the row and under it must be exactly the label and its description, every character counted.
+ */
+function optionShows(row: DialogRow, option: { label: string; description?: string }): boolean {
+  if (plain(row.label) === plain(option.label)) return true;
+  const start = plain(row.label);
+  return (
+    !!start &&
+    !!row.description &&
+    plain(option.label).startsWith(start) &&
+    plain(`${row.label}${row.description}`) === plain(`${option.label}${option.description ?? ''}`)
+  );
+}
+
 function questionMatches(
   d: Extract<Dialog, { kind: 'question' }>,
   r: Extract<InputRequest, { kind: 'question' }>,
@@ -652,11 +703,7 @@ function questionMatches(
   if ((d.layout === 'preview') !== previewLayout(q)) return false;
   const options = d.rows.filter((row) => !row.aside && !row.input);
   if (options.length !== q.options.length) return false;
-  if (
-    !options.every(
-      (row, i) => row.number === i + 1 && plain(row.label) === plain(q.options[i].label),
-    )
-  )
+  if (!options.every((row, i) => row.number === i + 1 && optionShows(row, q.options[i])))
     return false;
   if (d.tabs.length) {
     if (d.tabs.length !== r.questions.length) return false;

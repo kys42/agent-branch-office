@@ -898,6 +898,11 @@
 button.request-option:hover:not(:disabled) {
   border-color: var(--accent-line);
 }
+/* Shown only: it cannot be answered from here, and pressing it says why (the card's status). */
+.request-option.static[title] {
+  cursor: help;
+  border-style: dashed;
+}
 .request-option.on {
   background: var(--accent-soft);
   border-color: var(--accent-line);

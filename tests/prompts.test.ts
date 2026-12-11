@@ -522,8 +522,17 @@ class Claude {
   onKey?: (sim: Claude) => void;
   /** Preview layout: notes typed in the terminal, per question. */
   notes: string[];
-  /** A Claude Code plugin pane drawn at the right, behind a `│` divider at column 120. */
-  pane = false;
+  /**
+   * A Claude Code plugin pane drawn at the right: `true` behind a `│` divider at column 120,
+   * `boxes` as cards whose left sides and corners stand at column 120, with no divider and nothing
+   * drawn between and below them (#513).
+   */
+  pane: boolean | 'boxes' = false;
+  /**
+   * The later list layout (#513): "Chat about this" without a number and a lowercase footer
+   * (`↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`).
+   */
+  laterList = false;
   /** A broken tab bar: answered questions keep drawing `☐`. */
   unmarked = false;
   /** Preview layout: the marker is on "Chat about this". */
@@ -584,6 +593,22 @@ class Claude {
   render(): string {
     const text = this.draw();
     if (!this.pane) return text;
+    if (this.pane === 'boxes') {
+      // Cards at the top (a checklist of numbered rows in one), nothing beside the rest.
+      const card = (title: string, body: string[]) => [
+        `╭${'─'.repeat(30)}╮`,
+        ...[title, ...body].map((l) => `│ ${padCols(l, 28)} │`),
+        `╰${'─'.repeat(30)}╯`,
+      ];
+      const right = [
+        ...card('세션', ['~/w/agent-office']),
+        ...card('다음 할 일', ['[ ] 1. 제외 규칙 정하기', '[ ] 2. 결과 확인']),
+      ];
+      return text
+        .split('\n')
+        .map((line, i) => (right[i] ? `${padCols(line, 120)}${right[i]}` : line))
+        .join('\n');
+    }
     return text
       .split('\n')
       .map((line, i) => `${padCols(line, 120)}│${i % 3 ? '' : ' 패널 예시 │'}`)
@@ -727,9 +752,13 @@ class Claude {
       `${mark(n)} ${n + 1}. ${q.multiSelect ? '[ ] ' : ''}${this.typed[this.q] || hint}`,
       ...(q.multiSelect ? [`${c === n + 1 ? '❯' : ' '}    Submit`] : []),
       RULE,
-      `${mark(this.stops() - 1)} ${n + 2}. Chat about this`,
+      this.laterList
+        ? `${mark(this.stops() - 1)} Chat about this`
+        : `${mark(this.stops() - 1)} ${n + 2}. Chat about this`,
       '',
-      'Enter to select · ↑/↓ to navigate · Esc to cancel',
+      this.laterList
+        ? '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'
+        : 'Enter to select · ↑/↓ to navigate · Esc to cancel',
     ].join('\n');
   }
   private done(i: number) {
@@ -843,7 +872,7 @@ const SOCKET = '/private/tmp/tmux-501/default';
 const ORCA = 'term_205af179-74b5-4973-9cd8-0fb07bf63fa9';
 
 interface Harness {
-  host?: 'tmux' | 'orca';
+  host?: 'tmux' | 'orca' | 'builtin';
   fg?: () => string;
   status?: () => string;
   /** The open calls the transcript holds (the asked one is `toolu_q`). */
@@ -935,12 +964,48 @@ async function harness(sim: Claude, options: Harness = {}) {
       return '';
     },
   };
+  // The built-in terminal (term-host): its screen read and its keyboard input, as raw bytes.
+  deps.builtin = {
+    sessions: async () => null,
+    create: async () => {
+      throw new Error('never started here');
+    },
+    screen: async (session) => {
+      assert.equal(session, 'term-1');
+      const lines = screen().split('\n');
+      return {
+        lines,
+        faint: lines.map(() => []),
+        cols: 160,
+        rows: options.height ?? 40,
+        cursor: { x: 0, y: 0 },
+        alternate: true,
+        title: '✳ claude',
+      };
+    },
+    write: async (session, data) => {
+      assert.equal(session, 'term-1');
+      calls.push(['builtin', 'write', data]);
+      if (data.startsWith('\x1b[200~')) return sim.type(data.slice(6, -6));
+      const names: Record<string, string> = {
+        '\x1b[A': 'Up',
+        '\x1b[B': 'Down',
+        '\x1b[C': 'Right',
+        '\x1b[D': 'Left',
+        ' ': 'Space',
+        '\r': 'Enter',
+      };
+      for (const key of data.match(/\x1b\[[ABCD]|./gs) ?? []) sim.key(names[key] ?? key);
+    },
+  };
   const live: LiveTerminal = {
     process: { pid: 4242, sessionId: SID, procStart: START, status: 'waiting', updatedAt: 1000 },
     host:
       options.host === 'orca'
         ? { kind: 'orca', handle: ORCA, title: 'claude' }
-        : { kind: 'tmux', socket: SOCKET, pane: '%3', label: 'work:1.0' },
+        : options.host === 'builtin'
+          ? { kind: 'builtin', session: 'term-1', label: 'agent-office' }
+          : { kind: 'tmux', socket: SOCKET, pane: '%3', label: 'work:1.0' },
   };
   const target = claudeTarget(live, '/tmp/x.jsonl', deps);
   return { target, calls, done: () => rm(dir, { recursive: true, force: true }) };
@@ -2211,12 +2276,207 @@ test('2.1.322 previews: notes, the marker on chat, a tick, and anything else bes
 
 test('The plugin-pane cut leaves every earlier capture as it was', () => {
   for (const file of readdirSync(FIXTURES).filter((f) => f.endsWith('.plain.txt'))) {
-    if (file.startsWith('q322-preview-pane')) continue;
+    if (file.startsWith('q322-preview-pane') || file.startsWith('q513-pane')) continue;
     const lines = readFileSync(path.join(FIXTURES, file), 'utf8')
       .split('\n')
       .map((l) => l.trimEnd());
     assert.deepEqual(withoutSidePane(lines), lines, file);
   }
+});
+
+// ── #513: a question beside a plugin pane in the built-in terminal ──────────────────────────
+// Fixtures q513-pane-*: a two-question list-layout dialog of the later Claude Code (unnumbered
+// "Chat about this", `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`) with
+// long Korean text, beside a dock pane of cards (세션 · 백그라운드 · 작업 · 다음 할 일, the last a
+// `[ ] 1.` checklist and a memo box at the bottom), as the built-in terminal reads it:
+//   narrow   a divider `│` at column 37 (a ~112-column terminal), cards right of it (`││`, `│╭`);
+//            the tab chips cut with `…`, a label wrapped onto the line under it.
+//   boxes    no divider: the cards' left sides and corners stand at column 60, nothing between
+//            and below them.
+//   shifted  a divider at 60 and cards; a question line with ✅ (two cells on screen, counted
+//            as one) beside a `││` row, so both `│` read one column to the left.
+
+const plainText = (text: string) => text.replace(/\s+/g, '');
+const Q513 = (emoji = false) => ({
+  questions: [
+    {
+      question: emoji
+        ? "✅ 업무일지를 모을 때 '내 페이지'로 분류된 104개 문서는 어떻게 처리할까요? 지금은 모두 크롤링 대상입니다."
+        : "업무일지를 모을 때 '내 페이지'로 분류된 104개 문서는 어떻게 처리할까요? 지금은 모두 크롤링 대상에 들어 있습니다.",
+      header: '내 페이지',
+      multiSelect: false,
+      options: [
+        {
+          label: '104개 전부 제외 (Recommended)',
+          description:
+            '내 페이지는 내가 쓴 글이라 업무일지 집계에서 뺍니다. 이미 다른 경로로 모으고 있어요.',
+        },
+        {
+          label: '최근 30일 안에 고친 문서만 남기기',
+          description: '오래된 내 페이지는 빼고 한 달 치만 비교용으로 남깁니다.',
+        },
+        {
+          label: '그대로 두기',
+          description: '지금처럼 모두 모으고 집계 화면에서 작성자로 거릅니다.',
+        },
+      ],
+    },
+    {
+      question: '타인 업무일지는 어디까지 모을까요?',
+      header: '타인 업무일지',
+      multiSelect: false,
+      options: [
+        { label: '같은 팀만 (Recommended)', description: '팀원 업무일지만 모읍니다.' },
+        { label: '전사 공개 문서 전체', description: '공개된 업무일지를 모두 모읍니다.' },
+        { label: '직접 고른 사람만', description: '목록에 넣은 사람만 모읍니다.' },
+      ],
+    },
+  ],
+});
+
+test('#513: a question beside a plugin pane reads whole, without the pane, and is identified', () => {
+  for (const [name, emoji] of [
+    ['q513-pane-narrow', false],
+    ['q513-pane-boxes', false],
+    ['q513-pane-shifted', true],
+  ] as const) {
+    const d = asQuestion(parseDialog(plainScreen(name)));
+    assert.equal(d.kind, 'question', name);
+    // Nothing of the pane comes along: no divider, no card, no checklist row.
+    const text = JSON.stringify(d);
+    for (const word of ['│', '╭', '세션', '다음 할 일', '제외 규칙', '메모'])
+      assert.ok(!text.includes(word), `${name}: ${word}`);
+    assert.equal(
+      plainText(d.question),
+      plainText(Q513(emoji).questions[0].question),
+      `${name}: the question`,
+    );
+    assert.deepEqual(
+      d.rows.map((r) => [r.number, r.cursor, !!r.input, !!r.aside]),
+      [
+        [1, true, false, false],
+        [2, false, false, false],
+        [3, false, false, false],
+        [4, false, true, false],
+        // Drawn without a number under the inner rule: still the aside row, the last stop.
+        [5, false, false, true],
+      ],
+      name,
+    );
+    assert.deepEqual(
+      [d.rows[0].label, d.rows[2].label, d.rows[3].label, d.rows[4].label],
+      ['104개 전부 제외 (Recommended)', '그대로 두기', 'Type something.', 'Chat about this'],
+      name,
+    );
+    assert.equal(d.tabs.length, 2, name);
+    assert.equal(oneOf(d, askCall(Q513(emoji))), 'toolu_q', name);
+    assert.ok(claudeCodePrompts.chats!(d), name);
+    assert.deepEqual(claudeCodePrompts.takesText(d, QUESTION(Q513(emoji))), [true, true], name);
+  }
+  // The narrow pane cuts the chips (`…`) and wraps the second label onto the line under it.
+  const narrow = asQuestion(parseDialog(plainScreen('q513-pane-narrow')));
+  assert.deepEqual(narrow.tabs, [
+    { label: '내 페…', done: false },
+    { label: '타인 …', done: false },
+  ]);
+  assert.equal(narrow.rows[1].label, '최근 30일 안에 고친 문서만');
+  // Read as the label's rest only when label and description are exactly the recorded ones.
+  const other = Q513();
+  other.questions[0].options[1].description =
+    '오래된 내 페이지는 빼고 두 달 치만 비교용으로 남깁니다.';
+  assert.equal(oneOf(narrow, askCall(other)), 'none');
+  const relabeled = Q513();
+  relabeled.questions[0].options[1].label = '최근 30일 안에 고친 문서만 남기기 (추천)';
+  assert.equal(oneOf(narrow, askCall(relabeled)), 'none');
+});
+
+test('#513: the pane cut, column by column', () => {
+  const read = (name: string) =>
+    withoutSidePane(
+      plainScreen(name)
+        .text.split('\n')
+        .map((l) => l.trimEnd()),
+    );
+  // Every row ends before the pane's column: nothing of it is left at their ends.
+  for (const name of ['q513-pane-narrow', 'q513-pane-boxes', 'q513-pane-shifted']) {
+    const lines = read(name);
+    assert.ok(
+      lines.every((l) => !/[│╭╰┌└]$/.test(l) && !l.includes('[ ] 1.')),
+      name,
+    );
+  }
+  // A box in the main area that does not reach the bottom is no pane (its rows are few, and the
+  // rules and footer below it cross its column without an edge).
+  const box = [
+    '─'.repeat(80),
+    'Pick one',
+    ...['┌────────┐', '│ a      │', '│ b      │', '│ c      │', '│ d      │', '└────────┘'].map(
+      (l) => ' '.repeat(40) + l,
+    ),
+    '─'.repeat(80),
+    '  Chat about this',
+    '',
+    'enter to select · esc to cancel · ↑/↓ to navigate · ←/→ to switch questions',
+  ];
+  assert.deepEqual(withoutSidePane(box), box);
+});
+
+test('#513: answered in the built-in terminal beside a pane of cards, raw keys, then Submit', async () => {
+  const input = Q513();
+  const {
+    result: r,
+    sim,
+    calls,
+  } = await answer(
+    QUESTION(input),
+    shownQuestions(input as { questions: Question[] }),
+    [ask(input)],
+    { answers: [{ options: [0] }, { options: [2] }] },
+    (s) => {
+      s.pane = 'boxes';
+      s.laterList = true;
+    },
+    { host: 'builtin' },
+  );
+  assert.deepEqual(
+    r,
+    { status: 'answered', message: '내장 터미널 agent-office에서 답했어요' },
+    failed(r),
+  );
+  assert.deepEqual(sim.answer, {
+    [input.questions[0].question]: '104개 전부 제외 (Recommended)',
+    '타인 업무일지는 어디까지 모을까요?': '직접 고른 사람만',
+  });
+  // Enter, Down, Down, Enter, then Submit on the review: one key per write, never a digit or Esc.
+  assert.deepEqual(
+    calls.filter((c) => c[0] === 'builtin').map((c) => c[2]),
+    ['\r', '\x1b[B', '\x1b[B', '\r', '\r'],
+  );
+});
+
+test('#513: "Chat about this" drawn without a number is chosen with arrows only', async () => {
+  const input = Q513();
+  const {
+    result: r,
+    sim,
+    calls,
+  } = await answer(
+    QUESTION(input),
+    shownQuestions(input as { questions: Question[] }),
+    [ask(input)],
+    { chat: true },
+    (s) => {
+      s.pane = 'boxes';
+      s.laterList = true;
+    },
+    { host: 'builtin' },
+  );
+  assert.equal((r as { status: string }).status, 'answered', failed(r));
+  assert.equal(sim.answer, 'chat');
+  assert.deepEqual(
+    calls.filter((c) => c[0] === 'builtin').map((c) => c[2]),
+    ['\x1b[B', '\x1b[B', '\x1b[B', '\x1b[B', '\r'],
+  );
 });
 
 const PREVIEW_SHOWN = shownQuestions(PREVIEW_INPUT as { questions: Question[] });

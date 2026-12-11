@@ -142,7 +142,9 @@ function RequestBody({
           noText={ready?.noText ?? []}
           chat={!!ready?.chat}
           sending={sending}
+          why={why}
           onAnswer={send}
+          onBlocked={(message) => notify(message)}
         />
       ) : request.kind === 'plan' ? (
         <Plan request={request} />
@@ -194,7 +196,9 @@ function Questions({
   noText,
   chat,
   sending,
+  why,
   onAnswer,
+  onBlocked,
 }: {
   request: Extract<InputRequest, { kind: 'question' }>;
   eventId: string;
@@ -206,7 +210,11 @@ function Questions({
   /** The dialog offers "Chat about this": leave the questions and talk instead. */
   chat: boolean;
   sending: boolean;
+  /** Why the options cannot be answered from here (null when they can, or nothing to say). */
+  why: string | null;
   onAnswer: (choice: Picked) => Promise<void>;
+  /** An option was pressed while it cannot be answered from here: say why, never nothing. */
+  onBlocked: (message: string) => void;
 }) {
   const { t } = useI18n();
   const c = t.prompts.card;
@@ -285,7 +293,14 @@ function Questions({
                         {body}
                       </button>
                     ) : (
-                      <div className="request-option static">{body}</div>
+                      // Not a button (nothing is sent), yet a press is never silent: it says why.
+                      <div
+                        className="request-option static"
+                        title={why ?? undefined}
+                        onClick={why ? () => onBlocked(why) : undefined}
+                      >
+                        {body}
+                      </div>
                     )}
                     <Preview option={o} />
                   </li>

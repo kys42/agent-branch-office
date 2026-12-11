@@ -317,6 +317,28 @@ test('When the screen differs (or it is hidden), it says why and offers no butto
   ).toBeVisible();
 });
 
+test('An option that cannot be answered from here says why when pressed, and sends nothing', async ({
+  page,
+}) => {
+  await desktop(page, TWO, {
+    view: {
+      status: 'unavailable',
+      agent: 'Claude',
+      reason: 'mismatch',
+      message: '화면의 질문이 이 요청인지 확실하지 않아요. 터미널에서 답해 주세요.',
+    },
+  });
+  await openCoco(page);
+  const card = page.locator('.request-card');
+  await expect(card).toContainText('Pick a size');
+  // Shown, not offered: no checkbox or radio, yet a press is never silent.
+  await expect(card.getByRole('radio')).toHaveCount(0);
+  await expect(card.getByRole('checkbox')).toHaveCount(0);
+  await card.locator('.request-option.static', { hasText: 'Large' }).click();
+  await expect(page.locator('.toast')).toContainText('이 요청인지 확실하지 않아요');
+  expect(await answers(page)).toEqual([]);
+});
+
 const planView = (extra: Partial<Extract<PromptView, { status: 'ready' }>> = {}) =>
   ({
     status: 'ready',
