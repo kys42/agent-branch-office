@@ -1,0 +1,35 @@
+                                                                  TASKS  ·  agent-office
+                                                                  ❯ 1. 배포 확인
+                                                                    2. 로그 보기
+                                                                    3. 리뷰 답하기
+
+                                                                  Enter to open · esc to close
+
+⏺ 크롤링 대상 목록을 다시 확인했습니다. 내 페이지가 104개         최근 명령
+  섞여 있어요.                                                      1. npm test
+                                                                    2. git status
+  Read 3 files
+
+⏺ 정할 게 두 가지 있습니다.
+
+────────────────────────────────────────────────────────────
+←  ☐ 내 페이지  ☐ 타인 업무일지  ✔ Submit  →                      4. Type something.
+                                                                  ☐ 할 일  ☐ 메모
+│ 업무일지를 모을 때 '내 페이지'로 분류된 104개 문서는
+│ 어떻게 처리할까요? 지금은 모두 크롤링 대상에 들어               ❯ 1. 오늘 할 일
+│ 있습니다.                                                         2. 내일 할 일
+
+❯ 1. 104개 전부 제외 (Recommended)
+     내 페이지는 내가 쓴 글이라 업무일지 집계에서 뺍니다.           3. 이번 주
+     이미 다른 경로로 모으고 있어요.
+  2. 최근 30일 안에 고친 문서만 남기기
+     오래된 내 페이지는 빼고 한 달 치만 비교용으로 남깁니다.
+  3. 그대로 두기
+     지금처럼 모두 모으고 집계 화면에서 작성자로 거릅니다.
+  4. Type something.
+────────────────────────────────────────────────────────────
+  Chat about this                                                   5. Chat about this
+                                                                  ❯ 1. tail -f server.log
+↑/↓ to navigate · ←/→ to switch · enter to select · esc to          2. npm run dev
+cancel                                                              3. git log
+                                                                  Enter to select · esc
