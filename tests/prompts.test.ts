@@ -2487,10 +2487,9 @@ test('#513: a row is the option its number says; its start must agree, and nothi
     ],
   };
   assert.equal(oneOf(dialog('g1-narrow'), askCall({ questions: [G1] })), 'toolu_q');
-  // Codex review: `Keep` over `all files` and a record of `Keep all` + `files`. The row's start
-  // agrees, and row 1 is option 1 by its number: answering `Keep all` presses row 1, which is
-  // that very option of this dialog. A record that starts otherwise or orders them otherwise is
-  // another dialog.
+  // Codex review: `Keep` over `all files` and a record of `Keep all` + `files`. `Keep` is read
+  // whole (its line is far from the edge, no pane cut it), so it must be the label exactly: none.
+  // A record that starts otherwise or orders them otherwise is another dialog too.
   const keep = (options: { label: string; description: string }[]) =>
     askCall({
       questions: [{ question: 'What to keep?', header: 'Keep', multiSelect: false, options }],
@@ -2514,7 +2513,7 @@ test('#513: a row is the option its number says; its start must agree, and nothi
     ].join('\n'),
   }) as Dialog;
   const drop = { label: 'Drop', description: 'nothing' };
-  assert.equal(oneOf(wide, keep([{ label: 'Keep all', description: 'files' }, drop])), 'toolu_q');
+  assert.equal(oneOf(wide, keep([{ label: 'Keep all', description: 'files' }, drop])), 'none');
   assert.equal(oneOf(wide, keep([{ label: 'Keep', description: 'all files' }, drop])), 'toolu_q');
   assert.equal(oneOf(wide, keep([drop, { label: 'Keep all', description: 'files' }])), 'none');
   assert.equal(oneOf(wide, keep([{ label: 'Kept', description: '' }, drop])), 'none');
@@ -2864,6 +2863,93 @@ test('#513 r3: an open question call the record cut short means nothing is answe
   })[0];
   assert.equal(oneOf(d, askCall(Q513())), 'toolu_q');
   assert.equal(oneOf(d, [...askCall(Q513()), { ...long, id: 'toolu_long' }]), 'none');
+});
+
+// ── #513 round 4 ──────────────────────────────────────────────────────────────────────────────
+
+test('#513 r4: a permission’s command is read whole, however far a line of it is indented', () => {
+  const raw = JSON.parse(readFileSync(path.join(FIXTURES, 'o5-orca-bash.json'), 'utf8'));
+  const tail = (raw.result.terminal.tail as string[]).flatMap((line) =>
+    line === ' echo hi > hello3.txt'
+      ? [' for f in a b; do', `${' '.repeat(24)}echo $f`, ' done']
+      : [line],
+  );
+  const d = parseDialog({ text: tail.join('\n') });
+  assert.equal(d.kind, 'permission');
+  const subject = subjectOf(d as Extract<Dialog, { kind: 'permission' }>)!;
+  assert.equal(subject.command, 'for f in a b; do echo $f done');
+  // Only the whole command is that call; one starting the same is another.
+  assert.equal(callShows(call('x', 'Bash', { command: 'for f in a b; do' }), subject), false);
+});
+
+test('#513 r4: a label read whole must be the recorded one exactly', () => {
+  const lone = asQuestion(q322('q322-preview-single'));
+  const longer = structuredClone(LONE_INPUT);
+  longer.questions[0].options[0].label = `${longer.questions[0].options[0].label} (추천)`;
+  assert.equal(oneOf(lone, askCall(LONE_INPUT)), 'toolu_q');
+  assert.equal(oneOf(lone, askCall(longer)), 'none');
+});
+
+test('#513 r4: labels aligned in columns are no pane; a label may start with `│`', () => {
+  const regions = ['Region   us-east', 'Region   us-west', 'Region   eu-west', 'Region   ap-east'];
+  const d = asQuestion(
+    parseDialog({
+      text: listScreen('Which region?', [
+        ...regions.map((label, i) => `${i ? '  ' : '❯ '}${i + 1}. ${label}`.padEnd(14)),
+        '  5. Type something.',
+      ]),
+    }),
+  );
+  assert.deepEqual(
+    d.rows.slice(0, 4).map((r) => r.label),
+    regions,
+  );
+  assert.equal(oneOf(d, pickCall('Which region?', regions)), 'toolu_q');
+  // A label (or typed words) starting with `│`: the row is still found, and read whole.
+  const bar = asQuestion(
+    parseDialog({
+      text: listScreen('Which side?', ['❯ 1. │ East', '  2. │ West', '  3. │ typed']),
+    }),
+  );
+  assert.deepEqual(
+    bar.rows.slice(0, 3).map((r) => r.label),
+    ['│ East', '│ West', '│ typed'],
+  );
+  assert.equal(oneOf(bar, pickCall('Which side?', ['│ East', '│ West'])), 'toolu_q');
+});
+
+test('#513 r4: a chip beside a lone question’s bar is no tab', () => {
+  const d = asQuestion(
+    parseDialog({
+      text: listScreen('Pick one?', ['❯ 1. Red', '  2. Blue', '  3. Type something.']).replace(
+        ' ☐ Pick',
+        ` ☐ Pick${' '.repeat(60)}☐ Task`,
+      ),
+    }),
+  );
+  assert.deepEqual(d.tabs, [{ label: 'Pick', done: false }]);
+  assert.equal(oneOf(d, pickCall('Pick one?', ['Red', 'Blue'])), 'toolu_q');
+});
+
+test('#513 r4: the wide-gap check before any key reads the label as the call wrote it', async () => {
+  const input = Q513();
+  input.questions[1].options[2].label = '직접   고른 사람만';
+  const { result: r, calls } = await answer(
+    QUESTION(input),
+    shownQuestions(input as { questions: Question[] }),
+    [ask(input)],
+    { answers: [{ options: [0] }, { options: [2] }] },
+    (s) => {
+      s.pane = 'boxes';
+      s.laterList = true;
+    },
+    { host: 'builtin' },
+  );
+  assert.ok(r instanceof Error, failed(r));
+  assert.deepEqual(
+    calls.filter((c) => c[0] === 'builtin' && c[1] === 'write'),
+    [],
+  );
 });
 
 test('#513: "Chat about this" drawn without a number is chosen with arrows only', async () => {

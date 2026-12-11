@@ -73,6 +73,8 @@ export interface DialogRow {
   description: string;
   /** The row's text with the lines under it read as its continuation (a long label wraps). */
   wrapped?: string;
+  /** The label's line reaches the dialog's edge or a pane cut it: the label may go on unseen. */
+  clipped?: boolean;
   /** The `❯` marker is on this row. */
   cursor: boolean;
   /** Multi-select rows: `[✔]` drawn. */
