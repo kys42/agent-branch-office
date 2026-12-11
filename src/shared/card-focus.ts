@@ -31,12 +31,14 @@ export function cardRevealSteals(ask: { ms: number; keyboard: boolean; left: boo
  * move the screen to another Space (`cardActivatesApp`); `keep`: a keyboard choice from the quick
  * switch while the app is active — the switch window had the keys on the Space on screen, so the
  * app is already the one in front there and activating it again moves nothing; it keeps the app
- * active while the keys pass from the switch window to the card (#386/#444 still hold: an app
- * that is not active is not activated over a window on another Space); `none`: not activated now
- * (a Space reading may still allow it, `cardReadsSpaces`). The pointer never counts here: a
- * press's pointer-on-card rule (`cardMoot`) is about clicks only.
+ * active while the keys pass from the switch window to the card; `anchor`: the person pressed into
+ * the card (or chose it from the keyboard) while the app is not active and another of its windows
+ * may be on another Space — the app is activated with an ordinary window of its own put on the
+ * Space on screen first (desktop/card-anchor.ts, #510), so macOS has a window here to stay with;
+ * `none`: not activated now (a Space reading may still allow it, `cardReadsSpaces`). The pointer
+ * never counts here: a press's pointer-on-card rule (`cardMoot`) is about clicks only.
  */
-export type CardActivation = 'activate' | 'keep' | 'none';
+export type CardActivation = 'activate' | 'keep' | 'anchor' | 'none';
 
 export function cardActivation(card: {
   platform: NodeJS.Platform;
@@ -47,11 +49,63 @@ export function cardActivation(card: {
   activates: boolean;
   /** AppKit's `NSApp.isActive` now. */
   appActive: boolean | null;
+  /**
+   * An anchor can be put on this Space (`cardAnchors`). Optional: without it, never `anchor`.
+   */
+  anchors?: boolean;
 }): CardActivation {
   if (card.platform !== 'darwin' || !card.steal || card.quiet) return 'none';
   if (card.activates) return 'activate';
   if (card.why === 'switch' && card.appActive === true) return 'keep';
+  // Only an explicit ask: a press into the card, or a keyboard choice. A reveal (a notification,
+  // the pointer) never activates the app over a window on another Space.
+  if (card.anchors && card.appActive !== true && (card.why === 'press' || card.why === 'switch'))
+    return 'anchor';
   return 'none';
+}
+
+/**
+ * macOS: whether a card may be activated with an anchor (`cardActivation` `anchor`): on macOS, not
+ * in a quiet run, and not after an anchored activation was seen to move the screen to another Space
+ * in this run (`cardAnchorYanked`): from then on the app goes back to never activating over a
+ * window that may be elsewhere (#386).
+ */
+export function cardAnchors(app: { platform: NodeJS.Platform; quiet: boolean; yanked: boolean }) {
+  return app.platform === 'darwin' && !app.quiet && !app.yanked;
+}
+
+/**
+ * What came of putting the anchor on screen for a card or the quick switch (desktop/card-anchor.ts):
+ * `anchored` — the window server lists it on screen (on the Space shown on its display) and the ask
+ * still stands, so the app was activated; `moot` — the ask no longer stands; `unread` — the window
+ * server could not be read; `elsewhere` — it is not on screen, as over another app's full-screen
+ * Space, where an ordinary window cannot go: not activated, since that could leave the full-screen
+ * Space for another.
+ */
+export type CardAnchorOutcome = 'anchored' | 'moot' | 'unread' | 'elsewhere';
+
+export function cardAnchorOutcome(anchor: {
+  stands: boolean;
+  listed: boolean;
+  onScreen: boolean;
+}): CardAnchorOutcome {
+  if (!anchor.stands) return 'moot';
+  if (!anchor.listed) return 'unread';
+  return anchor.onScreen ? 'anchored' : 'elsewhere';
+}
+
+/**
+ * Whether the screen moved to another Space because of an anchored activation: the Space changed
+ * within `window` ms of it. The person changing Spaces themselves right after pressing into a card
+ * counts too (it cannot be told apart): anchoring then stops for the run, which is only ever the
+ * cautious side.
+ */
+export function cardAnchorYanked(
+  anchored: { at: number; space: number } | null,
+  now: { at: number; space: number },
+  window = 1500,
+) {
+  return !!anchored && now.space !== anchored.space && now.at - anchored.at <= window;
 }
 
 /**
@@ -101,6 +155,13 @@ export interface CardFocusState {
   showedFirst: boolean;
   /** The app was kept active for a keyboard choice (`cardActivation` `keep`). */
   kept?: boolean;
+  /** The app was activated with an anchor on this Space (`cardActivation` `anchor`). */
+  anchored?: boolean;
+  /**
+   * What kind of window each of `away` is (`cardAwayKinds`): the big office, a built-in terminal
+   * window, the settings… — kinds only, never a title or what a window shows.
+   */
+  awayKinds?: Record<string, number>;
 }
 
 /**
@@ -160,7 +221,7 @@ export function cardReadsSpaces(card: {
  * a path or text typed.
  */
 export function cardFocusLine(
-  event: CardAsk | 'retry' | 'recheck' | 'keys' | 'read',
+  event: CardAsk | 'retry' | 'recheck' | 'keys' | 'read' | 'anchor' | 'anchor-yank',
   at: number,
   state: CardFocusState | null,
   extra: {
@@ -171,6 +232,9 @@ export function cardFocusLine(
     via?: CardAsk;
     /** The reading was the quick switch window's own, not a card's. */
     switchWindow?: boolean;
+    /** What came of an anchor (#510), and the kinds of windows that called for it. */
+    anchor?: CardAnchorOutcome;
+    awayKinds?: Record<string, number>;
   } = {},
 ) {
   return `${JSON.stringify({ t: new Date(at).toISOString(), event, ...extra, ...(state ?? {}) })}\n`;

@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cardActivation,
+  cardAnchorOutcome,
+  cardAnchors,
+  cardAnchorYanked,
   cardFocusLine,
   cardFocusLogRolls,
   cardFocusRetry,
@@ -256,4 +259,88 @@ test('the quick switch that asked, still key while the card loads, does not stop
   // That window is the switch whose choice this is: retried.
   assert.equal(cardFocusRetry(pending, true, false, false, true), true);
   assert.equal(cardFocusRetry(pending, true, false, true, true), false);
+});
+
+// #510: a press into a card (or a keyboard choice) while the app is not active and another of its
+// windows may be on another Space activates the app with an anchor on this Space.
+test('an explicit ask with the app not active and a window maybe elsewhere is anchored', () => {
+  const anchored = { ...ask, anchors: true, appActive: false as boolean | null };
+  assert.equal(cardActivation({ ...anchored, why: 'press' }), 'anchor');
+  assert.equal(cardActivation({ ...anchored, why: 'switch' }), 'anchor');
+  assert.equal(cardActivation({ ...anchored, why: 'press', appActive: null }), 'anchor');
+});
+
+test('a reveal or an unasked focus is never anchored: it keeps #386', () => {
+  const anchored = { ...ask, anchors: true, appActive: false as boolean | null };
+  assert.equal(cardActivation({ ...anchored, why: 'reveal' }), 'none');
+  assert.equal(cardActivation({ ...anchored, why: null }), 'none');
+  assert.equal(cardActivation({ ...anchored, why: 'press', steal: false }), 'none');
+  assert.equal(cardActivation({ ...anchored, why: 'press', quiet: true }), 'none');
+  assert.equal(cardActivation({ ...anchored, why: 'press', platform: 'win32' }), 'none');
+});
+
+test('no anchor when it is not needed or not allowed', () => {
+  // Nothing elsewhere: a plain activation.
+  assert.equal(
+    cardActivation({ ...ask, why: 'press', activates: true, anchors: true }),
+    'activate',
+  );
+  // The app already active: keys already reach the card (a keyboard choice keeps it).
+  assert.equal(cardActivation({ ...ask, why: 'press', anchors: true }), 'none');
+  assert.equal(cardActivation({ ...ask, why: 'switch', anchors: true }), 'keep');
+  // Anchoring off (after a yank, or not passed): as before.
+  assert.equal(cardActivation({ ...ask, why: 'press', appActive: false, anchors: false }), 'none');
+  assert.equal(cardActivation({ ...ask, why: 'press', appActive: false }), 'none');
+});
+
+test('anchoring is macOS only, never in a quiet run, and stops after a yank', () => {
+  assert.equal(cardAnchors({ platform: 'darwin', quiet: false, yanked: false }), true);
+  assert.equal(cardAnchors({ platform: 'darwin', quiet: false, yanked: true }), false);
+  assert.equal(cardAnchors({ platform: 'darwin', quiet: true, yanked: false }), false);
+  assert.equal(cardAnchors({ platform: 'linux', quiet: false, yanked: false }), false);
+});
+
+test('a Space change right after an anchored activation is a yank', () => {
+  const anchored = { at: 1000, space: 3 };
+  assert.equal(cardAnchorYanked(anchored, { at: 1400, space: 4 }), true);
+  assert.equal(cardAnchorYanked(anchored, { at: 2500, space: 4 }), true);
+  // Later: the person changing Spaces.
+  assert.equal(cardAnchorYanked(anchored, { at: 2501, space: 4 }), false);
+  assert.equal(cardAnchorYanked(anchored, { at: 1400, space: 3 }), false);
+  assert.equal(cardAnchorYanked(null, { at: 1400, space: 4 }), false);
+});
+
+test('the focus log names the kinds of windows away and an anchored activation, nothing else', () => {
+  const line = JSON.parse(
+    cardFocusLine('press', 0, {
+      window: 4,
+      origin: 'fresh',
+      pin: 'off',
+      shownActive: true,
+      visible: true,
+      focused: true,
+      focusedWindow: 4,
+      focusable: true,
+      pageFocused: true,
+      appActive: false,
+      activated: true,
+      away: 2,
+      showedFirst: false,
+      anchored: true,
+      awayKinds: { office: 1, term: 1 },
+    }),
+  );
+  assert.equal(line.anchored, true);
+  assert.deepEqual(line.awayKinds, { office: 1, term: 1 });
+  const yank = JSON.parse(cardFocusLine('anchor-yank', 0, null, { window: 4 }));
+  assert.deepEqual(Object.keys(yank).sort(), ['event', 't', 'window']);
+});
+
+test('the app is activated over an anchor only once the window server lists it here', () => {
+  const ok = { stands: true, listed: true, onScreen: true };
+  assert.equal(cardAnchorOutcome(ok), 'anchored');
+  // Over another app's full-screen Space an ordinary window does not join it: not activated.
+  assert.equal(cardAnchorOutcome({ ...ok, onScreen: false }), 'elsewhere');
+  assert.equal(cardAnchorOutcome({ ...ok, listed: false, onScreen: false }), 'unread');
+  assert.equal(cardAnchorOutcome({ ...ok, stands: false }), 'moot');
 });

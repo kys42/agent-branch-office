@@ -288,8 +288,16 @@ try {
     await b.evaluate(() => window.office.card('focus'));
     assert.ok((await appFocusCalls()) > 0, 'a big office shown on this Space lets a card activate');
     // The window server is stood in for (desktop/spaces.ts reads it when a card is held back
-    // with the app not active): the big office not on screen, so on another Space.
-    await app.evaluate(() => (globalThis.agentOfficeOnScreen = () => []));
+    // with the app not active): every window of the app on screen but the big office, so that one
+    // is on another Space (the card anchor of #510, put on this Space, is listed as it would be).
+    const officeId = await mw.evaluate((w) => w.id);
+    await app.evaluate(({ BrowserWindow }, office) => {
+      globalThis.agentOfficeOnScreen = () =>
+        BrowserWindow.getAllWindows()
+          .filter((w) => w.id !== office && !w.isDestroyed() && w.isVisible())
+          .map((w) => Number(/^window:(\d+):/.exec(w.getMediaSourceId())?.[1]))
+          .filter((n) => n > 0);
+    }, officeId);
     await app.evaluate(({ systemPreferences }) =>
       systemPreferences.postWorkspaceNotification(
         'NSWorkspaceActiveSpaceDidChangeNotification',
@@ -339,6 +347,128 @@ try {
       await expect
         .poll(pointerOnCard, { message: 'the pointer is on the card for the press' })
         .toBe(true);
+    // #510: the big office truly on another Space (the stand-in does not list it) and another app
+    // in front: a press into the card activates the app with the anchor — an invisible ordinary
+    // window of the app put on the Space on screen first, activated only once the window server
+    // lists it there, so macOS has a window of the app here and stays (desktop/card-anchor.ts).
+    // CI cannot make a second Space: what is checked is the decision, that the anchor is an
+    // ordinary one-Space window the real window server lists on screen at the activation, and (on
+    // a hosted runner, where another app can be put in front for real) that the app is active with
+    // the card key afterwards, so the keys reach the card.
+    // A press stands only while the pointer is on the card (`cardMoot`): skipped otherwise.
+    if (pressable) {
+      // Another app in front: on a hosted runner for real (Finder, and the app seen inactive);
+      // elsewhere AppKit's answer is stood in for, never another app brought forward on a
+      // person's Mac.
+      const pressInactive = async () => {
+        await app.evaluate(() => {
+          globalThis.cardAppFocusCalls = 0;
+          globalThis.agentOfficeCardReadProbe = true;
+          delete globalThis.agentOfficeCardAnchor;
+        });
+        if (hosted) {
+          execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to activate']);
+          await expect
+            .poll(() => app.evaluate(({ app }) => app.isActive()), {
+              message: 'Finder in front: the app is not active',
+            })
+            .toBe(false);
+          await b.evaluate(() => window.office.card('focus'));
+          return;
+        }
+        await app.evaluate(({ app }) => {
+          globalThis.agentOfficeRealIsActive = app.isActive;
+          app.isActive = () => false;
+          app.emit('did-resign-active');
+        });
+        await b.evaluate(() => window.office.card('focus'));
+        await app.evaluate(({ app }) => {
+          app.isActive = globalThis.agentOfficeRealIsActive;
+          delete globalThis.agentOfficeRealIsActive;
+        });
+      };
+      const anchorNoted = () => app.evaluate(() => globalThis.agentOfficeCardAnchor ?? null);
+      await pressInactive();
+      await expect
+        .poll(anchorNoted, {
+          timeout: 5_000,
+          message: 'a press held back by a window on another Space activates with the anchor',
+        })
+        .not.toBeNull();
+      const anchor = await anchorNoted();
+      // The real window server (not the stand-in) lists the anchor on the Space on screen.
+      const pid = await app.evaluate(() => process.pid);
+      const onScreen = JSON.parse(
+        execFileSync('/usr/bin/osascript', [
+          '-l',
+          'JavaScript',
+          '-e',
+          `ObjC.import('CoreGraphics');
+        function run(argv) {
+          const ref = $.CGWindowListCopyWindowInfo(
+            $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements,
+            $.kCGNullWindowID,
+          );
+          const list = ObjC.deepUnwrap(ObjC.castRefToObject(ref)) || [];
+          return JSON.stringify(
+            list.filter((w) => w.kCGWindowOwnerPID === Number(argv[0])).map((w) => w.kCGWindowNumber),
+          );
+        }`,
+          String(pid),
+        ]).toString(),
+      );
+      console.log('card anchor:', JSON.stringify(anchor), 'on screen:', JSON.stringify(onScreen));
+      assert.ok((await appFocusCalls()) > 0, 'the anchored press asks to activate the app');
+      assert.equal(anchor.visible, true, 'the anchor is on screen');
+      assert.equal(anchor.allSpaces, false, 'the anchor is an ordinary one-Space window');
+      assert.equal(anchor.focusable, false, 'the anchor never takes the keys');
+      assert.equal(anchor.cardKey, true, 'the card is key as the app activates');
+      const cardAt = await bounds(b);
+      assert.ok(
+        anchor.bounds.x >= cardAt.x &&
+          anchor.bounds.y >= cardAt.y &&
+          anchor.bounds.x < cardAt.x + cardAt.width &&
+          anchor.bounds.y < cardAt.y + cardAt.height,
+        `the anchor is under the card, on its display: ${JSON.stringify({ anchor, cardAt })}`,
+      );
+      assert.ok(
+        onScreen.includes(anchor.number),
+        `the window server lists the anchor on screen: ${anchor.number} ${JSON.stringify(onScreen)}`,
+      );
+      if (hosted) {
+        // Another app was in front for real: the app is active now and the card has the keys.
+        await expect
+          .poll(() => app.evaluate(({ app }) => app.isActive()), {
+            message: 'the anchored press made the app active',
+          })
+          .toBe(true);
+        await expect.poll(() => bw.evaluate((w) => w.isFocused())).toBe(true);
+        await expect.poll(() => b.evaluate(() => document.hasFocus())).toBe(true);
+      }
+      // Pressed again, the same way; a Space change right after the anchored activation is taken for
+      // the screen having moved after all (`cardAnchorYanked`): the anchor goes, and no more
+      // anchoring in this run — the press below is held back as before #510.
+      await pressInactive();
+      await expect.poll(anchorNoted, { timeout: 5_000 }).not.toBeNull();
+      await app.evaluate(({ systemPreferences }) =>
+        systemPreferences.postWorkspaceNotification(
+          'NSWorkspaceActiveSpaceDidChangeNotification',
+          {},
+        ),
+      );
+      await expect
+        .poll(() =>
+          app.evaluate(
+            ({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.isVisible() ?? false,
+            anchor.id,
+          ),
+        )
+        .toBe(false);
+      await app.evaluate(() => {
+        delete globalThis.agentOfficeCardAnchor;
+        delete globalThis.agentOfficeCardReadProbe;
+      });
+    } else console.log('anchored card press skipped: pointer off the card');
     // Another app in front (the card only blinks its cursor while the keys go there).
     await app.evaluate(({ app }) => app.emit('did-resign-active'));
     await app.evaluate(() => {
@@ -352,10 +482,26 @@ try {
         return stub();
       };
     });
+    // AppKit says inactive too, as for the anchored presses above: only the yank keeps this one
+    // from anchoring.
+    await app.evaluate(({ app }) => {
+      globalThis.agentOfficeRealIsActive = app.isActive;
+      app.isActive = () => false;
+    });
     await b.evaluate(() => window.office.card('focus'));
-    await expect
-      .poll(() => app.evaluate(() => globalThis.agentOfficeOnScreenReads), { timeout: 5_000 })
-      .toBeGreaterThan(0);
+    await app.evaluate(({ app }) => {
+      app.isActive = globalThis.agentOfficeRealIsActive;
+      delete globalThis.agentOfficeRealIsActive;
+    });
+    if (pressable)
+      await expect
+        .poll(() => app.evaluate(() => globalThis.agentOfficeOnScreenReads), { timeout: 5_000 })
+        .toBeGreaterThan(0);
+    assert.equal(
+      await app.evaluate(() => globalThis.agentOfficeCardAnchor ?? null),
+      null,
+      'no anchor after a yank',
+    );
     if (pressable) {
       // Held back because the office is away, not by the pointer guard (`cardReadOutcome`).
       await expect
