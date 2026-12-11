@@ -95,11 +95,13 @@ import type {
  *
  * Claude Code may also draw a plugin pane, or anything else, at the right of the screen (#513:
  * cards, checklists, its own numbers and markers, with or without a divider). The list dialogs
- * are read from their left edge only (`own`): each line up to where something else is drawn
- * beside it, nothing that starts far right; rows are told by `❯ N.` at a common left column,
- * and identified by their order and the start of their labels (`agrees`), so what a pane, a
- * wrap or a wide character does to the rest of a line never decides anything. A `│` divider on
- * every row is still cut first where it is plain to see (`withoutSidePane`, measured on 2.1.322).
+ * are found from their left edge (`own`: each line up to where something else is drawn beside
+ * it, nothing that starts far right): rows by `❯ N.` at a common left column, the rules, the tab
+ * bar and the footer. What decides an answer (labels and question compared with the record, a
+ * permission's or plan's choice, the review's answers, typed words) is read whole, cut only
+ * where a pane is proven (`paneColumn`, `shownPart`). A row is the option its number says; its
+ * label must show whole, or a start no other option shares (`rowShows`). A `│` divider on every
+ * row is still cut first where it is plain to see (`withoutSidePane`, measured on 2.1.322).
  * Later list layouts (#513) draw "Chat about this" without a number too, and a footer such as
  * `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`.
  */
@@ -148,12 +150,58 @@ function own(line: string): string {
 /** The own part of a line drawn behind the left gutter (`│ `) a long question or answer takes. */
 const ownBordered = (line: string) => (indent(line) >= BESIDE ? '' : own(unborder(line)));
 
-/** A numbered row of the dialog, read from its own part of the line. */
-function rowOf(line: string): RegExpExecArray | null {
+/** A numbered row of the dialog, read from its own part of the line, and its column. */
+function rowOf(line: string): { m: RegExpExecArray; col: number } | null {
   const m = ROW.exec(own(line));
-  return m && m[1].length + (m[2]?.length ?? 0) <= ROW_COL_MAX ? m : null;
+  const col = m ? m[1].length + (m[2]?.length ?? 0) : -1;
+  return m && col <= ROW_COL_MAX ? { m, col } : null;
 }
-const rowCol = (m: RegExpExecArray) => m[1].length + (m[2]?.length ?? 0);
+
+/*
+ * `own` only finds things (rows, rules, the footer) and tells dialogs apart. Text that decides an
+ * answer (a permission's or plan's choice, the review's answers, typed words, the labels and
+ * question compared with the record) is read whole, and cut only where a pane is proven: a
+ * column, at least PANE_COL_MIN cells in, where something beside the dialog starts on
+ * PANE_LINES lines of the dialog or more (`paneColumn`). A gap or box edge anywhere else is
+ * the text's own.
+ */
+const PANE_COL_MIN = 24;
+const PANE_LINES = 4;
+/** Where something beside may start: after 3 or more spaces, or at a box's left edge or corner. */
+const STARTS = /\s{3,}(?=\S)|[│╭╰┌└├](?=[\s\u2500-\u257f]|$)/g;
+
+/** Where something beside the dialog may start on a line: its column, and where the text ends. */
+function startsOf(line: string): { col: number; at: number }[] {
+  return [...line.matchAll(STARTS)].map((m) => ({
+    col: cells(line.slice(0, m.index + (m[0].trim() ? 0 : m[0].length))),
+    at: m.index,
+  }));
+}
+
+/** The column a pane beside the dialog starts at, when these lines prove one. */
+function paneColumn(lines: string[]): number | undefined {
+  const starts = lines.map((line) => startsOf(line).map((s) => s.col));
+  const near = (at: number[], col: number) => at.some((c) => c <= col && c >= col - PANE_SLACK);
+  let best: { col: number; n: number } | undefined;
+  for (const col of new Set(starts.flat().filter((c) => c >= PANE_COL_MIN))) {
+    const n = starts.filter((at) => near(at, col)).length;
+    if (n >= PANE_LINES && (!best || n > best.n || (n === best.n && col < best.col)))
+      best = { col, n };
+  }
+  return best?.col;
+}
+
+/**
+ * A line as the dialog draws it: whole, or up to where the proven pane (`paneColumn`) starts on
+ * it (up to PANE_SLACK cells left of its column on a row a wide character shifted).
+ */
+function shownPart(line: string, pane: number | undefined): string {
+  const s =
+    pane === undefined
+      ? undefined
+      : startsOf(line).find((x) => x.col <= pane && x.col >= pane - PANE_SLACK);
+  return (s ? line.slice(0, s.at) : line).trimEnd();
+}
 
 /** Agent text as the dialog draws it: markdown marks and spacing never decide a match. */
 const plain = (text: string) => drawn(text.replace(/[*_`#>|~]/g, ''));
@@ -185,12 +233,13 @@ function rowBlock(lines: string[]): Block | null {
     }
   }
   if (last < 0) return null;
-  const col = rowCol(rowOf(lines[last])!);
+  const lastRow = rowOf(lines[last])!;
+  const col = lastRow.col;
   let start = last;
-  let first = Number(rowOf(lines[last])![3]);
+  let first = Number(lastRow.m[3]);
   const atCol = (i: number) => {
     const row = rowOf(lines[i]);
-    return row && rowCol(row) === col ? row : null;
+    return row && row.col === col ? row.m : null;
   };
   for (let i = last - 1; i >= 0; i--) {
     const line = mine[i];
@@ -221,14 +270,18 @@ function rowBlock(lines: string[]): Block | null {
 function parseRows(
   lines: string[],
   block: Block,
+  pane: number | undefined,
 ): { rows: DialogRow[]; submit?: { cursor: boolean } } {
   const rows: DialogRow[] = [];
   let submit: { cursor: boolean } | undefined;
   let aside = false;
-  const width = Math.max(...lines.map((line) => line.length));
+  // The dialog's width: up to the pane, or the widest line.
+  const width = pane ?? Math.max(...lines.map((line) => cells(line)));
   for (let i = block.start; i <= block.end; i++) {
     const line = own(lines[i]);
     if (!line.trim()) continue;
+    // The text itself, whole up to a proven pane (`shownPart`).
+    const whole = shownPart(lines[i], pane);
     if (RULE.test(line)) {
       // Rows below the inner rule ("Chat about this") are no answers.
       if (rows.length) aside = true;
@@ -239,8 +292,9 @@ function parseRows(
       submit = { cursor: !!s[1] };
       continue;
     }
-    const m = rowOf(line);
-    if (m && rowCol(m) === block.col) {
+    const found = rowOf(line);
+    if (found && found.col === block.col) {
+      const m = ROW.exec(whole) ?? found.m;
       const box = CHECKBOX.exec(m[4]);
       rows.push({
         number: Number(m[3]),
@@ -254,10 +308,11 @@ function parseRows(
     }
     const row = rows.at(-1);
     if (row) {
-      row.description = row.description ? `${row.description}\n${line.trim()}` : line.trim();
-      // A label cut at the pane's edge goes on without a space (a long path breaks mid-word).
-      const cut = own(lines[i - 1] ?? '').length >= width - 1;
-      row.wrapped = `${row.wrapped ?? row.label}${cut ? '' : ' '}${line.trim()}`;
+      const text = whole.trim();
+      row.description = row.description ? `${row.description}\n${text}` : text;
+      // A label cut at the dialog's edge goes on without a space (a long path breaks mid-word).
+      const cut = cells(shownPart(lines[i - 1] ?? '', pane)) >= width - 1;
+      row.wrapped = `${row.wrapped ?? row.label}${cut ? '' : ' '}${text}`;
     }
   }
   return { rows, ...(submit ? { submit } : {}) };
@@ -325,25 +380,37 @@ function planFileIn(foot: string[]): string | undefined {
     .findLast((part) => /^\S+\.md$/.test(part));
 }
 
-/** The question's tab bar (`←  ☐ A  ☒ B  ✔ Submit  →`, or a lone chip) and its text, from the head. */
-function readHead(head: string[]): { tabs: { label: string; done: boolean }[]; question: string } {
-  const bar = head.findIndex((line) => /^\s*←\s/.test(line) || /^\s*[☐☒]\s/.test(line));
-  // The bar ends at its `→` (or its last chip): anything drawn after that is beside it.
-  const chips = bar < 0 ? '' : head[bar].replace(/^\s*←/, '');
-  const tabs =
-    bar < 0
-      ? []
-      : (chips.includes('→') ? chips.slice(0, chips.indexOf('→')) : own(chips))
-          .split(/\s{2,}/)
-          .map((chip) => /^([☐☒])\s+(.+)$/.exec(chip.trim()))
-          .filter((chip): chip is RegExpExecArray => !!chip)
-          .map((chip) => ({ label: chip[2].trim(), done: chip[1] === '☒' }));
-  // A bar the terminal wrapped at its edge goes on with its `→` on the next line.
-  const rest = bar >= 0 && !chips.includes('→') && /→\s*$/.test(own(head[bar + 1] ?? '')) ? 1 : 0;
-  // Each line's own part (`own`), after the gutter a long question is drawn behind.
+/**
+ * The question's tab bar (`←  ☐ A  ☒ B  ✔ Submit  →`, or a lone chip) and its text, from the head.
+ * The bar's chips stand two spaces apart; it ends at the lone `→` after them (an arrow inside a
+ * chip's label is the label's), or at the first thing that is no chip (drawn beside it). A bar
+ * the terminal wrapped at its edge goes on with its `→` on the next line. The question is read
+ * whole from the lines under it (`shownPart`), behind its gutter when it has one.
+ */
+function readHead(
+  head: string[],
+  pane: number | undefined,
+): { tabs: { label: string; done: boolean }[]; question: string } {
+  const bar = head.findIndex((line) => /^\s*(?:←\s|[☐☒]\s)/.test(own(line)));
+  const tabs: { label: string; done: boolean }[] = [];
+  let ended = false;
+  if (bar >= 0)
+    for (const token of head[bar]
+      .replace(/^\s*←/, '')
+      .trim()
+      .split(/\s{2,}/)) {
+      if (token === '→') {
+        ended = true;
+        break;
+      }
+      const chip = /^([☐☒✔])\s+(.+)$/.exec(token);
+      if (!chip) break;
+      if (chip[1] !== '✔') tabs.push({ label: chip[2].trim(), done: chip[1] === '☒' });
+    }
+  const rest = bar >= 0 && !ended && /(?:^|\s{2,})→$/.test(own(head[bar + 1] ?? '').trim()) ? 1 : 0;
   const question = head
     .slice(bar + 1 + rest)
-    .map(ownBordered)
+    .map((line) => unborder(shownPart(line, pane)))
     .join('\n')
     .trim();
   return { tabs, question };
@@ -389,23 +456,31 @@ const PANE_SLACK = 3;
  * PANE_SLACK cells left of it). A screen without such a column is returned as it is.
  */
 export function withoutSidePane(lines: string[]): string[] {
+  return sidePane(lines).lines;
+}
+
+/** `withoutSidePane`, and the divider's column when it cut one (a pane proven, see `shownPart`). */
+function sidePane(lines: string[]): { lines: string[]; divider?: number } {
   const bars = lines.map(barsOf);
   const count = new Map<number, number>();
   for (const at of bars)
     for (const col of new Set(at)) if (col >= PANE_MIN) count.set(col, (count.get(col) ?? 0) + 1);
   let divider = -1;
   for (const [col, n] of count) if (n > (count.get(divider) ?? 0)) divider = col;
-  if (divider < 0) return lines;
+  if (divider < 0) return { lines };
   const filled = lines.map((line, i) => (line.trim() ? i : -1)).filter((i) => i >= 0);
   const near = (i: number) =>
     bars[i].filter((col) => col <= divider && col >= divider - PANE_SLACK).at(-1);
   const on = filled.filter((i) => near(i) !== undefined);
-  if (filled.length < 5 || on.length < filled.length * 0.8) return lines;
-  if (!filled.slice(-3).every((i) => near(i) !== undefined)) return lines;
-  return lines.map((line, i) => {
-    const col = near(i);
-    return col === undefined ? line : cutAt(line, col)[0].trimEnd();
-  });
+  if (filled.length < 5 || on.length < filled.length * 0.8) return { lines };
+  if (!filled.slice(-3).every((i) => near(i) !== undefined)) return { lines };
+  return {
+    lines: lines.map((line, i) => {
+      const col = near(i);
+      return col === undefined ? line : cutAt(line, col)[0].trimEnd();
+    }),
+    divider,
+  };
 }
 
 /** The preview layout's notes line; its words stay at the column the preview box starts in. */
@@ -482,7 +557,7 @@ function previewDialog(lines: string[], height?: number): DialogState | null {
     }
   }
   const head = lines.slice(top + 1, start).filter((line) => line.trim());
-  const { tabs, question } = readHead(head);
+  const { tabs, question } = readHead(head, undefined);
   if (!question) return { kind: 'unknown' };
   rows.push({
     number: rows.length + 1,
@@ -508,24 +583,38 @@ export function parseDialog(screen: Screen | null): DialogState {
   if (!screen) return { kind: 'unreadable' };
   if (!screen.text.trim()) return { kind: 'closed' };
   // A plugin pane beside the TUI is cut off first: its divider would hide the prompt's rules.
-  const lines = withoutSidePane(screen.text.split('\n').map((line) => line.trimEnd()));
-  // The main prompt open at the bottom: no dialog, whatever the output above shows.
-  if (readPrompt(screen) !== null || readPrompt({ ...screen, text: lines.join('\n') }) !== null)
+  const cut = sidePane(screen.text.split('\n').map((line) => line.trimEnd()));
+  const lines = cut.lines;
+  // The main prompt open at the bottom: no dialog, whatever the output above shows. Read on the
+  // lines' own parts too: a box beside the prompt's rules would hide them.
+  if (
+    readPrompt(screen) !== null ||
+    readPrompt({ ...screen, text: lines.join('\n') }) !== null ||
+    readPrompt({ ...screen, text: lines.map(own).join('\n') }) !== null
+  )
     return { kind: 'closed' };
   while (lines.length && !lines.at(-1)!.trim()) lines.pop();
   const preview = previewDialog(lines, screen.height);
   if (preview) return preview;
   const block = rowBlock(lines);
   if (!block) return { kind: 'closed' };
-  const top = lines.findLastIndex((line, i) => i < block.start && RULE.test(line));
-  const head = lines.slice(top + 1, block.start).filter((line) => line.trim());
+  // The dialog's rule, heading and footer are told by what the dialog itself draws (`own`): a
+  // rule or words in a pane beside it never count.
+  const top = lines.findLastIndex((line, i) => i < block.start && RULE.test(own(line)));
+  // Lines that start far right are beside the dialog, never its own.
+  const head = lines
+    .slice(top + 1, block.start)
+    .filter((line) => line.trim() && indent(line) < BESIDE);
   const foot = lines.slice(block.end + 1).filter((line) => line.trim());
   // The lines under the rows as the dialog draws them (what is beside them left out).
   const ownFoot = foot.map(own).filter((line) => line.trim());
   const above = lines.slice(Math.max(0, top - 80), Math.max(0, top));
-  const headText = head.join('\n');
+  const headText = head.map(ownBordered).join('\n');
   const footText = foot.join(' ');
-  const { rows, submit } = parseRows(lines, block);
+  // A pane proven on the dialog's lines: text that decides an answer is cut only there.
+  // (The divider `withoutSidePane` cut is one: a row it shifted keeps a `│` just left of it.)
+  const pane = paneColumn(lines.slice(Math.max(0, top))) ?? cut.divider;
+  const { rows, submit } = parseRows(lines, block, pane);
   if (!rows.length) return { kind: 'unknown' };
   if (/Ready to submit your answers?\?/i.test(headText)) {
     // `● question` then `→ answer`; a long question or answer wraps onto indented lines below
@@ -545,7 +634,8 @@ export function parseDialog(screen: Screen | null): DialogState {
     // Only below its own title: a review taller than the pane must not read what is above it.
     const title = head.findIndex((line) => /^\s*Review your answers?\s*$/.test(own(line)));
     for (const drawnLine of title < 0 ? [] : head.slice(title + 1)) {
-      const line = ownBordered(drawnLine);
+      // Each answer whole, as it will be sent: cut only at a proven pane.
+      const line = unborder(shownPart(drawnLine, pane));
       // An empty line of a gutter is a blank line inside the question.
       if (!line.trim() && /^\s*│/.test(drawnLine)) continue;
       const q = /^\s*●\s+(.*)$/.exec(line);
@@ -584,7 +674,7 @@ export function parseDialog(screen: Screen | null): DialogState {
       ),
     };
   }
-  if (head.length >= 2 && /^\s*Do you want\b/.test(head.at(-1)!)) {
+  if (head.length >= 2 && /^\s*Do you want\b/.test(own(head.at(-1)!))) {
     const { before, text } = fenced(head.slice(0, -1));
     return {
       kind: 'permission',
@@ -600,16 +690,24 @@ export function parseDialog(screen: Screen | null): DialogState {
       ),
     };
   }
-  // The footer read across its lines, wherever they wrap.
+  // The footer read across its lines, wherever they wrap. It must be the screen's last words:
+  // a rule or a prompt under it is the main prompt open below an old dialog.
+  const footerAt = lines.findIndex(
+    (line, i) => i > block.end && /Enter\s*to\s*sel/i.test(own(line) + own(lines[i + 1] ?? '')),
+  );
+  const live =
+    footerAt >= 0 &&
+    lines.slice(footerAt + 1).every((line) => !RULE.test(own(line)) && !/^\s*[❯>]/.test(own(line)));
+  if (/Enter\s*to\s*select/i.test(foot.map(own).join('')) && !live) return { kind: 'closed' };
   if (/Enter\s*to\s*select/i.test(foot.map(own).join(''))) {
-    const { tabs, question } = readHead(head);
+    const { tabs, question } = readHead(head, pane);
     // The question's text row is the last one above the inner rule.
     const lastAnswer = rows.findLastIndex((row) => !row.aside);
     const listed = rows.map((row, i) => (i === lastAnswer ? { ...row, input: true } : row));
     // Later list layouts draw "Chat about this" right under the inner rule without a number
     // (#513), as the preview layout does: the same aside row, the last stop of the marker.
     // (A rule the terminal wrapped at its edge takes more than one line.)
-    const below = ownFoot.findIndex((line) => !RULE.test(line));
+    const below = ownFoot.findIndex((line) => !RULE.test(line) && !/^\s*─+$/.test(line));
     const chat =
       !rows.some((row) => row.aside) && RULE.test(ownFoot[0] ?? '') && below > 0 && ownFoot[below];
     const plainChat = chat ? CHAT_PLAIN.exec(chat) : null;
@@ -627,6 +725,7 @@ export function parseDialog(screen: Screen | null): DialogState {
       question,
       multi: rows.some((row) => row.checked !== undefined),
       rows: listed,
+      ...(pane !== undefined ? { pane } : {}),
       ...(submit ? { submit } : {}),
       ...(screen.height ? { height: screen.height } : {}),
     };
@@ -704,10 +803,23 @@ function shownQuestion(
   d: Extract<Dialog, { kind: 'question' }>,
   r: Extract<InputRequest, { kind: 'question' }>,
 ) {
-  const shown = r.questions.flatMap((q, i) =>
-    agrees(d.question, q.question, QUESTION_K) ? [i] : [],
-  );
-  return shown.length === 1 ? shown[0] : -1;
+  return questionIndex(d.question, r);
+}
+
+/** Visible text this short is no evidence of which question it starts. */
+const CUT_MIN = 8;
+
+/**
+ * Which recorded question this text shows: the one it is exactly (spacing and markdown left
+ * out; the first, when several are the same, which `answerQuestions` refuses as `ambiguous`), or,
+ * when the screen shows only a start (cut short), the only one starting so. Else -1.
+ */
+function questionIndex(text: string, r: Extract<InputRequest, { kind: 'question' }>): number {
+  const shown = plain(text);
+  const exact = r.questions.findIndex((q) => plain(q.question) === shown);
+  if (exact >= 0 || shown.length < CUT_MIN) return exact;
+  const starts = r.questions.flatMap((q, i) => (plain(q.question).startsWith(shown) ? [i] : []));
+  return starts.length === 1 ? starts[0] : -1;
 }
 
 /**
@@ -727,32 +839,32 @@ function tabShows(label: string, header: string): boolean {
   return cut.length > 0 && plain(header).startsWith(cut);
 }
 
-/** Characters of an option's label that must agree with its row: its start, never all of it. */
-const LABEL_K = 12;
-/** Characters of a question that must agree with the text above the rows. */
-const QUESTION_K = 24;
-
 /**
- * Text read from a line's left edge agrees with what the record says: the first `k` characters
- * (spacing and markdown left out), or, when the screen shows fewer (a label wrapped onto the
- * next line, a short question cut by something beside it), all it shows is the record's start.
- * What follows on screen (the rest of a wrapped label, a pane, a description) is never compared:
- * which option a row is comes from its number and the record's order (`questionMatches`).
+ * Row `i` shows option `i` of `labels` (each `plain`): its whole label on the row's line; or a
+ * label wrapped onto the lines under it, read whole across them; or the row shows only a start
+ * of it (cut short, the rest wrapped into what reads as its description) that no other option
+ * starts with. Text that could be more than one option is none.
  */
-function agrees(screen: string, recorded: string, k: number): boolean {
-  const a = plain(screen);
-  const b = plain(recorded);
-  if (!a || !b) return false;
-  const n = Math.min(k, b.length);
-  return a.length >= n ? a.slice(0, n) === b.slice(0, n) : b.startsWith(a);
+function rowShows(row: DialogRow, i: number, labels: string[]): boolean {
+  const want = labels[i];
+  const shown = plain(row.label);
+  if (shown === want) return true;
+  let joined = shown;
+  for (const line of row.description ? row.description.split('\n') : []) {
+    joined += plain(line);
+    if (joined === want) return true;
+    if (!want.startsWith(joined)) break;
+  }
+  return (
+    !!shown && want.startsWith(shown) && labels.filter((l) => l.startsWith(shown)).length === 1
+  );
 }
 
 /**
- * The question on screen is this one: its text agrees (`agrees`), it is single or multi-select
- * as recorded, in the recorded layout, with exactly as many options, each on the row numbered by
- * its place in the record and starting as its label does, and a tab chip per question that shows
- * its header. Which row an answer presses is then its number: nothing drawn right of a row's
- * start (a pane, a wrap, an emoji) can make one option read as another.
+ * The question on screen is this one (`questionIndex`), single or multi-select as recorded, in
+ * the recorded layout, with exactly as many options, each on the row numbered by its place in
+ * the record and showing its label (`rowShows`), and a tab chip per question that shows its
+ * header. Which row an answer presses is then its number.
  */
 function questionMatches(
   d: Extract<Dialog, { kind: 'question' }>,
@@ -766,12 +878,8 @@ function questionMatches(
   if ((d.layout === 'preview') !== previewLayout(q)) return false;
   const options = d.rows.filter((row) => !row.aside && !row.input);
   if (options.length !== q.options.length) return false;
-  if (
-    !options.every(
-      (row, i) => row.number === i + 1 && agrees(row.label, q.options[i].label, LABEL_K),
-    )
-  )
-    return false;
+  const labels = q.options.map((o) => plain(o.label));
+  if (!options.every((row, i) => row.number === i + 1 && rowShows(row, i, labels))) return false;
   if (d.tabs.length) {
     if (d.tabs.length !== r.questions.length) return false;
     if (
@@ -823,10 +931,7 @@ function asks(d: Dialog, r: InputRequest, call?: OpenCall): boolean {
   if (r.kind === 'question') {
     if (d.kind === 'question') return questionMatches(d, r);
     if (d.kind === 'review')
-      return (
-        d.answers.length > 0 &&
-        d.answers.every((a) => r.questions.some((q) => agrees(a.question, q.question, QUESTION_K)))
-      );
+      return d.answers.length > 0 && d.answers.every((a) => questionIndex(a.question, r) >= 0);
     return false;
   }
   if (r.kind === 'plan') return d.kind === 'plan' && plans(d, r, call);
@@ -860,8 +965,10 @@ function identify(d: Dialog, calls: readonly OpenCall[]): Identified {
     for (const call of calls) {
       if (!/^(?:AskUserQuestion|ExitPlanMode)$/.test(call.tool)) continue;
       const request = inputRequest(call.tool, call.input);
-      // A request a cap cut cannot be compared whole: never answered from here.
-      if (!request || request.kind === 'permission' || request.truncated) continue;
+      if (!request || request.kind === 'permission') continue;
+      // A request a cap cut cannot be compared whole: nothing is answered from here while one is
+      // open (the dialog might be that one).
+      if (request.truncated) return { status: 'none' };
       if (asks(d, request, call)) found.push({ call, request });
     }
   if (found.length === 1) return { status: 'one', asked: found[0] };
@@ -1048,9 +1155,8 @@ async function answerQuestions(
   if (answers.length !== r.questions.length) throw new Refusal('bad-choice');
   const qs = r.questions;
   // Before any key: questions or options that read the same could not be told apart on screen.
-  // Questions are told apart by their start (`agrees`): two that start alike cannot be.
-  if (qs.some((q, i) => qs.some((p, j) => j !== i && agrees(q.question, p.question, QUESTION_K))))
-    throw new Refusal('ambiguous');
+  const titles = qs.map((q) => plain(q.question));
+  if (new Set(titles).size !== titles.length) throw new Refusal('ambiguous');
   for (const q of qs) {
     const labels = q.options.map((o) => plain(o.label));
     if (new Set(labels).size !== labels.length) throw new Refusal('ambiguous');
@@ -1069,6 +1175,14 @@ async function answerQuestions(
   if (d.kind === 'question' && !noNotes(d)) throw new Refusal('notes');
   if (d.kind !== 'question' || shownQuestion(d, r) !== 0 || !untouched(d))
     throw new Refusal('partial');
+  // Beside a pane, an answer holding a wide gap or a box edge could read as cut where the pane
+  // starts on the review, which then never verifies: refused before any key, not after.
+  if (d.pane !== undefined) {
+    const said = answers.flatMap((a, qi) =>
+      'other' in a ? [oneLine(a.other)] : a.options.map((o) => qs[qi].options[o]?.label ?? ''),
+    );
+    if (said.some((text) => new RegExp(STARTS.source).test(text))) throw new Refusal('ambiguous');
+  }
   // The review must fit the pane, or answers could scroll out of sight before it is checked.
   const reviewed = qs.length > 1 || qs[0].multiSelect;
   if (reviewed && d.height !== undefined && d.height < REVIEW_ROWS + 2 * qs.length)
@@ -1161,7 +1275,7 @@ async function answerQuestions(
     d2.complete &&
     d2.answers.length === qs.length &&
     qs.every((q, qi) => {
-      const a = d2.answers.filter((x) => agrees(x.question, q.question, QUESTION_K));
+      const a = d2.answers.filter((x) => questionIndex(x.question, r) === qi);
       return a.length === 1 && plain(a[0].answer) === plain(expected[qi]);
     });
   const review = await s.expect((d2) => d2.kind === 'review');

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { messagesFor, setLocale } from '../src/shared/i18n/index.js';
-import { targetPlaceholder } from '../src/lib/terminalTargetText.js';
-import type { TerminalTarget } from '../src/shared/types.js';
+import { cardAnswers, targetPlaceholder } from '../src/lib/terminalTargetText.js';
+import type { PromptView, TerminalTarget } from '../src/shared/types.js';
 
 const waiting: TerminalTarget = {
   kind: 'builtin',
@@ -39,4 +39,26 @@ test('#513: a prompt on its screen points at the card only when the card can ans
     assert.notEqual(text.prompt, text.promptCard);
   }
   setLocale('en');
+});
+
+test('#513: the card answers only with controls on it: options, or a one-time choice', () => {
+  const view = (kind: 'question' | 'plan' | 'permission', choices: number) =>
+    ({
+      status: 'ready',
+      agent: 'Claude',
+      kind,
+      eventId: 'e',
+      callId: 'c',
+      choices: Array.from({ length: choices }, (_, i) => ({
+        number: i + 1,
+        label: 'Yes',
+        role: 'allow',
+      })),
+    }) as Extract<PromptView, { status: 'ready' }>;
+  assert.equal(cardAnswers(null, 'question'), false);
+  assert.equal(cardAnswers(view('question', 0), 'question'), true);
+  assert.equal(cardAnswers(view('plan', 1), 'plan'), true);
+  // A plan or prompt with no one-time choice left (`noChoice`): no button, the terminal answers.
+  assert.equal(cardAnswers(view('plan', 0), 'plan'), false);
+  assert.equal(cardAnswers(view('permission', 0), 'permission'), false);
 });

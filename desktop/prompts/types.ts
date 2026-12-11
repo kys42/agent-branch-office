@@ -104,6 +104,8 @@ export type Dialog =
       submit?: { cursor: boolean };
       /** The pane's height, when the host reports it. */
       height?: number;
+      /** Where a pane drawn beside the dialog starts (cells), when the screen proves one. */
+      pane?: number;
       /**
        * `preview`: options on the left, the option's preview on the right, notes instead of a
        * text row (Claude Code: a single-select question whose options have previews).

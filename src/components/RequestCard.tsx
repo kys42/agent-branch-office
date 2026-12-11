@@ -23,6 +23,7 @@ import { openRequest } from '../shared/requests';
 import { useI18n } from '../lib/i18n';
 import { api, isDesktop } from '../lib/api';
 import { answerPrompt, usePrompt } from '../lib/usePrompt';
+import { cardAnswers } from '../lib/terminalTargetText';
 import { BubbleMarkdown } from './BubbleMarkdown';
 
 const OTHER_LIMIT = 2000;
@@ -108,11 +109,12 @@ function RequestBody({
       : null;
   const answered = !!shown && sent.includes(shown.callId);
   const ready = shown && !answered ? shown : null;
-  // What a press on an option that cannot be answered said, for screen readers too.
-  const [explained, setExplained] = useState<{ text: string; n: number } | null>(null);
+  // The card shows controls that answer it: a question's options, or at least one one-time choice
+  // (a plan or prompt with none left offers no button, see `noChoice`).
+  const answerable = cardAnswers(ready, request.kind);
   useEffect(() => {
-    onAnswerable?.(!!ready);
-  }, [!!ready, onAnswerable]);
+    onAnswerable?.(answerable);
+  }, [answerable, onAnswerable]);
   useEffect(() => () => onAnswerable?.(false), [onAnswerable]);
   const send = async (picked: Picked) => {
     // Once per call, and one at a time (a double click never sends twice).
@@ -161,10 +163,8 @@ function RequestBody({
           sending={sending}
           why={blocked}
           onAnswer={send}
-          onBlocked={(message) => {
-            notify(message);
-            setExplained((last) => ({ text: message, n: (last?.n ?? 0) + 1 }));
-          }}
+          // The toast is a status region: it reads the reason out.
+          onBlocked={(message) => notify(message)}
         />
       ) : request.kind === 'plan' ? (
         <Plan request={request} />
@@ -204,10 +204,6 @@ function RequestBody({
         </small>
       )}
       {!sending && why && <small className="request-status">{why}</small>}
-      {/* Announced on every press (the key makes a repeat a new announcement). */}
-      <span className="sr-only" aria-live="polite">
-        {explained && <span key={explained.n}>{explained.text}</span>}
-      </span>
     </div>
   );
 }
@@ -319,11 +315,12 @@ function Questions({
                     ) : why ? (
                       // Not offered (nothing is sent), yet a press is never silent: it says why.
                       // A disabled-looking control rather than a button, so no option reads as
-                      // answerable; focusable, and Enter or Space say why as a click does.
+                      // answerable. One Tab stop per question (its first option), where Enter or
+                      // Space say why as a click does.
                       <div
                         className="request-option static blocked"
                         role="button"
-                        tabIndex={0}
+                        tabIndex={oi === 0 ? 0 : -1}
                         aria-disabled="true"
                         aria-description={why}
                         title={why}

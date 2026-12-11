@@ -342,10 +342,14 @@ test('An option that cannot be answered from here says why when pressed, and sen
   await large.click({ force: true });
   await expect(page.locator('.toast')).toContainText('이 요청인지 확실하지 않아요');
   await page.locator('.toast .icon-btn').click();
-  await card.getByRole('button', { name: 'Small' }).focus();
+  // One Tab stop per question (its first option); the toast, a status region, reads it out.
+  const small = card.getByRole('button', { name: 'Small' });
+  await expect(small).toHaveAttribute('tabindex', '0');
+  await expect(large).toHaveAttribute('tabindex', '-1');
+  await small.focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('.toast')).toContainText('이 요청인지 확실하지 않아요');
-  await expect(card.locator('[aria-live="polite"]')).toContainText('이 요청인지 확실하지 않아요');
+  await expect(page.getByRole('status')).toContainText('이 요청인지 확실하지 않아요');
+  await expect(card.locator('[aria-live]')).toHaveCount(0);
   expect(await answers(page)).toEqual([]);
 });
 

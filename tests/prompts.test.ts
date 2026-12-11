@@ -2651,6 +2651,221 @@ test('#513: answered in the built-in terminal beside a pane of cards, raw keys, 
   );
 });
 
+// ── #513 round 3: find from the left edge, decide on the whole text ───────────────────────────
+
+/** A one-question list dialog, its rows as given (each `[label, description?]`). */
+const listScreen = (question: string, rows: string[], extra: string[] = []) =>
+  [
+    '─'.repeat(80),
+    ' ☐ Pick',
+    '',
+    question,
+    '',
+    ...rows,
+    '─'.repeat(80),
+    '  Chat about this',
+    '',
+    'Enter to select · ↑/↓ to navigate · Esc to cancel',
+    ...extra,
+  ].join('\n');
+const pickCall = (question: string, labels: string[]) =>
+  askCall({
+    questions: [
+      {
+        question,
+        header: 'Pick',
+        multiSelect: false,
+        options: labels.map((label) => ({ label, description: '' })),
+      },
+    ],
+  });
+
+test('#513 r3: options sharing a start are told apart by their whole labels, never by order alone', () => {
+  const both = ['Deploy the service to staging', 'Deploy the service to production'];
+  // Drawn in the other order: row 1 is production, so staging must not press it.
+  const reversed = parseDialog({
+    text: listScreen('Where to?', [
+      '❯ 1. Deploy the service to production',
+      '  2. Deploy the service to staging',
+      '  3. Type something.',
+    ]),
+  }) as Dialog;
+  assert.equal(oneOf(reversed, pickCall('Where to?', both)), 'none');
+  assert.equal(oneOf(reversed, pickCall('Where to?', [...both].reverse())), 'toolu_q');
+  // Wrapped after the shared start: the next line makes it whole, so it counts; a start both
+  // options share, with nothing that tells them apart, does not.
+  const wrapped = (rest1: string, rest2: string) =>
+    parseDialog({
+      text: listScreen('Where to?', [
+        '❯ 1. Deploy the service to',
+        `     ${rest1}`,
+        '  2. Deploy the service to',
+        `     ${rest2}`,
+        '  3. Type something.',
+      ]),
+    }) as Dialog;
+  assert.equal(oneOf(wrapped('staging', 'production'), pickCall('Where to?', both)), 'toolu_q');
+  assert.equal(oneOf(wrapped('production', 'staging'), pickCall('Where to?', both)), 'none');
+  assert.equal(oneOf(wrapped('somewhere', 'else'), pickCall('Where to?', both)), 'none');
+});
+
+test('#513 r3: the old dialog above an open prompt is closed, a box beside the prompt’s rules too', () => {
+  const old = readFileSync(path.join(FIXTURES, 'q513-pane-boxes.plain.txt'), 'utf8').trimEnd();
+  const rule = '─'.repeat(60);
+  const box = (edge: string) => `${rule}      ${edge}${'─'.repeat(20)}${edge === '╭' ? '╮' : '╯'}`;
+  const prompt = [old, '', '⏺ 알겠습니다.', box('╭'), '❯ ', box('╰'), '  ⏸ manual mode on'];
+  assert.equal(parseDialog({ text: prompt.join('\n') }).kind, 'closed');
+  // Anything prompt-like under the footer (a rule, a `❯` line) means the dialog is no longer live.
+  for (const tail of [[rule], ['❯ 다음 할 일']])
+    assert.equal(parseDialog({ text: [old, ...tail].join('\n') }).kind, 'closed', tail[0]);
+  assert.equal(parseDialog({ text: old }).kind, 'question');
+});
+
+test('#513 r3: review answers and permission choices are read whole, never cut at a gap', () => {
+  const review = readFileSync(path.join(FIXTURES, 'c5-review.plain.txt'), 'utf8')
+    .replace('   → Green', '   → Green   and Blue')
+    .replace('   → Medium', '   → Left │ Right');
+  const d = parseDialog({ text: review });
+  assert.equal(d.kind, 'review');
+  if (d.kind !== 'review') return;
+  assert.deepEqual(
+    d.answers.map((a) => a.answer),
+    ['Green   and Blue', 'Left │ Right'],
+  );
+  // `Yes   (always allow)` is not a one-time Yes: no button for it.
+  const bash = readFileSync(path.join(FIXTURES, 'k-bash-hook.plain.txt'), 'utf8');
+  const always = parseDialog({ text: bash.replace(' ❯ 1. Yes', ' ❯ 1. Yes   (always allow)') });
+  assert.equal(always.kind, 'permission');
+  if (always.kind !== 'permission') return;
+  assert.equal(always.rows[0].label, 'Yes   (always allow)');
+  assert.ok(!claudeCodePrompts.choices(always).some((c) => c.role === 'allow'));
+  const plain = parseDialog({ text: bash }) as Dialog;
+  assert.ok(claudeCodePrompts.choices(plain).some((c) => c.role === 'allow'));
+});
+
+test('#513 r3: a rule, words or chips in a pane never make the heading, the review or the tabs', () => {
+  const base = listScreen('Pick one?', ['❯ 1. Red', '  2. Blue', '  3. Type something.']);
+  const lines = base.split('\n');
+  // A pane's rule right above option 1, and "Ready to submit your answers?" beside the question.
+  lines.splice(5, 0, `${' '.repeat(70)}${'─'.repeat(20)}`);
+  lines[4] = `${' '.repeat(70)}Ready to submit your answers?`;
+  const d = parseDialog({ text: lines.join('\n') });
+  assert.equal(d.kind, 'question');
+  if (d.kind !== 'question') return;
+  assert.equal(d.question, 'Pick one?');
+  assert.equal(oneOf(d, pickCall('Pick one?', ['Red', 'Blue'])), 'toolu_q');
+  // The same words beside the question's own line, with no pane proven: still no review (the
+  // question then reads with them, so it is not identified: left to the terminal).
+  lines[4] = '';
+  lines[3] = `${padCols(lines[3], 70)}Ready to submit your answers?`;
+  const beside = parseDialog({ text: lines.join('\n') });
+  assert.equal(beside.kind, 'question');
+  assert.equal(oneOf(beside as Dialog, pickCall('Pick one?', ['Red', 'Blue'])), 'none');
+  // An arrow inside a chip's label is the label's; the bar ends at the lone `→` after the chips.
+  const chips = parseDialog({
+    text: base.replace(' ☐ Pick', '←  ☐ A → B  ☒ C  ✔ Submit  →      ☐ pane'),
+  });
+  assert.equal(chips.kind, 'question');
+  if (chips.kind === 'question')
+    assert.deepEqual(chips.tabs, [
+      { label: 'A → B', done: false },
+      { label: 'C', done: true },
+    ]);
+  // A rule the terminal wrapped with a short tail of dashes: the chat row is still found.
+  const tail = base.replace(`${'─'.repeat(80)}\n  Chat`, `${'─'.repeat(76)}\n────\n  Chat`);
+  assert.ok(claudeCodePrompts.chats!(asQuestion(parseDialog({ text: tail }))));
+});
+
+test('#513 r3: questions sharing a long start are told apart whole; the same twice is ambiguous', async () => {
+  const two = (a: string, b: string) => ({
+    questions: [a, b].map((question, i) => ({
+      question,
+      header: `Q${i + 1}`,
+      multiSelect: false,
+      options: [{ label: 'Red' }, { label: 'Blue' }],
+    })),
+  });
+  const input = two(
+    'Which approach should we take for the frontend?',
+    'Which approach should we take for the backend?',
+  );
+  const screen = (question: string) =>
+    parseDialog({
+      text: listScreen(question, ['❯ 1. Red', '  2. Blue', '  3. Type something.']).replace(
+        ' ☐ Pick',
+        '←  ☐ Q1  ☐ Q2  ✔ Submit  →',
+      ),
+    }) as Dialog;
+  assert.equal(oneOf(screen(input.questions[0].question), askCall(input)), 'toolu_q');
+  // Cut short (only its start on screen): taken only when exactly one question starts so.
+  assert.equal(oneOf(screen('Which approach should we take for the'), askCall(input)), 'none');
+  // The same question twice: identified, then refused before any key (`ambiguous`).
+  const same = two('Pick a color', 'Pick a color');
+  const { result: r, calls } = await answer(
+    QUESTION(same),
+    shownQuestions(same as { questions: Question[] }),
+    [ask(same)],
+    { answers: [{ options: [0] }, { options: [1] }] },
+  );
+  assert.ok(r instanceof Error, failed(r));
+  assert.deepEqual(keysOf(calls), []);
+});
+
+test('#513 r3: an answer that could read as cut beside a pane is refused before any key', async () => {
+  const input = Q513();
+  input.questions[1].options[2].label = '직접 │ 고른 사람만';
+  const { result: r, calls } = await answer(
+    QUESTION(input),
+    shownQuestions(input as { questions: Question[] }),
+    [ask(input)],
+    { answers: [{ options: [0] }, { options: [2] }] },
+    (s) => {
+      s.pane = 'boxes';
+      s.laterList = true;
+    },
+    { host: 'builtin' },
+  );
+  assert.ok(r instanceof Error, failed(r));
+  assert.deepEqual(
+    calls.filter((c) => c[0] === 'builtin' && c[1] === 'write'),
+    [],
+  );
+  // With no pane the same label is read whole and verified on the review.
+  const free = await answer(
+    QUESTION(input),
+    shownQuestions(input as { questions: Question[] }),
+    [ask(input)],
+    { answers: [{ options: [0] }, { options: [2] }] },
+    (s) => {
+      s.laterList = true;
+    },
+  );
+  assert.deepEqual(free.result, {
+    status: 'answered',
+    message: free.result && (free.result as { message: string }).message,
+  });
+  assert.equal(
+    (free.sim.answer as Record<string, string>)['타인 업무일지는 어디까지 모을까요?'],
+    '직접 │ 고른 사람만',
+  );
+});
+
+test('#513 r3: an open question call the record cut short means nothing is answered from here', () => {
+  const d = asQuestion(parseDialog(plainScreen('q513-pane-narrow')));
+  const long = askCall({
+    questions: [
+      {
+        question: 'x'.repeat(5000),
+        header: 'Long',
+        multiSelect: false,
+        options: [{ label: 'a' }, { label: 'b' }],
+      },
+    ],
+  })[0];
+  assert.equal(oneOf(d, askCall(Q513())), 'toolu_q');
+  assert.equal(oneOf(d, [...askCall(Q513()), { ...long, id: 'toolu_long' }]), 'none');
+});
+
 test('#513: "Chat about this" drawn without a number is chosen with arrows only', async () => {
   const input = Q513();
   const {

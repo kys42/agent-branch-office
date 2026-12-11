@@ -1,4 +1,4 @@
-import type { TerminalTarget } from '../shared/types';
+import type { InputRequest, PromptView, TerminalTarget } from '../shared/types';
 import { m } from '../shared/i18n';
 
 /** Each terminal host as named to the person. */
@@ -44,4 +44,16 @@ export function targetPlaceholder(target: TerminalTarget, options: { answersHere
         : text.prompt;
   // Mid-turn Claude queues what is typed, so a follow-up can steer the work in progress.
   return target.status === 'busy' ? text.busy : text.direct(HOSTS[target.kind]);
+}
+
+/**
+ * The request card shows controls that answer this request: a question's options, or at least one
+ * one-time choice of a plan or permission prompt (one with none left offers no button). What the
+ * chat box below says about a prompt on screen follows it (`answersHere`).
+ */
+export function cardAnswers(
+  ready: Extract<PromptView, { status: 'ready' }> | null,
+  kind: InputRequest['kind'],
+): boolean {
+  return !!ready && (kind === 'question' || ready.choices.length > 0);
 }
