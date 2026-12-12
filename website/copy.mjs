@@ -57,8 +57,8 @@ export const copy = {
     extra: [
       [
         '⌕',
-        'Choose what gets indexed',
-        'Pause collection for a provider or exclude a project in Settings.',
+        'Hide a project or pause collection',
+        'Hidden projects are still indexed. To stop collecting new records, pause collection or turn off a provider.',
       ],
       [
         '↗',
@@ -67,14 +67,15 @@ export const copy = {
       ],
       [
         '◷',
-        'Connect on your terms',
-        'Usage lookups, GitHub links and paired offices use their own connections.',
+        'What uses the network',
+        'Updates, account limits, GitHub cards and paired offices use separate connections. Pausing collection is not an offline mode.',
       ],
     ],
     installKicker: 'DESKTOP PREVIEW',
     install: 'Open your office.',
     installLead:
-      'Choose your computer. This preview installer carries our original name, Agent Office.',
+      'Agent Office is the original app name. These noncommercial downloads include Claude Code, Codex and OpenClaw. Antigravity, briefings, quick switching and cost rankings are in newer source, not this preview.',
+    allReleases: 'Already using Agent Office? Check all releases manually',
     mac: 'Download DMG',
     win: 'Download ZIP',
     macSpec: 'Apple Silicon · signed & notarized',
@@ -145,7 +146,11 @@ export const copy = {
     privacy:
       'Agent Branch Office는 각 도구가 내 컴퓨터에 남긴 기록을 읽어요. 별도 계정을 만들지 않아도 기존 세션으로 사무실을 열 수 있어요.',
     extra: [
-      ['⌕', '수집 범위 선택', '설정에서 도구별 수집을 잠시 멈추거나 특정 프로젝트를 제외해요.'],
+      [
+        '⌕',
+        '프로젝트 숨김과 수집 중지',
+        '프로젝트를 숨겨도 기록은 계속 수집돼요. 수집을 멈추려면 도구를 끄거나 전체 수집을 일시정지하세요.',
+      ],
       [
         '↗',
         '화면 공유할 때 가리기',
@@ -153,13 +158,15 @@ export const copy = {
       ],
       [
         '◷',
-        '필요한 연결만',
-        '사용량 조회, GitHub 정보, 직접 연결한 다른 오피스는 각 기능에 필요한 연결을 사용해요.',
+        '네트워크를 쓰는 기능',
+        '업데이트 확인, 계정 한도 조회, GitHub 카드, 기기 연결은 수집을 멈춰도 별도로 통신할 수 있어요.',
       ],
     ],
     installKicker: '데스크톱 프리뷰',
     install: '내 사무실 열기.',
-    installLead: '현재 배포 중인 프리뷰 설치 파일에는 이전 이름인 Agent Office가 표시돼요.',
+    installLead:
+      '이전 이름인 Agent Office로 배포한 비상업용 프리뷰예요. Claude Code, Codex, OpenClaw를 지원해요. Antigravity, 브리핑, 빠른 전환, 비용 순위는 이 설치본이 아닌 이후 소스에 있어요.',
+    allReleases: '기존 사용자라면 전체 릴리스에서 새 버전 직접 확인하기',
     mac: 'DMG 다운로드',
     win: 'ZIP 다운로드',
     macSpec: 'Apple Silicon · 개발자 서명 및 Apple 공증',

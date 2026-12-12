@@ -14,18 +14,34 @@ Your coding agents have a branch office. It’s on your desktop.
 
 [![A desktop pet unfolds into the team’s desks above an editor. Sample sessions.](docs/images/en/desktop.gif)](https://kys42.github.io/agent-branch-office/#desk-modes)
 
-Claude Code, Codex, OpenClaw and Antigravity sessions share desks by project and Git branch. Keep browsing while they work. Click a coworker to read a question, send a reply or open its terminal.
+Claude Code, Codex and OpenClaw sessions share desks by project and Git branch. Click a coworker to read a question, reply or open a terminal where supported.
 
 ## Get the desktop preview
 
-The current preview installer uses the original **Agent Office** name.
+**[v0.1.0-preview.1](https://github.com/kys42/agent-branch-office/tree/a32ca772b0cd5bc8aead090390b7574e980765d1) · a32ca77 · Agent Office** is a [noncommercial](LICENSE.md) preview under the original name. It supports the three tools above.
 
 | Computer | Download | Install |
 | --- | --- | --- |
 | macOS · Apple Silicon | [Signed and notarized DMG](https://github.com/kys42/agent-branch-office/releases/download/v0.1.0-preview.1/Agent-Office-0.1.0-macOS-arm64-a32ca77.dmg) | Drag Agent Office to Applications. |
 | Windows · x64 | [Portable ZIP · unsigned](https://github.com/kys42/agent-branch-office/releases/download/v0.1.0-preview.1/Agent-Office-0.1.0-Windows-x64-a32ca77.zip) | Extract the whole folder, then open `Agent Office.exe`. |
 
-[Release notes & SHA-256 checksums](https://github.com/kys42/agent-branch-office/releases/tag/v0.1.0-preview.1) · [Windows feature support](docs/development/WINDOWS.md) · [Watch the 28-second desktop highlights](https://kys42.github.io/agent-branch-office/assets/showcase/desktop-highlights-en.mp4)
+[Release notes & SHA-256 checksums](https://github.com/kys42/agent-branch-office/releases/tag/v0.1.0-preview.1) · [Windows feature support](https://github.com/kys42/agent-branch-office/blob/a32ca772b0cd5bc8aead090390b7574e980765d1/docs/development/WINDOWS.md) · [Watch the 28-second desktop highlights](https://kys42.github.io/agent-branch-office/assets/showcase/desktop-highlights-en.mp4)
+
+<details>
+<summary>Verify a download or switch builds</summary>
+
+Compare the file’s SHA-256 with the [published checksums](https://github.com/kys42/agent-branch-office/releases/download/v0.1.0-preview.1/SHA256SUMS.txt). Do not run it if the values differ.
+
+~~~text
+6877ce66331dc69207dbe9d0b4e9654ea5201ae68b94f70a753963cc164c3832  Agent-Office-0.1.0-macOS-arm64-a32ca77.dmg
+35576f3700ef4db53956a7c7dac9b594abf8e7c00bdd38cf113b503aea6b0fda  Agent-Office-0.1.0-Windows-x64-a32ca77.zip
+~~~
+
+Older builds may miss update notices. Check [all releases](https://github.com/kys42/agent-branch-office/releases) for the right OS, chip and tag. Before switching, quit from the tray or menu bar. Keep the old download and a private backup of the whole profile: `~/Library/Application Support/Agent Office` on macOS or `%APPDATA%\Agent Office` on Windows. Include any custom data directory. Both app names share the profile; an older version may not read newer data.
+
+</details>
+
+> **The features below describe the `main` source tree.** Antigravity, session briefings, quick switching and cost rankings [landed after this preview](https://github.com/kys42/agent-branch-office/compare/a32ca77...787ee2c) and are not in these downloads. The browser demo uses sample data and can differ from the installer. [Build from source](#build)
 
 ## 👋 Your first visit
 
@@ -145,7 +161,7 @@ When you want the whole picture, open the full office: every project on its own 
 - **Monorepo zones and Git context** — Group teams by folder, worktree or branch pattern. See the recorded branch alongside the current checkout.
 - **Pin, hide and clock out** — Keep a familiar coworker at their desk, hide another until their next conversation, or set when quiet sessions move to the lounge and archive.
 - **Coworker wardrobe** — Give sessions distinctive skins and colors so you can recognize a regular even in tiny mode.
-- **Screen sharing and collection controls** — Mask names and content during a presentation. Choose which projects and providers the collector can read.
+- **Screen sharing and project visibility** — Mask names and content during a presentation. Hiding a project removes it from view, search and MCP, not from the index. It still collects new records. To stop collection, disable the provider or pause the entire collector.
 
 [Product feature guide (Korean)](docs/FEATURES.ko.md) · [Interactive desktop](https://kys42.github.io/agent-branch-office/#desk-2)
 
@@ -153,7 +169,7 @@ When you want the whole picture, open the full office: every project on its own 
 
 ## 🚀 Quick start
 
-Windows preview: `npm ci` → `npm run package:win`. Open the generated `Agent Office.exe` under `release/windows-*/`. This is an unsigned portable preview; see [Windows support and limits](docs/development/WINDOWS.md) for the supported features, data path and verification commands.
+Windows source build: `npm ci` → `npm run package:win`. Open the generated `Agent Branch Office.exe` under `release/windows-*/`. This is an unsigned portable preview; see [Windows support and limits](docs/development/WINDOWS.md) for the supported features, data path and verification commands.
 
 > Built and tested on **Apple Silicon macOS** with **Node.js 24+**.
 
@@ -169,14 +185,14 @@ Package a local preview for testing:
 
 ```bash
 npm run package:preview
-open "release/Agent Office-darwin-arm64/Agent Office.app"
+open "release/Agent Branch Office-darwin-arm64/Agent Branch Office.app"
 ```
 
 > Preview builds use ad-hoc signing. Keep an installed signed app on the signed release path; replacing it with a preview can cause permission prompts again. For repeatable Developer ID signing and Apple notarization, see [macOS release setup](docs/development/MACOS-RELEASE.md). Credentials must be configured before using signed releases.
 
 See [macOS release setup](docs/development/MACOS-RELEASE.md) for the owner-approved signing workflow and packaging checks.
 
-On startup, the packaged desktop app checks GitHub for a newer stable release. The banner opens the release page, or you can skip that version. Installation is manual. To stop the check entirely, turn off **Settings › General › Updates › Check for a new version on launch**; while it is off, no request is sent.
+On startup, the app packaged from this source checks GitHub for a newer **stable** release, not for previews. The banner opens the release page, or you can skip that version. Installation is manual. To stop the check entirely, turn off **Settings › General › Updates › Check for a new version on launch**; while it is off, no startup update request is sent.
 
 Just want to look around? Run only the UI with **synthetic demo data** (no collector):
 

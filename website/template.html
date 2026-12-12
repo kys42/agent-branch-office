@@ -35,11 +35,12 @@
 <div class="privacy-head"><h2>{{privacyTitle}}</h2><p>{{privacy}}</p></div>
 <div class="values">{{valuesHtml}}</div></div></section>
 <section class="install" id="install"><div class="wrap install-layout">
-<div class="install-copy"><div class="stackpets" aria-hidden="true">{{petsHtml}}</div><p class="kicker"><i></i>{{installKicker}}</p><h2>{{install}}</h2><p>{{installLead}}</p></div>
+<div class="install-copy"><div class="stackpets" aria-hidden="true">{{petsHtml}}</div><p class="kicker"><i></i>{{installKicker}} · {{tag}}</p><h2>{{install}}</h2><p>{{installLead}}</p></div>
 <div class="downloads">
 <div class="system"><div><h3>macOS</h3><p>{{macSpec}}</p></div><a href="{{macUrl}}" class="btn primary" aria-label="macOS · {{mac}}">{{mac}} ↓</a><small>{{macHow}}</small></div>
 <div class="system"><div><h3>Windows</h3><p>{{winSpec}}</p></div><a href="{{windowsUrl}}" class="btn outline" aria-label="Windows · {{win}}">{{win}} ↓</a><small>{{winHow}}</small></div>
-<a class="textlink" href="{{releaseUrl}}">{{release}} ↗</a></div></div></section>
+<a class="textlink" href="{{releaseUrl}}">{{release}} ↗</a>
+<a class="textlink" href="{{repo}}/releases">{{allReleases}} ↗</a></div></div></section>
 </main>
 <footer class="wrap foot"><a class="brand" href="#main">Agent Branch Office</a><div><a href="{{repo}}">GitHub ↗</a><a href="{{sourceUrl}}">{{requirements}}</a><a href="{{repo}}/tree/main/docs">{{docs}}</a><a href="{{repo}}/blob/main/LICENSE.md">{{license}}</a></div></footer>
 <dialog id="cinema" aria-labelledby="film-title"><div class="cinema-head"><strong id="film-title">{{filmTitle}}</strong><button type="button" aria-label="{{close}}">×</button></div><video controls playsinline preload="none" data-src="{{root}}assets/showcase/desktop-highlights-{{langCode}}.mp4" aria-describedby="film-desc"></video><p id="film-desc">{{filmDesc}}</p></dialog>

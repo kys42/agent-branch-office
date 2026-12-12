@@ -2,7 +2,11 @@
 
 From the repository root, run `npm ci`, then `node website/build.mjs`. Serve `.local/pages` with a static HTTP server. The English front page lives at the root, Korean at `ko/`, and the sample office at `demo/`. A push to main affecting the site or the browser app rebuilds GitHub Pages.
 
-Edit the bilingual text in `copy.mjs` and the current download URLs in `release.mjs`. When publishing new binaries, verify the release assets and update both repository READMEs too.
+Edit bilingual text in `copy.mjs` and the pinned public downloads in `release.mjs`. These are not the current development builds. Verify both the capabilities and the actual filenames on the release tag before updating the website and the two repository READMEs.
+
+- `node website/check-release.mjs` checks the README links and SHA-256 pairs against the download manifest. The site build runs this offline check first.
+- When changing downloads, also run `node website/check-release.mjs path/to/release.json` with a current GitHub `releases/tags/<tag>` API response. Check the published tag, exact commit, URLs and asset digests. This is a manual release gate, not a network check on every build.
+- This checks metadata, not binary contents or signatures. Compare the actual files against `SHA256SUMS.txt` and complete the platform tests before announcing a release.
 
 The tour joins the two screen recordings of the synthetic office in `docs/images/{en,ko}`. The desktop composition, cards and office floor show the product. The cover is editorial artwork generated for Agent Branch Office with the built-in image generator. Art direction: a late-night isometric pixel studio, three coding mascots, warm maple desks and amber lamps against a charcoal background. The small provider sprites come from `public/sprites`. Bricolage Grotesque and Newsreader are served locally with the SIL Open Font Licenses included in `assets/`.
 

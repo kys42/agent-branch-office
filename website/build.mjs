@@ -6,11 +6,13 @@ import { createHash } from 'node:crypto';
 import { build } from 'vite';
 import { showcase } from './showcase.mjs';
 import { copy } from './copy.mjs';
-import { homepage, repo, release, mac, windows } from './release.mjs';
+import { homepage, repo, release, mac, windows, tag } from './release.mjs';
+import { checkReadmes } from './check-release.mjs';
 
 const source = path.dirname(fileURLToPath(import.meta.url));
 const project = path.dirname(source);
 const output = path.join(project, '.local/pages');
+await checkReadmes();
 await rm(output, { recursive: true, force: true });
 await mkdir(path.join(output, 'ko'), { recursive: true });
 // Publish reviewed product assets only. A local recording dropped next to them stays local.
@@ -55,6 +57,7 @@ for (const [lang, c] of Object.entries(copy)) {
     repo,
     canonical: homepage + (ko ? 'ko/' : ''),
     alternate: ko ? '../' : './ko/',
+    tag,
     releaseUrl: release,
     macUrl: mac,
     windowsUrl: windows,
