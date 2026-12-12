@@ -25,6 +25,7 @@ export const federation = {
   },
   checkTarget: 'Check send target again',
   sendReady: 'Chat available',
+  sendNotVerified: 'Readiness not verified',
   sendUnavailable: 'Remote target or send permission is unavailable.',
   sent: 'Sent to the remote office.',
   sendUncertain:

@@ -30,6 +30,7 @@ export const federation = {
   },
   checkTarget: '전송 대상 다시 확인',
   sendReady: '채팅 전송 가능',
+  sendNotVerified: '전송 준비 미확인',
   sendUnavailable: '원격 전송 대상 또는 권한을 확인할 수 없습니다.',
   sent: '원격 사무실에 보냈습니다.',
   sendUncertain:

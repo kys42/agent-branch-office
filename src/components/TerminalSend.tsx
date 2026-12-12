@@ -206,7 +206,7 @@ export function TerminalSend({
           <small>
             <Terminal size={11} />
             {remoteOffice
-              ? `${remoteOffice} · ${target?.codexRemote ? t.federation.codexRemoteRoute : target?.canSend ? t.federation.sendReady : t.federation.sendUnavailable}`
+              ? `${remoteOffice} · ${target?.codexRemote ? t.federation.codexRemoteRoute : target?.canSend ? t.federation.sendReady : t.federation.sendNotVerified}`
               : target
                 ? targetLine(target, privacy)
                 : t.terminal.lookingAgain}

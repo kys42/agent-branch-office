@@ -350,6 +350,7 @@ test('remote Codex route names this computer and offers a read-only target refre
   });
   await composer.getByRole('button', { name: '전송 대상 다시 확인' }).click();
   await expect(composer.getByRole('status')).toContainText('전송 준비 상태를 확인하지 못했어요');
+  await expect(composer.locator('.terminal-send-bar small')).toContainText('전송 준비 미확인');
   await expect(composer.getByRole('button', { name: '보내기', exact: true })).toBeDisabled();
   await page.evaluate(() => {
     (window as any).office.terminals = async (ids: string[]) =>
