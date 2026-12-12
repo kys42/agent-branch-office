@@ -704,15 +704,13 @@ test('usage totals by today, 7 days, all time and engine; average input per run'
 // ── Ingestion filter ─────────────────────────────────────────────────────────
 
 test('internal run filter matches the runner folder and below, nothing else', () => {
-  const dirs = ['/Users/me/Library/Application Support/Agent Office/brief-runner'];
-  assert.ok(isInternalRun('/Users/me/Library/Application Support/Agent Office/brief-runner', dirs));
-  assert.ok(
-    isInternalRun('/Users/me/Library/Application Support/Agent Office/brief-runner/x', dirs),
-  );
-  assert.ok(
-    !isInternalRun('/Users/me/Library/Application Support/Agent Office/brief-runner2', dirs),
-  );
-  assert.ok(!isInternalRun('/Users/me/Library/Application Support/Agent Office', dirs));
+  const home = path.resolve('/Users/me/Library/Application Support/Agent Office');
+  const runner = path.join(home, 'brief-runner');
+  const dirs = [runner];
+  assert.ok(isInternalRun(runner, dirs));
+  assert.ok(isInternalRun(path.join(runner, 'x'), dirs));
+  assert.ok(!isInternalRun(path.join(home, 'brief-runner2'), dirs));
+  assert.ok(!isInternalRun(home, dirs));
   assert.ok(!isInternalRun(null, dirs));
   assert.ok(!isInternalRun('/repo', []));
 });

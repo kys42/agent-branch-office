@@ -7,7 +7,11 @@ export const ZONE_MATCH_LABELS: Record<ZoneRule['match'], string> = liveLabels(
 );
 // Narrower evidence wins, so one session or worktree can be pulled out of a broader rule.
 const RANK: Record<ZoneRule['match'], number> = { session: 0, worktree: 1, path: 2, branch: 3 };
-const trimSlash = (p: string) => p.replace(/\/+$/, '') || '/';
+// Workspace paths can come from a Windows peer even while running on POSIX.
+const trimSlash = (p: string) => {
+  const local = /^[a-z]:[\\/]|^\\\\|^\/\/[^/]/i.test(p) ? p.replace(/\\/g, '/').toLowerCase() : p;
+  return local.replace(/\/+$/, '') || '/';
+};
 const within = (child: string | null | undefined, parent: string) => {
   if (!child) return false;
   const c = trimSlash(child),

@@ -1,3 +1,6 @@
+import { applyZone } from '../src/shared/zones.js';
+import type { Session } from '../src/shared/types.js';
+import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -270,7 +273,7 @@ test('the listing gives each row its project, and none while hidden', async () =
     [
       ['ao-1', { key: 'repo:a', name: 'A' }],
       ['ao-2', { key: 'repo:mono', name: 'mono' }],
-      ['ao-3', { key: '/tmp/x', name: 'x' }],
+      ['ao-3', { key: path.resolve('/tmp/x'), name: 'x' }],
     ],
   );
   hidden = true;
@@ -297,40 +300,57 @@ test('an unlinked folder gets the area rules that hold it, not its neighbour’s
   const workspace = {
     key: 'repo:mono',
     name: 'mono',
-    root: '/repo',
-    worktree: '/repo',
+    root: path.resolve('/repo'),
+    worktree: path.resolve('/repo'),
     evidence: 'git-common-dir' as const,
   };
   const ui = { key: 'area:UI', name: 'UI', ruleId: 'r1', match: 'path' as const };
   const rules = [
-    { id: 'r1', name: 'UI', match: 'path' as const, value: '/repo/packages/ui' },
+    { id: 'r1', name: 'UI', match: 'path' as const, value: path.resolve('/repo/packages/ui') },
     { id: 'r2', name: 'Mine', match: 'session' as const, value: 'c-ui' },
   ];
   // The only conversation sits in the UI area (by its path, and by its own session rule).
-  const list = [conv({ id: 'c-ui', cwd: '/repo/packages/ui', workspace, area: ui })];
-  assert.deepEqual(folderProject('/repo/packages/ui/src', list, rules), {
+  const list = [conv({ id: 'c-ui', cwd: path.resolve('/repo/packages/ui'), workspace, area: ui })];
+  assert.deepEqual(folderProject(path.resolve('/repo/packages/ui/src'), list, rules), {
     key: 'area:UI',
     name: 'UI',
   });
   // A sibling folder of the same repository: the repository, not the UI area.
-  assert.deepEqual(folderProject('/repo/docs', list, rules), { key: 'repo:mono', name: 'mono' });
+  assert.deepEqual(folderProject(path.resolve('/repo/docs'), list, rules), {
+    key: 'repo:mono',
+    name: 'mono',
+  });
   // A worktree rule holds only folders inside that worktree.
-  const wt = { ...workspace, worktree: '/wt/feat' };
-  const wtRules = [{ id: 'w', name: 'Feat', match: 'worktree' as const, value: '/wt/feat' }];
+  const wt = { ...workspace, worktree: path.resolve('/wt/feat') };
+  const wtRules = [
+    { id: 'w', name: 'Feat', match: 'worktree' as const, value: path.resolve('/wt/feat') },
+  ];
   const wtList = [
     conv({
       id: 'c-wt',
-      cwd: '/wt/feat',
+      cwd: path.resolve('/wt/feat'),
       workspace: wt,
       area: { key: 'area:Feat', name: 'Feat', ruleId: 'w', match: 'worktree' },
     }),
   ];
-  assert.deepEqual(folderProject('/wt/feat/src', wtList, wtRules), {
+  assert.deepEqual(folderProject(path.resolve('/wt/feat/src'), wtList, wtRules), {
     key: 'area:Feat',
     name: 'Feat',
   });
-  assert.deepEqual(folderProject('/repo/docs', wtList, wtRules), {
+  assert.deepEqual(folderProject(path.resolve('/repo/docs'), wtList, wtRules), {
     key: 'repo:mono',
     name: 'mono',
   });
+});
+
+test('path areas distinguish siblings in POSIX and Windows transcript fixtures', () => {
+  for (const [root, inside, sibling] of [
+    ['/repo/ui', '/repo/ui/src', '/repo/ui-other/src'],
+    ['C:/repo/UI', 'c:\\repo\\ui\\src', 'c:\\repo\\ui-other\\src'],
+  ]) {
+    const rules = [{ id: 'ui', name: 'UI', match: 'path' as const, value: root }];
+    const make = (cwd: string) => ({ ...conv({ cwd }), project: 'repo' });
+    assert.equal(applyZone(make(inside) as unknown as Session, rules).area?.name, 'UI');
+    assert.equal(applyZone(make(sibling) as unknown as Session, rules).area, undefined);
+  }
 });
