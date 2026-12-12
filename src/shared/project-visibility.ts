@@ -1,7 +1,10 @@
 import { canonicalProject } from './canonical';
 import type { Preferences, ProjectChoice, ProjectVisibilityRule } from './types';
 
-type Settings = Pick<Preferences, 'excludedProjects' | 'projectVisibility'>;
+type Settings = Pick<
+  Preferences,
+  'excludedProjects' | 'projectVisibility' | 'collectionPausedProjects'
+>;
 export type ProjectRef = { project: string; projectScopeId?: string };
 
 /** Never infer that an old name rule refers to just one of several projects. */
@@ -36,6 +39,8 @@ export function toggleProject(choice: ProjectChoice, prefs: Settings): ProjectVi
 export function projectOptions(choices: ProjectChoice[], prefs: Settings): ProjectChoice[] {
   const items = new Map<string, ProjectChoice>();
   for (const { id, project } of prefs.projectVisibility ?? []) items.set(id, { id, project });
+  for (const { id, project } of prefs.collectionPausedProjects ?? [])
+    items.set(id, { id, project, local: true });
   for (const choice of choices) items.set(choice.id, choice);
   return [...items.values()].sort(
     (a, b) => a.project.localeCompare(b.project) || a.id.localeCompare(b.id),

@@ -158,7 +158,7 @@ export class OutputLog {
    * `RETRY_MS`, for `UNRESOLVED_TTL_MS` after they were first named: a collector pass calls this
    * whether or not their sessions changed. True when any was added.
    */
-  retry(now = Date.now()): boolean {
+  retry(now = Date.now(), blocked: (scope?: string) => boolean = () => false): boolean {
     if (!this.unresolved.size || now - this.retriedAt < RETRY_MS) return false;
     this.retriedAt = now;
     let added = 0;
@@ -167,6 +167,7 @@ export class OutputLog {
         this.unresolved.delete(seen);
         continue;
       }
+      if (blocked(u.session.projectScopeId)) continue;
       const result = this.admit(u.session, u.candidate);
       if (result !== 'missing') this.unresolved.delete(seen);
       if (result === 'added') added++;

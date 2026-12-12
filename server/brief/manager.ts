@@ -110,7 +110,12 @@ export class BriefManager extends EventEmitter {
     const next = briefSettings(prefs.sessionBrief);
     const was = this.settings;
     this.settings = next;
-    if (!next.enabled || was.engine !== next.engine || briefModel(was) !== briefModel(next))
+    if (
+      !next.enabled ||
+      was.engine !== next.engine ||
+      was.consentRevision !== next.consentRevision ||
+      briefModel(was) !== briefModel(next)
+    )
       this.generation++;
     if (!next.enabled) {
       if (this.scheduler) {
@@ -224,7 +229,8 @@ export class BriefManager extends EventEmitter {
     if (refused) return this.fail(id, refused);
     const binary = await (this.deps.findCli ?? findCli)(adapter.command);
     if (!binary) return this.fail(id, `cli-missing:${adapter.command}`);
-    // Turned off (or switched) while the CLI was looked up: nothing is sent.
+    // Another window or collector may have changed the saved policy during CLI lookup.
+    if (this.deps.prefs) this.sync(this.deps.prefs());
     if (generation !== this.generation) return;
     const release = this.store.claim(id, BRIEF_TIMEOUT_MS + 60_000, this.now());
     if (!release) return 'busy' as const;

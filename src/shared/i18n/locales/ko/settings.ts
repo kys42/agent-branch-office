@@ -374,6 +374,10 @@ export const settings: Messages['settings'] = {
     oneSession: '세션 1개',
   },
   exclude: {
+    collectionTitle: '로컬 프로젝트 신규 수집 중지',
+    collectionBody:
+      '선택한 로컬 작업공간의 새 세션과 변경 사항을 색인하지 않아요. 기존 색인과 작성한 메모, 원본 로그는 그대로 남아요. 수집을 다시 켜면 중지 중에 쌓인 내용도 원본 로그에서 읽을 수 있어요.',
+    pauseProject: (project) => `신규 수집 중지: ${project}`,
     title: '화면·검색에서 프로젝트 숨기기',
     body: '선택한 프로젝트는 사무실·검색·인수인계·MCP에서 숨겨요. 같은 Git 저장소의 작업 트리는 함께 숨겨져요. 기록은 계속 수집되며 삭제되지 않아요.',
     legacy:

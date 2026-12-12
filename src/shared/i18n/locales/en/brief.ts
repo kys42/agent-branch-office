@@ -59,8 +59,11 @@ export const brief = {
     toggle: 'Session brief',
     toggleHint: 'Off by default. Off, nothing runs and nothing is sent.',
     noticeTitle: 'Conversation text leaves this computer',
+    switchTitle: 'Change the brief provider?',
+    switchAccept: 'Confirm provider change',
+    confirmAgain: 'The brief setting changed. Open the confirmation again.',
     noticeBody: (engine: string) =>
-      `With the brief on, recent messages of your sessions are sent to ${engine}'s provider with your existing CLI login, to write each brief. Tool output is never sent. Hooks your organization manages for Claude Code still run and may see it. Each run counts toward that account's usage.`,
+      `To update a brief, ${engine}'s provider receives the session label, any previous brief (even from another provider), and eligible new conversation messages through your existing CLI login. Previously covered messages are not deliberately replayed. Tool outputs are not sent. Organization-managed Claude Code hooks may still run and see the input. Each run counts toward the chosen account's usage. Cancel leaves the current setting unchanged.`,
     noticeAccept: 'Turn on',
     noticeCancel: 'Cancel',
     engine: 'Summarizer',

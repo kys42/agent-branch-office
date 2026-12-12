@@ -45,7 +45,7 @@ export function BriefSettings({
   const current: SessionBriefSettings = { enabled: false, engine: 'claude', ...value };
   // Only what changed: the store merges it into the saved settings (never this window's copy).
   const save = (patch: SessionBriefSettings) => onPrefs({ sessionBrief: patch });
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<{ revision: number; switching: boolean }>();
   // The engine the note asks about: chosen before anything is sent.
   const [consentEngine, setConsentEngine] = useState<BriefEngine>('claude');
   const engine = resolved.engine;
@@ -59,11 +59,8 @@ export function BriefSettings({
   const modelOk = MODEL_OK.test(model.trim());
   const toggle = () => {
     if (resolved.enabled) return void save({ enabled: false });
-    if (!resolved.noticeSeen) {
-      setConsentEngine(resolved.engine);
-      return setAsking(true);
-    }
-    void save({ enabled: true });
+    setConsentEngine(engine);
+    setAsking({ revision: resolved.consentRevision, switching: false });
   };
   return (
     <section className="settings-section brief-settings" data-guide-section="brief" tabIndex={-1}>
@@ -85,25 +82,31 @@ export function BriefSettings({
           <span />
         </button>
       </div>
+      <div className="setting-row brief-row">
+        <div>
+          <b>{s.engine}</b>
+          <p>{s.engineHint}</p>
+        </div>
+        <select
+          aria-label={s.engine}
+          value={engine}
+          onChange={(e) => {
+            const next = e.target.value as BriefEngine;
+            if (next === engine) return;
+            if (!resolved.enabled) return void save({ engine: next });
+            setConsentEngine(next);
+            setAsking({ revision: resolved.consentRevision, switching: true });
+          }}
+        >
+          {BRIEF_ENGINES.map((e) => (
+            <option key={e} value={e}>
+              {t.brief.engines[e]}
+            </option>
+          ))}
+        </select>
+      </div>
       {resolved.enabled && (
         <>
-          <div className="setting-row brief-row">
-            <div>
-              <b>{s.engine}</b>
-              <p>{s.engineHint}</p>
-            </div>
-            <select
-              aria-label={s.engine}
-              value={engine}
-              onChange={(e) => void save({ engine: e.target.value as BriefEngine })}
-            >
-              {BRIEF_ENGINES.map((e) => (
-                <option key={e} value={e}>
-                  {t.brief.engines[e]}
-                </option>
-              ))}
-            </select>
-          </div>
           <div className="setting-row brief-row">
             <div>
               <b>{s.model}</b>
@@ -163,7 +166,10 @@ export function BriefSettings({
         </>
       )}
       {asking && (
-        <Modal title={s.noticeTitle} onClose={() => setAsking(false)}>
+        <Modal
+          title={asking.switching ? s.switchTitle : s.noticeTitle}
+          onClose={() => setAsking(undefined)}
+        >
           <div className="brief-notice">
             <label className="brief-notice-engine">
               <span>{s.engine}</span>
@@ -181,17 +187,21 @@ export function BriefSettings({
             </label>
             <p>{s.noticeBody(t.brief.engines[consentEngine])}</p>
             <div className="empty-actions">
-              <button className="button subtle" onClick={() => setAsking(false)}>
+              <button className="button subtle" onClick={() => setAsking(undefined)}>
                 {s.noticeCancel}
               </button>
               <button
                 className="button primary"
                 onClick={() => {
-                  setAsking(false);
-                  void save({ enabled: true, noticeSeen: true, engine: consentEngine });
+                  setAsking(undefined);
+                  void save({
+                    enabled: true,
+                    engine: consentEngine,
+                    confirmRevision: asking.revision,
+                  });
                 }}
               >
-                {s.noticeAccept}
+                {asking.switching ? s.switchAccept : s.noticeAccept}
               </button>
             </div>
           </div>

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { localizeProject } from '../src/shared/canonical.js';
 import { nativeProjectKey } from '../src/shared/office.js';
-import type { ProjectChoice, Session } from '../src/shared/types.js';
+import type { Preferences, ProjectChoice, Session } from '../src/shared/types.js';
 
 /**
  * Use the collector's actual repository identity before any custom area or visual regrouping.
@@ -13,6 +13,12 @@ export const scopeId = (key: string, office = '') =>
     .update(JSON.stringify([office, key]))
     .digest('hex');
 export const projectScopeId = (s: Session) => scopeId(nativeProjectKey(s), s.remote?.officeId);
+
+/** Native scopes only; visual project grouping and remote visibility are unrelated. */
+export const collectionPaused = (
+  prefs: Pick<Preferences, 'collectionPausedProjects'>,
+  id: string,
+) => !!prefs.collectionPausedProjects?.some((rule) => rule.id === id);
 
 /** Same input as nativeProjectKey for a stored local row. No transcript crosses this query. */
 export const PROJECT_KEY_SQL = `COALESCE(
@@ -28,7 +34,12 @@ export function projectChoices(sessions: Session[], privacy: boolean): ProjectCh
     if (found.has(id)) continue;
     const parts = (s.workspace?.root || s.cwd || '').split(/[\\/]/).filter(Boolean);
     const hint = privacy ? undefined : s.remote?.label || parts.at(-2);
-    found.set(id, { id, project: localizeProject(s.project), ...(hint && { hint }) });
+    found.set(id, {
+      id,
+      project: localizeProject(s.project),
+      local: !s.remote && !nativeProjectKey(s).startsWith('unknown:'),
+      ...(hint && { hint }),
+    });
   }
   return [...found.values()];
 }

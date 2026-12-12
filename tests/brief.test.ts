@@ -815,7 +815,9 @@ test('the collector with the beta off publishes no brief field and starts nothin
     assert.equal(service.briefs.enabled, false);
     assert.equal(existsSync(path.join(temp, 'data', 'briefs')), false);
     assert.equal(existsSync(path.join(temp, 'data', 'brief-runner')), false);
-    await service.call('preferences', [ON]);
+    await service.call('preferences', [
+      { sessionBrief: { ...ON.sessionBrief, confirmRevision: 0 } },
+    ]);
     const on = (await service.call('snapshot')) as { briefStamp?: string };
     assert.equal(typeof on.briefStamp, 'string');
     await assert.rejects(
@@ -1361,7 +1363,7 @@ test('a settings edit merges into the saved settings: an older copy never turns 
   service.store.preferences({ enabledProviders: [] });
   try {
     await service.call('preferences', [
-      { sessionBrief: { enabled: true, engine: 'codex', noticeSeen: true } },
+      { sessionBrief: { enabled: true, engine: 'codex', confirmRevision: 0 } },
     ]);
     // Another window turned it off; this one then changes a display option.
     await service.call('preferences', [{ sessionBrief: { enabled: false } }]);
@@ -1370,10 +1372,68 @@ test('a settings edit merges into the saved settings: an older copy never turns 
       enabled: false,
       engine: 'codex',
       noticeSeen: true,
+      consentRevision: 2,
       startCollapsed: true,
     });
     assert.equal(service.briefs.enabled, false);
   } finally {
     service.stop();
+  }
+});
+
+test('provider selection is inert while off; enabled switches require current confirmation', async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'office-brief-provider-consent-'));
+  const service = new OfficeService(path.join(temp, 'data'), temp);
+  service.store.preferences({ enabledProviders: [] });
+  const save = (sessionBrief: object) => service.call('preferences', [{ sessionBrief }]);
+  try {
+    await save({ engine: 'codex' });
+    assert.equal(service.briefs.enabled, false);
+    await assert.rejects(save({ enabled: true }));
+    await save({ enabled: true, engine: 'codex', confirmRevision: 1 });
+    await assert.rejects(save({ engine: 'claude' }));
+    assert.equal(service.store.preferences().sessionBrief?.engine, 'codex');
+    await save({ engine: 'claude', confirmRevision: 2 });
+    assert.equal(service.store.preferences().sessionBrief?.engine, 'claude');
+    await save({ enabled: false });
+    await assert.rejects(save({ enabled: true, engine: 'codex', confirmRevision: 2 }));
+    assert.equal(service.briefs.enabled, false);
+    assert.equal(service.store.preferences().sessionBrief?.confirmRevision, undefined);
+  } finally {
+    service.stop();
+  }
+});
+
+test('a confirmed provider change carries the previous brief only with eligible fresh input', async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'office-brief-handoff-'));
+  const sessions = new Map([['claude:s1', session()]]);
+  const { m, c, calls } = manager(temp, sessions);
+  try {
+    m.sync(ON);
+    m.observe([...sessions.values()]);
+    await c.advance(30_000);
+    await until(() => calls.length === 1);
+    calls[0].child.close(0, fixture('claude-result.json'));
+    await flush();
+    m.sync({ sessionBrief: { enabled: true, engine: 'codex', consentRevision: 2 } });
+    m.refresh('claude:s1');
+    await flush();
+    assert.equal(calls.length, 1, 'switch alone does not send prior brief');
+    sessions.set(
+      'claude:s1',
+      session({
+        events: [...session().events, event('e3', 3000, 'user', 'freshprovidermarker')],
+      }),
+    );
+    m.observe([...sessions.values()]);
+    await c.advance(30_000);
+    await until(() => calls.length === 2);
+    assert.equal(calls[1].command, '/fake/codex');
+    const prompt = calls[1].child.stdin.written;
+    assert.ok(prompt.includes(PATCH.goal!));
+    assert.match(prompt, /freshprovidermarker/);
+    assert.doesNotMatch(prompt, /\[USER\] do it|\[AGENT\] done/);
+  } finally {
+    m.shutdown();
   }
 });

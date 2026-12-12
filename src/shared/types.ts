@@ -508,6 +508,7 @@ export interface ProjectChoice {
   project: string;
   /** Short local folder or peer label, never persisted in preferences. */
   hint?: string;
+  local?: boolean;
 }
 export interface ProjectVisibilityRule {
   id: string;
@@ -526,6 +527,9 @@ export interface Preferences {
   /** Earlier builds hid all projects sharing this display name. */
   excludedProjects: string[];
   projectVisibility?: ProjectVisibilityRule[];
+  collectionPausedProjects?: Omit<ProjectVisibilityRule, 'hidden'>[];
+  /** Single mutation for project collection; not persisted as a field. */
+  projectCollectionChange?: { id: string; pause: boolean };
   enabledProviders: Provider[];
   maxSessions: number;
   standbyHours?: number;

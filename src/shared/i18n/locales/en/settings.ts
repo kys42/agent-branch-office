@@ -387,6 +387,10 @@ export const settings = {
     oneSession: '1 session',
   },
   exclude: {
+    collectionTitle: 'Pause new collection for local projects',
+    collectionBody:
+      'This stops new sessions and updates from being indexed for the selected local workspace. It keeps previously indexed records, your notes, and source logs. Resuming allows the collector to index existing logs, including changes made while paused.',
+    pauseProject: (project: string) => `Pause new collection for ${project}`,
     title: 'Hide projects from view and search',
     body: 'Selected projects disappear from the Office, search, handoffs and MCP. Worktrees of the same Git repository stay together. Collection continues and nothing is deleted.',
     legacy:

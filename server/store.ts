@@ -1,7 +1,13 @@
 import { projectHidden } from '../src/shared/project-visibility.js';
-import { projectChoices, projectScopeId, PROJECT_KEY_SQL, scopeId } from './project-scope.js';
+import {
+  collectionPaused,
+  projectChoices,
+  projectScopeId,
+  PROJECT_KEY_SQL,
+  scopeId,
+} from './project-scope.js';
 import { searchMemory } from '../src/shared/memory-search.js';
-import { mergeBriefSettings } from '../src/shared/brief.js';
+import { briefSettings, mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
   usageSince,
@@ -280,7 +286,7 @@ export class OfficeStore {
   private readPreferences(patch?: Partial<Preferences>): Preferences {
     const value = this.db.prepare("SELECT value FROM settings WHERE key='preferences'").get() as
       { value: string } | undefined;
-    const prefs = { ...DEFAULT_PREFS, ...(value ? JSON.parse(value.value) : {}) };
+    const prefs: Preferences = { ...DEFAULT_PREFS, ...(value ? JSON.parse(value.value) : {}) };
     if (patch) {
       const petAppearance = patch.petAppearance
         ? mergePetCustomization(prefs.petAppearance, patch.petAppearance)
@@ -289,10 +295,38 @@ export class OfficeStore {
         ? mergeDeskCustomization(prefs.deskAppearance, patch.deskAppearance)
         : prefs.deskAppearance;
       const views = patch.views ? mergeViews(prefs.views, patch.views) : prefs.views;
-      const sessionBrief = patch.sessionBrief
-        ? mergeBriefSettings(prefs.sessionBrief, patch.sessionBrief)
-        : prefs.sessionBrief;
-      Object.assign(prefs, patch, { petAppearance, deskAppearance, views });
+      let sessionBrief = prefs.sessionBrief;
+      if (patch.sessionBrief) {
+        const before = briefSettings(sessionBrief);
+        sessionBrief = mergeBriefSettings(sessionBrief, patch.sessionBrief);
+        const after = briefSettings(sessionBrief);
+        const changed = before.engine !== after.engine || before.enabled !== after.enabled;
+        const confirmation = patch.sessionBrief.confirmRevision;
+        if (
+          (confirmation !== undefined && confirmation !== before.consentRevision) ||
+          (after.enabled && changed && confirmation === undefined)
+        )
+          throw new Error(m().brief.settings.confirmAgain);
+        sessionBrief = {
+          ...sessionBrief,
+          noticeSeen: after.enabled || (before.engine === after.engine && before.noticeSeen),
+          consentRevision: before.consentRevision + Number(changed),
+        };
+      }
+      const { projectCollectionChange: collectionChange, ...fields } = patch;
+      Object.assign(prefs, fields, { petAppearance, deskAppearance, views });
+      if (collectionChange) {
+        const { id, pause } = collectionChange;
+        const rules = new Map(
+          (prefs.collectionPausedProjects ?? []).map((rule) => [rule.id, rule]),
+        );
+        if (pause && !rules.has(id)) {
+          const local = this.projectChoices().find((project) => project.local && project.id === id);
+          if (!local || rules.size >= 100) throw new Error(m().settings.exclude.failed);
+          rules.set(id, { id, project: canonicalProject(local.project) });
+        } else if (!pause) rules.delete(id);
+        prefs.collectionPausedProjects = [...rules.values()];
+      }
       if (sessionBrief) prefs.sessionBrief = sessionBrief;
       if (!views) delete prefs.views;
       if (patch.excludedProjects)
@@ -329,18 +363,29 @@ export class OfficeStore {
   upsert(sessions: Session[], provider: Provider, partial = false) {
     const put = this.db.prepare('INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?)');
     const get = this.db.prepare('SELECT data FROM sessions WHERE id=?');
-    const standbyHours = this.preferences().standbyHours ?? DEFAULT_PREFS.standbyHours!;
     const ids = new Set(sessions.map((s) => s.id));
     const staged = [...this.staged].filter(([id, x]) =>
       partial ? ids.has(id) : x.provider === provider,
     );
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
-      // Mentioned files that were not there yet are asked about again (rate-limited), whether
-      // or not their sessions changed.
-      this.outputLog.retry();
-      for (const [id, x] of staged) this.flushStaged(id, x);
+      const prefs = this.preferences();
+      const blocked = (s: Session) => collectionPaused(prefs, projectScopeId(s));
+      const standbyHours = prefs.standbyHours ?? DEFAULT_PREFS.standbyHours!;
+      // A pending output mention must not turn into a new index entry during a collection pause.
+      this.outputLog.retry(Date.now(), (id) => !!id && collectionPaused(prefs, id));
+      for (const [id, x] of staged) {
+        // A row staged before the stop was already accepted and visible. Keep that row but no
+        // subsequent input; a full pass will no longer replace it while paused.
+        const paused = blocked(x.row);
+        this.flushStaged(id, x, !paused);
+        if (paused) {
+          this.cached?.delete(id);
+          put.run(id, provider, x.row.project, x.row.updatedAt, JSON.stringify(x.row));
+        }
+      }
       for (const s of sessions) {
+        if (blocked(s)) continue;
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
         // What the stored form builds on: the staged row if the hot path showed one.
@@ -371,12 +416,16 @@ export class OfficeStore {
         put.run(s.id, provider, row.project, s.updatedAt, JSON.stringify(row));
       }
       const present = new Set(sessions.map((s) => s.id));
+      const scopeKey = prefs.collectionPausedProjects?.length ? PROJECT_KEY_SQL : 'NULL';
       for (const row of (partial
         ? []
-        : this.db.prepare('SELECT id FROM sessions WHERE provider=?').all(provider)) as {
+        : this.db
+            .prepare(`SELECT id, ${scopeKey} AS scope FROM sessions WHERE provider=?`)
+            .all(provider)) as {
         id: string;
+        scope: string | null;
       }[]) {
-        if (!present.has(row.id)) {
+        if (!present.has(row.id) && !(row.scope && collectionPaused(prefs, scopeId(row.scope)))) {
           this.db.prepare('DELETE FROM sessions WHERE id=?').run(row.id);
           this.cached?.delete(row.id);
           this.ingested.delete(row.id);
@@ -409,40 +458,52 @@ export class OfficeStore {
         (x.disk?.size ?? 0) +
         (x.ledger?.entries.size ?? 0);
     if (pending >= 4096) this.persistStaged();
-    const standbyHours = this.preferences().standbyHours ?? DEFAULT_PREFS.standbyHours!;
-    for (const s of sessions) {
-      let x = this.staged.get(s.id);
-      const base =
-        x?.row ??
-        (() => {
-          const row = this.db.prepare('SELECT data FROM sessions WHERE id=?').get(s.id) as
-            { data: string } | undefined;
-          return row ? (JSON.parse(row.data) as Session) : undefined;
-        })();
-      if (base?.revision === s.revision) continue;
-      x ??= {
-        provider,
-        row: base!,
-        resident: base!,
-        notices: new Map(),
-        versions: null,
-        observed: new Set(),
-        cursor: undefined,
-        ledger: null,
-      };
-      this.ingestNotices(s, this.noticesStaged(s.id, x, s), standbyHours);
-      const row = this.storedForm(s, base, this.ledgerStaged(s.id, x));
-      Object.assign(x, { row, resident: { ...row, events: snapshotEvents(row) } });
-      if (s.outputs?.length) x.outputs = mergeOutputs([x.outputs, s.outputs]);
-      this.staged.set(s.id, x);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const prefs = this.preferences();
+      const standbyHours = prefs.standbyHours ?? DEFAULT_PREFS.standbyHours!;
+      const accepted = [];
+      for (const s of sessions) {
+        if (collectionPaused(prefs, projectScopeId(s))) continue;
+        accepted.push(s.id);
+        let x = this.staged.get(s.id);
+        const base =
+          x?.row ??
+          (() => {
+            const row = this.db.prepare('SELECT data FROM sessions WHERE id=?').get(s.id) as
+              { data: string } | undefined;
+            return row ? (JSON.parse(row.data) as Session) : undefined;
+          })();
+        if (base?.revision === s.revision) continue;
+        x ??= {
+          provider,
+          row: base!,
+          resident: base!,
+          notices: new Map(),
+          versions: null,
+          observed: new Set(),
+          cursor: undefined,
+          ledger: null,
+        };
+        this.ingestNotices(s, this.noticesStaged(s.id, x, s), standbyHours);
+        const row = this.storedForm(s, base, this.ledgerStaged(s.id, x));
+        Object.assign(x, { row, resident: { ...row, events: snapshotEvents(row) } });
+        if (s.outputs?.length) x.outputs = mergeOutputs([x.outputs, s.outputs]);
+        this.staged.set(s.id, x);
+      }
+      this.db.exec('COMMIT');
+      return accepted;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
     }
   }
   /**
    * Writes what the hot path staged for one session: notices, observations, cursor, usage, and
    * the outputs its parses named.
    */
-  private flushStaged(id: string, x: Staged) {
-    if (x.outputs?.length) this.outputLog.record({ ...x.row, outputs: x.outputs });
+  private flushStaged(id: string, x: Staged, recordOutputs = true) {
+    if (recordOutputs && x.outputs?.length) this.outputLog.record({ ...x.row, outputs: x.outputs });
     const put = this.db.prepare('INSERT OR REPLACE INTO notices VALUES(?,?,?,?)');
     const drop = this.db.prepare('DELETE FROM notices WHERE id=?');
     for (const [nid, n] of x.notices)
@@ -1297,10 +1358,12 @@ export class OfficeStore {
     const prefs = this.preferences();
     if (!this.visible(s, prefs)) return null;
     const seats = this.seats();
-    const recovered = recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? ''));
+    const recovered = {
+      ...recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? '')),
+      projectScopeId: projectScopeId(s),
+    };
     const d = {
       ...this.decorate(recovered, prefs),
-      projectScopeId: projectScopeId(s),
       officeSeat: seats[seatKey(s)] ?? seats[s.id],
     };
     return { ...d, events: snapshotEvents(d) };

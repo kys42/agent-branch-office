@@ -119,6 +119,39 @@ export function ProjectVisibility({
           );
         })}
       </div>
+      {!demo && (
+        <>
+          <h3>{text.collectionTitle}</h3>
+          <p>{text.collectionBody}</p>
+          <div className="project-chips">
+            {options
+              .filter((choice) => choice.local)
+              .map(({ id, project, hint }) => {
+                const paused =
+                  prefs.collectionPausedProjects?.some((rule) => rule.id === id) ?? false;
+                const sameName = (counts.get(project) ?? 0) > 1;
+                const label = prefs.privacy
+                  ? t.settings.projectHidden + ' · ' + id.slice(0, 8)
+                  : (sameName && hint ? hint + ' / ' : '') +
+                    project +
+                    (sameName ? ' · ' + id.slice(0, 8) : '');
+                return (
+                  <button
+                    key={id}
+                    className={paused ? 'excluded' : ''}
+                    aria-pressed={paused}
+                    aria-label={text.pauseProject(label)}
+                    disabled={saving}
+                    onClick={() => void save({ projectCollectionChange: { id, pause: !paused } })}
+                  >
+                    {paused && <Check size={12} />}
+                    {label}
+                  </button>
+                );
+              })}
+          </div>
+        </>
+      )}
     </section>
   );
 }
