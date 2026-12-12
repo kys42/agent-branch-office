@@ -520,6 +520,8 @@ export interface Preferences {
   reducedMotion: boolean;
   /** Shows the session ranking crown in the main office window. Missing means on. */
   sessionUsageRanking?: boolean;
+  /** Online Claude / Codex account limits for the usage panel and desk lights. Missing is off. */
+  accountQuotaLookup?: boolean;
   privacy: boolean;
   /** Earlier builds hid all projects sharing this display name. */
   excludedProjects: string[];

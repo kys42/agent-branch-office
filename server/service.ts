@@ -3,6 +3,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { BoundedCache } from './bounded-cache.js';
 import { USAGE_PERIODS } from '../src/shared/usage-period.js';
 import { QuotaService } from './quotas.js';
+import { accountLookupKey } from '../src/shared/quota-access.js';
 import path from 'node:path';
 import os from 'node:os';
 import { stat } from 'node:fs/promises';
@@ -199,6 +200,7 @@ const prefsSchema = z
     privacy: z.boolean().optional(),
     reducedMotion: z.boolean().optional(),
     sessionUsageRanking: z.boolean().optional(),
+    accountQuotaLookup: z.boolean().optional(),
     excludedProjects: z.array(z.string().max(150)).max(100).optional(),
     projectVisibility: z
       .array(
@@ -1404,10 +1406,18 @@ export class OfficeService extends EventEmitter {
     switch (method) {
       case 'sessionUsage':
         return this.store.sessionUsage(z.enum(USAGE_PERIODS).parse(args[0]));
-      case 'quotas':
-        return Promise.all(
-          this.store.preferences().enabledProviders.map((p) => this.quotaService.read(p)),
-        );
+      case 'quotas': {
+        const prefs = this.store.preferences();
+        const scope = accountLookupKey(prefs);
+        if (scope === null) return [];
+        const reader = this.quotaService;
+        const readings = await Promise.all(prefs.enabledProviders.map((p) => reader.read(p)));
+        // Another window can withdraw permission during a read. Dropping the reader on a
+        // settings change also prevents a quick off/on from resurrecting its pending result.
+        return reader === this.quotaService && scope === accountLookupKey(this.store.preferences())
+          ? readings
+          : [];
+      }
       case 'snapshot':
         // A poller says what it holds: it gets nothing new, what changed, or the whole office.
         return args.length ? this.catchUp(args[0], args[1]) : this.published();
@@ -1462,7 +1472,9 @@ export class OfficeService extends EventEmitter {
         // Read-only and no more than `detail` already returns, for the desktop's terminal lookup.
         return this.store.identities(z.array(z.string().max(400)).max(500).parse(args[0]));
       case 'preferences': {
+        const previous = accountLookupKey(this.store.preferences());
         const prefs = this.store.preferences(prefsSchema.parse(args[0]));
+        if (previous !== accountLookupKey(prefs)) this.quotaService = new QuotaService();
         if (syncLocale(prefs.locale)) this.relocalize();
         this.briefs.sync(prefs);
         return this.emitSnapshot();

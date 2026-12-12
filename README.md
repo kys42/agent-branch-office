@@ -157,7 +157,7 @@ When you want the whole picture, open the full office: every project on its own 
 
 **Keep the office open all day**
 
-- **Usage limits and cost rankings** — Check reported Claude and Codex allowances and reset times. Rank sessions by token usage or estimated cost.
+- **Usage limits and cost rankings** — Opt in to see reported Claude and Codex allowances and reset times. Rank sessions by token usage or estimated cost.
 - **Monorepo zones and Git context** — Group teams by folder, worktree or branch pattern. See the recorded branch alongside the current checkout.
 - **Pin, hide and clock out** — Keep a familiar coworker at their desk, hide another until their next conversation, or set when quiet sessions move to the lounge and archive.
 - **Coworker wardrobe** — Give sessions distinctive skins and colors so you can recognize a regular even in tiny mode.
@@ -241,7 +241,11 @@ Raw provider formats end at the adapters; the office only ever reads one shared 
 
 ## Where the data goes
 
-The desktop collector reads local session records and indexes them in SQLite. The browser demo uses sample sessions. Optional features make their own connections: Claude usage checks contact Anthropic, GitHub cards use your existing `gh` login, and multi-office sharing connects the peers you configure. The **session brief (beta, off by default)** sends recent messages of your sessions to the provider of the CLI you pick (Claude Code or Codex, with your existing login) to write a short brief of each; tool output is not sent. You can pause a provider or exclude a project in Settings.
+The desktop collector reads local sessions and indexes them in SQLite. Hiding a project does not stop collection or erase records. The browser demo uses samples and does not check real accounts.
+
+- **Account limits are now opt-in, including on upgrade.** If you used desk lights before, choose **Settings › General › Check account limits automatically**. Until then, neither the lights nor opening Usage checks your accounts. This switch does not affect local token or cost rankings. This applies to the source build, not the older preview above.
+- With checks enabled, the app uses existing Claude and Codex sign-ins (Anthropic API and Codex CLI) to read limits, not to submit conversations. Checks run in visible windows, on opening Usage and on refresh. Hiding screen content suspends them. Pausing collection does not. Turn the switch off to stop future checks; a request already sent cannot be recalled.
+- Startup update checks and GitHub cards are separate. Cards use your existing `gh` login. Pairing computers shares records within the configured scope. **Session briefings (beta, off by default)** send recent messages, not tool output, to the provider of your chosen CLI (Claude Code or Codex).
 
 The MCP server exposes read-only search, session details, bookmarks and handoffs over that same local index. Terminal replies and remote sharing have separate controls. [MCP setup](docs/development/MCP.md) · [Terminal support](docs/development/TERMINAL.md) · [Connect offices](docs/development/MULTI-OFFICE.md)
 

@@ -221,6 +221,7 @@ export default function App() {
     error,
     refreshing,
     model: allModel,
+    quotaLookupKey,
     refresh,
     setPrefs: onPrefs,
     patch: onPatch,
@@ -909,7 +910,11 @@ export default function App() {
               <button
                 className={`icon-btn usage-button ${showUsage ? 'is-on' : ''}`}
                 aria-label={t.app.header.openUsage}
-                title={t.app.header.usageTitle}
+                title={
+                  !demo && prefs?.accountQuotaLookup !== true
+                    ? t.usage.off
+                    : t.app.header.usageTitle
+                }
                 onClick={() => {
                   setOfficePanel((panel) => (panel === 'usage' ? null : 'usage'));
                   setSelected(null);
@@ -1210,8 +1215,14 @@ export default function App() {
         )}
         {showUsage && (
           <UsagePanel
+            key={demo ? 'demo' : (quotaLookupKey ?? 'off')}
             demo={demo}
             privacy={prefs?.privacy ?? false}
+            enabled={quotaLookupKey !== null}
+            onSettings={() => {
+              setOfficePanel(null);
+              openSettings('privacy');
+            }}
             onClose={() => setOfficePanel(null)}
           />
         )}

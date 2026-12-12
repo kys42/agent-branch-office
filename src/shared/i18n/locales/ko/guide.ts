@@ -41,7 +41,10 @@ export const guide: Messages['guide'] = {
   cardHint: '업무 카드 → 내 요청 · 진행 상황 · 답변 · 메모',
   petHint: '끌어서 이동 · 눌러서 펼치기 · 마우스를 올려 도구 보기',
   rowHint: '데스크 펫 → 한 줄 사무실 → 바닥 책상',
-  local: '이 컴퓨터에 있는 세션을 자동으로 읽어요. 별도 훅이나 CLI 래퍼 설치는 필요 없어요.',
+  local:
+    '로컬 기록: 도구가 남긴 세션을 자동으로 읽어 이 컴퓨터의 SQLite에 저장해요. 원본은 바꾸지 않아요.',
+  network:
+    '외부 조회: 계정 한도는 설정 › 일반에서 직접 켜야 조회해요. 설치 앱의 GitHub 업데이트 확인은 별도이며 기본으로 켜져 있어요.',
   connectionTitle: '어떤 동료가 들어올 수 있나요?',
   connecting: '이 컴퓨터의 연결을 확인하고 있어요…',
   demoConnection: '샘플 사무실이에요. 실제 로컬 세션을 읽지 않아요.',
@@ -83,7 +86,7 @@ export const guide: Messages['guide'] = {
     },
     usage: {
       title: '사용량과 비용 살펴보기',
-      body: 'Claude·Codex 구독 한도를 필요할 때 조회해요. 업무 카드의 토큰과 API 환산 비용은 관측값이며 실제 청구액은 아니에요.',
+      body: '설정에서 켜면 Claude·Codex 계정 한도를 주기적으로 조회해요. 업무 카드의 토큰과 API 환산 비용은 관측값이며 실제 청구액은 아니에요.',
       where: '상단 → 계기판 아이콘',
       action: '사용량 보기',
     },

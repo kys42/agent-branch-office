@@ -3,6 +3,12 @@ import type { Messages } from '../en';
 export const usage: Messages['usage'] = {
   title: '사용량과 잔여 한도',
   close: '사용량 닫기',
+  setting: '계정 한도 자동 조회',
+  hint: '켜면 사용 중인 Claude·Codex 계정으로 Anthropic API와 Codex CLI에서 잔여 한도를 조회해요. 한도 조회에 대화 내용은 보내지 않아요. 수집을 멈춰도 조회하며, 화면 내용을 숨기면 조회를 쉬어요.',
+  off: '계정 한도 조회가 꺼져 있어요.',
+  optIn:
+    '이제 설정에서 직접 켠 경우에만 한도를 조회해요. 이전 버전에서 쓰던 책상 표시등도 여기서 다시 켤 수 있어요.',
+  openSettings: '한도 조회 설정 열기',
   demo: {
     source: '합성 데모',
     message: '데모 수치 · 실제 계정을 조회하지 않아요.',
@@ -63,5 +69,5 @@ export const usage: Messages['usage'] = {
   resets: (when) => `${when} 갱신 예정`,
   noReset: '갱신 시각 미제공',
   checked: (ago) => `${ago} 확인`,
-  fine: '버튼을 눌렀을 때만 조회해요. 1분 안에 다시 열면 최근 조회를 사용해요. 조회 실패를 잔여량 0으로 해석하지 않아요.',
+  fine: '창을 보는 동안 약 5분마다, 패널을 열거나 새로 확인할 때 조회해요. 1분 안에는 최근 결과를 사용해요. 실패는 한도 소진으로 보지 않아요.',
 };

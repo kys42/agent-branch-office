@@ -58,6 +58,7 @@ import {
   ChevronRight,
   Files,
   Flame,
+  Gauge,
   GitBranch,
   Hand,
   Hash,
@@ -418,6 +419,15 @@ export function Settings({
             onChange={() => onPrefs({ paused: !p.paused })}
           />
         </div>
+        {!demo && (
+          <SwitchRow
+            icon={Gauge}
+            label={t.usage.setting}
+            hint={t.usage.hint}
+            checked={p.accountQuotaLookup === true}
+            onChange={() => onPrefs({ accountQuotaLookup: p.accountQuotaLookup !== true })}
+          />
+        )}
         <div className="setting-row">
           <Eye size={18} />
           <div>
@@ -595,6 +605,8 @@ export function Settings({
         <div>
           <h3>{s.local.title}</h3>
           <p>{s.local.body}</p>
+          <p>{s.local.network}</p>
+          <p>{s.local.terminal}</p>
         </div>
       </section>
     </>

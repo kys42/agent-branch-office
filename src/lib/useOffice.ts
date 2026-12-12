@@ -14,6 +14,7 @@ import { buildOfficeModel } from '../shared/office-model';
 import type { NoticeReceipt, Preferences, Session, SessionPatch, Snapshot } from '../shared/types';
 import { useWakeAt } from './useWakeAt';
 import { useQuotas } from './useQuotas';
+import { accountLookupKey } from '../shared/quota-access';
 import { arrivalEnds } from '../shared/speech';
 import { mergePetCustomization, normalizePetCustomization } from '../shared/pets';
 import { mergeDeskCustomization, normalizeDeskCustomization } from '../shared/desks';
@@ -277,12 +278,13 @@ export function useOffice(
     () => (demo && snapshot ? derive(snapshot, Date.now()) : snapshot),
     [demo, snapshot, clock, derive],
   );
-  // Only the service's own office says whether privacy is on: leaving the demo, its snapshot
-  // lingers for a render, and its settings must not start a real read.
-  const quotas = useQuotas(
-    demo || !readQuotas,
-    !demo && snapshot && fromService.current.has(snapshot) ? !!snapshot.preferences.privacy : null,
-  );
+  // Only live, service-owned preferences can authorize either the lights or the usage panel.
+  // A demo snapshot lingers for a render on the way out; never use its settings for a real call.
+  const quotaLookupKey =
+    !demo && snapshot && fromService.current.has(snapshot)
+      ? accountLookupKey(snapshot.preferences)
+      : null;
+  const quotas = useQuotas(readQuotas ? quotaLookupKey : null);
   const model = useMemo(() => buildOfficeModel(shown, Date.now(), quotas), [shown, clock, quotas]);
 
   const refresh = async () => {
@@ -558,6 +560,7 @@ export function useOffice(
   };
   return {
     snapshot: shown,
+    quotaLookupKey,
     error,
     refreshing,
     model,
