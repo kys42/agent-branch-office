@@ -1,6 +1,12 @@
 export const usage = {
   title: 'Usage & remaining limits',
   close: 'Close usage',
+  setting: 'Check account limits automatically',
+  hint: 'Use your signed-in Claude and Codex accounts to check limits via the Anthropic API and Codex CLI. No conversation text is sent for these checks. Pausing collection does not stop them; hiding screen content does.',
+  off: 'Account limit checks are off.',
+  optIn:
+    'Checks now require your choice in Settings. If you used the desk lights in an earlier version, turn checks on there to bring them back.',
+  openSettings: 'Open limit settings',
   demo: {
     source: 'Synthetic demo',
     message: 'Demo numbers · No real account is queried.',
@@ -61,5 +67,5 @@ export const usage = {
   resets: (when: string) => `Resets ${when}`,
   noReset: 'Reset time not provided',
   checked: (ago: string) => `checked ${ago}`,
-  fine: 'Checked only when you press the button. Reopening within a minute reuses the last result. A failed check is never read as 0% left.',
+  fine: 'Checks run about every five minutes in a visible window, on opening this panel and on refresh. Results are reused for one minute. A failed check does not mean a used-up limit.',
 };

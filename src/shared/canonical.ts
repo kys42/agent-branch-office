@@ -116,6 +116,12 @@ export const localizeProject = (project: string, locale: Locale = getLocale()) =
 /** Excluded projects are stored canonical; settings list them in the display language. */
 export const localizePreferences = (p: Preferences, locale: Locale = getLocale()): Preferences => ({
   ...p,
+  ...(p.projectVisibility && {
+    projectVisibility: p.projectVisibility.map((rule) => ({
+      ...rule,
+      project: localizeProject(canonicalProject(rule.project), locale),
+    })),
+  }),
   excludedProjects: [
     ...new Set(p.excludedProjects.map((x) => localizeProject(canonicalProject(x), locale))),
   ],

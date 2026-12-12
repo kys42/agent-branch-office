@@ -129,8 +129,14 @@ export function OfficeGuide({
                   <p className="guide-caption">{g.sample}</p>
                   <div className="guide-local">
                     <Plug size={16} />
-                    <p>{g.local}</p>
+                    <p>{demo ? g.demoConnection : g.local}</p>
                   </div>
+                  {!demo && (
+                    <div className="guide-local">
+                      <ShieldCheck size={16} />
+                      <p>{g.network}</p>
+                    </div>
+                  )}
                 </>
               )}
               {step === 1 && (

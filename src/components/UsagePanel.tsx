@@ -27,10 +27,14 @@ const demoQuotas = (): ProviderQuota[] => {
 export function UsagePanel({
   demo,
   privacy,
+  enabled,
+  onSettings,
   onClose,
 }: {
   demo: boolean;
   privacy: boolean;
+  enabled: boolean;
+  onSettings: () => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -49,7 +53,7 @@ export function UsagePanel({
   // changed. Demo numbers are local, so they are rebuilt at render and follow the language.
   useEffect(() => {
     let alive = true;
-    if (privacy) return;
+    if (privacy || (!demo && !enabled)) return;
     setBusy(true);
     setError(false);
     (demo ? Promise.resolve(demoQuotas()) : api.quotas())
@@ -65,7 +69,7 @@ export function UsagePanel({
     return () => {
       alive = false;
     };
-  }, [demo, privacy, refresh]);
+  }, [demo, privacy, enabled, refresh]);
   const quotas = demo && data.length ? demoQuotas() : data;
   return (
     <aside className="inspector usage-dock" aria-label={u.title} ref={panelRef}>
@@ -82,6 +86,18 @@ export function UsagePanel({
       </header>
       {privacy ? (
         <p>{u.privacy}</p>
+      ) : !demo && !enabled ? (
+        <>
+          <p className="usage-intro">
+            <b>{u.off}</b>
+            <br />
+            {u.optIn}
+          </p>
+          <button className="button" onClick={onSettings}>
+            {u.openSettings}
+          </button>
+          <p className="fine-print">{u.introDetail}</p>
+        </>
       ) : (
         <>
           <p className="usage-intro">
@@ -140,7 +156,7 @@ export function UsagePanel({
               </small>
             </section>
           ))}
-          <p className="fine-print">{u.fine}</p>
+          <p className="fine-print">{demo ? u.demo.message : u.fine}</p>
         </>
       )}
     </aside>

@@ -6,7 +6,6 @@ import type {
   OutputCandidate,
   OutputPreview,
   OutputVia,
-  Provider,
   Session,
   SessionOutput,
 } from '../src/shared/types.js';
@@ -16,6 +15,7 @@ import {
   extensionOf,
   previewFormat,
 } from '../src/shared/outputs.js';
+import { projectScopeId } from './project-scope.js';
 import { hash, redact } from './adapters/normalize.js';
 
 // The outputs sessions made (#350), kept per session in the office's own database. The adapters
@@ -43,7 +43,7 @@ export interface StoredOutput {
    */
   eventId?: string;
   eventAt?: number;
-  source: { provider: Provider; project: string; title: string; alias: string };
+  source: SessionOutput['source'];
 }
 
 /** When a file came into being (ms), or null when it is not a file there now. NaN: unknown. */
@@ -66,7 +66,10 @@ const UNRESOLVED_MAX = 500;
 const UNRESOLVED_TTL_MS = 30 * 60_000;
 const RETRY_MS = 15_000;
 /** What an output keeps of its session. */
-type OutputSession = Pick<Session, 'id' | 'provider' | 'project' | 'title' | 'alias' | 'startedAt'>;
+type OutputSession = Pick<
+  Session,
+  'id' | 'provider' | 'project' | 'title' | 'alias' | 'startedAt'
+> & { projectScopeId: string };
 interface Unresolved {
   session: OutputSession;
   candidate: OutputCandidate;
@@ -122,9 +125,10 @@ export class OutputLog {
     const found = s.outputs ?? [];
     if (!found.length) return false;
     let added = 0;
+    const owner = { ...s, projectScopeId: projectScopeId(s) };
     for (const c of found) {
       const seen = `${s.id}\n${c.key}`;
-      const result = this.admit(s, c);
+      const result = this.admit(owner, c);
       if (result === 'missing') {
         // Not there yet: asked about again by `retry`, even if the session stays as it is.
         const held = this.unresolved.get(seen);
@@ -136,6 +140,7 @@ export class OutputLog {
             id: s.id,
             provider: s.provider,
             project: s.project,
+            projectScopeId: owner.projectScopeId,
             title: s.title,
             alias: s.alias,
             startedAt: s.startedAt,
@@ -153,7 +158,7 @@ export class OutputLog {
    * `RETRY_MS`, for `UNRESOLVED_TTL_MS` after they were first named: a collector pass calls this
    * whether or not their sessions changed. True when any was added.
    */
-  retry(now = Date.now()): boolean {
+  retry(now = Date.now(), blocked: (scope?: string) => boolean = () => false): boolean {
     if (!this.unresolved.size || now - this.retriedAt < RETRY_MS) return false;
     this.retriedAt = now;
     let added = 0;
@@ -162,6 +167,7 @@ export class OutputLog {
         this.unresolved.delete(seen);
         continue;
       }
+      if (blocked(u.session.projectScopeId)) continue;
       const result = this.admit(u.session, u.candidate);
       if (result !== 'missing') this.unresolved.delete(seen);
       if (result === 'added') added++;
@@ -214,7 +220,13 @@ export class OutputLog {
       // A mention's time is its reply's, not the file's birth: the chat places it there.
       ...(c.eventId ? { eventId: c.eventId } : {}),
       eventAt: c.at,
-      source: { provider: s.provider, project: s.project, title: s.title, alias: s.alias },
+      source: {
+        provider: s.provider,
+        project: s.project,
+        projectScopeId: s.projectScopeId,
+        title: s.title,
+        alias: s.alias,
+      },
     };
     const put = this.db.prepare('INSERT OR IGNORE INTO session_outputs VALUES (?,?,?,?,?)');
     return put.run(o.id, o.sessionId, o.key, o.createdAt, JSON.stringify(o)).changes

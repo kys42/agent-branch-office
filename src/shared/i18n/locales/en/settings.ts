@@ -58,7 +58,7 @@ export const settings = {
     office: { label: 'Office', hint: 'When teammates stand by, go off duty and get archived.' },
     spaces: { label: 'Spaces', hint: 'Zones you split the office into.' },
     connections: { label: 'Connections', hint: 'Tools, other offices and your phone.' },
-    records: { label: 'Records', hint: 'Which records come in, which stay out, and MCP.' },
+    records: { label: 'Records', hint: 'Collection limits, hidden projects and MCP.' },
     terminal: {
       label: 'Terminal',
       hint: "The app's own terminal: how sessions open, and sleeping idle ones to free memory.",
@@ -356,12 +356,14 @@ export const settings = {
     title: 'Fit your work rhythm',
     pause: 'Pause collecting',
     pauseAria: 'Pause collecting',
-    pauseHint: 'Existing records stay viewable.',
+    pauseHint:
+      'Stop collecting new records. Existing records stay available. Account limits and update checks are separate.',
     motion: 'Reduce motion',
     motionHint: 'Teammates keep you company quietly at their desks.',
     privacy: 'Hide screen content',
     privacyAria: 'Hide screen content',
-    privacyHint: 'Masks titles, projects and conversations.',
+    privacyHint:
+      'Mask titles, projects and messages, and pause account checks. This does not stop collection or block OS screen capture.',
     terminal: 'Send to terminal',
     terminalHint:
       "Keep talking to a resting Claude Code session in Orca or tmux, right from its work card. It's just like typing into that terminal yourself, so a session started without permission prompts runs it as-is. If its input box already has text, you'll see it first and can clear it (it goes to your clipboard) before sending. Only available in this desktop app. On by default — turn it off here; turning it back on asks you to confirm.",
@@ -385,12 +387,25 @@ export const settings = {
     oneSession: '1 session',
   },
   exclude: {
-    title: 'Projects excluded from records',
-    body: 'Also hidden from the Office, search, handoffs and MCP.',
+    collectionTitle: 'Pause new collection for local projects',
+    collectionBody:
+      'This stops new sessions and updates from being indexed for the selected local workspace. It keeps previously indexed records, your notes, and source logs. Resuming allows the collector to index existing logs, including changes made while paused.',
+    pauseProject: (project: string) => `Pause new collection for ${project}`,
+    title: 'Hide projects from view and search',
+    body: 'Selected projects disappear from the Office, search, handoffs and MCP. Worktrees of the same Git repository stay together. Collection continues and nothing is deleted.',
+    legacy:
+      'Earlier rules hide every project with the same name. Show individual projects below, or remove the name rule.',
+    clearName: (name: string) => name + ' · Remove name rule',
+    hide: (name: string) => 'Hide ' + name,
+    failed: 'Could not load the projects. Reopen the Records tab to try again.',
   },
   local: {
-    title: 'Only on this computer.',
-    body: "No auth files are imported and no models are called. Common token patterns in logs are masked, and sources are only ever read. What you write is typed into a terminal only when you send it with ‘Send to terminal’ (on by default, and you can turn it off), and a prompt is answered only when you press its button after turning answering on (off by default). Hide screen content only changes the display; it doesn't block OS screen capture.",
+    title: 'Local records and network connections',
+    body: 'The app reads tool sessions and indexes them in SQLite on this computer without changing the originals. It masks common token patterns, not every secret.',
+    network:
+      'Installed builds check GitHub for updates at startup by default. GitHub cards use your existing gh login. Enabling briefings sends recent messages to your chosen CLI provider. Pairing devices shares records within the scope you set.',
+    terminal:
+      'Send to terminal is on by default on supported desktops and types only when you send. Answering prompts requires enabling the separate option and pressing an answer button.',
   },
   mcp: {
     title: 'Bring back memories with MCP',

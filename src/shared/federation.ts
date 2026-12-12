@@ -1,3 +1,18 @@
+import type { TerminalTarget } from './types';
+
+/** Display evidence only. Never use this classification as send/wake authorization. */
+export function remoteReadiness(
+  remote: Pick<RemoteSource, 'send' | 'stale'>,
+  target: TerminalTarget | null,
+) {
+  if (remote.stale) return 'stale' as const;
+  if (!remote.send) return 'readOnly' as const;
+  if (target?.canSend) return 'ready' as const;
+  if (target?.canPrepare) return 'canConnect' as const;
+  if (target?.remoteOwnerMissing) return 'ownerMissing' as const;
+  return 'unknown' as const;
+}
+
 export const OFFICE_COLORS = ['sky', 'lilac', 'mint', 'peach', 'rose', 'gold'] as const;
 export type OfficeColor = (typeof OFFICE_COLORS)[number];
 export const OFFICE_SWATCH: Record<OfficeColor, string> = {

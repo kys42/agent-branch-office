@@ -3,6 +3,12 @@ import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { ProviderQuota } from '../../src/shared/types';
 
+const optedIn = () => {
+  const snapshot = demoSnapshot();
+  snapshot.preferences.accountQuotaLookup = true;
+  return snapshot;
+};
+
 /**
  * The demo office served live, with Claude's five-hour limit used up (resetting `resetIn` ms
  * from now) or a failed read. Demo desks: 0 Claude working, 3 Claude calling, 5 Claude done,
@@ -37,7 +43,7 @@ async function serve(
       };
       return route.fulfill({ json: { result: [claude] } });
     }
-    const snapshot = demoSnapshot();
+    const snapshot = optedIn();
     snapshot.preferences = { ...snapshot.preferences, ...prefs };
     Object.assign(snapshot.sessions[0], {
       runtime: { phase: 'working', at: now, evidence: 'observed', reason: 'fixture' },
@@ -152,7 +158,7 @@ test('One tool without a reading does not slow the others', async ({ page }) => 
       ];
       return route.fulfill({ json: { result: reads } });
     }
-    return route.fulfill({ json: { result: demoSnapshot() } });
+    return route.fulfill({ json: { result: optedIn() } });
   });
   await page.goto('/');
   await expect(desk(page, 'demo:5')).toBeVisible();
@@ -201,7 +207,7 @@ test('A failed read clears the lights and the back-off holds even when the windo
       };
       return route.fulfill({ json: { result: [claude] } });
     }
-    return route.fulfill({ json: { result: demoSnapshot() } });
+    return route.fulfill({ json: { result: optedIn() } });
   });
   const shown = (hidden: boolean) =>
     page.evaluate((h) => {

@@ -6,7 +6,15 @@ import { demoSnapshot } from '../../src/lib/demo';
 const CATEGORIES = ['일반', '터미널', '모습', '사무실', '공간', '연결', '기록'];
 
 /** A desktop-like office: preferences save, the desktop-only switches and the window API. */
-async function desktop(page: Page) {
+async function desktop(page: Page, platform: 'posix' | 'windows' = 'posix') {
+  await page.addInitScript((os) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      get: () =>
+        os === 'windows'
+          ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140'
+          : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140',
+    });
+  }, platform);
   const s = demoSnapshot();
   s.preferences.locale = 'ko';
   s.preferences.zoneRules = [{ id: 'r1', name: '리서치', match: 'branch', value: 'research/*' }];
@@ -23,6 +31,10 @@ async function desktop(page: Page) {
       snapshot: async () => structuredClone(s),
       subscribe: () => () => {},
       artifacts: async () => [],
+      searchPage: async (query: { query: string }) => {
+        (w.lookups ??= []).push(query.query);
+        return { hits: [], more: false };
+      },
       visit: async () => structuredClone(s),
       detail: async (id: string) => structuredClone(s.sessions.find((x: any) => x.id === id)),
       preferences: async (p: any) => {
@@ -87,7 +99,7 @@ test('the page lists categories on the left and each category shows its controls
     for (const label of controls[name])
       await expect(page.getByRole('tabpanel').getByLabel(label).first()).toBeVisible();
   }
-  await expect(page.getByRole('heading', { name: '기록에서 제외할 프로젝트' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '화면·검색에서 프로젝트 숨기기' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'MCP로 기억을 꺼내요' })).toBeVisible();
 
   // Arrow keys walk the list (it is a tablist), wrapping at the ends.
@@ -396,16 +408,16 @@ test('the built-in terminal (experimental) is off by default and saves as a pref
 });
 
 test('Windows has no built-in terminal setting yet', async ({ page }) => {
-  await page.addInitScript(() =>
-    Object.defineProperty(navigator, 'userAgent', {
-      get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140',
-    }),
-  );
-  await desktop(page);
+  await desktop(page, 'windows');
   await page.goto('/?lang=ko');
   await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
   await expect(page.getByText('터미널로 보내기', { exact: true }).first()).toBeVisible();
   await page.getByRole('tab', { name: '터미널', exact: true }).click();
   await expect(page.getByText('내장 터미널은 아직 macOS·Linux에서만 써요.')).toBeVisible();
   await expect(page.locator('[data-setting="builtin-terminal"]')).toHaveCount(0);
+  await page.getByRole('button', { name: '기억 서랍', exact: true }).click();
+  const search = page.getByLabel('기록 검색');
+  await expect(search).toBeVisible();
+  await search.fill('windows lookup');
+  await expect.poll(() => page.evaluate(() => (window as any).lookups)).toContain('windows lookup');
 });

@@ -90,6 +90,7 @@ import { presentSession, PHASE_LABELS } from '../shared/presentation';
 import { zoneLabel } from '../shared/zones';
 import { ZoneEditor } from './ZoneEditor';
 import { TerminalSend } from './TerminalSend';
+import { remoteReadiness } from '../shared/federation';
 import { RequestCard } from './RequestCard';
 import { openRequest } from '../shared/requests';
 import { useSendTargets } from '../lib/useSendTargets';
@@ -357,6 +358,7 @@ export function Inspector({
     stamp: session.updatedAt,
   });
   const live = targets[session.id] ?? null;
+  const remoteStatus = session.remote && remoteReadiness(session.remote, live);
   // Renaming the session itself: the desktop app only, never the demo; the menu says why it is off.
   const retitleShown = !!api.renameSession && !demo;
   const retitleBlock = retitleShown
@@ -1550,7 +1552,9 @@ export function Inspector({
             api.send && (
               <p className="terminal-send-hint">
                 <Terminal size={12} />
-                {t.inspector.card.noTarget}
+                {remoteStatus === 'stale' || remoteStatus === 'readOnly'
+                  ? t.federation.readiness[remoteStatus]
+                  : t.inspector.card.noTarget}
               </p>
             )
           )}

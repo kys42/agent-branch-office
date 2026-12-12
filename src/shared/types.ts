@@ -160,6 +160,7 @@ export interface Bookmark extends BookmarkLine {
     title: string;
     alias: string;
     project: string;
+    projectScopeId?: string;
     agentName?: string;
     branch: string | null;
     cwd: string | null;
@@ -261,6 +262,7 @@ export interface SessionOutput {
   source: {
     provider: Provider;
     project: string;
+    projectScopeId?: string;
     title: string;
     alias: string;
   };
@@ -441,6 +443,8 @@ export interface Session {
   nativeTitle?: boolean;
   alias: string;
   project: string;
+  /** The original workspace as a local, opaque preference key. Not an area or a branch. */
+  projectScopeId?: string;
   cwd: string | null;
   workingLocation?: WorkingLocation;
   /** Adapter-only usage samples; removed at the persistence boundary. */
@@ -499,13 +503,33 @@ export interface Connector {
   lastSync: number | null;
   message: string;
 }
+export interface ProjectChoice {
+  id: string;
+  project: string;
+  /** Short local folder or peer label, never persisted in preferences. */
+  hint?: string;
+  local?: boolean;
+}
+export interface ProjectVisibilityRule {
+  id: string;
+  project: string;
+  /** False is an explicit exception to an earlier, name-wide rule. */
+  hidden: boolean;
+}
 export interface Preferences {
   paused: boolean;
   reducedMotion: boolean;
   /** Shows the session ranking crown in the main office window. Missing means on. */
   sessionUsageRanking?: boolean;
+  /** Online Claude / Codex account limits for the usage panel and desk lights. Missing is off. */
+  accountQuotaLookup?: boolean;
   privacy: boolean;
+  /** Earlier builds hid all projects sharing this display name. */
   excludedProjects: string[];
+  projectVisibility?: ProjectVisibilityRule[];
+  collectionPausedProjects?: Omit<ProjectVisibilityRule, 'hidden'>[];
+  /** Single mutation for project collection; not persisted as a field. */
+  projectCollectionChange?: { id: string; pause: boolean };
   enabledProviders: Provider[];
   maxSessions: number;
   standbyHours?: number;
@@ -734,6 +758,16 @@ export interface Snapshot {
    */
   locale?: Locale;
 }
+export interface MemoryQuery {
+  query: string;
+  provider?: Provider;
+  notesOnly?: boolean;
+}
+export interface MemoryPage {
+  hits: SearchHit[];
+  /** A further matching record exists, not merely a full first page. */
+  more: boolean;
+}
 export interface SearchHit {
   session: Session;
   snippet: string;
@@ -758,6 +792,8 @@ export interface TerminalTarget {
   /** Display-only destination; remote responses never carry handles. */
   remoteOffice?: string;
   codexRemote?: boolean;
+  /** Display-only: the verified relay reported an explicit negative desktop-owner lookup. */
+  remoteOwnerMissing?: true;
   /** An explicit send may open the verified existing Codex conversation first. */
   canPrepare?: boolean;
   /** `builtin`: a session of the app's own terminal host (#401). */
@@ -1153,6 +1189,9 @@ export interface OfficeAPI {
   /** Desks of one zone in this order (ids of any of a persona's runs), for every presentation. */
   reorderSeats: (ids: string[]) => Promise<Snapshot>;
   search: (query: string, provider?: Provider) => Promise<SearchHit[]>;
+  searchPage: (query: MemoryQuery) => Promise<MemoryPage>;
+  /** Settings only. Includes hidden choices, never session contents. */
+  projectChoices: () => Promise<ProjectChoice[]>;
   /** A page of the person's bookmarks. */
   bookmarks: (query?: BookmarkQuery) => Promise<BookmarkPage>;
   /** Bookmark a message (again: the same bookmark, `note` replacing its note when given). */

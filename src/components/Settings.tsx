@@ -9,6 +9,7 @@ import { zoneLabel } from '../shared/zones';
 import { MobileSettings } from './MobileSettings';
 import { FederationSettings } from './FederationSettings';
 import { AppHealth } from './AppHealth';
+import { ProjectVisibility } from './ProjectVisibility';
 import { BriefSettings } from './BriefSettings';
 import { BuiltinTerminals } from './BuiltinTerminals';
 import { BUILTIN_SLEEP_MINUTES, builtinSleepMinutes } from '../shared/term-list';
@@ -57,6 +58,7 @@ import {
   ChevronRight,
   Files,
   Flame,
+  Gauge,
   GitBranch,
   Hand,
   Hash,
@@ -359,9 +361,6 @@ export function Settings({
     choose(next);
     root.current?.querySelector<HTMLElement>(`#${CSS.escape(`${ids}-tab-${next}`)}`)?.focus();
   };
-  const projects = [
-    ...new Set([...snapshot.sessions.map((s) => s.project), ...p.excludedProjects]),
-  ].sort();
   const zoneRules = p.zoneRules ?? [];
   const zones = [...new Set(zoneRules.map(ruleZoneKey))].sort(
     (a, b) => Number(isCustomZone(b)) - Number(isCustomZone(a)) || a.localeCompare(b),
@@ -420,6 +419,15 @@ export function Settings({
             onChange={() => onPrefs({ paused: !p.paused })}
           />
         </div>
+        {!demo && (
+          <SwitchRow
+            icon={Gauge}
+            label={t.usage.setting}
+            hint={t.usage.hint}
+            checked={p.accountQuotaLookup === true}
+            onChange={() => onPrefs({ accountQuotaLookup: p.accountQuotaLookup !== true })}
+          />
+        )}
         <div className="setting-row">
           <Eye size={18} />
           <div>
@@ -597,6 +605,8 @@ export function Settings({
         <div>
           <h3>{s.local.title}</h3>
           <p>{s.local.body}</p>
+          <p>{s.local.network}</p>
+          <p>{s.local.terminal}</p>
         </div>
       </section>
     </>
@@ -1645,32 +1655,12 @@ export function Settings({
           ))}
         </select>
       </section>
-      <section
-        className="settings-section scope-settings"
-        data-guide-section="exclude"
-        tabIndex={-1}
-      >
-        <h2>{s.exclude.title}</h2>
-        <p>{s.exclude.body}</p>
-        <div className="project-chips">
-          {projects.map((project) => (
-            <button
-              key={project}
-              className={p.excludedProjects.includes(project) ? 'excluded' : ''}
-              onClick={() =>
-                onPrefs({
-                  excludedProjects: p.excludedProjects.includes(project)
-                    ? p.excludedProjects.filter((x) => x !== project)
-                    : [...p.excludedProjects, project],
-                })
-              }
-            >
-              {p.excludedProjects.includes(project) && <Check size={12} />}{' '}
-              {p.privacy ? s.projectHidden : project}
-            </button>
-          ))}
-        </div>
-      </section>
+      <ProjectVisibility
+        active={category === 'records'}
+        demo={demo}
+        snapshot={snapshot}
+        onPrefs={onPrefs}
+      />
       <BriefSettings
         value={p.sessionBrief}
         stamp={snapshot.briefStamp}

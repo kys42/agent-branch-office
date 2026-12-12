@@ -1406,6 +1406,18 @@ body.is-windows .settings-window-bar {
   background: var(--bg-2);
   border: 1px solid var(--line-2);
 }
+.scope-settings .project-chips button {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.scope-settings .project-chips button svg {
+  flex: none;
+}
 .project-chips button:hover {
   border-color: var(--line-3);
 }

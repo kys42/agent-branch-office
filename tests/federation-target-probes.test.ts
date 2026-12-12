@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TargetProbes } from '../server/federation/target-probes.js';
 import { demoSnapshot } from '../src/lib/demo.js';
+import { remoteReadiness } from '../src/shared/federation.js';
 import type { TerminalTarget } from '../src/shared/types.js';
 const session = demoSnapshot().sessions[0];
 const ready: TerminalTarget = {
@@ -94,4 +95,23 @@ test('closing before native work starts does not launch the queued probe', async
   assert.equal(await result, null);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls, 0);
+});
+
+test('Remote readiness reports only proven conditions and never infers readiness from activity', () => {
+  const connected = { send: true, stale: false };
+  const disabled = { ...ready, canSend: false };
+  assert.equal(remoteReadiness(connected, { ...ready, status: 'idle' }), 'ready');
+  assert.equal(remoteReadiness(connected, { ...ready, status: 'busy' }), 'ready');
+  assert.equal(remoteReadiness(connected, null), 'unknown');
+  assert.equal(remoteReadiness(connected, { ...disabled, codexRemote: true }), 'unknown');
+  assert.equal(
+    remoteReadiness(connected, { ...disabled, remoteOwnerMissing: true }),
+    'ownerMissing',
+  );
+  assert.equal(
+    remoteReadiness(connected, { ...disabled, remoteOwnerMissing: true, canPrepare: true }),
+    'canConnect',
+  );
+  assert.equal(remoteReadiness({ send: false, stale: false }, ready), 'readOnly');
+  assert.equal(remoteReadiness({ send: true, stale: true }, ready), 'stale');
 });

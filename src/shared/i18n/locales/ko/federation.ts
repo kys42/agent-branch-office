@@ -19,8 +19,18 @@ export const federation = {
   codexConnectHint: '보내기를 누르면 Codex에서 이 대화를 열고 연결을 확인한 뒤 보냅니다.',
   codexConnectFailed:
     'Codex 대화를 연결하지 못해 메시지를 보내지 않았습니다. Codex 원격 연결을 확인한 뒤 다시 시도해 주세요.',
+  readiness: {
+    stale: '원격 사무실의 최신 상태를 확인하지 못했어요. 연결이 갱신된 뒤 다시 확인하세요.',
+    readOnly: '읽기 전용으로 연결된 사무실이에요. 전송 자격 증명이 설정되지 않았어요.',
+    ready: '채팅 가능.',
+    canConnect: '전송을 누르면 기존 대화를 Codex에서 열고 연결을 확인한 뒤 한 번만 보내요.',
+    ownerMissing:
+      '이 대화를 맡고 있는 Codex Desktop을 찾지 못했어요. 연결된 컴퓨터의 Codex에서 대화를 열고 전송 대상을 다시 확인하세요.',
+    unknown: '전송 준비 상태를 확인하지 못했어요. 전송 대상을 다시 확인하세요.',
+  },
   checkTarget: '전송 대상 다시 확인',
   sendReady: '채팅 전송 가능',
+  sendNotVerified: '전송 준비 미확인',
   sendUnavailable: '원격 전송 대상 또는 권한을 확인할 수 없습니다.',
   sent: '원격 사무실에 보냈습니다.',
   sendUncertain:

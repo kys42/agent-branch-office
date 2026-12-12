@@ -569,6 +569,7 @@ export class PeerManager extends EventEmitter {
                     canPrepare: route.preparable && state === 'missing' && !!this.relay.prepare,
                     remoteOffice: peer.label,
                     codexRemote: true,
+                    ...(state === 'missing' && { remoteOwnerMissing: true }),
                   };
                   this.routedTargets.set(result[id]!, { ...route, identity });
                 }

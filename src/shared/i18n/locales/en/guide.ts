@@ -40,7 +40,10 @@ export const guide = {
   cardHint: 'Work card → request · progress · reply · notes',
   petHint: 'Drag to move · click to unfold · hover for tools',
   rowHint: 'Desk pet → Desk row → Floor desks',
-  local: 'Your existing local sessions appear automatically. No hooks or CLI wrappers to install.',
+  local:
+    'Local records: the app reads existing tool sessions automatically and indexes them in SQLite on this computer. The originals stay unchanged.',
+  network:
+    'Online checks: account limits are off until you opt in under Settings › General. The installed app checks GitHub for updates separately, by default.',
   connectionTitle: 'Who can join your office?',
   connecting: 'Checking your local connections…',
   demoConnection: 'This is the sample office. It does not read your local sessions.',
@@ -82,7 +85,7 @@ export const guide = {
     },
     usage: {
       title: 'Check usage and cost',
-      body: 'Check Claude and Codex subscription limits on demand. Work cards show observed tokens and API-equivalent cost, not your actual bill.',
+      body: 'Turn on periodic Claude and Codex account checks in Settings. Work cards show observed tokens and API-equivalent cost, not your actual bill.',
       where: 'Top bar → gauge icon',
       action: 'Open Usage',
     },
@@ -106,7 +109,7 @@ export const guide = {
     },
     privacy: {
       title: 'Share your screen comfortably',
-      body: 'Hide screen content from the top bar. Settings lets you exclude projects, pause collection, reduce motion and change language.',
+      body: 'Hide screen content from the top bar. In Settings you can hide projects from view and search, pause collection separately, reduce motion and change language.',
       where: 'Top bar → eye icon · Settings → General',
       action: 'Open Settings',
     },

@@ -41,6 +41,10 @@ export interface SessionBriefSettings {
   concurrency?: number;
   /** The person read the note that conversation text goes to the engine's provider. */
   noticeSeen?: boolean;
+  /** Changes when the saved enabled state or provider changes. */
+  consentRevision?: number;
+  /** Submitted by the confirmation dialog only; never persisted. */
+  confirmRevision?: number;
   /** The panel starts folded. Missing: open. */
   startCollapsed?: boolean;
   /** Sections the panel leaves out. Missing: every one shown. */
@@ -74,7 +78,8 @@ export function mergeBriefSettings(
   saved: SessionBriefSettings | undefined,
   patch: SessionBriefSettings,
 ): SessionBriefSettings {
-  return { ...saved, ...patch };
+  const { confirmRevision: _confirmation, consentRevision: _revision, ...fields } = patch;
+  return { ...saved, ...fields };
 }
 /** The settings with every default filled in. */
 export function briefSettings(value: Partial<SessionBriefSettings> | undefined) {
@@ -91,6 +96,7 @@ export function briefSettings(value: Partial<SessionBriefSettings> | undefined) 
     claudeModel: model('claudeModel', BRIEF_DEFAULT_MODEL.claude) || BRIEF_DEFAULT_MODEL.claude,
     codexModel: model('codexModel', BRIEF_DEFAULT_MODEL.codex),
     noticeSeen: value?.noticeSeen === true,
+    consentRevision: value?.consentRevision ?? 0,
     startCollapsed: value?.startCollapsed === true,
     hidden: new Set<BriefSection>((value?.hidden ?? []).filter((x) => BRIEF_SECTIONS.includes(x))),
   };

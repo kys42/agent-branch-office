@@ -1,4 +1,13 @@
-import { mergeBriefSettings } from '../src/shared/brief.js';
+import { projectHidden } from '../src/shared/project-visibility.js';
+import {
+  collectionPaused,
+  projectChoices,
+  projectScopeId,
+  PROJECT_KEY_SQL,
+  scopeId,
+} from './project-scope.js';
+import { searchMemory } from '../src/shared/memory-search.js';
+import { briefSettings, mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
   usageSince,
@@ -26,6 +35,8 @@ import type {
   Preferences,
   Provider,
   SearchHit,
+  MemoryPage,
+  MemoryQuery,
   Session,
   SessionIdentity,
   SessionPatch,
@@ -156,6 +167,7 @@ interface Staged {
    */
   outputs?: OutputCandidate[];
 }
+type ProjectPlace = Pick<Session, 'provider' | 'project' | 'projectScopeId'>;
 export class OfficeStore {
   db: DatabaseSync;
   private indexedNotices = false;
@@ -274,7 +286,7 @@ export class OfficeStore {
   private readPreferences(patch?: Partial<Preferences>): Preferences {
     const value = this.db.prepare("SELECT value FROM settings WHERE key='preferences'").get() as
       { value: string } | undefined;
-    const prefs = { ...DEFAULT_PREFS, ...(value ? JSON.parse(value.value) : {}) };
+    const prefs: Preferences = { ...DEFAULT_PREFS, ...(value ? JSON.parse(value.value) : {}) };
     if (patch) {
       const petAppearance = patch.petAppearance
         ? mergePetCustomization(prefs.petAppearance, patch.petAppearance)
@@ -283,14 +295,54 @@ export class OfficeStore {
         ? mergeDeskCustomization(prefs.deskAppearance, patch.deskAppearance)
         : prefs.deskAppearance;
       const views = patch.views ? mergeViews(prefs.views, patch.views) : prefs.views;
-      const sessionBrief = patch.sessionBrief
-        ? mergeBriefSettings(prefs.sessionBrief, patch.sessionBrief)
-        : prefs.sessionBrief;
-      Object.assign(prefs, patch, { petAppearance, deskAppearance, views });
+      let sessionBrief = prefs.sessionBrief;
+      if (patch.sessionBrief) {
+        const before = briefSettings(sessionBrief);
+        sessionBrief = mergeBriefSettings(sessionBrief, patch.sessionBrief);
+        const after = briefSettings(sessionBrief);
+        const changed = before.engine !== after.engine || before.enabled !== after.enabled;
+        const confirmation = patch.sessionBrief.confirmRevision;
+        if (
+          (confirmation !== undefined && confirmation !== before.consentRevision) ||
+          (after.enabled && changed && confirmation === undefined)
+        )
+          throw new Error(m().brief.settings.confirmAgain);
+        sessionBrief = {
+          ...sessionBrief,
+          noticeSeen: after.enabled || (before.engine === after.engine && before.noticeSeen),
+          consentRevision: before.consentRevision + Number(changed),
+        };
+      }
+      const { projectCollectionChange: collectionChange, ...fields } = patch;
+      Object.assign(prefs, fields, { petAppearance, deskAppearance, views });
+      if (collectionChange) {
+        const { id, pause } = collectionChange;
+        const rules = new Map(
+          (prefs.collectionPausedProjects ?? []).map((rule) => [rule.id, rule]),
+        );
+        if (pause && !rules.has(id)) {
+          const local = this.projectChoices().find((project) => project.local && project.id === id);
+          if (!local || rules.size >= 100) throw new Error(m().settings.exclude.failed);
+          rules.set(id, { id, project: canonicalProject(local.project) });
+        } else if (!pause) rules.delete(id);
+        prefs.collectionPausedProjects = [...rules.values()];
+      }
       if (sessionBrief) prefs.sessionBrief = sessionBrief;
       if (!views) delete prefs.views;
       if (patch.excludedProjects)
         prefs.excludedProjects = [...new Set(patch.excludedProjects.map(canonicalProject))];
+      if (patch.projectVisibility || patch.excludedProjects) {
+        const byId = new Map<string, NonNullable<Preferences['projectVisibility']>[number]>();
+        for (const rule of prefs.projectVisibility ?? []) {
+          const project = canonicalProject(rule.project);
+          // An explicit exception only belongs to its current name rule. Removing that rule
+          // must not leave a surprise exception should another client hide that name again.
+          if (rule.hidden || prefs.excludedProjects.includes(project))
+            byId.set(rule.id, { ...rule, project });
+        }
+        if (byId.size) prefs.projectVisibility = [...byId.values()];
+        else delete prefs.projectVisibility;
+      }
       if (!validOfficeSchedule(prefs)) throw new Error(m().server.prefs.scheduleOrder);
       this.db
         .prepare("INSERT OR REPLACE INTO settings VALUES ('preferences',?)")
@@ -311,18 +363,29 @@ export class OfficeStore {
   upsert(sessions: Session[], provider: Provider, partial = false) {
     const put = this.db.prepare('INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?)');
     const get = this.db.prepare('SELECT data FROM sessions WHERE id=?');
-    const standbyHours = this.preferences().standbyHours ?? DEFAULT_PREFS.standbyHours!;
     const ids = new Set(sessions.map((s) => s.id));
     const staged = [...this.staged].filter(([id, x]) =>
       partial ? ids.has(id) : x.provider === provider,
     );
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
-      // Mentioned files that were not there yet are asked about again (rate-limited), whether
-      // or not their sessions changed.
-      this.outputLog.retry();
-      for (const [id, x] of staged) this.flushStaged(id, x);
+      const prefs = this.preferences();
+      const blocked = (s: Session) => collectionPaused(prefs, projectScopeId(s));
+      const standbyHours = prefs.standbyHours ?? DEFAULT_PREFS.standbyHours!;
+      // A pending output mention must not turn into a new index entry during a collection pause.
+      this.outputLog.retry(Date.now(), (id) => !!id && collectionPaused(prefs, id));
+      for (const [id, x] of staged) {
+        // A row staged before the stop was already accepted and visible. Keep that row but no
+        // subsequent input; a full pass will no longer replace it while paused.
+        const paused = blocked(x.row);
+        this.flushStaged(id, x, !paused);
+        if (paused) {
+          this.cached?.delete(id);
+          put.run(id, provider, x.row.project, x.row.updatedAt, JSON.stringify(x.row));
+        }
+      }
       for (const s of sessions) {
+        if (blocked(s)) continue;
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
         // What the stored form builds on: the staged row if the hot path showed one.
@@ -353,12 +416,16 @@ export class OfficeStore {
         put.run(s.id, provider, row.project, s.updatedAt, JSON.stringify(row));
       }
       const present = new Set(sessions.map((s) => s.id));
+      const scopeKey = prefs.collectionPausedProjects?.length ? PROJECT_KEY_SQL : 'NULL';
       for (const row of (partial
         ? []
-        : this.db.prepare('SELECT id FROM sessions WHERE provider=?').all(provider)) as {
+        : this.db
+            .prepare(`SELECT id, ${scopeKey} AS scope FROM sessions WHERE provider=?`)
+            .all(provider)) as {
         id: string;
+        scope: string | null;
       }[]) {
-        if (!present.has(row.id)) {
+        if (!present.has(row.id) && !(row.scope && collectionPaused(prefs, scopeId(row.scope)))) {
           this.db.prepare('DELETE FROM sessions WHERE id=?').run(row.id);
           this.cached?.delete(row.id);
           this.ingested.delete(row.id);
@@ -391,40 +458,52 @@ export class OfficeStore {
         (x.disk?.size ?? 0) +
         (x.ledger?.entries.size ?? 0);
     if (pending >= 4096) this.persistStaged();
-    const standbyHours = this.preferences().standbyHours ?? DEFAULT_PREFS.standbyHours!;
-    for (const s of sessions) {
-      let x = this.staged.get(s.id);
-      const base =
-        x?.row ??
-        (() => {
-          const row = this.db.prepare('SELECT data FROM sessions WHERE id=?').get(s.id) as
-            { data: string } | undefined;
-          return row ? (JSON.parse(row.data) as Session) : undefined;
-        })();
-      if (base?.revision === s.revision) continue;
-      x ??= {
-        provider,
-        row: base!,
-        resident: base!,
-        notices: new Map(),
-        versions: null,
-        observed: new Set(),
-        cursor: undefined,
-        ledger: null,
-      };
-      this.ingestNotices(s, this.noticesStaged(s.id, x, s), standbyHours);
-      const row = this.storedForm(s, base, this.ledgerStaged(s.id, x));
-      Object.assign(x, { row, resident: { ...row, events: snapshotEvents(row) } });
-      if (s.outputs?.length) x.outputs = mergeOutputs([x.outputs, s.outputs]);
-      this.staged.set(s.id, x);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const prefs = this.preferences();
+      const standbyHours = prefs.standbyHours ?? DEFAULT_PREFS.standbyHours!;
+      const accepted = [];
+      for (const s of sessions) {
+        if (collectionPaused(prefs, projectScopeId(s))) continue;
+        accepted.push(s.id);
+        let x = this.staged.get(s.id);
+        const base =
+          x?.row ??
+          (() => {
+            const row = this.db.prepare('SELECT data FROM sessions WHERE id=?').get(s.id) as
+              { data: string } | undefined;
+            return row ? (JSON.parse(row.data) as Session) : undefined;
+          })();
+        if (base?.revision === s.revision) continue;
+        x ??= {
+          provider,
+          row: base!,
+          resident: base!,
+          notices: new Map(),
+          versions: null,
+          observed: new Set(),
+          cursor: undefined,
+          ledger: null,
+        };
+        this.ingestNotices(s, this.noticesStaged(s.id, x, s), standbyHours);
+        const row = this.storedForm(s, base, this.ledgerStaged(s.id, x));
+        Object.assign(x, { row, resident: { ...row, events: snapshotEvents(row) } });
+        if (s.outputs?.length) x.outputs = mergeOutputs([x.outputs, s.outputs]);
+        this.staged.set(s.id, x);
+      }
+      this.db.exec('COMMIT');
+      return accepted;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
     }
   }
   /**
    * Writes what the hot path staged for one session: notices, observations, cursor, usage, and
    * the outputs its parses named.
    */
-  private flushStaged(id: string, x: Staged) {
-    if (x.outputs?.length) this.outputLog.record({ ...x.row, outputs: x.outputs });
+  private flushStaged(id: string, x: Staged, recordOutputs = true) {
+    if (recordOutputs && x.outputs?.length) this.outputLog.record({ ...x.row, outputs: x.outputs });
     const put = this.db.prepare('INSERT OR REPLACE INTO notices VALUES(?,?,?,?)');
     const drop = this.db.prepare('DELETE FROM notices WHERE id=?');
     for (const [nid, n] of x.notices)
@@ -512,7 +591,9 @@ export class OfficeStore {
     if (prefs.sessionUsageRanking === false || prefs.privacy) return {};
     const since = usageSince(period, now);
     const visible = new Set(
-      [...this.placesOf()].filter(([, place]) => this.visible(place, prefs)).map(([id]) => id),
+      [...this.placesOf(undefined, prefs)]
+        .filter(([, place]) => this.visible(place, prefs))
+        .map(([id]) => id),
     );
     const totals = new Map<string, SessionTokenUsage>();
     const add = (id: string, entry: UsageEntry) => {
@@ -1024,12 +1105,23 @@ export class OfficeStore {
       throw e;
     }
   }
-  visible(s: Pick<Session, 'provider' | 'project'>, prefs = this.preferences()): boolean {
-    // Canonical on both sides: an exclusion made in any language keeps matching after a switch.
-    const project = canonicalProject(s.project);
-    return (
-      prefs.enabledProviders.includes(s.provider) &&
-      !prefs.excludedProjects.some((x) => canonicalProject(x) === project)
+  /** Settings needs namesakes even when a pre-upgrade name rule hides all of them. */
+  projectChoices() {
+    const prefs = this.preferences();
+    return projectChoices(
+      this.rows().filter((s) => prefs.enabledProviders.includes(s.provider)),
+      prefs.privacy,
+    );
+  }
+  visible(s: ProjectPlace | Session, prefs = this.preferences()): boolean {
+    if (!prefs.enabledProviders.includes(s.provider)) return false;
+    if (!prefs.excludedProjects.length && !prefs.projectVisibility?.length) return true;
+    return !projectHidden(
+      {
+        project: s.project,
+        projectScopeId: 'id' in s ? projectScopeId(s) : s.projectScopeId,
+      },
+      prefs,
     );
   }
   /** `prefs` is read once by the caller: a list decorates every session with the same settings. */
@@ -1189,7 +1281,10 @@ export class OfficeStore {
     const rows = this.rows(full).filter((s) => this.visible(s, prefs));
     this.workspacePeers = workspaceProof(rows);
     return rows
-      .map((s) => recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? '')))
+      .map((s) => ({
+        ...recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? '')),
+        projectScopeId: projectScopeId(s),
+      }))
       .map((s) => {
         const d = {
           ...this.decorate(s, prefs, personal),
@@ -1263,8 +1358,14 @@ export class OfficeStore {
     const prefs = this.preferences();
     if (!this.visible(s, prefs)) return null;
     const seats = this.seats();
-    const recovered = recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? ''));
-    const d = { ...this.decorate(recovered, prefs), officeSeat: seats[seatKey(s)] ?? seats[s.id] };
+    const recovered = {
+      ...recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? '')),
+      projectScopeId: projectScopeId(s),
+    };
+    const d = {
+      ...this.decorate(recovered, prefs),
+      officeSeat: seats[seatKey(s)] ?? seats[s.id],
+    };
     return { ...d, events: snapshotEvents(d) };
   }
   /** Stored session ids in the order `officeView` lists them (newest first). */
@@ -1344,7 +1445,10 @@ export class OfficeStore {
       stored.workspace?.evidence === 'record-path'
         ? recoverWorkspaces([stored, ...this.rows().filter((s) => this.visible(s, prefs))])[0]
         : stored;
-    return localizeSession(this.decorate(s, prefs), locale);
+    return localizeSession(
+      { ...this.decorate(s, prefs), projectScopeId: projectScopeId(stored) },
+      locale,
+    );
   }
   /**
    * One page of the conversation (the newest without `before`), with the same visibility as
@@ -1418,12 +1522,24 @@ export class OfficeStore {
       .prepare(
         `SELECT id, json_extract(data,'$.provider') AS provider,
           json_extract(data,'$.project') AS project, json_extract(data,'$.nativeId') AS nativeId,
-          json_extract(data,'$.sourcePath') AS sourcePath
+          json_extract(data,'$.sourcePath') AS sourcePath, ${PROJECT_KEY_SQL} AS scope
         FROM sessions WHERE id IN (SELECT value FROM json_each(?))`,
       )
-      .all(JSON.stringify(ids)) as unknown as (SessionIdentity & { project: string })[];
+      .all(JSON.stringify(ids)) as unknown as (SessionIdentity & {
+      project: string;
+      scope: string;
+    })[];
     return rows
-      .filter((r) => this.visible(r, prefs))
+      .filter((r) =>
+        this.visible(
+          this.staged.get(r.id)?.row ?? {
+            project: r.project,
+            provider: r.provider,
+            projectScopeId: scopeId(r.scope),
+          },
+          prefs,
+        ),
+      )
       .map(({ id, provider, nativeId, sourcePath }) => ({ id, provider, nativeId, sourcePath }));
   }
   patch(id: string, patch: SessionPatch) {
@@ -1475,41 +1591,13 @@ export class OfficeStore {
       throw e;
     }
   }
-  /** Matches what the reader sees: sessions are searched in `locale`. */
+  /** The palette and MCP still take an array, in the reader's language. */
   search(query: string, provider?: Provider, locale: Locale = getLocale()): SearchHit[] {
-    const q = query.trim().slice(0, 200);
-    if (!q)
-      return this.list(false, locale)
-        .filter((s) => !provider || s.provider === provider)
-        .slice(0, 40)
-        .map((session) => ({ session, snippet: session.action, eventId: null }));
-    // Literal substring matching also supports Korean partial words and punctuation. Bounded local corpus.
-    const terms = q.toLocaleLowerCase().split(/\s+/);
-    const hits: SearchHit[] = [];
-    for (const s of this.list(true, locale)) {
-      if (provider && s.provider !== provider) continue;
-      const base = [s.title, s.alias, s.project, s.notes, s.cwd ?? '', s.model ?? '']
-        .join(' ')
-        .toLowerCase();
-      const combined =
-        base +
-        ' ' +
-        s.events
-          .map((e) => e.text)
-          .join(' ')
-          .toLowerCase();
-      if (!terms.every((t) => combined.includes(t))) continue;
-      const event = s.events.find((e) => terms.some((t) => e.text.toLowerCase().includes(t)));
-      const text = event?.text ?? s.notes ?? s.title;
-      const at = Math.max(0, text.toLowerCase().indexOf(terms[0]) - 70);
-      hits.push({
-        session: { ...s, events: s.events.slice(-4) },
-        snippet: text.slice(at, at + 280),
-        eventId: event?.id ?? null,
-      });
-      if (hits.length >= 50) break;
-    }
-    return hits;
+    return this.searchPage({ query, provider }, locale).hits;
+  }
+  searchPage(request: MemoryQuery, locale: Locale = getLocale()): MemoryPage {
+    // A blank query only needs the small resident rows, never the full transcripts.
+    return searchMemory(this.list(!!request.query.trim(), locale), request);
   }
   /**
    * Bookmarks `eventId` of a visible session: the message, the request that led to it and what
@@ -1553,27 +1641,32 @@ export class OfficeStore {
     return b;
   }
   /** Tool and project of these stored sessions (the hot path's staged ones as staged). */
-  private placesOf(ids?: string[]): Map<string, Pick<Session, 'provider' | 'project'>> {
-    const rows = (
-      ids
-        ? this.db
-            .prepare(
-              'SELECT id, provider, project FROM sessions WHERE id IN (SELECT value FROM json_each(?))',
-            )
-            .all(JSON.stringify(ids))
-        : this.db.prepare('SELECT id, provider, project FROM sessions').all()
-    ) as { id: string; provider: Provider; project: string }[];
-    const places = new Map(rows.map((r) => [r.id, { provider: r.provider, project: r.project }]));
+  private placesOf(ids?: string[], prefs = this.preferences()): Map<string, ProjectPlace> {
+    // The common case still needs only the small columns. For scoped rules read the workspace
+    // key in SQL, not all the conversations, and use the staged owner if one is newer.
+    const key = prefs.projectVisibility?.length ? PROJECT_KEY_SQL : 'NULL';
+    const where = ids ? 'WHERE id IN (SELECT value FROM json_each(?))' : '';
+    const rows = this.db
+      .prepare('SELECT id, provider, project, ' + key + ' AS scope FROM sessions ' + where)
+      .all(...(ids ? [JSON.stringify(ids)] : [])) as {
+      id: string;
+      provider: Provider;
+      project: string;
+      scope: string | null;
+    }[];
+    const places = new Map<string, ProjectPlace>();
+    for (const { id, provider, project, scope } of rows)
+      places.set(id, { provider, project, ...(scope && { projectScopeId: scopeId(scope) }) });
     for (const [id, { row }] of this.staged)
       if (!ids || ids.includes(id))
-        places.set(id, { provider: row.provider, project: row.project });
+        places.set(id, {
+          provider: row.provider,
+          project: row.project,
+          projectScopeId: projectScopeId(row),
+        });
     return places;
   }
-  private bookmarkShown(
-    b: Bookmark,
-    prefs: Preferences,
-    places: Map<string, Pick<Session, 'provider' | 'project'>>,
-  ) {
+  private bookmarkShown(b: Bookmark, prefs: Preferences, places: Map<string, ProjectPlace>) {
     return this.visible(places.get(b.sessionId) ?? b.source, prefs);
   }
   /**
@@ -1647,7 +1740,7 @@ export class OfficeStore {
    */
   bookmarks(query: BookmarkQuery = {}): BookmarkPage {
     const prefs = this.preferences();
-    const places = this.placesOf();
+    const places = this.placesOf(undefined, prefs);
     const ids = query.sessionIds && new Set(query.sessionIds);
     const all = this.allBookmarks().filter(
       (b) =>
@@ -1703,11 +1796,7 @@ export class OfficeStore {
     return row?.value ?? '0';
   }
   /** Whether the settings show this output: by its colleague as stored now, or as recorded. */
-  private outputShown(
-    o: StoredOutput,
-    prefs: Preferences,
-    places: Map<string, Pick<Session, 'provider' | 'project'>>,
-  ) {
+  private outputShown(o: StoredOutput, prefs: Preferences, places: Map<string, ProjectPlace>) {
     return this.visible(places.get(o.sessionId) ?? o.source, prefs);
   }
   /**
@@ -1716,7 +1805,7 @@ export class OfficeStore {
    */
   outputs(query: OutputQuery = {}): OutputPage {
     const prefs = this.preferences();
-    const places = this.placesOf(query.sessionIds);
+    const places = this.placesOf(query.sessionIds, prefs);
     const all = this.outputLog
       .all(query.sessionIds)
       .filter((o) => this.outputShown(o, prefs, places))

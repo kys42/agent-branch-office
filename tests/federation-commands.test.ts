@@ -627,6 +627,7 @@ for (const scenario of [
       else {
         assert.equal(target?.canSend, false);
         assert.equal(target?.canPrepare, true);
+        assert.equal(target?.remoteOwnerMissing, true, 'explicit no-owner response');
       }
       if (scenario === 'ready') {
         const request = randomUUID();

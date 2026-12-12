@@ -142,6 +142,7 @@ function BookmarkReader({
   const stamp = JSON.stringify([
     snapshot?.bookmarkStamp,
     snapshot?.bookmarked,
+    prefs?.projectVisibility,
     prefs?.excludedProjects,
     prefs?.enabledProviders,
   ]);
@@ -250,7 +251,11 @@ function OutputReader({ id, snapshot, notify, error, setError }: ReaderProps & {
   const prefs = snapshot?.preferences;
   const privacy = prefs?.privacy ?? false;
   const known = !!snapshot;
-  const visibility = JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders]);
+  const visibility = JSON.stringify([
+    prefs?.projectVisibility,
+    prefs?.excludedProjects,
+    prefs?.enabledProviders,
+  ]);
   // Previewed again while open (main's `office:reader-refresh`): the file may have changed.
   const [reread, setReread] = useState(0);
   useEffect(() => api.onReaderRefresh?.(() => setReread((n) => n + 1)), []);

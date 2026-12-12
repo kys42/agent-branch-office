@@ -14,18 +14,34 @@
 
 [![에디터 위에 데스크 펫과 프로젝트별 책상이 펼쳐지는 샘플 세션](docs/images/ko/desktop.gif)](https://kys42.github.io/agent-branch-office/ko/#desk-modes)
 
-Claude Code, Codex, OpenClaw, Antigravity 세션이 프로젝트와 Git 브랜치별로 모여 앉아요. 나는 웹을 보고, 동료들은 화면 아래에서 일합니다. 말풍선이 뜨면 그 친구를 눌러 대화하거나 터미널을 열 수 있어요.
+Claude Code, Codex, OpenClaw 세션이 프로젝트와 Git 브랜치별로 모여 앉아요. 웹을 보다가도 동료를 눌러 질문을 읽고, 지원되는 세션에서는 답장하거나 터미널을 열 수 있어요.
 
 ## 데스크톱 프리뷰 받기
 
-현재 배포 중인 프리뷰 설치 파일에는 이전 이름인 **Agent Office**가 표시됩니다.
+**[v0.1.0-preview.1](https://github.com/kys42/agent-branch-office/tree/a32ca772b0cd5bc8aead090390b7574e980765d1) · a32ca77 · Agent Office**는 이전 이름으로 배포한 [비상업용](LICENSE.md) 프리뷰예요. 위 세 도구를 지원합니다.
 
 | 컴퓨터 | 다운로드 | 설치 |
 | --- | --- | --- |
 | macOS · Apple Silicon | [개발자 서명 및 Apple 공증 DMG](https://github.com/kys42/agent-branch-office/releases/download/v0.1.0-preview.1/Agent-Office-0.1.0-macOS-arm64-a32ca77.dmg) | Agent Office를 응용 프로그램 폴더로 옮기세요. |
 | Windows · x64 | [포터블 ZIP · 무서명](https://github.com/kys42/agent-branch-office/releases/download/v0.1.0-preview.1/Agent-Office-0.1.0-Windows-x64-a32ca77.zip) | 폴더 전체를 풀고 `Agent Office.exe`를 실행하세요. |
 
-[릴리스 노트와 SHA-256 체크섬](https://github.com/kys42/agent-branch-office/releases/tag/v0.1.0-preview.1) · [Windows 지원 범위](docs/development/WINDOWS.md) · [28초 데스크톱 하이라이트](https://kys42.github.io/agent-branch-office/assets/showcase/desktop-highlights-ko.mp4)
+[릴리스 노트와 SHA-256 체크섬](https://github.com/kys42/agent-branch-office/releases/tag/v0.1.0-preview.1) · [Windows 지원 범위](https://github.com/kys42/agent-branch-office/blob/a32ca772b0cd5bc8aead090390b7574e980765d1/docs/development/WINDOWS.md) · [28초 데스크톱 하이라이트](https://kys42.github.io/agent-branch-office/assets/showcase/desktop-highlights-ko.mp4)
+
+<details>
+<summary>다운로드 파일 확인과 버전 전환</summary>
+
+파일의 SHA-256을 [공개 체크섬](https://github.com/kys42/agent-branch-office/releases/download/v0.1.0-preview.1/SHA256SUMS.txt)과 비교하세요. 값이 다르면 실행하지 마세요.
+
+~~~text
+6877ce66331dc69207dbe9d0b4e9654ea5201ae68b94f70a753963cc164c3832  Agent-Office-0.1.0-macOS-arm64-a32ca77.dmg
+35576f3700ef4db53956a7c7dac9b594abf8e7c00bdd38cf113b503aea6b0fda  Agent-Office-0.1.0-Windows-x64-a32ca77.zip
+~~~
+
+이전 앱은 새 버전을 알리지 못할 수 있어요. [전체 릴리스](https://github.com/kys42/agent-branch-office/releases)에서 운영체제·칩·태그를 확인하세요. 버전을 바꾸기 전에 트레이나 메뉴 막대에서 앱을 완전히 종료하고, 이전 설치 파일과 프로필 폴더 전체를 안전한 곳에 보관하세요. 기본 위치는 macOS의 `~/Library/Application Support/Agent Office`, Windows의 `%APPDATA%\Agent Office`입니다. 별도 데이터 경로를 지정했다면 그 폴더도 보관하세요. 두 이름의 앱은 같은 프로필을 쓰며 새 데이터를 이전 버전에서 읽을 수 있다는 보장은 없어요.
+
+</details>
+
+> **아래 기능 설명은 개발 소스(`main`) 기준입니다.** Antigravity, 세션 브리핑, 빠른 전환, 비용 순위는 [프리뷰 이후에 추가](https://github.com/kys42/agent-branch-office/compare/a32ca77...787ee2c)되어 위 다운로드에 없습니다. 브라우저 데모도 샘플이며 설치본과 다를 수 있어요. [소스에서 빌드](#build)
 
 ## 👋 처음 사무실에 들어오면
 
@@ -140,11 +156,11 @@ Agent Branch Office는 계속 들여다봐야 하는 또 하나의 창이 아니
 
 **매일 켜두고 쓰려고**
 
-- **사용 한도와 비용 순위** — Claude·Codex의 남은 한도와 갱신 시각을 보고, 세션별 토큰이나 추정 비용이 큰 순서로 살펴봐요.
+- **사용 한도와 비용 순위** — 선택하면 Claude·Codex의 남은 한도와 갱신 시각을 보고, 세션별 토큰이나 추정 비용이 큰 순서로 살펴봐요.
 - **모노레포 구역과 Git 위치** — 폴더·워크트리·브랜치 패턴으로 팀을 나눠요. 기록 당시 브랜치와 지금 체크아웃된 브랜치도 구분해요.
 - **자리 고정·가리기·퇴근** — 자주 찾는 동료는 고정하고 다른 동료는 다음 대화까지 가려요. 조용한 세션을 라운지나 보관함으로 보낼 시점도 정해요.
 - **동료 옷장** — 세션마다 스킨과 색을 골라 작은 화면에서도 내 단골 동료를 알아봐요.
-- **화면 공유와 수집 설정** — 발표할 때는 이름과 내용을 가리고, 수집할 때는 제외할 프로젝트와 도구를 고를 수 있어요.
+- **화면 공유와 프로젝트 숨김** — 발표할 때는 이름과 내용을 가려요. 프로젝트를 숨기면 화면·검색·MCP에서 빠지지만 기록은 계속 수집되며 지워지지 않아요. 수집을 멈추려면 해당 도구를 끄거나 전체 수집을 일시정지하세요.
 
 [제품 기능 안내 전체 보기](docs/FEATURES.ko.md) · [바탕화면 데모](https://kys42.github.io/agent-branch-office/ko/#desk-2)
 
@@ -154,7 +170,7 @@ Agent Branch Office는 계속 들여다봐야 하는 또 하나의 창이 아니
 
 Android에서 모바일 웹 주소를 저장해 여는 APK 클라이언트와 선택형 최종응답 알림은 [Android 안내](docs/development/ANDROID.md)를 참고하세요.
 
-Windows 미리보기: `npm ci` → `npm run package:win`을 실행한 뒤 `release/windows-*/` 아래의 `Agent Office.exe`를 엽니다. 서명되지 않은 portable 미리보기이며, 지원 기능·데이터 경로·검수 방법은 [Windows 안내](docs/development/WINDOWS.md)를 참고하세요.
+Windows 소스 빌드: `npm ci` → `npm run package:win`을 실행한 뒤 `release/windows-*/` 아래의 `Agent Branch Office.exe`를 엽니다. 서명되지 않은 portable 미리보기이며, 지원 기능·데이터 경로·검수 방법은 [Windows 안내](docs/development/WINDOWS.md)를 참고하세요.
 
 > **Apple Silicon macOS**와 **Node.js 24 이상**에서 개발·검증했습니다.
 
@@ -170,14 +186,14 @@ npm start
 
 ```bash
 npm run package:preview
-open "release/Agent Office-darwin-arm64/Agent Office.app"
+open "release/Agent Branch Office-darwin-arm64/Agent Branch Office.app"
 ```
 
 > preview는 ad-hoc 서명입니다. 기존 정식 설치본을 preview로 덮어쓰면 권한을 다시 물을 수 있으므로, 계속 사용할 앱은 서명·공증 경로를 유지하세요. Developer ID 서명·Apple 공증 경로는 [macOS 배포 설정](docs/development/MACOS-RELEASE.md)을 참고하세요. 정식 배포에는 자격증명 등록과 실제 공증 검증이 필요합니다.
 
 서명 승인과 패키지 검증 절차는 [macOS 배포 가이드](docs/development/MACOS-RELEASE.md)에 있습니다.
 
-설치한 앱을 열면 GitHub의 새 정식 버전을 확인합니다. 사무실 상단의 **새 버전 보기**로 릴리스 페이지를 열거나 **이 버전 건너뛰기**로 해당 버전의 알림을 끌 수 있습니다. 설치 파일은 직접 받아 적용합니다. 확인 자체를 끄려면 **설정 › 일반 › 업데이트 › 시작할 때 새 버전 확인**을 끄세요. 꺼 두면 GitHub에 아무 요청도 보내지 않습니다.
+이 소스에서 빌드한 앱을 열면 GitHub에서 새 **정식 버전**만 확인합니다. 프리뷰는 대상이 아닙니다. 사무실 상단의 **새 버전 보기**로 릴리스 페이지를 열거나 **이 버전 건너뛰기**로 해당 버전의 알림을 끌 수 있습니다. 설치 파일은 직접 받아 적용합니다. 확인 자체를 끄려면 **설정 › 일반 › 업데이트 › 시작할 때 새 버전 확인**을 끄세요. 꺼 두면 시작 시 업데이트 확인 요청을 보내지 않습니다.
 
 둘러보기만 하려면 수집기 없이 **합성 데모 데이터**로 UI만 실행하세요.
 
@@ -224,7 +240,11 @@ flowchart LR
 
 ## 데이터가 저장되는 곳
 
-데스크톱 앱은 로컬 세션 기록을 읽어 이 컴퓨터의 SQLite에 색인을 만듭니다. 브라우저 데모는 샘플 세션을 사용합니다. Claude 사용량 조회는 Anthropic에 연결하고, GitHub 카드는 기존 `gh` 로그인으로 조회합니다. 여러 오피스를 연결하면 직접 설정한 컴퓨터 사이에서 데이터를 주고받습니다. **세션 브리핑(베타, 기본 꺼짐)**을 켜면 세션의 최근 메시지를 고른 CLI(Claude Code 또는 Codex, 기존 로그인)의 제공자에게 보내 세션별 요약을 만듭니다. 도구 출력은 보내지 않습니다. 설정에서 수집을 일시 중지하거나 프로젝트를 제외할 수 있습니다.
+데스크톱 앱은 세션 기록을 읽어 이 컴퓨터의 SQLite에 색인을 만듭니다. 프로젝트 숨김은 수집 중지나 삭제가 아닙니다. 브라우저 데모는 샘플을 사용하고 실제 계정을 조회하지 않습니다.
+
+- **계정 한도는 업데이트한 사용자도 직접 켜야 조회합니다.** 이전에 책상 표시등을 썼다면 **설정 › 일반 › 계정 한도 자동 조회**를 켜세요. 그전에는 표시등도, 사용량 패널을 여는 동작도 계정 조회를 시작하지 않습니다. 로컬 토큰·비용 순위에는 영향이 없습니다. 이는 위 프리뷰가 아닌 개발 소스 기준입니다.
+- 켜면 기존 Claude·Codex 로그인으로 Anthropic API와 Codex CLI에서 한도를 조회합니다. 한도 조회에 대화 내용은 보내지 않습니다. 창이 보이는 동안 주기적으로, 사용량 패널을 열거나 새로고침할 때 조회합니다. 화면 내용을 숨기면 조회도 쉬지만 수집 일시정지만으로는 중지되지 않습니다. 설정을 끄면 이후 조회를 멈춥니다. 이미 보낸 요청은 되돌릴 수 없습니다.
+- 시작 시 업데이트 확인과 GitHub 카드는 별도입니다. 카드는 기존 `gh` 로그인으로 조회합니다. 기기 연결 시 설정 범위의 기록을 공유합니다. **세션 브리핑(베타, 기본 꺼짐)**은 최근 메시지를 선택한 CLI(Claude Code 또는 Codex)의 제공자에게 보냅니다. 도구 출력은 보내지 않습니다.
 
 MCP 서버를 연결하면 에이전트가 같은 색인에서 세션과 북마크를 검색하고 인수인계 자료를 읽을 수 있습니다. 터미널 답장과 원격 공유는 앱에서 별도로 설정합니다. [MCP 연결](docs/development/MCP.md) · [터미널 지원](docs/development/TERMINAL.md) · [원격 오피스](docs/development/MULTI-OFFICE.md)
 

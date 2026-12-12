@@ -7,6 +7,8 @@ on:
       - 'src/**'
       - 'scripts/**'
       - 'tests/windows-platform.test.ts'
+      - 'tests/codex-focus.test.ts'
+      - 'tests/term-groups.test.ts'
       - 'package*.json'
       - '.github/workflows/windows-preview.yml'
   workflow_dispatch:
@@ -26,9 +28,12 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npx tsx --test tests/windows-platform.test.ts tests/card-windows.test.ts tests/ingestion-conformance.test.ts tests/codex-windows-pipe.test.ts tests/codex-open.test.ts
+      - name: Windows fixtures and portable routing logic
+        id: windows_fixtures
+        run: npx tsx --test tests/windows-platform.test.ts tests/card-windows.test.ts tests/ingestion-conformance.test.ts tests/codex-windows-pipe.test.ts tests/codex-open.test.ts tests/codex-focus.test.ts tests/term-groups.test.ts
       - run: npm run package:win
       - name: Test the packaged executable with isolated synthetic data
+        id: packaged_smoke
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -39,6 +44,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:desktop
           exit $LASTEXITCODE
+      - name: Summarize Windows coverage and exclusions
+        if: always()
+        shell: pwsh
+        run: |
+          @(
+            '### Windows validation: ${{ runner.os }} / ${{ runner.arch }}'
+            '- Windows fixtures and portable routing logic: ${{ steps.windows_fixtures.outcome }}'
+            '- Packaged headless smoke using synthetic data: ${{ steps.packaged_smoke.outcome }}'
+            '- POSIX lsof inventory: not run on Windows.'
+            '- Signing, real Codex accounts, macOS behavior and physical keyboard/terminal checks: not covered.'
+          ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -13,8 +13,19 @@ export const federation = {
     'Sending opens this conversation in Codex, checks its connection, then sends once.',
   codexConnectFailed:
     'The Codex conversation could not connect. No message was sent. Check the Codex remote connection and try again.',
+  readiness: {
+    stale: 'The remote office status is stale. Check again after the connection updates.',
+    readOnly: 'This office is linked for reading only. No send credential is configured.',
+    ready: 'Chat available.',
+    canConnect:
+      'Sending opens this existing conversation in Codex, verifies the connection, then sends once.',
+    ownerMissing:
+      'No active Codex Desktop owner was found for this conversation. Open it on the linked computer in Codex, then check the target again.',
+    unknown: 'Could not verify readiness. Check the send target again.',
+  },
   checkTarget: 'Check send target again',
   sendReady: 'Chat available',
+  sendNotVerified: 'Readiness not verified',
   sendUnavailable: 'Remote target or send permission is unavailable.',
   sent: 'Sent to the remote office.',
   sendUncertain:

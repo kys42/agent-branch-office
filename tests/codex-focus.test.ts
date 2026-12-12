@@ -20,6 +20,12 @@ const TAB = '75d9bc44-0187-4bcf-bec0-d3f8e1ce6a7f';
 const START = 'Tue Oct  6 13:05:12 2026';
 const SOCKET = '/private/tmp/tmux-501/named-socket';
 
+const posixLocks = {
+  skip:
+    process.platform === 'win32' &&
+    'POSIX lsof/Orca/tmux inventory; Windows named pipes are tested separately',
+};
+
 function fixture(
   options: {
     host?: 'orca' | 'tmux';
@@ -190,11 +196,13 @@ test('Action Required title decoration preserves the leading thread identity', a
     for (const reference of [THREAD, `${THREAD.slice(0, 29)}...`]) {
       const title = `[ ${marker} ] Action Required | ${reference} | project | task`;
       assert.equal(codexTitleThread(title), reference);
-      const f = fixture({ title });
-      assert.equal(
-        (await findCodexTerminal(THREAD, { deps: f.deps, fresh: true }))?.threadId,
-        THREAD,
-      );
+      if (process.platform !== 'win32') {
+        const f = fixture({ title });
+        assert.equal(
+          (await findCodexTerminal(THREAD, { deps: f.deps, fresh: true }))?.threadId,
+          THREAD,
+        );
+      }
     }
   }
   for (const title of [
@@ -206,56 +214,72 @@ test('Action Required title decoration preserves the leading thread identity', a
     assert.equal(codexTitleThread(title), null, title);
 });
 
-test('Real 0.162.1 abbreviated title resolves to its live thread and focuses Orca or tmux', async () => {
-  for (const host of ['orca', 'tmux'] as const) {
-    const f = fixture({ host, title: `${THREAD.slice(0, 29)}... | project ⠏ task` });
-    const screen = await findCodexTerminal(THREAD, { deps: f.deps, fresh: true });
-    assert.ok(screen);
-    assert.equal(screen.threadId, THREAD);
-    assert.equal(screen.host.kind, host);
-    await focusTerminal(screen, f.deps);
-    assert.equal(f.calls.filter((c) => c.file === '/usr/sbin/lsof').length, 2);
-    assert.ok(
-      f.calls
-        .filter((c) => c.file === '/usr/sbin/lsof')
-        .every((c) => c.args.join(' ') === '-Fcn -c /^codex$/'),
-    );
-    assert.ok(!f.calls.some((c) => c.args.includes('send') || c.args.includes('queue')));
-  }
-});
+test(
+  'Real 0.162.1 abbreviated title resolves to its live thread and focuses Orca or tmux',
+  posixLocks,
+  async () => {
+    for (const host of ['orca', 'tmux'] as const) {
+      const f = fixture({ host, title: `${THREAD.slice(0, 29)}... | project ⠏ task` });
+      const screen = await findCodexTerminal(THREAD, { deps: f.deps, fresh: true });
+      assert.ok(screen);
+      assert.equal(screen.threadId, THREAD);
+      assert.equal(screen.host.kind, host);
+      await focusTerminal(screen, f.deps);
+      assert.equal(f.calls.filter((c) => c.file === '/usr/sbin/lsof').length, 2);
+      assert.ok(
+        f.calls
+          .filter((c) => c.file === '/usr/sbin/lsof')
+          .every((c) => c.args.join(' ') === '-Fcn -c /^codex$/'),
+      );
+      assert.ok(!f.calls.some((c) => c.args.includes('send') || c.args.includes('queue')));
+    }
+  },
+);
 
-test('Unresolvable abbreviations do not hide possible duplicates of full-ID screens', async () => {
-  for (const options of [
-    { loaded: [] },
-    { loaded: [THREAD, OTHER] },
-    { locksFailed: true },
-    { partialLocks: true },
-  ]) {
+test(
+  'Unresolvable abbreviations do not hide possible duplicates of full-ID screens',
+  posixLocks,
+  async () => {
+    for (const options of [
+      { loaded: [] },
+      { loaded: [THREAD, OTHER] },
+      { locksFailed: true },
+      { partialLocks: true },
+    ]) {
+      const f = fixture({
+        ...options,
+        duplicate: true,
+        secondTitle: `${THREAD.slice(0, 29)}... | project`,
+      });
+      assert.equal(await findCodexTerminal(THREAD, { deps: f.deps, fresh: true }), null);
+    }
+  },
+);
+
+test(
+  'A click rechecks abbreviated ID uniqueness after inventory completes',
+  posixLocks,
+  async () => {
     const f = fixture({
-      ...options,
-      duplicate: true,
-      secondTitle: `${THREAD.slice(0, 29)}... | project`,
+      title: `${THREAD.slice(0, 29)}... | project`,
+      loaded: [THREAD],
+      nextLoaded: [THREAD, OTHER],
     });
     assert.equal(await findCodexTerminal(THREAD, { deps: f.deps, fresh: true }), null);
-  }
-});
+  },
+);
 
-test('A click rechecks abbreviated ID uniqueness after inventory completes', async () => {
-  const f = fixture({
-    title: `${THREAD.slice(0, 29)}... | project`,
-    loaded: [THREAD],
-    nextLoaded: [THREAD, OTHER],
-  });
-  assert.equal(await findCodexTerminal(THREAD, { deps: f.deps, fresh: true }), null);
-});
-
-test('The complete Codex file scan only resolves locks from the configured home', async () => {
-  const title = `${THREAD.slice(0, 29)}... | project`;
-  const f = fixture({ title, foreignLocks: [OTHER] });
-  assert.ok(await findCodexTerminal(THREAD, { deps: f.deps, fresh: true }));
-  const foreignOnly = fixture({ title, loaded: [], foreignLocks: [THREAD] });
-  assert.equal(await findCodexTerminal(THREAD, { deps: foreignOnly.deps, fresh: true }), null);
-});
+test(
+  'The complete Codex file scan only resolves locks from the configured home',
+  posixLocks,
+  async () => {
+    const title = `${THREAD.slice(0, 29)}... | project`;
+    const f = fixture({ title, foreignLocks: [OTHER] });
+    assert.ok(await findCodexTerminal(THREAD, { deps: f.deps, fresh: true }));
+    const foreignOnly = fixture({ title, loaded: [], foreignLocks: [THREAD] });
+    assert.equal(await findCodexTerminal(THREAD, { deps: foreignOnly.deps, fresh: true }), null);
+  },
+);
 
 test('Inventory excludes daemons, tools, wrappers, malformed PIDs and unexpected large inventories', () => {
   assert.deepEqual(

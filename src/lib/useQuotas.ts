@@ -11,19 +11,18 @@ export const QUOTA_BACKOFF_MS = 15 * 60_000;
 /**
  * Usage limits for the desk lights: one slow pull per window while it is shown, never per
  * desk, through the same service call (and its one-minute cache) as the usage panel. Hidden
- * windows rest and catch up when shown again. The demo has none (its desks never go dark), and
- * privacy mode neither reads nor keeps any, like the usage panel (nothing is claimed then).
- * `privacy` is `null` until the preferences are known: no read before that.
+ * windows rest and catch up when shown again. A null scope covers sample data, an unconfirmed
+ * choice, unread preferences, screen privacy and windows that do not need account readings.
  */
 /** One shared "no reading", so clearing never hands the model a new value to rebuild on. */
 const NONE: ProviderQuota[] = [];
 
-export function useQuotas(demo: boolean, privacy: boolean | null): ProviderQuota[] {
-  const [quotas, setQuotas] = useState<ProviderQuota[]>(NONE);
+export function useQuotas(scope: string | null): ProviderQuota[] {
+  const [reading, setReading] = useState<{ scope: string; quotas: ProviderQuota[] } | null>(null);
   useEffect(() => {
-    setQuotas(NONE);
+    setReading(null);
     // A host without the call (e.g. an older desktop bridge) has nothing to read.
-    if (demo || privacy !== false || typeof api.quotas !== 'function') return;
+    if (scope === null || typeof api.quotas !== 'function') return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The earliest next read: the pace after a success, the back-off after a failure. Timers
@@ -44,13 +43,13 @@ export function useQuotas(demo: boolean, privacy: boolean | null): ProviderQuota
         const read: unknown = await api.quotas();
         // Anything but a list of reads is no reading at all (unknown, never "used up").
         const got = Array.isArray(read) && read.length ? (read as ProviderQuota[]) : NONE;
-        if (alive) setQuotas(got);
+        if (alive) setReading({ scope, quotas: got });
         // One tool not set up (e.g. no Codex) must not slow the others: back off only when
         // no tool gave a reading.
         if (!got.some((q) => q.state === 'ok')) wait = QUOTA_BACKOFF_MS;
       } catch {
         // A failed read leaves nothing claimed, like a provider error.
-        if (alive) setQuotas(NONE);
+        if (alive) setReading(null);
         wait = QUOTA_BACKOFF_MS;
       }
       next = Date.now() + wait;
@@ -65,6 +64,7 @@ export function useQuotas(demo: boolean, privacy: boolean | null): ProviderQuota
       clearTimeout(timer);
       stop();
     };
-  }, [demo, privacy]);
-  return quotas;
+  }, [scope]);
+  // Do not show even one frame of a previous account scope while the effect cleans up.
+  return reading?.scope === scope ? reading.quotas : NONE;
 }

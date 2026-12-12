@@ -3,6 +3,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { BoundedCache } from './bounded-cache.js';
 import { USAGE_PERIODS } from '../src/shared/usage-period.js';
 import { QuotaService } from './quotas.js';
+import { accountLookupKey } from '../src/shared/quota-access.js';
 import path from 'node:path';
 import os from 'node:os';
 import { stat } from 'node:fs/promises';
@@ -21,6 +22,7 @@ import type {
   WorkspaceIdentity,
 } from '../src/shared/types.js';
 import { OfficeStore, defaultDataDir } from './store.js';
+import { collectionPaused, projectScopeId } from './project-scope.js';
 import { BriefManager } from './brief/manager.js';
 import { internalRunDirs, isInternalRun } from './internal-runs.js';
 import { BRIEF_ENGINES, BRIEF_SECTIONS } from '../src/shared/brief.js';
@@ -188,6 +190,7 @@ const sessionBriefSchema = z
     minIntervalMinutes: z.number().int().min(1).max(60).optional(),
     concurrency: z.number().int().min(1).max(2).optional(),
     noticeSeen: z.boolean().optional(),
+    confirmRevision: z.number().int().nonnegative().optional(),
     startCollapsed: z.boolean().optional(),
     hidden: z.array(z.enum(BRIEF_SECTIONS)).max(BRIEF_SECTIONS.length).optional(),
   })
@@ -199,7 +202,24 @@ const prefsSchema = z
     privacy: z.boolean().optional(),
     reducedMotion: z.boolean().optional(),
     sessionUsageRanking: z.boolean().optional(),
+    accountQuotaLookup: z.boolean().optional(),
     excludedProjects: z.array(z.string().max(150)).max(100).optional(),
+    projectVisibility: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(/^[0-9a-f]{64}$/),
+            project: z.string().min(1).max(4000),
+            hidden: z.boolean(),
+          })
+          .strict(),
+      )
+      .max(100)
+      .optional(),
+    projectCollectionChange: z
+      .object({ id: z.string().regex(/^[0-9a-f]{64}$/), pause: z.boolean() })
+      .strict()
+      .optional(),
     enabledProviders: z.array(providerSchema).max(PROVIDER_IDS.length).optional(),
     maxSessions: z.number().int().min(10).max(300).optional(),
     standbyHours: z.number().int().min(1).max(2160).optional(),
@@ -295,6 +315,13 @@ const detailPageSchema = z
     reachAt: z.number().optional(),
   })
   .strict();
+const memoryQuerySchema = z
+  .object({
+    query: z.string().max(200),
+    provider: providerSchema.optional(),
+    notesOnly: z.boolean().optional(),
+  })
+  .strict();
 const bookmarkQuerySchema = z
   .object({
     sessionIds: z.array(z.string().max(400)).max(500).optional(),
@@ -372,6 +399,7 @@ const LIVE_ACTIVE: ReadonlySet<string> = new Set(['busy', 'waiting']);
  */
 interface KnownSession {
   id: string;
+  scopeId: string;
   provider: Provider;
   nativeId: string;
   /** Source files, in the order the full pass merged them. */
@@ -943,11 +971,19 @@ export class OfficeService extends EventEmitter {
         // What the hot path rebuilds from: the sessions exactly as stored below.
         this.forgetHot(provider, true);
         this.metadataOf.set(provider, metadata);
+        const latestPrefs = this.store.preferences();
+        const blockedFiles = new Set<string>();
         for (const s of sessions) {
           const paths = sources.get(s.id);
+          const scopeId = projectScopeId(s);
+          if (collectionPaused(latestPrefs, scopeId)) {
+            paths?.forEach((file) => blockedFiles.add(file));
+            continue;
+          }
           if (paths && !fromDatabase.has(s.id))
             this.known.set(s.id, {
               id: s.id,
+              scopeId,
               provider,
               nativeId: s.nativeId,
               files: paths,
@@ -958,6 +994,11 @@ export class OfficeService extends EventEmitter {
               wait: liveWaitSignature(waits.get(s.nativeId)),
             });
         }
+        if (blockedFiles.size)
+          this.forget(
+            provider,
+            new Set(files.map((f) => f.path).filter((f) => !blockedFiles.has(f))),
+          );
         // On partial source failure, retain existing records instead of silently deleting their history.
         if (errors) {
           const ids = new Set(sessions.map((s) => s.id));
@@ -989,7 +1030,7 @@ export class OfficeService extends EventEmitter {
     this.windows.sweep();
     this.lastSync = Date.now();
     if (this.stopped) throw new Error(m().server.rpc.stopped);
-    this.rehot(Date.now(), prefs);
+    this.rehot(Date.now(), this.store.preferences());
     return this.emitSnapshot();
   }
   /**
@@ -1146,7 +1187,8 @@ export class OfficeService extends EventEmitter {
     }
     const hot = [...this.known.values()]
       .filter((k) => {
-        if (!prefs.enabledProviders.includes(k.provider)) return false;
+        if (!prefs.enabledProviders.includes(k.provider) || collectionPaused(prefs, k.scopeId))
+          return false;
         if (this.livePromoted.has(k.id)) return true;
         const { status } = deriveState(
           k.mood,
@@ -1273,7 +1315,9 @@ export class OfficeService extends EventEmitter {
     if (prefs.paused) return this.rehot(Date.now(), prefs);
     let now = Date.now();
     let waits = new Map<string, ClaudeProcess>();
-    const claude = [...this.known.values()].filter((k) => k.provider === 'claude');
+    const claude = [...this.known.values()].filter(
+      (k) => k.provider === 'claude' && !collectionPaused(prefs, k.scopeId),
+    );
     if (claude.length && prefs.enabledProviders.includes('claude')) {
       const records = await readClaudeProcessesCached(this.live.sessionsDir, this.liveFiles);
       // Promotion: a busy or waiting process means its transcript is about to move.
@@ -1344,13 +1388,16 @@ export class OfficeService extends EventEmitter {
     }
     if (this.stopped || !taken.length) return;
     const updates = taken.map(({ s }) => s);
-    // Taken in memory only; the next full pass of each provider writes them (`OfficeStore.stage`).
-    for (const provider of new Set(updates.map((s) => s.provider)))
-      this.store.stage(
-        updates.filter((s) => s.provider === provider),
-        provider,
-      );
-    this.emitChanged(updates.map((s) => s.id));
+    // Taken in memory only; the stage gate rechecks the persisted policy under the write lock.
+    const accepted = new Set(
+      [...new Set(updates.map((s) => s.provider))].flatMap((provider) =>
+        this.store.stage(
+          updates.filter((s) => s.provider === provider),
+          provider,
+        ),
+      ),
+    );
+    if (accepted.size) this.emitChanged([...accepted]);
     // Only once taken in and sent. If staging or sending fails, a changed live wait is retried
     // by the next hot pass; transcript changes (already in the parse cache) by the next full collect.
     for (const { k, s, live } of taken)
@@ -1360,7 +1407,7 @@ export class OfficeService extends EventEmitter {
         wait: liveWaitSignature(live),
       });
     // A final reply starts its grace period; idle sessions leave the hot set.
-    this.rehot(Date.now(), prefs);
+    this.rehot(Date.now(), this.store.preferences());
   }
   /** One hot session rebuilt from its files, or null to leave it to the full pass. */
   private async hotSession(
@@ -1385,10 +1432,18 @@ export class OfficeService extends EventEmitter {
     switch (method) {
       case 'sessionUsage':
         return this.store.sessionUsage(z.enum(USAGE_PERIODS).parse(args[0]));
-      case 'quotas':
-        return Promise.all(
-          this.store.preferences().enabledProviders.map((p) => this.quotaService.read(p)),
-        );
+      case 'quotas': {
+        const prefs = this.store.preferences();
+        const scope = accountLookupKey(prefs);
+        if (scope === null) return [];
+        const reader = this.quotaService;
+        const readings = await Promise.all(prefs.enabledProviders.map((p) => reader.read(p)));
+        // Another window can withdraw permission during a read. Dropping the reader on a
+        // settings change also prevents a quick off/on from resurrecting its pending result.
+        return reader === this.quotaService && scope === accountLookupKey(this.store.preferences())
+          ? readings
+          : [];
+      }
       case 'snapshot':
         // A poller says what it holds: it gets nothing new, what changed, or the whole office.
         return args.length ? this.catchUp(args[0], args[1]) : this.published();
@@ -1443,8 +1498,11 @@ export class OfficeService extends EventEmitter {
         // Read-only and no more than `detail` already returns, for the desktop's terminal lookup.
         return this.store.identities(z.array(z.string().max(400)).max(500).parse(args[0]));
       case 'preferences': {
+        const previous = accountLookupKey(this.store.preferences());
         const prefs = this.store.preferences(prefsSchema.parse(args[0]));
+        if (previous !== accountLookupKey(prefs)) this.quotaService = new QuotaService();
         if (syncLocale(prefs.locale)) this.relocalize();
+        this.rehot(Date.now(), prefs);
         this.briefs.sync(prefs);
         return this.emitSnapshot();
       }
@@ -1468,6 +1526,10 @@ export class OfficeService extends EventEmitter {
           z.string().max(200).parse(args[0]),
           args[1] ? providerSchema.parse(args[1]) : undefined,
         );
+      case 'projectChoices':
+        return this.store.projectChoices();
+      case 'searchPage':
+        return this.store.searchPage(memoryQuerySchema.parse(args[0]));
       case 'bookmarks':
         return this.store.bookmarks(bookmarkQuerySchema.optional().parse(args[0] ?? undefined));
       case 'bookmarkById':

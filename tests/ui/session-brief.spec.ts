@@ -254,7 +254,7 @@ test('settings: start folded keeps the panel closed until asked', async ({ page 
   await expect(page.getByRole('complementary', { name: '세션 브리핑' })).toBeVisible();
 });
 
-test('settings: turning the beta on asks once (engine first); updates follow events', async ({
+test('settings: enabling and switching provider require confirmation; updates follow events', async ({
   page,
 }) => {
   await bridge(page, demoSnapshot());
@@ -270,18 +270,18 @@ test('settings: turning the beta on asks once (engine first); updates follow eve
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
   const dialog = page.getByRole('dialog', { name: '대화 내용이 이 컴퓨터 밖으로 나가요' });
-  await expect(dialog).toContainText('Claude Code 제공자에게');
+  await expect(dialog).toContainText('Claude Code 제공자는');
   await dialog.getByRole('button', { name: '취소' }).click();
   expect(await saved(page)).toEqual([]);
   expect(await calls(page)).toEqual([]);
   await toggle.click();
   await dialog.getByRole('combobox', { name: '요약 엔진' }).selectOption('codex');
-  await expect(dialog).toContainText('Codex 제공자에게');
+  await expect(dialog).toContainText('Codex 제공자는');
   await dialog.getByRole('combobox', { name: '요약 엔진' }).selectOption('claude');
   await dialog.getByRole('button', { name: '켜기' }).click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   expect((await saved(page)).at(-1)).toEqual({
-    sessionBrief: { enabled: true, engine: 'claude', noticeSeen: true },
+    sessionBrief: { enabled: true, engine: 'claude', confirmRevision: 0 },
   });
   // Events, not a clock: no interval or concurrency to set.
   await expect(section).toContainText('에이전트가 답을 마쳤을 때, 그리고 내가 메시지를 보냈을 때');
@@ -291,11 +291,23 @@ test('settings: turning the beta on asks once (engine first); updates follow eve
   await expect(usage.getByRole('row', { name: /오늘/ })).toContainText('회당 입력 5.0k');
   await expect(usage.getByRole('row', { name: /^Codex/ })).toContainText('토큰만');
   await section.screenshot({ path: path.join(SHOTS, 'brief-settings.png') });
+  const engine = section.locator('.brief-row').getByRole('combobox');
+  await engine.selectOption('codex');
+  const switching = page.getByRole('dialog', { name: '브리핑 제공자를 바꿀까요?' });
+  await expect(switching).toContainText('이전 브리핑');
+  await expect(engine).toHaveValue('claude');
+  await switching.getByRole('button', { name: '취소' }).click();
+  expect((await saved(page)).length).toBe(1);
+  await engine.selectOption('codex');
+  await switching.getByRole('button', { name: '제공자 변경 확인' }).click();
+  await expect(engine).toHaveValue('codex');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await toggle.click();
+  await engine.selectOption('claude');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.click();
+  await expect(dialog).toBeVisible();
 });
 
 /**

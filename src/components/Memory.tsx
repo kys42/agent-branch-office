@@ -9,7 +9,8 @@ import {
   Pin,
   LoaderCircle,
 } from 'lucide-react';
-import type { Bookmark, Provider, SearchHit, Session } from '../shared/types';
+import type { Bookmark, MemoryPage, Provider, Session } from '../shared/types';
+import { searchMemory } from '../shared/memory-search';
 import { PROVIDER_IDS, PROVIDERS, MOODS } from '../shared/types';
 import { api } from '../lib/api';
 import { Sprite } from './Sprite';
@@ -57,7 +58,7 @@ export function Memory({
   const [query, setQuery] = useState(initialQuery),
     [filter, setFilter] = useState<Provider | 'all'>('all'),
     [notesOnly, setNotesOnly] = useState(false),
-    [hits, setHits] = useState<SearchHit[]>([]),
+    [page, setPage] = useState<MemoryPage>({ hits: [], more: false }),
     [loading, setLoading] = useState(false),
     [error, setError] = useState('');
   useEffect(() => {
@@ -70,18 +71,14 @@ export function Memory({
     setError('');
     const timer = setTimeout(async () => {
       try {
-        const result = demo
-          ? sessions
-              .filter(
-                (s) =>
-                  `${s.title} ${s.alias} ${s.project} ${s.notes}`.includes(query) &&
-                  (filter === 'all' || s.provider === filter),
-              )
-              .map((session) => ({ session, snippet: session.action, eventId: null }))
-          : await api.search(query, filter === 'all' ? undefined : filter);
-        if (active) setHits(result);
+        const request = { query, provider: filter === 'all' ? undefined : filter, notesOnly };
+        const result = demo ? searchMemory(sessions, request) : await api.searchPage(request);
+        if (active) setPage(result);
       } catch (e) {
-        if (active) setError((e as Error).message);
+        if (active) {
+          setPage({ hits: [], more: false });
+          setError((e as Error).message);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -90,8 +87,8 @@ export function Memory({
       active = false;
       clearTimeout(timer);
     };
-  }, [query, filter, demo, sessions, mode]);
-  const results = hits.filter((h) => !notesOnly || h.session.notes);
+  }, [query, filter, notesOnly, demo, sessions, mode]);
+  const results = page.hits;
   return (
     <div className="memory-page page">
       <header className="page-head">
@@ -177,7 +174,13 @@ export function Memory({
             )}
           </div>
           <div className="results-header">
-            <span>{loading ? t.memory.searching : t.memory.results(results.length)}</span>
+            <span>
+              {loading
+                ? t.memory.searching
+                : error
+                  ? null
+                  : t.memory.results(results.length, page.more)}
+            </span>
             <span>{t.memory.sort}</span>
           </div>
           {error && <div className="inline-error">{error}</div>}
@@ -205,7 +208,7 @@ export function Memory({
                   <div className="memory-card-bottom">
                     <span>{ago(s.updatedAt)}</span>
                     <span>
-                      {s.notes ? (
+                      {s.notes?.trim() ? (
                         <>
                           <FileText size={11} />
                           {t.memory.hasNotes}
@@ -227,7 +230,7 @@ export function Memory({
               </button>
             ))}
           </div>
-          {!loading && !results.length && (
+          {!loading && !error && !results.length && (
             <div className="empty-state">
               <BookOpen size={30} />
               <h3>{t.memory.emptyTitle}</h3>

@@ -969,3 +969,73 @@ test('A watched file that is replaced gets a new watch', async () => {
     await o.done();
   }
 });
+
+test('Local project collection pause survives hot race, scan and restart without deleting prior records', async () => {
+  const o = await office();
+  const id = sid(41);
+  const fresh = sid(42);
+  const now = Date.now();
+  const base = user(id, now - 5000, 'collectbefore') + progress(id, now - 4000, 'working');
+  let restarted: OfficeService | undefined;
+  try {
+    await writeFile(o.file(id), base);
+    await o.service.refresh();
+    const original = o.stored(id);
+    const scope = original.projectScopeId!;
+    assert.equal(typeof scope, 'string');
+    o.service.store.patch(original.id, { notes: 'keepmynote' });
+    const read = o.service.windows.read.bind(o.service.windows);
+    let enter!: () => void;
+    let resume!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    o.service.windows.read = async (file) => {
+      enter();
+      await release;
+      return read(file);
+    };
+    await appendFile(o.file(id), progress(id, now + 1000, 'racecollection'));
+    const hot = o.service.hotTick();
+    await entered;
+    const update = (pause: boolean) => ({ projectCollectionChange: { id: scope, pause } });
+    await o.service.call('preferences', [update(true)]);
+    resume();
+    await hot;
+    assert.equal(o.service.store.search('racecollection').length, 0);
+    assert.equal(o.service.hotSessions().length, 0);
+    await writeFile(o.file(fresh), user(fresh, now + 2000, 'newcollection'));
+    await o.service.refresh();
+    assert.equal(o.service.store.storedRecords('claude').length, 1);
+    assert.equal(o.service.store.get(original.id).notes, 'keepmynote');
+    assert.match(JSON.stringify(o.service.store.get(original.id)), /collectbefore/);
+    assert.doesNotMatch(
+      JSON.stringify(o.service.store.storedRecords('claude')),
+      /racecollection|newcollection/,
+    );
+    o.service.stop();
+
+    restarted = new OfficeService(path.join(o.temp, 'data'), o.temp);
+    restarted.roots.claude = path.join(o.temp, 'projects');
+    restarted.live = liveDeps(o.sessionsDir, []);
+    await restarted.refresh();
+    assert.equal(restarted.store.storedRecords('claude').length, 1);
+    assert.equal(restarted.store.search('newcollection').length, 0);
+    assert.equal(restarted.store.get(original.id).notes, 'keepmynote');
+    await restarted.call('preferences', [update(false)]);
+    await restarted.refresh();
+    assert.equal(
+      restarted.store.storedRecords('claude').length,
+      2,
+      're-enable permits disclosed catch-up',
+    );
+    assert.equal(restarted.store.search('newcollection').length, 1);
+    assert.equal(restarted.store.get(original.id).notes, 'keepmynote');
+  } finally {
+    restarted?.stop();
+    await o.done();
+  }
+});

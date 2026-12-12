@@ -48,6 +48,7 @@ export interface SleepConversation {
   project?: TermProject;
   /** The office's project of it (`Session.project`): what an exclusion names (#494). */
   officeProject?: string;
+  officeProjectScopeId?: string;
 }
 
 /** A built-in session as the decision sees it. */
@@ -329,6 +330,7 @@ export interface SleptSession {
   restored?: { daemon: { pid: number; startedAt: number } };
   /** The office's project of its conversation (`Session.project`), when known (#494). */
   officeProject?: string;
+  officeProjectScopeId?: string;
 }
 
 /** Longer than an end takes (SIGHUP, then SIGKILL after 3 s): a live session past it is awake. */

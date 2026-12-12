@@ -1,6 +1,7 @@
 // Run against the static build mounted at its project path, or against the deployed Pages URL.
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
+import { tag, mac, windows, release, repo } from './release.mjs';
 const base = new URL(process.argv[2] || 'http://127.0.0.1:4797/agent-branch-office/');
 const engine = process.env.SHOWCASE_WEBKIT ? webkit : chromium;
 const browser = await engine.launch(process.env.SHOWCASE_CHROME ? { channel: 'chrome' } : {});
@@ -18,6 +19,10 @@ try {
     });
     const url = new URL(lang === 'ko' ? 'ko/' : './', base);
     await p.goto(url.href + '#desk-2');
+    const install = p.locator('#install');
+    assert.ok((await install.innerText()).includes(tag));
+    for (const href of [mac, windows, release, repo + '/releases'])
+      assert.equal(await install.locator('a[href="' + href + '"]').count(), 1, href);
     assert.equal(await p.locator('#desk-choose-2').getAttribute('aria-selected'), 'true');
     assert.equal(await p.locator('.native-desk iframe').count(), 0);
     for (const width of [320, 390, 768, 1360]) {
