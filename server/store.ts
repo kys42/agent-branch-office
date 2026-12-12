@@ -1,3 +1,4 @@
+import { searchMemory } from '../src/shared/memory-search.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
@@ -26,6 +27,8 @@ import type {
   Preferences,
   Provider,
   SearchHit,
+  MemoryPage,
+  MemoryQuery,
   Session,
   SessionIdentity,
   SessionPatch,
@@ -1475,41 +1478,13 @@ export class OfficeStore {
       throw e;
     }
   }
-  /** Matches what the reader sees: sessions are searched in `locale`. */
+  /** The palette and MCP still take an array, in the reader's language. */
   search(query: string, provider?: Provider, locale: Locale = getLocale()): SearchHit[] {
-    const q = query.trim().slice(0, 200);
-    if (!q)
-      return this.list(false, locale)
-        .filter((s) => !provider || s.provider === provider)
-        .slice(0, 40)
-        .map((session) => ({ session, snippet: session.action, eventId: null }));
-    // Literal substring matching also supports Korean partial words and punctuation. Bounded local corpus.
-    const terms = q.toLocaleLowerCase().split(/\s+/);
-    const hits: SearchHit[] = [];
-    for (const s of this.list(true, locale)) {
-      if (provider && s.provider !== provider) continue;
-      const base = [s.title, s.alias, s.project, s.notes, s.cwd ?? '', s.model ?? '']
-        .join(' ')
-        .toLowerCase();
-      const combined =
-        base +
-        ' ' +
-        s.events
-          .map((e) => e.text)
-          .join(' ')
-          .toLowerCase();
-      if (!terms.every((t) => combined.includes(t))) continue;
-      const event = s.events.find((e) => terms.some((t) => e.text.toLowerCase().includes(t)));
-      const text = event?.text ?? s.notes ?? s.title;
-      const at = Math.max(0, text.toLowerCase().indexOf(terms[0]) - 70);
-      hits.push({
-        session: { ...s, events: s.events.slice(-4) },
-        snippet: text.slice(at, at + 280),
-        eventId: event?.id ?? null,
-      });
-      if (hits.length >= 50) break;
-    }
-    return hits;
+    return this.searchPage({ query, provider }, locale).hits;
+  }
+  searchPage(request: MemoryQuery, locale: Locale = getLocale()): MemoryPage {
+    // A blank query only needs the small resident rows, never the full transcripts.
+    return searchMemory(this.list(!!request.query.trim(), locale), request);
   }
   /**
    * Bookmarks `eventId` of a visible session: the message, the request that led to it and what

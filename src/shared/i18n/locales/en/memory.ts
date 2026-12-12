@@ -10,8 +10,10 @@ export const memory = {
   suggestLabel: 'Popular searches',
   suggestions: ['error', 'decision', 'test', 'refactor', 'PR'],
   searching: 'Searching records…',
-  results: (n: number) =>
-    `${n} ${n === 1 ? 'memory' : 'memories'}${n >= 50 ? ' · showing up to 50' : ''}`,
+  results: (n: number, more: boolean) =>
+    more
+      ? 'Showing the latest ' + n + ' matches · narrow your search for older records'
+      : n + (n === 1 ? ' memory' : ' memories'),
   sort: 'Most recent first',
   hiddenProject: 'Project',
   hiddenTitle: 'Hidden record',
@@ -62,5 +64,5 @@ export const memory = {
   bookmarksNoMatch: 'No bookmarks match these words.',
   bookmarksDemo: 'The demo does not keep bookmarks.',
   more: 'Show more',
-  note: 'Searches what was collected locally. Large records may include only their beginning and latest parts.',
+  note: 'Includes archived records collected locally. Large records may include only their beginning and latest parts.',
 };

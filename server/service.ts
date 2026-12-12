@@ -295,6 +295,13 @@ const detailPageSchema = z
     reachAt: z.number().optional(),
   })
   .strict();
+const memoryQuerySchema = z
+  .object({
+    query: z.string().max(200),
+    provider: providerSchema.optional(),
+    notesOnly: z.boolean().optional(),
+  })
+  .strict();
 const bookmarkQuerySchema = z
   .object({
     sessionIds: z.array(z.string().max(400)).max(500).optional(),
@@ -1468,6 +1475,8 @@ export class OfficeService extends EventEmitter {
           z.string().max(200).parse(args[0]),
           args[1] ? providerSchema.parse(args[1]) : undefined,
         );
+      case 'searchPage':
+        return this.store.searchPage(memoryQuerySchema.parse(args[0]));
       case 'bookmarks':
         return this.store.bookmarks(bookmarkQuerySchema.optional().parse(args[0] ?? undefined));
       case 'bookmarkById':

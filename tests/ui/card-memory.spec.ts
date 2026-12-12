@@ -116,6 +116,7 @@ async function memory(
         visit: async () => structuredClone(w.fixture),
         artifacts: async () => [],
         search: async () => [],
+        searchPage: async () => ({ hits: [], more: false }),
         subscribe: (cb: any) => {
           w.publish = cb;
           return () => {};

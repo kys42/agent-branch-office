@@ -100,6 +100,7 @@ async function open(
         visit: async () => structuredClone(w.fixture),
         artifacts: async () => [],
         search: async () => [],
+        searchPage: async () => ({ hits: [], more: false }),
         bookmarks: async () => ({ bookmarks: [], more: false, total: 0 }),
         subscribe: (cb: any) => {
           w.publish = cb;

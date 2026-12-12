@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { OfficeStore } from '../server/store.js';
+import { OfficeService } from '../server/service.js';
 import { parseRecords } from '../server/adapters/normalize.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 // These tests assert the original Korean copy: pin the language so results never depend on the
@@ -57,6 +58,87 @@ test('Search supports Korean substrings, punctuation, user notes and provider sc
     assert.equal(s.search('모서리').length, 1);
     assert.deepEqual(s.search('" OR *'), []);
   }));
+test('Memory filters the full visible history before either cap, including archived notes', () =>
+  fixture((s) => {
+    const now = Date.now();
+    const rows = Array.from({ length: 56 }, (_, i) => ({
+      ...session('r' + i),
+      updatedAt: now - i * 1000,
+    }));
+    s.upsert(rows, 'codex');
+    const oldest = rows[55];
+    s.patch(oldest.id, { notes: '모서리 확인', archived: true });
+    s.patch(rows[1].id, { notes: '  ' });
+    for (const [query, cap] of [
+      ['', 40],
+      ['로그인', 50],
+    ] as const) {
+      const all = s.searchPage({ query });
+      assert.equal(all.more, true);
+      assert.equal(all.hits.length, cap);
+      assert.equal(all.hits[0].session.id, rows[0].id);
+      assert.ok(!all.hits.some((h) => h.session.id === oldest.id));
+      assert.deepEqual(s.search(query), all.hits, 'palette and MCP keep the array contract');
+      const noted = s.searchPage({ query, provider: 'codex', notesOnly: true });
+      assert.equal(noted.more, false);
+      assert.deepEqual(
+        noted.hits.map((h) => h.session.id),
+        [oldest.id],
+      );
+      assert.deepEqual(s.searchPage({ query, provider: 'claude', notesOnly: true }), {
+        hits: [],
+        more: false,
+      });
+    }
+    assert.equal(s.searchPage({ query: '로그인 모서리', notesOnly: true }).hits.length, 1);
+    s.preferences({ excludedProjects: ['project'] });
+    assert.deepEqual(s.searchPage({ query: '모서리', notesOnly: true }), { hits: [], more: false });
+  }));
+test('Memory reports more only for an additional matching record (40/41, 50/51)', () =>
+  fixture((s) => {
+    const rows = Array.from({ length: 51 }, (_, i) => session('r' + i));
+    s.upsert(rows, 'codex');
+    for (let i = 0; i < rows.length; i++) {
+      s.patch(rows[i].id, { notes: '보관' });
+      const n = i + 1;
+      if (![40, 41, 50, 51].includes(n)) continue;
+      for (const [query, cap] of [
+        ['  ', 40],
+        ['로그인', 50],
+      ] as const) {
+        const { hits, more } = s.searchPage({ query, notesOnly: true });
+        assert.equal(hits.length, Math.min(n, cap));
+        assert.equal(more, n > cap, n + ' matching notes, cap ' + cap);
+      }
+    }
+  }));
+test('Memory RPC validates its query and keeps the existing search RPC unchanged', async () => {
+  const d = await mkdtemp(path.join(os.tmpdir(), 'office-memory-'));
+  const svc = new OfficeService(path.join(d, 'data'), d);
+  try {
+    const a = session();
+    svc.store.upsert([a], 'codex');
+    assert.deepEqual(await svc.call('searchPage', [{ query: '', notesOnly: true }]), {
+      hits: [],
+      more: false,
+    });
+    svc.store.patch(a.id, { notes: '메모' });
+    const query = { query: '재시도', provider: 'codex', notesOnly: true };
+    assert.deepEqual(await svc.call('searchPage', [query]), {
+      hits: await svc.call('search', ['재시도', 'codex']),
+      more: false,
+    });
+    for (const invalid of [
+      { notesOnly: 'true' },
+      { provider: 'other' },
+      { query: 'x'.repeat(201) },
+    ])
+      await assert.rejects(svc.call('searchPage', [{ ...query, ...invalid }]));
+  } finally {
+    await svc.stop();
+    await rm(d, { recursive: true });
+  }
+});
 test('Excluded projects disappear from list, search, detail and handoff', () =>
   fixture((s) => {
     const a = session();

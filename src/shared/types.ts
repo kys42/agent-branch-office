@@ -734,6 +734,16 @@ export interface Snapshot {
    */
   locale?: Locale;
 }
+export interface MemoryQuery {
+  query: string;
+  provider?: Provider;
+  notesOnly?: boolean;
+}
+export interface MemoryPage {
+  hits: SearchHit[];
+  /** A further matching record exists, not merely a full first page. */
+  more: boolean;
+}
 export interface SearchHit {
   session: Session;
   snippet: string;
@@ -1153,6 +1163,7 @@ export interface OfficeAPI {
   /** Desks of one zone in this order (ids of any of a persona's runs), for every presentation. */
   reorderSeats: (ids: string[]) => Promise<Snapshot>;
   search: (query: string, provider?: Provider) => Promise<SearchHit[]>;
+  searchPage: (query: MemoryQuery) => Promise<MemoryPage>;
   /** A page of the person's bookmarks. */
   bookmarks: (query?: BookmarkQuery) => Promise<BookmarkPage>;
   /** Bookmark a message (again: the same bookmark, `note` replacing its note when given). */

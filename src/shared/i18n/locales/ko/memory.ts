@@ -12,7 +12,8 @@ export const memory: Messages['memory'] = {
   suggestLabel: '자주 찾는 말',
   suggestions: ['오류', '결정', '테스트', '리팩터링', 'PR'],
   searching: '기록을 찾고 있어요…',
-  results: (n) => `${n}개의 기억${n >= 50 ? ' · 최대 50개 표시' : ''}`,
+  results: (n, more) =>
+    more ? '최근 ' + n + '개 표시 · 더 보려면 검색 조건을 좁혀 보세요' : n + '개의 기억',
   sort: '최근 활동순',
   hiddenProject: '프로젝트',
   hiddenTitle: '숨긴 작업 기록',
@@ -62,5 +63,5 @@ export const memory: Messages['memory'] = {
   bookmarksNoMatch: '이 단어가 들어간 북마크가 없어요.',
   bookmarksDemo: '데모에서는 북마크를 저장하지 않아요.',
   more: '더 보기',
-  note: '로컬에 수집된 구간을 검색해요. 큰 기록은 처음과 최근 구간만 포함할 수 있어요.',
+  note: '보관된 기록을 포함해 이 컴퓨터에 수집된 구간을 검색해요. 큰 기록은 처음과 최근 구간만 포함할 수 있어요.',
 };
