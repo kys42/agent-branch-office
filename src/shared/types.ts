@@ -792,6 +792,8 @@ export interface TerminalTarget {
   /** Display-only destination; remote responses never carry handles. */
   remoteOffice?: string;
   codexRemote?: boolean;
+  /** Display-only: the verified relay reported an explicit negative desktop-owner lookup. */
+  remoteOwnerMissing?: true;
   /** An explicit send may open the verified existing Codex conversation first. */
   canPrepare?: boolean;
   /** `builtin`: a session of the app's own terminal host (#401). */

@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { CornerDownLeft, Loader, Terminal } from 'lucide-react';
 import type { SendResult, TerminalTarget } from '../shared/types';
+import { remoteReadiness } from '../shared/federation';
 import { m } from '../shared/i18n';
 import { useI18n } from '../lib/i18n';
 import { platformKeys } from '../lib/platform';
@@ -90,6 +91,9 @@ export function TerminalSend({
   };
 }) {
   const { t } = useI18n();
+  // Stale and read-only office snapshots never reach this composer. The submit gate still
+  // uses the original capability fields, not the read-only display classification.
+  const readiness = remoteOffice && remoteReadiness({ send: true, stale: false }, target);
   const reply = useComposerSend(onSend, (sent) => reply.clearText(sent), draftKey, privacy);
   const { text, sending, error, draft, attached } = reply;
   // Images only where the destination takes them (desktop, this office, a target that says so).
@@ -232,11 +236,7 @@ export function TerminalSend({
         </div>
         {remoteOffice && !target?.canSend && (
           <small className="terminal-send-unavailable" role="status">
-            {target?.canPrepare
-              ? t.federation.codexConnectHint
-              : target?.codexRemote
-                ? t.federation.codexRemoteUnavailable
-                : t.federation.sendUnavailable}
+            {readiness ? t.federation.readiness[readiness] : null}
           </small>
         )}
         {remoteOffice && onRefresh && (

@@ -280,6 +280,9 @@ test('read-only remote office retains projects without exposing a composer', asy
     .click();
   await page.locator('.roster .session-row').first().click();
   await expect(page.locator('.remote-source')).toContainText('읽기 전용');
+  await expect(page.locator('.terminal-send-hint')).toContainText(
+    '읽기 전용으로 연결된 사무실이에요',
+  );
   await expect(page.locator('.terminal-send-chat')).toHaveCount(0);
 });
 
@@ -299,6 +302,7 @@ test('remote Codex route names this computer and offers a read-only target refre
             kind: 'codex',
             desktop: true,
             codexRemote: true,
+            remoteOwnerMissing: true,
             label: '',
             status: 'desktop',
             canSend: false,
@@ -317,7 +321,9 @@ test('remote Codex route names this computer and offers a read-only target refre
   const composer = page.locator('.terminal-send-chat');
   await expect(composer).toContainText('이 컴퓨터의 Codex 원격 연결');
   await expect(composer.locator('.terminal-send-bar small')).toBeVisible();
-  await expect(composer).toContainText('Codex에서 해당 원격 대화를 열고 다시 확인하세요');
+  await expect(composer.getByRole('status')).toContainText(
+    '이 대화를 맡고 있는 Codex Desktop을 찾지 못했어요',
+  );
   await composer.locator('textarea').fill('keep my draft');
   const before = await page.evaluate(() => (window as any).targetChecks);
   await composer.getByRole('button', { name: '전송 대상 다시 확인' }).click();
@@ -343,7 +349,29 @@ test('remote Codex route names this computer and offers a read-only target refre
       );
   });
   await composer.getByRole('button', { name: '전송 대상 다시 확인' }).click();
-  await expect(composer).not.toContainText('Codex에서 해당 원격 대화');
+  await expect(composer.getByRole('status')).toContainText('전송 준비 상태를 확인하지 못했어요');
+  await expect(composer.getByRole('button', { name: '보내기', exact: true })).toBeDisabled();
+  await page.evaluate(() => {
+    (window as any).office.terminals = async (ids: string[]) =>
+      Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            kind: 'tmux',
+            label: '',
+            status: 'idle',
+            canSend: true,
+            canFocus: false,
+            remoteOffice: 'MacBook Pro',
+          },
+        ]),
+      );
+  });
+  await composer.getByRole('button', { name: '전송 대상 다시 확인' }).click();
+  await expect(composer.getByRole('status')).toHaveCount(0);
+  await expect(composer.getByRole('button', { name: '보내기', exact: true })).toBeEnabled();
+  await expect(composer.locator('textarea')).toHaveValue('keep my draft');
+  expect(await page.evaluate(() => (window as any).sends.length)).toBe(0);
 });
 
 test('unloaded remote Codex offers connect and send, preserving drafts on connection failure', async ({
@@ -379,7 +407,7 @@ test('unloaded remote Codex offers connect and send, preserving drafts on connec
     .click();
   await page.locator('.roster .session-row').first().click();
   const composer = page.locator('.terminal-send-chat');
-  await expect(composer).toContainText('Codex에서 이 대화를 열고');
+  await expect(composer).toContainText('기존 대화를 Codex에서 열고');
   await composer.locator('textarea').fill('연결 후 한 번만');
   await composer.getByRole('button', { name: '연결하고 보내기', exact: true }).click();
   await expect(composer.getByRole('alert')).toContainText('보내지 않았습니다');
