@@ -106,7 +106,7 @@ export const guide = {
     },
     privacy: {
       title: 'Share your screen comfortably',
-      body: 'Hide screen content from the top bar. Settings lets you exclude projects, pause collection, reduce motion and change language.',
+      body: 'Hide screen content from the top bar. In Settings you can hide projects from view and search, pause collection separately, reduce motion and change language.',
       where: 'Top bar → eye icon · Settings → General',
       action: 'Open Settings',
     },

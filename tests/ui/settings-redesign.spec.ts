@@ -87,7 +87,7 @@ test('the page lists categories on the left and each category shows its controls
     for (const label of controls[name])
       await expect(page.getByRole('tabpanel').getByLabel(label).first()).toBeVisible();
   }
-  await expect(page.getByRole('heading', { name: '기록에서 제외할 프로젝트' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '화면·검색에서 프로젝트 숨기기' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'MCP로 기억을 꺼내요' })).toBeVisible();
 
   // Arrow keys walk the list (it is a tablist), wrapping at the ends.

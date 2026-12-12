@@ -2,7 +2,9 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { OfficeService } from '../service.js';
-import type { Snapshot } from '../../src/shared/types.js';
+import type { Snapshot, ProjectChoice } from '../../src/shared/types.js';
+import { projectChoices, projectScopeId } from '../project-scope.js';
+import { projectHidden } from '../../src/shared/project-visibility.js';
 import { isRemoteId } from '../../src/shared/federation.js';
 import {
   diffSnapshot,
@@ -84,10 +86,11 @@ export class FederatedService extends EventEmitter {
     const sessions = local.sessions;
     const remote = this.peers
       .sessions()
+      .map((s) => ({ ...s, projectScopeId: projectScopeId(s) }))
       .filter(
         (s) =>
           local.preferences.enabledProviders.includes(s.provider) &&
-          !local.preferences.excludedProjects.includes(s.project),
+          !projectHidden(s, local.preferences),
       );
     return {
       ...local,
@@ -126,6 +129,14 @@ export class FederatedService extends EventEmitter {
     authorized?: () => Promise<void>,
   ): Promise<unknown> {
     if (method === 'federation') return this.peers.command(args[0]);
+    if (method === 'projectChoices' && this.peers.enabled) {
+      const local = (await this.local.call('snapshot')) as Snapshot;
+      const choices = (await this.local.call('projectChoices')) as ProjectChoice[];
+      const remote = this.peers
+        .sessions()
+        .filter((s) => local.preferences.enabledProviders.includes(s.provider));
+      return [...choices, ...projectChoices(remote, local.preferences.privacy)];
+    }
     if (method === 'veil' && remoteReferences(method, args)) {
       const ids = z.array(z.string().max(400)).max(500).parse(args[0]);
       const on = z.boolean().parse(args[1]);

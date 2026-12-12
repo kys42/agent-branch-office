@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { projectScopeId } from '../server/project-scope.js';
 import { OfficeStore } from '../server/store.js';
 import { parseRecords } from '../server/adapters/normalize.js';
 const dir = await mkdtemp(path.join(os.tmpdir(), 'office-mcp-'));
@@ -22,7 +23,12 @@ const s = parseRecords(
   ],
   { provider: 'codex', sourcePath: '/tmp/synthetic.jsonl', mtime: Date.now() },
 );
-store.upsert([s], 'codex');
+// A namesake remains collected, but cannot be read over MCP when individually hidden.
+const hidden = { ...s, id: 'codex:hidden', nativeId: 'hidden', cwd: '/elsewhere/test-project' };
+store.upsert([s, hidden], 'codex');
+store.preferences({
+  projectVisibility: [{ id: projectScopeId(hidden), project: hidden.project, hidden: true }],
+});
 store.bookmark(s.id, s.events.find((e) => e.kind === 'user')!.id, '계약 메모');
 store.close();
 const client = new Client({ name: 'office-smoke', version: '1' });
@@ -45,6 +51,10 @@ try {
   const result = await client.callTool({ name: 'office_search', arguments: { query: '계약' } });
   assert.equal(result.isError, undefined);
   assert.ok(JSON.stringify(result).includes('codex:test'));
+  assert.ok(!JSON.stringify(result).includes('codex:hidden'));
+  const listing = await client.callTool({ name: 'office_list_sessions', arguments: {} });
+  assert.ok(JSON.stringify(listing).includes('codex:test'));
+  assert.ok(!JSON.stringify(listing).includes('codex:hidden'));
   const stale = await client.callTool({
     name: 'office_prepare_handoff',
     arguments: { id: 'codex:test', revision: 'old' },

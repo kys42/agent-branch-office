@@ -1,3 +1,5 @@
+import { projectHidden } from '../src/shared/project-visibility.js';
+import { projectChoices, projectScopeId, PROJECT_KEY_SQL, scopeId } from './project-scope.js';
 import { searchMemory } from '../src/shared/memory-search.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
@@ -159,6 +161,7 @@ interface Staged {
    */
   outputs?: OutputCandidate[];
 }
+type ProjectPlace = Pick<Session, 'provider' | 'project' | 'projectScopeId'>;
 export class OfficeStore {
   db: DatabaseSync;
   private indexedNotices = false;
@@ -294,6 +297,18 @@ export class OfficeStore {
       if (!views) delete prefs.views;
       if (patch.excludedProjects)
         prefs.excludedProjects = [...new Set(patch.excludedProjects.map(canonicalProject))];
+      if (patch.projectVisibility || patch.excludedProjects) {
+        const byId = new Map<string, NonNullable<Preferences['projectVisibility']>[number]>();
+        for (const rule of prefs.projectVisibility ?? []) {
+          const project = canonicalProject(rule.project);
+          // An explicit exception only belongs to its current name rule. Removing that rule
+          // must not leave a surprise exception should another client hide that name again.
+          if (rule.hidden || prefs.excludedProjects.includes(project))
+            byId.set(rule.id, { ...rule, project });
+        }
+        if (byId.size) prefs.projectVisibility = [...byId.values()];
+        else delete prefs.projectVisibility;
+      }
       if (!validOfficeSchedule(prefs)) throw new Error(m().server.prefs.scheduleOrder);
       this.db
         .prepare("INSERT OR REPLACE INTO settings VALUES ('preferences',?)")
@@ -515,7 +530,9 @@ export class OfficeStore {
     if (prefs.sessionUsageRanking === false || prefs.privacy) return {};
     const since = usageSince(period, now);
     const visible = new Set(
-      [...this.placesOf()].filter(([, place]) => this.visible(place, prefs)).map(([id]) => id),
+      [...this.placesOf(undefined, prefs)]
+        .filter(([, place]) => this.visible(place, prefs))
+        .map(([id]) => id),
     );
     const totals = new Map<string, SessionTokenUsage>();
     const add = (id: string, entry: UsageEntry) => {
@@ -1027,12 +1044,23 @@ export class OfficeStore {
       throw e;
     }
   }
-  visible(s: Pick<Session, 'provider' | 'project'>, prefs = this.preferences()): boolean {
-    // Canonical on both sides: an exclusion made in any language keeps matching after a switch.
-    const project = canonicalProject(s.project);
-    return (
-      prefs.enabledProviders.includes(s.provider) &&
-      !prefs.excludedProjects.some((x) => canonicalProject(x) === project)
+  /** Settings needs namesakes even when a pre-upgrade name rule hides all of them. */
+  projectChoices() {
+    const prefs = this.preferences();
+    return projectChoices(
+      this.rows().filter((s) => prefs.enabledProviders.includes(s.provider)),
+      prefs.privacy,
+    );
+  }
+  visible(s: ProjectPlace | Session, prefs = this.preferences()): boolean {
+    if (!prefs.enabledProviders.includes(s.provider)) return false;
+    if (!prefs.excludedProjects.length && !prefs.projectVisibility?.length) return true;
+    return !projectHidden(
+      {
+        project: s.project,
+        projectScopeId: 'id' in s ? projectScopeId(s) : s.projectScopeId,
+      },
+      prefs,
     );
   }
   /** `prefs` is read once by the caller: a list decorates every session with the same settings. */
@@ -1192,7 +1220,10 @@ export class OfficeStore {
     const rows = this.rows(full).filter((s) => this.visible(s, prefs));
     this.workspacePeers = workspaceProof(rows);
     return rows
-      .map((s) => recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? '')))
+      .map((s) => ({
+        ...recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? '')),
+        projectScopeId: projectScopeId(s),
+      }))
       .map((s) => {
         const d = {
           ...this.decorate(s, prefs, personal),
@@ -1267,7 +1298,11 @@ export class OfficeStore {
     if (!this.visible(s, prefs)) return null;
     const seats = this.seats();
     const recovered = recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? ''));
-    const d = { ...this.decorate(recovered, prefs), officeSeat: seats[seatKey(s)] ?? seats[s.id] };
+    const d = {
+      ...this.decorate(recovered, prefs),
+      projectScopeId: projectScopeId(s),
+      officeSeat: seats[seatKey(s)] ?? seats[s.id],
+    };
     return { ...d, events: snapshotEvents(d) };
   }
   /** Stored session ids in the order `officeView` lists them (newest first). */
@@ -1347,7 +1382,10 @@ export class OfficeStore {
       stored.workspace?.evidence === 'record-path'
         ? recoverWorkspaces([stored, ...this.rows().filter((s) => this.visible(s, prefs))])[0]
         : stored;
-    return localizeSession(this.decorate(s, prefs), locale);
+    return localizeSession(
+      { ...this.decorate(s, prefs), projectScopeId: projectScopeId(stored) },
+      locale,
+    );
   }
   /**
    * One page of the conversation (the newest without `before`), with the same visibility as
@@ -1421,12 +1459,24 @@ export class OfficeStore {
       .prepare(
         `SELECT id, json_extract(data,'$.provider') AS provider,
           json_extract(data,'$.project') AS project, json_extract(data,'$.nativeId') AS nativeId,
-          json_extract(data,'$.sourcePath') AS sourcePath
+          json_extract(data,'$.sourcePath') AS sourcePath, ${PROJECT_KEY_SQL} AS scope
         FROM sessions WHERE id IN (SELECT value FROM json_each(?))`,
       )
-      .all(JSON.stringify(ids)) as unknown as (SessionIdentity & { project: string })[];
+      .all(JSON.stringify(ids)) as unknown as (SessionIdentity & {
+      project: string;
+      scope: string;
+    })[];
     return rows
-      .filter((r) => this.visible(r, prefs))
+      .filter((r) =>
+        this.visible(
+          this.staged.get(r.id)?.row ?? {
+            project: r.project,
+            provider: r.provider,
+            projectScopeId: scopeId(r.scope),
+          },
+          prefs,
+        ),
+      )
       .map(({ id, provider, nativeId, sourcePath }) => ({ id, provider, nativeId, sourcePath }));
   }
   patch(id: string, patch: SessionPatch) {
@@ -1528,27 +1578,32 @@ export class OfficeStore {
     return b;
   }
   /** Tool and project of these stored sessions (the hot path's staged ones as staged). */
-  private placesOf(ids?: string[]): Map<string, Pick<Session, 'provider' | 'project'>> {
-    const rows = (
-      ids
-        ? this.db
-            .prepare(
-              'SELECT id, provider, project FROM sessions WHERE id IN (SELECT value FROM json_each(?))',
-            )
-            .all(JSON.stringify(ids))
-        : this.db.prepare('SELECT id, provider, project FROM sessions').all()
-    ) as { id: string; provider: Provider; project: string }[];
-    const places = new Map(rows.map((r) => [r.id, { provider: r.provider, project: r.project }]));
+  private placesOf(ids?: string[], prefs = this.preferences()): Map<string, ProjectPlace> {
+    // The common case still needs only the small columns. For scoped rules read the workspace
+    // key in SQL, not all the conversations, and use the staged owner if one is newer.
+    const key = prefs.projectVisibility?.length ? PROJECT_KEY_SQL : 'NULL';
+    const where = ids ? 'WHERE id IN (SELECT value FROM json_each(?))' : '';
+    const rows = this.db
+      .prepare('SELECT id, provider, project, ' + key + ' AS scope FROM sessions ' + where)
+      .all(...(ids ? [JSON.stringify(ids)] : [])) as {
+      id: string;
+      provider: Provider;
+      project: string;
+      scope: string | null;
+    }[];
+    const places = new Map<string, ProjectPlace>();
+    for (const { id, provider, project, scope } of rows)
+      places.set(id, { provider, project, ...(scope && { projectScopeId: scopeId(scope) }) });
     for (const [id, { row }] of this.staged)
       if (!ids || ids.includes(id))
-        places.set(id, { provider: row.provider, project: row.project });
+        places.set(id, {
+          provider: row.provider,
+          project: row.project,
+          projectScopeId: projectScopeId(row),
+        });
     return places;
   }
-  private bookmarkShown(
-    b: Bookmark,
-    prefs: Preferences,
-    places: Map<string, Pick<Session, 'provider' | 'project'>>,
-  ) {
+  private bookmarkShown(b: Bookmark, prefs: Preferences, places: Map<string, ProjectPlace>) {
     return this.visible(places.get(b.sessionId) ?? b.source, prefs);
   }
   /**
@@ -1622,7 +1677,7 @@ export class OfficeStore {
    */
   bookmarks(query: BookmarkQuery = {}): BookmarkPage {
     const prefs = this.preferences();
-    const places = this.placesOf();
+    const places = this.placesOf(undefined, prefs);
     const ids = query.sessionIds && new Set(query.sessionIds);
     const all = this.allBookmarks().filter(
       (b) =>
@@ -1678,11 +1733,7 @@ export class OfficeStore {
     return row?.value ?? '0';
   }
   /** Whether the settings show this output: by its colleague as stored now, or as recorded. */
-  private outputShown(
-    o: StoredOutput,
-    prefs: Preferences,
-    places: Map<string, Pick<Session, 'provider' | 'project'>>,
-  ) {
+  private outputShown(o: StoredOutput, prefs: Preferences, places: Map<string, ProjectPlace>) {
     return this.visible(places.get(o.sessionId) ?? o.source, prefs);
   }
   /**
@@ -1691,7 +1742,7 @@ export class OfficeStore {
    */
   outputs(query: OutputQuery = {}): OutputPage {
     const prefs = this.preferences();
-    const places = this.placesOf(query.sessionIds);
+    const places = this.placesOf(query.sessionIds, prefs);
     const all = this.outputLog
       .all(query.sessionIds)
       .filter((o) => this.outputShown(o, prefs, places))

@@ -66,7 +66,7 @@ import {
   type SleptSession,
 } from './term-sleep.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
-import { canonicalProject } from '../src/shared/canonical.js';
+import { projectHidden } from '../src/shared/project-visibility.js';
 import { parseTermCommand, validTermInput } from '../src/shared/term-view.js';
 import { DaemonControl, HEALTH_TICK_MS, daemonPids, type Ask } from './term-daemon-control.js';
 import { parseDaemonAction } from '../src/shared/term-daemon.js';
@@ -1801,6 +1801,7 @@ function setupBuiltinViews(
           ...(a.title && { title: a.title }),
           ...(a.project && { project: a.project }),
           officeProject: c.project,
+          officeProjectScopeId: c.projectScopeId,
         },
       ];
     });
@@ -1827,13 +1828,14 @@ function setupBuiltinViews(
     return out;
   };
   /** Excluded from the office now (its project, its agent turned off); null: not known yet. */
-  const excludedFromOffice = (e: Pick<SleptSession, 'provider' | 'officeProject'>) => {
+  const excludedFromOffice = (
+    e: Pick<SleptSession, 'provider' | 'officeProject' | 'officeProjectScopeId'>,
+  ) => {
     const p = delivery.latest?.preferences;
     if (!p) return null;
     if (!p.enabledProviders.includes(e.provider as Provider)) return true;
     if (e.officeProject === undefined) return false;
-    const project = canonicalProject(e.officeProject);
-    return p.excludedProjects.some((x) => canonicalProject(x) === project);
+    return projectHidden({ project: e.officeProject, projectScopeId: e.officeProjectScopeId }, p);
   };
   const restorer = new TermRestorer({
     enabled: () => {

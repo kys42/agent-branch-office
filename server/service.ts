@@ -200,6 +200,18 @@ const prefsSchema = z
     reducedMotion: z.boolean().optional(),
     sessionUsageRanking: z.boolean().optional(),
     excludedProjects: z.array(z.string().max(150)).max(100).optional(),
+    projectVisibility: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(/^[0-9a-f]{64}$/),
+            project: z.string().min(1).max(4000),
+            hidden: z.boolean(),
+          })
+          .strict(),
+      )
+      .max(100)
+      .optional(),
     enabledProviders: z.array(providerSchema).max(PROVIDER_IDS.length).optional(),
     maxSessions: z.number().int().min(10).max(300).optional(),
     standbyHours: z.number().int().min(1).max(2160).optional(),
@@ -1475,6 +1487,8 @@ export class OfficeService extends EventEmitter {
           z.string().max(200).parse(args[0]),
           args[1] ? providerSchema.parse(args[1]) : undefined,
         );
+      case 'projectChoices':
+        return this.store.projectChoices();
       case 'searchPage':
         return this.store.searchPage(memoryQuerySchema.parse(args[0]));
       case 'bookmarks':

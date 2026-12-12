@@ -48,6 +48,7 @@ export const api: OfficeAPI = window.office ?? {
   reorderSeats: (ids) => rpc('reorderSeats', ids),
   search: (q, p) => rpc('search', q, p),
   searchPage: (query) => rpc('searchPage', query),
+  projectChoices: () => rpc('projectChoices'),
   bookmarks: (query) => rpc('bookmarks', query),
   bookmark: (sessionId, eventId, note) => rpc('bookmark', sessionId, eventId, note),
   unbookmark: (id) => rpc('unbookmark', id),

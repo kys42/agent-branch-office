@@ -55,7 +55,7 @@ export const settings: Messages['settings'] = {
     office: { label: '사무실', hint: '동료가 대기 중 → 퇴근 → 보관으로 옮겨 가는 시점을 정해요.' },
     spaces: { label: '공간', hint: '직접 나눈 사무실 구역을 살펴보고 고쳐요.' },
     connections: { label: '연결', hint: '도구, 다른 사무실, 휴대폰 연결을 관리해요.' },
-    records: { label: '기록', hint: '불러올 기록과 뺄 프로젝트, MCP를 정해요.' },
+    records: { label: '기록', hint: '수집 한도와 프로젝트 숨김, MCP를 정해요.' },
     terminal: {
       label: '터미널',
       hint: '내장 터미널과 터미널로 답장 보내기, 질문 답하기를 정해요.',
@@ -372,8 +372,13 @@ export const settings: Messages['settings'] = {
     oneSession: '세션 1개',
   },
   exclude: {
-    title: '기록에서 제외할 프로젝트',
-    body: '사무실·검색·인수인계·MCP에서 함께 숨겨져요.',
+    title: '화면·검색에서 프로젝트 숨기기',
+    body: '선택한 프로젝트는 사무실·검색·인수인계·MCP에서 숨겨요. 같은 Git 저장소의 작업 트리는 함께 숨겨져요. 기록은 계속 수집되며 삭제되지 않아요.',
+    legacy:
+      '이전 이름 규칙은 같은 이름의 프로젝트를 모두 숨겨요. 아래에서 개별 프로젝트만 다시 표시하거나 이름 규칙을 해제할 수 있어요.',
+    clearName: (name) => name + ' · 이름 규칙 해제',
+    hide: (name) => name + ' 숨기기',
+    failed: '프로젝트 목록을 불러오지 못했어요. 기록 탭을 다시 열어 보세요.',
   },
   local: {
     title: '이 컴퓨터 안에서만.',

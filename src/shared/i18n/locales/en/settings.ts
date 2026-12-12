@@ -58,7 +58,7 @@ export const settings = {
     office: { label: 'Office', hint: 'When teammates stand by, go off duty and get archived.' },
     spaces: { label: 'Spaces', hint: 'Zones you split the office into.' },
     connections: { label: 'Connections', hint: 'Tools, other offices and your phone.' },
-    records: { label: 'Records', hint: 'Which records come in, which stay out, and MCP.' },
+    records: { label: 'Records', hint: 'Collection limits, hidden projects and MCP.' },
     terminal: {
       label: 'Terminal',
       hint: "The app's own terminal: how sessions open, and sleeping idle ones to free memory.",
@@ -385,8 +385,13 @@ export const settings = {
     oneSession: '1 session',
   },
   exclude: {
-    title: 'Projects excluded from records',
-    body: 'Also hidden from the Office, search, handoffs and MCP.',
+    title: 'Hide projects from view and search',
+    body: 'Selected projects disappear from the Office, search, handoffs and MCP. Worktrees of the same Git repository stay together. Collection continues and nothing is deleted.',
+    legacy:
+      'Earlier rules hide every project with the same name. Show individual projects below, or remove the name rule.',
+    clearName: (name: string) => name + ' · Remove name rule',
+    hide: (name: string) => 'Hide ' + name,
+    failed: 'Could not load the projects. Reopen the Records tab to try again.',
   },
   local: {
     title: 'Only on this computer.',

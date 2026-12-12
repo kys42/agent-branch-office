@@ -1,3 +1,4 @@
+import { projectHidden } from '../../src/shared/project-visibility.js';
 import { m } from '../../src/shared/i18n/index.js';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
@@ -105,7 +106,7 @@ const visible = (s: Snapshot) =>
     : s.sessions.filter(
         (a) =>
           s.preferences.enabledProviders.includes(a.provider) &&
-          !s.preferences.excludedProjects.includes(a.project) &&
+          !projectHidden(a, s.preferences) &&
           !isVeiled([a], s.notices ?? []),
       );
 

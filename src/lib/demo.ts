@@ -1,4 +1,5 @@
 import type { Session, Snapshot, Mood, Provider } from '../shared/types';
+import { projectHidden } from '../shared/project-visibility';
 import { PROVIDER_IDS } from '../shared/providers';
 import { localizeNotice, noticeCandidates } from '../shared/notices';
 import { runtimeObservation } from '../shared/presentation';
@@ -112,6 +113,15 @@ export function deriveDemo(
     memo?.set(s, next);
     return next;
   });
+  if (prefs.projectVisibility?.length || prefs.excludedProjects.length) {
+    const visible = sessions.filter((s) => !projectHidden(s, prefs));
+    const ids = new Set(visible.map((s) => s.id));
+    return {
+      ...snapshot,
+      sessions: visible,
+      notices: snapshot.notices?.filter((n) => ids.has(n.sessionId)),
+    };
+  }
   return changed ? { ...snapshot, sessions } : snapshot;
 }
 /**
@@ -183,6 +193,7 @@ export function demoSnapshot(): Snapshot {
         title,
         alias,
         project,
+        projectScopeId: String(defs.findIndex((d) => d[1] === project) + 1).padStart(8, '0'),
         status,
         action,
         cwd: `~/Projects/${project}`,

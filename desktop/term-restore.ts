@@ -136,6 +136,9 @@ export function restoreEntry(
     ...(conversation.project && { project: conversation.project }),
     ...(conversation.officeProject !== undefined && {
       officeProject: conversation.officeProject,
+      ...(conversation.officeProjectScopeId && {
+        officeProjectScopeId: conversation.officeProjectScopeId,
+      }),
     }),
     // As it runs now (its own skip flag): a wake starts it the same way.
     skipPermissions: agentSkips(conversation.provider, stats.argv),

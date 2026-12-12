@@ -1,3 +1,4 @@
+import { projectHidden } from '../shared/project-visibility';
 import { useEffect, useRef, useState } from 'react';
 import { Crown, X } from 'lucide-react';
 import { RankingEntry } from './RankingEntry';
@@ -69,10 +70,7 @@ export function UsageRanking({
   const counts = reading?.period === period ? reading.counts : undefined;
   const prefs = snapshot.preferences;
   const visibleSessions = snapshot.sessions.filter(
-    (s) =>
-      !s.remote &&
-      prefs.enabledProviders.includes(s.provider) &&
-      !prefs.excludedProjects.includes(s.project),
+    (s) => !s.remote && prefs.enabledProviders.includes(s.provider) && !projectHidden(s, prefs),
   );
   const matching = visibleSessions.flatMap((s) => {
     const usage = counts?.[s.id];

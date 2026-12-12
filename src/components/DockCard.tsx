@@ -268,7 +268,11 @@ export function DockCard() {
       privacy={prefs?.privacy ?? false}
       placement="drawer"
       outputStamp={snapshot?.outputStamp ?? ''}
-      outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
+      outputVisibility={JSON.stringify([
+        prefs?.projectVisibility,
+        prefs?.excludedProjects,
+        prefs?.enabledProviders,
+      ])}
       notify={notify}
     />
   );
@@ -317,13 +321,18 @@ export function DockCard() {
             bookmarkStamp={JSON.stringify([
               snapshot?.bookmarkStamp,
               snapshot?.bookmarked,
+              prefs?.projectVisibility,
               prefs?.excludedProjects,
               prefs?.enabledProviders,
             ])}
             showOutputs={prefs?.cardOutputs !== false}
             showChatOutputs={prefs?.chatOutputs !== false}
             outputStamp={snapshot?.outputStamp ?? ''}
-            outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
+            outputVisibility={JSON.stringify([
+              prefs?.projectVisibility,
+              prefs?.excludedProjects,
+              prefs?.enabledProviders,
+            ])}
             sessionBrief={prefs?.sessionBrief}
             onUnbookmark={unbookmark}
             onOpenBookmark={(b) =>

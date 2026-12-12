@@ -127,6 +127,7 @@ export function makeBookmark(
       title: session.title,
       alias: session.alias,
       project: session.project,
+      ...(session.projectScopeId && { projectScopeId: session.projectScopeId }),
       ...(session.agentName ? { agentName: session.agentName } : {}),
       branch: session.branch,
       cwd: session.cwd,
