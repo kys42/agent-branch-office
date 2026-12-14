@@ -1368,6 +1368,11 @@ function setupBuiltinViews(
     return {
       anchor: shown ? from.getBounds() : screen.getPrimaryDisplay().workArea,
       float: shown && popupFloats({ main: from === main, alwaysOnTop: from.isAlwaysOnTop() }),
+      // Only placeable under the floating card that opened it: a passing preview card goes
+      // (as after a terminal jump); a card the person pinned stays (#523).
+      covered: () => {
+        if (shown) cards.putAwayFor(from);
+      },
     };
   };
   /** A session's own window (refused while hidden, or once the session is gone). */
@@ -1377,10 +1382,11 @@ function setupBuiltinViews(
     if (!stats) throw new TerminalFocusError(m().shell.gone);
     // Hidden while it was looked up: its title and folder never show after that.
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
-    const { anchor, float } = placement();
+    const { anchor, float, covered } = placement();
     termWindows.open(session, { session, title: termTitle(stats), cwd: stats.cwd }, anchor, {
       float,
       inactive,
+      covered,
     });
     return m().desktop.terminal.builtinOpened;
   };
@@ -1397,8 +1403,8 @@ function setupBuiltinViews(
   const showManager = async (session?: string, inactive = false) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
     const target = session ? await managerSelect(managerDeps, session) : undefined;
-    const { anchor, float } = placement();
-    termManager.show(anchor, target, { float, inactive });
+    const { anchor, float, covered } = placement();
+    termManager.show(anchor, target, { float, inactive, covered });
     return m().desktop.terminal.builtinOpened;
   };
   openTermManager = () => showManager();

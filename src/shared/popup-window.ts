@@ -56,9 +56,20 @@ export function popupWindowBounds(
       width,
       height,
     };
-  base = clampInto(base, area);
-  // Step away from windows already there, trying each diagonal: at an edge one direction
-  // clamps back onto the same spot, another still has room.
+  return stepAside(clampInto(base, area), area, occupied) ?? clampInto(base, area);
+}
+
+/**
+ * `base` stepped away from the same kind's windows already there, trying each diagonal (at an
+ * edge one direction clamps back onto the same spot, another still has room), and only to a
+ * spot `ok` accepts. Null when there is none.
+ */
+function stepAside(
+  base: Rect,
+  area: Rect,
+  occupied: Rect[],
+  ok: (r: Rect) => boolean = () => true,
+): Rect | null {
   const free = (r: Rect) =>
     !occupied.some((o) => Math.abs(o.x - r.x) < NEAR && Math.abs(o.y - r.y) < NEAR);
   for (let step = 0; step <= occupied.length; step++)
@@ -72,9 +83,89 @@ export function popupWindowBounds(
         { ...base, x: base.x + dx * step * STEP, y: base.y + dy * step * STEP },
         area,
       );
-      if (free(next)) return next;
+      if (free(next) && ok(next)) return next;
     }
-  return base;
+  return ok(base) ? base : null;
+}
+
+/** Whether two rectangles share any area (touching edges do not). */
+export function rectsOverlap(a: Rect, b: Rect) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+/**
+ * Where a popup opens when it must not sit under the window it was opened from (#523): an
+ * ordinary window opened from a floating one (a preview card stays up while its terminal has the
+ * focus) would be covered where they overlap — its header buttons, a sheet in it. First the usual
+ * spot (`popupWindowBounds`) when it is clear of the opener; else beside it on its display,
+ * shrunk down to at most `min` on the side with the most room; else on another display
+ * (`others`, nearest first); else the usual spot, said to overlap (`covered`), so the caller
+ * can put a passing preview card away. `avoid` false: just the usual spot.
+ */
+export function popupPlacement(
+  anchor: Rect,
+  area: Rect,
+  size: WindowSize,
+  options: {
+    min: WindowSize;
+    occupied?: Rect[];
+    avoid?: boolean;
+    others?: Rect[];
+  },
+): { bounds: Rect; covered: boolean } {
+  const occupied = options.occupied ?? [];
+  const usual = popupWindowBounds(anchor, area, size, occupied);
+  if (!options.avoid || !rectsOverlap(usual, anchor)) return { bounds: usual, covered: false };
+  const clear = (r: Rect) => !rectsOverlap(r, anchor);
+  // Beside it, as large as each side allows (never below the window's minimum).
+  const right = area.x + area.width;
+  const bottom = area.y + area.height;
+  const height = Math.min(size.height, area.height);
+  const width = Math.min(size.width, area.width);
+  const sides: Rect[] = [
+    {
+      x: anchor.x + anchor.width + GAP,
+      y: anchor.y,
+      width: right - (anchor.x + anchor.width + GAP),
+      height,
+    },
+    { x: area.x, y: anchor.y, width: anchor.x - GAP - area.x, height },
+    { x: anchor.x, y: area.y, width, height: anchor.y - GAP - area.y },
+    {
+      x: anchor.x,
+      y: anchor.y + anchor.height + GAP,
+      width,
+      height: bottom - (anchor.y + anchor.height + GAP),
+    },
+  ]
+    .map((r, i) => {
+      const w = Math.min(size.width, r.width);
+      const h = Math.min(size.height, r.height);
+      // To the left: flush against the opener, not the screen's edge.
+      const x = i === 1 ? anchor.x - GAP - w : r.x;
+      // Above: flush against the opener.
+      const y = i === 2 ? anchor.y - GAP - h : r.y;
+      return { x, y, width: w, height: h };
+    })
+    .filter((r) => r.width >= options.min.width && r.height >= options.min.height)
+    .sort((a, b) => b.width * b.height - a.width * a.height);
+  for (const side of sides) {
+    const spot = stepAside(clampInto(side, area), area, occupied, clear);
+    if (spot) return { bounds: spot, covered: false };
+  }
+  // Another display: the usual spot there (the opener is not on it).
+  const centre = (r: Rect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+  const from = centre(anchor);
+  const others = [...(options.others ?? [])].sort((a, b) => {
+    const ca = centre(a);
+    const cb = centre(b);
+    return Math.hypot(ca.x - from.x, ca.y - from.y) - Math.hypot(cb.x - from.x, cb.y - from.y);
+  });
+  for (const other of others) {
+    const spot = popupWindowBounds(anchor, other, size, occupied);
+    if (clear(spot)) return { bounds: spot, covered: false };
+  }
+  return { bounds: usual, covered: true };
 }
 
 /**
@@ -106,6 +197,43 @@ export function popupLayerFloats(
   followOpener: boolean,
 ): boolean {
   return e.own || (followOpener && e.opener);
+}
+
+/**
+ * What decides a popup's layer: `own`, the person set it on top with its header toggle (and has
+ * not set it back since); `opener`, a floating window opened it or asked for it again since the
+ * person last chose. `float` is what it is now (`popupLayerFloats`).
+ */
+export interface PopupLayer {
+  own: boolean;
+  opener: boolean;
+  float: boolean;
+}
+/**
+ * What happens to a popup's layer (desktop/popup-windows.ts): `open`, made for an opener that
+ * floats or not; `reopen`, asked for again (a floating opener floats it again, otherwise it keeps
+ * what it has, the person's choice included); `toggle`, its header toggle; `relayer`, whether
+ * its kind follows its opener changed (a float only its openers gave goes, or comes back).
+ */
+export type PopupLayerEvent =
+  | { type: 'open'; opener: boolean }
+  | { type: 'reopen'; opener: boolean }
+  | { type: 'toggle'; on: boolean }
+  | { type: 'relayer' };
+
+/** A popup's layer after `event`, for a kind that follows its opener or not (`followOpener`). */
+export function popupLayerStep(
+  layer: PopupLayer | null,
+  event: PopupLayerEvent,
+  followOpener: boolean,
+): PopupLayer {
+  const was = layer ?? { own: false, opener: false, float: false };
+  let next: { own: boolean; opener: boolean };
+  if (event.type === 'open') next = { own: false, opener: event.opener };
+  else if (event.type === 'reopen') next = { own: was.own, opener: was.opener || event.opener };
+  else if (event.type === 'toggle') next = { own: event.on, opener: false };
+  else next = { own: was.own, opener: was.opener };
+  return { ...next, float: popupLayerFloats(next, followOpener) };
 }
 
 /**

@@ -11,10 +11,12 @@ import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { clampInto, type Rect } from '../src/shared/dock-geometry.js';
 import {
   floatLayer,
-  popupLayerFloats,
+  popupLayerStep,
   popupOpenPlan,
-  popupWindowBounds,
+  popupPlacement,
   readWindowSize,
+  rectsOverlap,
+  type PopupLayerEvent,
   type WindowSize,
 } from '../src/shared/popup-window.js';
 import { m } from '../src/shared/i18n/index.js';
@@ -160,9 +162,28 @@ export class PopupWindows<Target> {
     e.window.webContents.focus();
     e.steal = false;
   }
-  /** What `e` should be now: the person's choice, else its openers' if this kind follows them. */
-  private layer(e: Entry<Target>) {
-    return popupLayerFloats(e, this.options.followsOpener?.() ?? true);
+  private follows() {
+    return this.options.followsOpener?.() ?? true;
+  }
+  /** `e`'s layer after `event` (`popupLayerStep`), applied for real. */
+  private step(e: Entry<Target>, event: PopupLayerEvent, apply = true) {
+    const next = popupLayerStep(e, event, this.follows());
+    e.own = next.own;
+    e.opener = next.opener;
+    if (apply || next.float !== e.float) this.setFloat(e, next.float);
+  }
+  /** Where a window of `size` opens for `anchor`, kept clear of a floating opener (#523). */
+  private place(anchor: Rect, size: WindowSize, avoid: boolean, others: Rect[]) {
+    const display = screen.getDisplayMatching(anchor);
+    return popupPlacement(anchor, display.workArea, size, {
+      min: this.kind.min,
+      occupied: others,
+      avoid,
+      others: screen
+        .getAllDisplays()
+        .filter((d) => d.id !== display.id)
+        .map((d) => d.workArea),
+    });
   }
   private setFloat(e: Entry<Target>, float: boolean) {
     const changed = e.float !== float;
@@ -189,7 +210,19 @@ export class PopupWindows<Target> {
     key: string,
     target: Target,
     anchor: Rect,
-    { float = false, inactive = false } = {},
+    {
+      float = false,
+      inactive = false,
+      covered,
+    }: {
+      float?: boolean;
+      inactive?: boolean;
+      /**
+       * It could only be placed over its floating opener, which then covers part of it (#523):
+       * the caller may put that opener away (a passing preview card).
+       */
+      covered?: () => void;
+    } = {},
   ): 'opened' | 'reopened' {
     const plan = popupOpenPlan(this.live(), key, this.kind.max);
     if ('focus' in plan) {
@@ -197,23 +230,35 @@ export class PopupWindows<Target> {
       // Asked again from a floating window, it floats too (when this kind follows its opener);
       // otherwise it keeps what it has, the person's own choice included. A float its openers
       // gave while this kind no longer follows them is cleared here (#523).
-      open.opener ||= float;
-      this.setFloat(open, this.layer(open));
+      this.step(open, { type: 'reopen', opener: float });
+      // An ordinary window under the floating window asking for it: moved clear of it if it can
+      // be, else that opener may go (#523). Elsewhere, it stays where the person left it.
+      const now = open.window.isDestroyed() ? null : open.window.getBounds();
+      if (now && float && !open.float && rectsOverlap(now, anchor)) {
+        const others = this.windows()
+          .filter((w) => w !== open.window)
+          .map((w) => w.getBounds());
+        const spot = this.place(anchor, now, true, others);
+        if (spot.covered) covered?.();
+        else open.window.setBounds(spot.bounds);
+      }
       open.steal = !inactive;
       open.inactive = inactive;
       if (open.ready) this.present(open);
       return 'reopened';
     }
-    const area = screen.getDisplayMatching(anchor).workArea;
-    const bounds = popupWindowBounds(
+    // An ordinary window opened from a floating one is kept clear of it (#523).
+    const floats = popupLayerStep(null, { type: 'open', opener: float }, this.follows()).float;
+    const spot = this.place(
       anchor,
-      area,
       this.size,
+      float && !floats,
       this.windows().map((w) => w.getBounds()),
     );
+    if (spot.covered) covered?.();
     // Too many at once: the oldest one goes.
     plan.evict?.window.close();
-    this.create(key, target, bounds, float, inactive);
+    this.create(key, target, spot.bounds, float, inactive);
     return 'opened';
   }
 
@@ -244,7 +289,7 @@ export class PopupWindows<Target> {
       target,
       float: false,
       own: false,
-      opener: float,
+      opener: false,
       placed: { width: bounds.width, height: bounds.height },
       steal: !inactive,
       ready: false,
@@ -253,7 +298,7 @@ export class PopupWindows<Target> {
     this.entries.add(e);
     this.options.secure(window);
     this.options.created?.(window);
-    this.setFloat(e, this.layer(e));
+    this.step(e, { type: 'open', opener: float });
     window.on('blur', () => this.options.blurred?.());
     window.on('closed', () => {
       this.entries.delete(e);
@@ -300,9 +345,7 @@ export class PopupWindows<Target> {
    */
   setOnTop(sender: WebContents, on: boolean) {
     const e = this.require(sender);
-    e.own = on;
-    e.opener = false;
-    this.setFloat(e, on);
+    this.step(e, { type: 'toggle', on });
     return e.float;
   }
   /**
@@ -311,10 +354,7 @@ export class PopupWindows<Target> {
    * person's own on-top choice stays. Never shows or focuses a window.
    */
   relayer() {
-    for (const e of this.live()) {
-      const next = this.layer(e);
-      if (next !== e.float) this.setFloat(e, next);
-    }
+    for (const e of this.live()) this.step(e, { type: 'relayer' }, false);
   }
   /** Whether that window (of this kind only) stays on top now. */
   onTop(sender: WebContents) {

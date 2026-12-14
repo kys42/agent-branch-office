@@ -4,7 +4,12 @@ import {
   floatLayer,
   popupFloats,
   popupLayerFloats,
+  popupLayerStep,
   popupOpenPlan,
+  popupPlacement,
+  rectsOverlap,
+  type PopupLayer,
+  type PopupLayerEvent,
   popupWindowBounds,
   readWindowSize,
   termFollowsOpener,
@@ -100,10 +105,115 @@ test('terminal windows are ordinary by default: they never float for their opene
   // Opened from a floating popup card or mini window: still an ordinary window.
   assert.equal(popupLayerFloats({ own: false, opener: true }, follow), false);
   assert.equal(popupLayerFloats({ own: false, opener: false }, follow), false);
-  // A float its opener gave while the setting was on: cleared once it is off (`relayer`, reuse).
-  assert.equal(popupLayerFloats({ own: false, opener: true }, termFollowsOpener({})), false);
   // The window's own on-top toggle still keeps it on top.
   assert.equal(popupLayerFloats({ own: true, opener: false }, follow), true);
+});
+
+/** Runs `events` on a new popup's layer: [event, does its kind follow its opener now]. */
+function layers(events: [PopupLayerEvent, boolean][]) {
+  const out: boolean[] = [];
+  let layer: PopupLayer | null = null;
+  for (const [event, follow] of events) {
+    layer = popupLayerStep(layer, event, follow);
+    out.push(layer.float);
+  }
+  return out;
+}
+
+test('a popup layer: open, header off, asked again from a floating card, setting off then on', () => {
+  // Every kind but the terminal's: always follows its opener (the old popupReopenFloats rules).
+  assert.deepEqual(
+    layers([
+      [{ type: 'open', opener: true }, true], // from a floating card: floats
+      [{ type: 'toggle', on: false }, true], // set back to an ordinary window by the person
+      [{ type: 'reopen', opener: false }, true], // asked again from the big office: stays so
+      [{ type: 'reopen', opener: true }, true], // a floating card asks again: floats (not hidden)
+    ]),
+    [true, false, false, true],
+  );
+  // The terminal's windows with 'Keep terminal windows above other windows' (#523).
+  assert.deepEqual(
+    layers([
+      [{ type: 'open', opener: true }, true], // setting on, from a floating card: floats
+      [{ type: 'toggle', on: false }, true], // header off
+      [{ type: 'reopen', opener: true }, true], // a floating card asks again: floats
+      [{ type: 'relayer' }, false], // setting turned off: the float its opener gave goes
+      [{ type: 'reopen', opener: true }, false], // reused from a floating card: stays ordinary
+      [{ type: 'relayer' }, true], // setting on again: floats again, as its opener asked
+    ]),
+    [true, false, true, false, false, true],
+  );
+  // The person's own on-top choice outlives the setting either way.
+  assert.deepEqual(
+    layers([
+      [{ type: 'open', opener: false }, false],
+      [{ type: 'toggle', on: true }, false],
+      [{ type: 'relayer' }, true],
+      [{ type: 'relayer' }, false],
+      [{ type: 'reopen', opener: false }, false],
+    ]),
+    [false, true, true, true, true],
+  );
+  // Set on top by the person while its opener floated, then off: the opener's float is gone too.
+  assert.deepEqual(
+    layers([
+      [{ type: 'open', opener: true }, true],
+      [{ type: 'toggle', on: true }, true],
+      [{ type: 'toggle', on: false }, true],
+      [{ type: 'relayer' }, true],
+    ]),
+    [true, true, false, false],
+  );
+});
+
+test('an ordinary window opened from a floating card is kept clear of it (#523)', () => {
+  const screen = { x: 0, y: 25, width: 1440, height: 875 };
+  const manager = { width: 960, height: 600 };
+  const min = { width: 560, height: 320 };
+  // A preview card in the middle: no side has room even for the minimum, no other display.
+  const middle = { x: 480, y: 80, width: 480, height: 760 };
+  const stuck = popupPlacement(middle, screen, manager, { min, avoid: true });
+  assert.equal(stuck.covered, true);
+  // Not asked to avoid it (the window floats too): the usual spot, overlapping as before.
+  const usual = popupPlacement(middle, screen, manager, { min });
+  assert.equal(usual.covered, false);
+  assert.equal(rectsOverlap(usual.bounds, middle), true);
+  assert.deepEqual(stuck.bounds, usual.bounds);
+  // Another display: opened there, clear of the card.
+  const second = { x: 1440, y: 0, width: 1920, height: 1055 };
+  const moved = popupPlacement(middle, screen, manager, { min, avoid: true, others: [second] });
+  assert.equal(moved.covered, false);
+  assert.equal(rectsOverlap(moved.bounds, middle), false);
+  assert.ok(
+    moved.bounds.x >= second.x && moved.bounds.x + moved.bounds.width <= second.x + second.width,
+  );
+  // A card to the left: no room for the full size beside it, so it opens narrower on its right.
+  const left = { x: 100, y: 80, width: 480, height: 760 };
+  const beside = popupPlacement(left, screen, manager, { min, avoid: true });
+  assert.equal(beside.covered, false);
+  assert.equal(rectsOverlap(beside.bounds, left), false);
+  assert.equal(beside.bounds.x, left.x + left.width + 8);
+  assert.equal(beside.bounds.x + beside.bounds.width <= screen.x + screen.width, true);
+  assert.ok(beside.bounds.width >= min.width && beside.bounds.width < manager.width);
+  assert.equal(beside.bounds.height, manager.height);
+  // On the right: narrower on its left, flush against it.
+  const rightCard = { x: 860, y: 80, width: 480, height: 760 };
+  const onLeft = popupPlacement(rightCard, screen, manager, { min, avoid: true });
+  assert.equal(rectsOverlap(onLeft.bounds, rightCard), false);
+  assert.equal(onLeft.bounds.x + onLeft.bounds.width, rightCard.x - 8);
+  // Room beside it already: the usual spot, full size.
+  const small = { x: 100, y: 80, width: 320, height: 400 };
+  const plain = popupPlacement(small, screen, manager, { min, avoid: true });
+  assert.deepEqual(plain.bounds, popupPlacement(small, screen, manager, { min }).bounds);
+  assert.equal(plain.bounds.width, manager.width);
+  // Stepped aside from the same kind's windows, still clear of the card.
+  const again = popupPlacement(left, screen, manager, {
+    min,
+    avoid: true,
+    occupied: [beside.bounds],
+  });
+  assert.equal(rectsOverlap(again.bounds, left), false);
+  assert.notDeepEqual(again.bounds, beside.bounds);
 });
 
 test('with the setting on, terminal windows float only when their opener floats (#523)', () => {
