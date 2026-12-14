@@ -87,7 +87,7 @@ import {
   rereadsOnReopen,
   type ReaderTarget,
 } from '../src/shared/bookmark-window.js';
-import { popupFloats } from '../src/shared/popup-window.js';
+import { popupFloats, termFollowsOpener } from '../src/shared/popup-window.js';
 import { parseShellWindowTarget } from '../src/shared/shell-window.js';
 import { parseShellCommand, validShellInput } from '../src/shared/mini-shell.js';
 import { shellFolders } from '../src/shared/term-add.js';
@@ -331,13 +331,17 @@ else {
       secure,
       blurred: () => cards.recheck(),
     });
-    // The built-in terminal's windows (#401): a view of one session each.
+    // The built-in terminal's windows (#401): a view of one session each. Like the manager, an
+    // ordinary window whatever opened it, unless 'Keep terminal windows above other windows' is
+    // on (#523): then it floats like the window it was opened from.
+    const termFollows = () => termFollowsOpener(delivery.latest?.preferences);
     termWindows = new TermWindows({
       index,
       preload: path.join(__dirname, 'preload.cjs'),
       dir: process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
       secure,
       blurred: () => cards.recheck(),
+      followsOpener: termFollows,
     });
     // The terminal manager: the same view, one session at a time, chosen in its own list.
     termManager = new TermManagerWindow({
@@ -346,6 +350,7 @@ else {
       dir: process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
       secure,
       blurred: () => cards.recheck(),
+      followsOpener: termFollows,
     });
     // The bookmark reader's windows read the office like the other windows: snapshots too.
     readerWindows = new ReaderWindows({
@@ -410,6 +415,17 @@ else {
       termManager.closeAll();
       readerWindows.closeAll();
     };
+    // Settings › 터미널 › 'Keep terminal windows above other windows' (#523): the open terminal
+    // windows and manager follow a change right away. Read after delivery holds the snapshot
+    // (the windows' own `followsOpener` reads `delivery.latest`).
+    let termOnTop = termFollowsOpener(null);
+    const followTermLayer = (s: Snapshot) => {
+      const next = termFollowsOpener(s.preferences);
+      if (next === termOnTop) return;
+      termOnTop = next;
+      termWindows.relayer();
+      termManager.relayer();
+    };
     // Settings › Look › Glass: cards on the clearer glass while the person set their own level.
     let material = cardMaterial(null);
     const followGlass = (s: Snapshot) => {
@@ -438,6 +454,7 @@ else {
       followGlass(s);
       restorePinned(s);
       delivery.publish(s, windows());
+      followTermLayer(s);
       builtinPrefsChanged?.();
       notifier.observe(s);
     };
@@ -449,6 +466,7 @@ else {
         hidePopups(delivery.latest!);
         followGlass(delivery.latest!);
         restorePinned(delivery.latest!);
+        followTermLayer(delivery.latest!);
         builtinPrefsChanged?.();
         notifier.observe(delivery.latest!);
       }
@@ -1339,7 +1357,11 @@ function setupBuiltinViews(
       if (!sender.isDestroyed()) sender.send('office:term-lost', viewId);
     },
   });
-  /** Beside the window in front, floating if that one does (as every popup opens). */
+  /**
+   * Beside the window in front. `float`: whether that one floats (as every popup opens); the
+   * terminal's windows follow it only with 'Keep terminal windows above other windows' on, else
+   * they open as ordinary windows (#523, `followsOpener` in `PopupWindows`).
+   */
   const placement = () => {
     const from = BrowserWindow.getFocusedWindow() ?? main;
     const shown = !!from && !from.isDestroyed();

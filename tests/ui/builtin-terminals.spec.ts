@@ -254,6 +254,21 @@ test('a new session opens its window by default; off, it starts hidden', async (
   });
 });
 
+test('terminal windows are ordinary windows by default; the setting keeps them above (#523)', async ({
+  page,
+}) => {
+  await setup(page);
+  const toggle = page
+    .locator('[data-setting="builtin-terminal-on-top"]')
+    .getByRole('switch', { name: '터미널 창을 다른 창 위에 띄우기' });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  expect(await page.evaluate(() => (window as any).saved)).toContainEqual({
+    builtinTerminalOnTop: true,
+  });
+});
+
 test('the terminal manager preview is a display setting: the latest message by default', async ({
   page,
 }) => {
@@ -322,6 +337,7 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
     'builtin-terminal',
     'builtin-terminal-window',
     'builtin-terminal-open-in',
+    'builtin-terminal-on-top',
     'builtin-terminal-preview',
     'term-font-size',
     'term-theme',

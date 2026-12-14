@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {
   floatLayer,
   popupFloats,
+  popupLayerFloats,
   popupOpenPlan,
-  popupReopenFloats,
   popupWindowBounds,
   readWindowSize,
+  termFollowsOpener,
 } from '../src/shared/popup-window.js';
 import { shellWindowBounds, SHELL_WINDOW_SIZE } from '../src/shared/shell-window.js';
 import {
@@ -83,12 +84,54 @@ test('a floating window sits at the preview level on every Space; an ordinary on
 });
 
 test('a popup asked again keeps its own on-top choice unless a floating window asks', () => {
+  // `own`: the person's header toggle; `opener`: a floating window opened or asked for it since.
   // Set on top by the person: asked again from the big office, it stays on top.
-  assert.equal(popupReopenFloats(true, false), true);
+  assert.equal(popupLayerFloats({ own: true, opener: false }, true), true);
   // Set back to an ordinary window: a floating card asking again floats it (not hidden behind).
-  assert.equal(popupReopenFloats(false, true), true);
-  assert.equal(popupReopenFloats(false, false), false);
-  assert.equal(popupReopenFloats(true, true), true);
+  assert.equal(popupLayerFloats({ own: false, opener: true }, true), true);
+  assert.equal(popupLayerFloats({ own: false, opener: false }, true), false);
+  assert.equal(popupLayerFloats({ own: true, opener: true }, true), true);
+});
+
+test('terminal windows are ordinary by default: they never float for their opener (#523)', () => {
+  for (const prefs of [undefined, null, {}, { builtinTerminalOnTop: false }])
+    assert.equal(termFollowsOpener(prefs), false);
+  const follow = termFollowsOpener({});
+  // Opened from a floating popup card or mini window: still an ordinary window.
+  assert.equal(popupLayerFloats({ own: false, opener: true }, follow), false);
+  assert.equal(popupLayerFloats({ own: false, opener: false }, follow), false);
+  // A float its opener gave while the setting was on: cleared once it is off (`relayer`, reuse).
+  assert.equal(popupLayerFloats({ own: false, opener: true }, termFollowsOpener({})), false);
+  // The window's own on-top toggle still keeps it on top.
+  assert.equal(popupLayerFloats({ own: true, opener: false }, follow), true);
+});
+
+test('with the setting on, terminal windows float only when their opener floats (#523)', () => {
+  const follow = termFollowsOpener({ builtinTerminalOnTop: true });
+  assert.equal(follow, true);
+  // From a floating popup card / mini window (`popupFloats`): floats.
+  assert.equal(
+    popupLayerFloats(
+      { own: false, opener: popupFloats({ main: false, alwaysOnTop: true }) },
+      follow,
+    ),
+    true,
+  );
+  // From the big office or an ordinary window: an ordinary window.
+  assert.equal(
+    popupLayerFloats(
+      { own: false, opener: popupFloats({ main: true, alwaysOnTop: true }) },
+      follow,
+    ),
+    false,
+  );
+  assert.equal(
+    popupLayerFloats(
+      { own: false, opener: popupFloats({ main: false, alwaysOnTop: false }) },
+      follow,
+    ),
+    false,
+  );
 });
 
 test('opening by key brings the open one forward, else makes one (closing the oldest at max)', () => {

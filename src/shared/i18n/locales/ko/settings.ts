@@ -298,6 +298,9 @@ export const settings: Messages['settings'] = {
     '관리 창은 창 하나에서 보고 있는 세션만 그려 가벼워요. 개별 창은 세션마다 창을 하나씩 띄워요.',
   builtinOpenInManager: '관리 창에서',
   builtinOpenInWindow: '개별 창으로',
+  builtinOnTop: '터미널 창을 다른 창 위에 띄우기',
+  builtinOnTopHint:
+    '켜면 떠 있는 팝업 카드나 미니 창에서 연 관리 창·개별 창이 그 창처럼 다른 창 위에, 모든 데스크탑에 떠요. 끄면 보통 창으로 열려 다른 창에 가려질 수 있고 지금 데스크탑에만 있어요. 창 머리줄의 ‘맨 위에 두기’는 그대로 쓸 수 있어요.',
   builtinPreview: '관리 창 미리보기',
   builtinPreviewHint:
     '보고 있지 않은 세션 아래에 보여줄 내용이에요. 마지막 메시지는 대화가 연결된 세션의 최근 답을, 연결된 대화가 없으면 화면 몇 줄을 보여줘요.',

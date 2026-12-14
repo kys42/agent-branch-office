@@ -96,12 +96,25 @@ export function floatLayer(float: boolean) {
 }
 
 /**
- * Whether a popup brought forward again floats: asked again from a window that floats (a preview
- * card), it floats too so it is not hidden behind that window; otherwise it keeps what it has,
- * the person's own on-top choice included.
+ * Whether an open popup floats now (#523): the person's own on-top choice (its header toggle),
+ * else what its openers asked — but only for a kind that follows its opener. Every popup kind
+ * follows it except the built-in terminal's windows, which do only with 'Keep terminal windows
+ * above other windows' on (`termFollowsOpener`).
  */
-export function popupReopenFloats(current: boolean, opener: boolean) {
-  return current || opener;
+export function popupLayerFloats(
+  e: { own: boolean; opener: boolean },
+  followOpener: boolean,
+): boolean {
+  return e.own || (followOpener && e.opener);
+}
+
+/**
+ * Whether the built-in terminal's windows (the terminal manager, a session's own window) float
+ * like the window they were opened from (#523). Missing or off: they are ordinary windows (not
+ * on top, this Space only), whatever opened them.
+ */
+export function termFollowsOpener(prefs?: { builtinTerminalOnTop?: boolean } | null): boolean {
+  return prefs?.builtinTerminalOnTop === true;
 }
 
 /**

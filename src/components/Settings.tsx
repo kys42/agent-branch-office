@@ -671,6 +671,26 @@ export function Settings({
           {terminalSend !== undefined &&
             !isWindows &&
             snapshot.preferences?.builtinTerminal === true && (
+              <div className="setting-row" data-setting="builtin-terminal-on-top">
+                <Layers size={18} />
+                <div>
+                  <b>{s.builtinOnTop}</b>
+                  <p>{s.builtinOnTopHint}</p>
+                </div>
+                <Toggle
+                  checked={snapshot.preferences?.builtinTerminalOnTop === true}
+                  label={s.builtinOnTop}
+                  onChange={() =>
+                    onPrefs({
+                      builtinTerminalOnTop: snapshot.preferences?.builtinTerminalOnTop !== true,
+                    })
+                  }
+                />
+              </div>
+            )}
+          {terminalSend !== undefined &&
+            !isWindows &&
+            snapshot.preferences?.builtinTerminal === true && (
               <div className="setting-row" data-setting="builtin-terminal-preview">
                 <SquareTerminal size={18} />
                 <div>

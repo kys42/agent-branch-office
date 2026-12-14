@@ -11,8 +11,8 @@ import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { clampInto, type Rect } from '../src/shared/dock-geometry.js';
 import {
   floatLayer,
+  popupLayerFloats,
   popupOpenPlan,
-  popupReopenFloats,
   popupWindowBounds,
   readWindowSize,
   type WindowSize,
@@ -45,6 +45,11 @@ export interface PopupOptions {
   blurred?: () => void;
   /** A window was made (e.g. to deliver snapshots to it). */
   created?: (window: BrowserWindow) => void;
+  /**
+   * Whether this kind's windows float like the window they were opened from (read at each open
+   * and `relayer`). Missing: always. The built-in terminal's follow a setting (#523).
+   */
+  followsOpener?: () => boolean;
 }
 
 interface Entry<Target> {
@@ -53,10 +58,14 @@ interface Entry<Target> {
   key: string;
   target: Target;
   /**
-   * Stays on top: at first like the window it was opened from (cards, the desk dock), then as
-   * the person sets it with the window's own toggle (`setOnTop`).
+   * Stays on top now (`popupLayerFloats`): at first like the window it was opened from (cards,
+   * the desk dock), then as the person sets it with the window's own toggle (`setOnTop`).
    */
   float: boolean;
+  /** The person set it on top with its own toggle (and has not set it back since). */
+  own: boolean;
+  /** A floating window opened it (or asked for it again) since the person last chose. */
+  opener: boolean;
   placed: WindowSize;
   /** Take the person's focus once loaded (opened by a click, not in a quiet run). */
   steal: boolean;
@@ -151,6 +160,10 @@ export class PopupWindows<Target> {
     e.window.webContents.focus();
     e.steal = false;
   }
+  /** What `e` should be now: the person's choice, else its openers' if this kind follows them. */
+  private layer(e: Entry<Target>) {
+    return popupLayerFloats(e, this.options.followsOpener?.() ?? true);
+  }
   private setFloat(e: Entry<Target>, float: boolean) {
     const changed = e.float !== float;
     e.float = float;
@@ -181,7 +194,11 @@ export class PopupWindows<Target> {
     const plan = popupOpenPlan(this.live(), key, this.kind.max);
     if ('focus' in plan) {
       const open = plan.focus;
-      this.setFloat(open, popupReopenFloats(open.float, float));
+      // Asked again from a floating window, it floats too (when this kind follows its opener);
+      // otherwise it keeps what it has, the person's own choice included. A float its openers
+      // gave while this kind no longer follows them is cleared here (#523).
+      open.opener ||= float;
+      this.setFloat(open, this.layer(open));
       open.steal = !inactive;
       open.inactive = inactive;
       if (open.ready) this.present(open);
@@ -226,6 +243,8 @@ export class PopupWindows<Target> {
       key,
       target,
       float: false,
+      own: false,
+      opener: float,
       placed: { width: bounds.width, height: bounds.height },
       steal: !inactive,
       ready: false,
@@ -234,7 +253,7 @@ export class PopupWindows<Target> {
     this.entries.add(e);
     this.options.secure(window);
     this.options.created?.(window);
-    this.setFloat(e, float);
+    this.setFloat(e, this.layer(e));
     window.on('blur', () => this.options.blurred?.());
     window.on('closed', () => {
       this.entries.delete(e);
@@ -281,8 +300,21 @@ export class PopupWindows<Target> {
    */
   setOnTop(sender: WebContents, on: boolean) {
     const e = this.require(sender);
+    e.own = on;
+    e.opener = false;
     this.setFloat(e, on);
     return e.float;
+  }
+  /**
+   * Layers every open window again by `followsOpener` (its setting changed, #523): off, a float
+   * only its opener gave is cleared; on, a window a floating window opened floats again. The
+   * person's own on-top choice stays. Never shows or focuses a window.
+   */
+  relayer() {
+    for (const e of this.live()) {
+      const next = this.layer(e);
+      if (next !== e.float) this.setFloat(e, next);
+    }
   }
   /** Whether that window (of this kind only) stays on top now. */
   onTop(sender: WebContents) {
