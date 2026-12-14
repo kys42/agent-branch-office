@@ -88,6 +88,33 @@ function stepAside(
   return ok(base) ? base : null;
 }
 
+/**
+ * The size a popup window remembers for later windows after a resize: only one the person made.
+ * A move the app makes itself (kept clear of its opener, back inside a display) first records
+ * its new size as `placed`, so a window narrowed to fit beside a card never narrows the next
+ * ones (#523). Null: nothing to remember.
+ */
+export function popupResizeToRemember(placed: WindowSize, now: WindowSize): WindowSize | null {
+  return now.width === placed.width && now.height === placed.height
+    ? null
+    : { width: now.width, height: now.height };
+}
+
+/**
+ * Who opened a terminal window, read when it was asked for (before any lookup), not whatever has
+ * the focus once the window opens (#523): `asked`, the window in front then (none: `fallback`,
+ * the big office). Only a request in the foreground may put that opener away when the new
+ * window could only sit under it; an inactive one (a view put back after a daemon handover)
+ * never puts anything away.
+ */
+export function popupOpener<W>(
+  asked: W | null,
+  fallback: W,
+  inactive: boolean,
+): { from: W; putAway: W | null } {
+  return { from: asked ?? fallback, putAway: inactive ? null : asked };
+}
+
 /** Whether two rectangles share any area (touching edges do not). */
 export function rectsOverlap(a: Rect, b: Rect) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;

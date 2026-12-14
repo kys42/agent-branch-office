@@ -6,7 +6,9 @@ import {
   popupLayerFloats,
   popupLayerStep,
   popupOpenPlan,
+  popupOpener,
   popupPlacement,
+  popupResizeToRemember,
   rectsOverlap,
   type PopupLayer,
   type PopupLayerEvent,
@@ -277,4 +279,36 @@ test('the desktop app reads a bookmark in a window; the web preview and the demo
   assert.equal(readerOpens({ windows: true, demo: false }), 'window');
   assert.equal(readerOpens({ windows: true, demo: true }), 'modal');
   assert.equal(readerOpens({ windows: false, demo: false }), 'modal');
+});
+
+test('the opener is the window that asked, and only a foreground request puts it away (#523)', () => {
+  const card = { name: 'card the person clicked' };
+  const office = { name: 'big office' };
+  // Read before the session lookup: the card that asked, not one the focus moved to meanwhile.
+  const asked = popupOpener<{ name: string }>(card, office, false);
+  assert.equal(asked.from, card);
+  assert.equal(asked.putAway, card);
+  // An inactive request (a view put back after a daemon handover): placed, but puts nothing away.
+  const quiet = popupOpener<{ name: string }>(card, office, true);
+  assert.equal(quiet.from, card);
+  assert.equal(quiet.putAway, null);
+  // Nothing in front: beside the big office, and nothing to put away.
+  const none = popupOpener<{ name: string }>(null, office, false);
+  assert.equal(none.from, office);
+  assert.equal(none.putAway, null);
+});
+
+test("a size the app gave a window is never remembered for later ones; the person's is (#523)", () => {
+  // Narrowed beside a card (the app records it as placed first): its resize saves nothing.
+  const narrowed = { width: 852, height: 600 };
+  assert.equal(popupResizeToRemember(narrowed, narrowed), null);
+  // The person drags it wider: remembered.
+  assert.deepEqual(popupResizeToRemember(narrowed, { width: 1000, height: 600 }), {
+    width: 1000,
+    height: 600,
+  });
+  assert.deepEqual(popupResizeToRemember(narrowed, { width: 852, height: 640 }), {
+    width: 852,
+    height: 640,
+  });
 });

@@ -14,6 +14,7 @@ import {
   popupLayerStep,
   popupOpenPlan,
   popupPlacement,
+  popupResizeToRemember,
   readWindowSize,
   rectsOverlap,
   type PopupLayerEvent,
@@ -233,14 +234,15 @@ export class PopupWindows<Target> {
       this.step(open, { type: 'reopen', opener: float });
       // An ordinary window under the floating window asking for it: moved clear of it if it can
       // be, else that opener may go (#523). Elsewhere, it stays where the person left it.
+      // Never on an inactive request (a view put back after a handover): nothing asked for it.
       const now = open.window.isDestroyed() ? null : open.window.getBounds();
-      if (now && float && !open.float && rectsOverlap(now, anchor)) {
+      if (now && !inactive && float && !open.float && rectsOverlap(now, anchor)) {
         const others = this.windows()
           .filter((w) => w !== open.window)
           .map((w) => w.getBounds());
         const spot = this.place(anchor, now, true, others);
         if (spot.covered) covered?.();
-        else open.window.setBounds(spot.bounds);
+        else this.moveTo(open, spot.bounds);
       }
       open.steal = !inactive;
       open.inactive = inactive;
@@ -313,9 +315,10 @@ export class PopupWindows<Target> {
     const persist = () => {
       if (window.isDestroyed()) return;
       const [width, height] = window.getSize();
-      if (width === e.placed.width && height === e.placed.height) return;
-      e.placed = { width, height };
-      this.size = { width, height };
+      const remember = popupResizeToRemember(e.placed, { width, height });
+      if (!remember) return;
+      e.placed = remember;
+      this.size = remember;
       void this.saveSize().catch((error) => console.error(`${this.kind.label} size:`, error));
     };
     window.webContents.once('did-finish-load', () => {
@@ -378,9 +381,18 @@ export class PopupWindows<Target> {
   reseat() {
     for (const e of this.live()) {
       const bounds = e.window.getBounds();
-      const fit = clampInto(bounds, screen.getDisplayMatching(bounds).workArea);
-      e.placed = { width: fit.width, height: fit.height };
-      e.window.setBounds(fit);
+      this.moveTo(e, clampInto(bounds, screen.getDisplayMatching(bounds).workArea));
     }
+  }
+  /**
+   * Moves a window where the app put it (not the person): the size it ends up at is recorded as
+   * placed, so its `resize` never saves it as the size of later windows (`popupResizeToRemember`).
+   */
+  private moveTo(e: Entry<Target>, bounds: Rect) {
+    if (e.window.isDestroyed()) return;
+    e.placed = { width: bounds.width, height: bounds.height };
+    e.window.setBounds(bounds);
+    const [width, height] = e.window.getSize();
+    e.placed = { width, height };
   }
 }

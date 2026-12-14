@@ -87,7 +87,7 @@ import {
   rereadsOnReopen,
   type ReaderTarget,
 } from '../src/shared/bookmark-window.js';
-import { popupFloats, termFollowsOpener } from '../src/shared/popup-window.js';
+import { popupFloats, popupOpener, termFollowsOpener } from '../src/shared/popup-window.js';
 import { parseShellWindowTarget } from '../src/shared/shell-window.js';
 import { parseShellCommand, validShellInput } from '../src/shared/mini-shell.js';
 import { shellFolders } from '../src/shared/term-add.js';
@@ -1362,27 +1362,34 @@ function setupBuiltinViews(
    * terminal's windows follow it only with 'Keep terminal windows above other windows' on, else
    * they open as ordinary windows (#523, `followsOpener` in `PopupWindows`).
    */
-  const placement = () => {
-    const from = BrowserWindow.getFocusedWindow() ?? main;
+  /**
+   * The window that asked, read before any lookup (`popupOpener`): the focus may move meanwhile,
+   * and the window it lands on is not the opener.
+   */
+  const asking = (inactive: boolean) =>
+    popupOpener(BrowserWindow.getFocusedWindow(), main, inactive);
+  const placement = ({ from, putAway }: ReturnType<typeof asking>) => {
     const shown = !!from && !from.isDestroyed();
     return {
       anchor: shown ? from.getBounds() : screen.getPrimaryDisplay().workArea,
       float: shown && popupFloats({ main: from === main, alwaysOnTop: from.isAlwaysOnTop() }),
-      // Only placeable under the floating card that opened it: a passing preview card goes
-      // (as after a terminal jump); a card the person pinned stays (#523).
+      // Only placeable under the floating card that asked for it: that card goes if it is a
+      // passing preview (as after a terminal jump); a pinned card stays. Never on an inactive
+      // request, and never another card the focus moved to (#523).
       covered: () => {
-        if (shown) cards.putAwayFor(from);
+        if (putAway && !putAway.isDestroyed()) cards.putAwayFor(putAway);
       },
     };
   };
   /** A session's own window (refused while hidden, or once the session is gone). */
   const showWindow = async (session: string, inactive = false) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
+    const asked = asking(inactive);
     const stats = await builtin.session(session).catch(() => null);
     if (!stats) throw new TerminalFocusError(m().shell.gone);
     // Hidden while it was looked up: its title and folder never show after that.
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
-    const { anchor, float, covered } = placement();
+    const { anchor, float, covered } = placement(asked);
     termWindows.open(session, { session, title: termTitle(stats), cwd: stats.cwd }, anchor, {
       float,
       inactive,
@@ -1402,8 +1409,9 @@ function setupBuiltinViews(
   /** The terminal manager, showing `session` when one is named (refused while hidden). */
   const showManager = async (session?: string, inactive = false) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
+    const asked = asking(inactive);
     const target = session ? await managerSelect(managerDeps, session) : undefined;
-    const { anchor, float, covered } = placement();
+    const { anchor, float, covered } = placement(asked);
     termManager.show(anchor, target, { float, inactive, covered });
     return m().desktop.terminal.builtinOpened;
   };
