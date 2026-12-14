@@ -314,8 +314,8 @@ test('stable: a latest release without this Mac’s DMG falls back to the newest
   assert.deepEqual(fits.urls, ['releases/latest']);
 });
 
-test('the list is paged a few times at most, and stops once nothing is newer', async () => {
-  // 40 x64-only previews push the first arm64 build to page 2.
+test('the list is read to its end or the page cap, keeping the best fit across pages', async () => {
+  // 40 x64-only previews push the first arm64 build to page 2; the list ends on page 3.
   const previews = Array.from({ length: 40 }, (_, i) => x64Only(`v0.2.0-preview.${40 - i}`));
   const paged = api(null, [...previews, item('v0.1.5'), ...older(30)]);
   const check = releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
@@ -323,8 +323,24 @@ test('the list is paged a few times at most, and stops once nothing is newer', a
     request: paged.request,
   });
   assert.equal((await check.startup())?.version, '0.1.5');
-  assert.deepEqual(paged.urls, ['releases?per_page=30&page=1', 'releases?per_page=30&page=2']);
-  // Never an arm64 build: three pages, then give up without claiming "up to date".
+  assert.deepEqual(paged.urls, [
+    'releases?per_page=30&page=1',
+    'releases?per_page=30&page=2',
+    'releases?per_page=30&page=3',
+  ]);
+  // Not semver-sorted: a higher fitting release on a later page wins over an earlier find.
+  const unsorted = api(null, [item('v0.1.5'), ...older(29), item('v0.1.9'), item('v0.1.7')]);
+  const best = releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
+    ...mac,
+    request: unsorted.request,
+  });
+  assert.deepEqual(await best.now(), {
+    status: 'available',
+    version: '0.1.9',
+    url: page('v0.1.9'),
+  });
+  assert.equal(unsorted.urls.length, 2);
+  // Never an arm64 build: three full pages, then give up without claiming "up to date".
   const none = api(
     null,
     Array.from({ length: 200 }, (_, i) => x64Only(`v0.2.0-preview.${200 - i}`)),
@@ -336,13 +352,55 @@ test('the list is paged a few times at most, and stops once nothing is newer', a
   assert.deepEqual(await gaveUp.now(), { status: 'inconclusive' });
   assert.equal(none.urls.length, 3);
   assert.equal(await gaveUp.startup(), null);
-  // A page with nothing newer than this build ends the search.
+  // Older releases only, read to the end: up to date.
   const stale = api(null, older(40));
-  await releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
-    ...mac,
-    request: stale.request,
-  }).now();
-  assert.deepEqual(stale.urls, ['releases?per_page=30&page=1']);
+  assert.deepEqual(
+    await releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
+      ...mac,
+      request: stale.request,
+    }).now(),
+    { status: 'current' },
+  );
+  assert.equal(stale.urls.length, 2);
+});
+
+test('a page none of whose entries read as releases fails; one odd entry does not', async () => {
+  const prefs = () => ({ updatePreviewChannel: true });
+  const junk = api(null, [{ tag_name: 1 }, { nope: true }]);
+  await assert.rejects(releaseChecker('0.1.0', prefs, { ...mac, request: junk.request }).now());
+  const mixed = api(null, [{ nope: true }, item('v0.2.0-preview.1')]);
+  assert.equal(
+    (await releaseChecker('0.1.0', prefs, { ...mac, request: mixed.request }).now()).status,
+    'available',
+  );
+  // An empty list is simply no release.
+  const empty = api(null, []);
+  assert.deepEqual(await releaseChecker('0.1.0', prefs, { ...mac, request: empty.request }).now(), {
+    status: 'current',
+  });
+});
+
+test('check now with preferences unread fails instead of falling back to stable', async () => {
+  let calls = 0;
+  const request = async () => {
+    calls++;
+    return Response.json(item('v0.2.0'));
+  };
+  for (const preferences of [
+    () => undefined,
+    () => null,
+    () => {
+      throw Error('collector down');
+    },
+  ]) {
+    await assert.rejects(releaseChecker('0.1.0', preferences, { ...mac, request }).now());
+  }
+  assert.equal(calls, 0);
+  // Loaded, without the opt-in: the stable channel.
+  assert.equal(
+    (await releaseChecker('0.1.0', () => ({}), { ...mac, request }).now()).status,
+    'available',
+  );
 });
 
 test('a malformed answer fails the manual check; the startup check stays silent', async () => {

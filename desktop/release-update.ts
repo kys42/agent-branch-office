@@ -79,10 +79,10 @@ const PAGES = 3;
  * asked so the person hears it failed.
  *
  * Stable: `releases/latest`. When that release has no installer for this computer, the release
- * list is read for the newest stable one that has. Preview: the release list. The list is read
- * a page at a time (newest first), up to PAGES, stopping at the first page with an answer or
- * with nothing newer than this build. Still newer releases after PAGES, none with this
- * computer's installer: `now()` says it could not tell (`inconclusive`), never "up to date".
+ * list is read for the highest stable one that has. Preview: the release list. The list is read
+ * a page at a time up to PAGES, keeping the best fit across all of them; only a short page
+ * means the whole list was read. Nothing found before the cap: `now()` says it could not tell
+ * (`inconclusive`), never "up to date".
  * A malformed answer is a failed check; the startup check stays silent either way.
  */
 export function releaseChecker(
@@ -120,25 +120,26 @@ export function releaseChecker(
       if (latest.assets.some((a) => fits(a, asset)))
         return pickRelease([latest], current, { preview, asset }) ?? 'current';
     }
+    // The list is newest-created first, not semver order: read it all (up to PAGES) and keep
+    // the best fitting release across every page read.
+    const seen: Release[] = [];
     for (let page = 1; page <= PAGES; page++) {
       const body = await ask(`releases?per_page=${PAGE}&page=${page}`);
-      if (body === none) return 'current';
+      if (body === none) return pickRelease(seen, current, { preview, asset }) ?? 'current';
       const items = z.array(z.unknown()).max(100).parse(body);
-      // One odd entry does not spoil the list; a list that is not a list does (above).
+      // One odd entry does not spoil the list; a list that is not a list does (above), and so
+      // does a page where not one entry reads as a release.
       const list = items.flatMap((item) => {
         const parsed = release.safeParse(item);
         return parsed.success ? [parsed.data] : [];
       });
-      const found = pickRelease(list, current, { preview, asset });
-      if (found) return found;
-      const newer = list.some((r) => {
-        const version = valid(r.tag_name);
-        return !!version && gt(version, current);
-      });
-      if (items.length < PAGE || !newer) return 'current';
+      if (items.length && !list.length) throw Error('Unreadable release list');
+      seen.push(...list);
+      // A short page is the end of the list: the search is complete.
+      if (items.length < PAGE) return pickRelease(seen, current, { preview, asset }) ?? 'current';
     }
-    // Every page still had newer releases, none with this computer's installer.
-    return 'inconclusive';
+    // Stopped at the cap on a full page: there may be more. Offer what was found, else say so.
+    return pickRelease(seen, current, { preview, asset }) ?? 'inconclusive';
   }
   async function readPrefs(): Promise<ReleasePrefs> {
     try {
@@ -168,7 +169,11 @@ export function releaseChecker(
     async now(): Promise<ReleaseCheck> {
       // No installer is published for this platform, or the build has no comparable version.
       if (!checkable) return { status: 'unavailable' };
-      const preview = wantsPreviewUpdates(await readPrefs());
+      // Asked for: the channel must be known. Preferences unread (or unreadable) is a failed
+      // check, never a silent fall back to the stable channel.
+      const prefs = await preferences();
+      if (!prefs) throw Error('Preferences not loaded');
+      const preview = wantsPreviewUpdates(prefs);
       const outcome = await fetchRelease(preview);
       if (outcome === 'inconclusive') return { status: 'inconclusive' };
       const answer = outcome === 'current' ? null : outcome;
