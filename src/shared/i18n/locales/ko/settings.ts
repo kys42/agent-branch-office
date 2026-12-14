@@ -328,7 +328,17 @@ export const settings: Messages['settings'] = {
     title: '업데이트',
     startupCheck: '시작할 때 새 버전 확인',
     startupCheckHint:
-      '설치한 앱을 열 때 GitHub에 새 정식 버전이 나왔는지 한 번 물어봐요. 사무실 정보는 보내지 않고, 끄면 아무 요청도 하지 않아요.',
+      '설치한 앱을 열 때 GitHub에 새 버전이 나왔는지 한 번 물어봐요. 사무실 정보는 보내지 않고, 끄면 아무 요청도 하지 않아요.',
+    preview: '미리보기 업데이트도 받기',
+    previewHint:
+      '정식 버전 사이에 나오는 미리보기 빌드도 알려 줘요. 새 기능을 먼저 써 볼 수 있지만 덜 다듬어졌을 수 있어요.',
+    checkNow: '업데이트 확인',
+    checkNowHint: '시작할 때 확인을 꺼 둬도 지금 한 번 물어봐요. 사무실 정보는 보내지 않아요.',
+    checkButton: '지금 확인',
+    checking: '확인하는 중…',
+    upToDate: '최신 버전이에요.',
+    available: (version) => `새 버전 ${version}가 있어요.`,
+    failed: 'GitHub에 물어보지 못했어요. 잠시 뒤 다시 해 보세요.',
   },
   notifications: {
     title: '알림',

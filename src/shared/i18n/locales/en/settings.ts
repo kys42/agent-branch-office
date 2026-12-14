@@ -340,7 +340,18 @@ export const settings = {
     title: 'Updates',
     startupCheck: 'Check for a new version on launch',
     startupCheckHint:
-      'When the installed app opens, it asks GitHub once whether a newer stable release is out, without sending any office data. Turn this off and no request is made.',
+      'When the installed app opens, it asks GitHub once whether a newer release is out, without sending any office data. Turn this off and no request is made.',
+    preview: 'Also get preview updates',
+    previewHint:
+      'Also tells you about preview builds released between stable versions. You get new features sooner, but they may be less polished.',
+    checkNow: 'Check for updates',
+    checkNowHint:
+      'Asks GitHub once right now, even with the launch check off. No office data is sent.',
+    checkButton: 'Check now',
+    checking: 'Checking…',
+    upToDate: "You're up to date.",
+    available: (version: string) => `Version ${version} is available.`,
+    failed: "Couldn't reach GitHub. Try again in a moment.",
   },
   /** Desktop only (#229). */
   notifications: {

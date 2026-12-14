@@ -15,13 +15,28 @@ export function releaseStem(version, arch, commit) {
   return `Agent-Branch-Office-${version}-macOS-${arch}-${commit.slice(0, 7)}`;
 }
 
+/**
+ * The version the packaged app reports (#525). The signed release workflow computes it
+ * (`scripts/release-version.mjs`) and passes AGENT_OFFICE_RELEASE_VERSION, so the committed
+ * tree stays clean; it must be package.json's version or a prerelease of it.
+ */
+export function releaseVersion(pkg, env = process.env) {
+  const version = env.AGENT_OFFICE_RELEASE_VERSION || pkg.version;
+  if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version))
+    throw new Error('Invalid release version.');
+  if (version !== pkg.version && !version.startsWith(`${pkg.version}-`))
+    throw new Error(`Release version ${version} does not match package.json ${pkg.version}.`);
+  return version;
+}
+
 export function releaseInfo(pkg, arch) {
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const sourceCommit = git('rev-parse', 'HEAD');
-  releaseStem(pkg.version, arch, sourceCommit);
+  const version = releaseVersion(pkg);
+  releaseStem(version, arch, sourceCommit);
   return {
     product: pkg.productName,
-    version: pkg.version,
+    version,
     platform: 'darwin',
     arch,
     electronVersion: pkg.devDependencies.electron,

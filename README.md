@@ -176,7 +176,7 @@ open "release/Agent Office-darwin-arm64/Agent Office.app"
 
 See [macOS release setup](docs/development/MACOS-RELEASE.md) for the owner-approved signing workflow and packaging checks.
 
-On startup, the packaged desktop app checks GitHub for a newer stable release. The banner opens the release page, or you can skip that version. Installation is manual. To stop the check entirely, turn off **Settings › General › Updates › Check for a new version on launch**; while it is off, no request is sent.
+On startup, the packaged desktop app checks GitHub for a newer stable release with a DMG for your Mac. The banner opens the release page, or you can skip that version. Installation is manual. Turn on **Settings › General › Updates › Also get preview updates** to also hear about preview pre-releases, and use **Check now** there to ask right away. To stop the startup check entirely, turn off **Check for a new version on launch**; while it is off, no request is sent unless you press Check now.
 
 Just want to look around? Run only the UI with **synthetic demo data** (no collector):
 

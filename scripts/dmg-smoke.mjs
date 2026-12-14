@@ -35,6 +35,22 @@ try {
     await readFile(path.join(installed, 'Contents/Resources/release.json'), 'utf8'),
   );
   assert.deepEqual(actual, info, 'Installed artifact metadata matches the package');
+  // The signed release workflow tags the Release with this version (#525): the app must say so.
+  const bundleVersion = execFileSync(
+    'plutil',
+    [
+      '-extract',
+      'CFBundleShortVersionString',
+      'raw',
+      '-o',
+      '-',
+      path.join(installed, 'Contents/Info.plist'),
+    ],
+    { encoding: 'utf8' },
+  ).trim();
+  assert.equal(bundleVersion, actual.version, 'Installed app reports the release version');
+  if (process.env.AGENT_OFFICE_RELEASE_VERSION)
+    assert.equal(actual.version, process.env.AGENT_OFFICE_RELEASE_VERSION, 'Release version');
   const iconFile = execFileSync(
     'plutil',
     ['-extract', 'CFBundleIconFile', 'raw', '-o', '-', path.join(installed, 'Contents/Info.plist')],
@@ -67,6 +83,7 @@ try {
       installedFromDmg: true,
       appIcon: iconFile,
       sourceCommit: actual.sourceCommit,
+      version: actual.version,
       arch,
       signing: actual.signing,
       notarized: manifest.notarized,

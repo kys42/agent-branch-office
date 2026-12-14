@@ -1,7 +1,7 @@
 {
   "name": "agent-branch-office",
   "productName": "Agent Branch Office",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "A local-first pixel branch office for Claude Code, Codex and OpenClaw sessions",

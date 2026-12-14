@@ -236,6 +236,7 @@ const prefsSchema = z
       .refine((v) => !!parseAccelerator(v))
       .optional(),
     startupUpdateCheck: z.boolean().optional(),
+    updatePreviewChannel: z.boolean().optional(),
     launchDestination: z.enum(LAUNCH_DESTINATIONS).optional(),
     builtinTerminal: z.boolean().optional(),
     builtinTerminalWindow: z.boolean().optional(),

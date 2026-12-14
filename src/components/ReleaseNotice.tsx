@@ -5,8 +5,11 @@ import { useI18n } from '../lib/i18n';
 
 const dismissed = 'office:dismissed-release';
 
-/** `enabled`: Settings › General › Updates. Off asks nothing and hides a notice already shown. */
-export function ReleaseNotice({ enabled }: { enabled: boolean }) {
+/**
+ * `enabled`: Settings › General › Updates. Off asks nothing and hides a notice already shown.
+ * `preview`: the preview channel (#525). Switching it asks again and shows that channel's answer.
+ */
+export function ReleaseNotice({ enabled, preview }: { enabled: boolean; preview: boolean }) {
   const { t } = useI18n();
   const [release, setRelease] = useState<{ version: string; url: string } | null>(null);
   useEffect(() => {
@@ -15,19 +18,19 @@ export function ReleaseNotice({ enabled }: { enabled: boolean }) {
     void api
       .startupRelease?.()
       .then((next) => {
-        if (!active || !next) return;
+        if (!active) return;
         try {
-          if (localStorage.getItem(dismissed) === next.version) return;
+          if (next && localStorage.getItem(dismissed) === next.version) next = null;
         } catch {
           /* Storage may be unavailable. */
         }
-        setRelease(next);
+        setRelease(next ?? null);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [enabled]);
+  }, [enabled, preview]);
   if (!enabled || !release) return null;
   return (
     <div className="release-banner" role="status">

@@ -1,58 +1,130 @@
-import { gt, prerelease, valid } from 'semver';
+import { compare, gt, prerelease, valid } from 'semver';
 import { z } from 'zod';
-import { wantsReleaseCheck } from '../src/shared/release-check.js';
+import { wantsPreviewUpdates, wantsReleaseCheck } from '../src/shared/release-check.js';
 import type { Preferences } from '../src/shared/types.js';
 
 const repository = 'kys42/agent-branch-office';
 const release = z.object({
-  draft: z.literal(false),
-  prerelease: z.literal(false),
+  draft: z.boolean(),
+  prerelease: z.boolean(),
   tag_name: z.string().max(128),
+  assets: z.array(z.object({ name: z.string().max(256), state: z.string().optional() })).max(100),
 });
+type Release = z.infer<typeof release>;
+export type ReleaseUpdate = { version: string; url: string };
 
-type ReleasePrefs = Pick<Preferences, 'startupUpdateCheck'> | null | undefined;
+type ReleasePrefs =
+  Pick<Preferences, 'startupUpdateCheck' | 'updatePreviewChannel'> | null | undefined;
 
 /**
- * One anonymous request per app launch, shared by renderer reloads. No office data leaves the app.
- * `preferences` is read on every ask: with the setting off (or not known yet) nothing is fetched,
- * and a later ask after it is turned on may still check once.
+ * The installer this computer would download (#525): the signed workflow names it
+ * `Agent-Branch-Office-<version>-macOS-<arch>-<commit>.dmg`. Only Mac DMGs are published; the
+ * Windows ZIP of the first preview keeps its own name. Any other platform has none.
  */
-export function startupRelease(
+export function releaseAsset(platform: string, arch: string): RegExp | null {
+  if (!/^[a-z0-9]+$/.test(arch)) return null;
+  if (platform === 'darwin')
+    return new RegExp(`^Agent-(?:Branch-)?Office-[\\w.-]+-macOS-${arch}-[a-f0-9]{7,40}\\.dmg$`);
+  if (platform === 'win32')
+    return new RegExp(`^Agent-(?:Branch-)?Office-[\\w.-]+-Windows-${arch}-[a-f0-9]{7,40}\\.zip$`);
+  return null;
+}
+
+/**
+ * Picks the release to offer, or null. Stable channel: only full releases. Preview channel:
+ * pre-releases too, ordered by semver (0.2.0 > 0.2.0-preview.3 > 0.2.0-preview.2). Either way
+ * a draft, an unparsable tag, a release without this computer's installer, or one not newer
+ * than `current` is never offered. The link is always the official release page.
+ */
+export function pickRelease(
+  releases: readonly Release[],
+  current: string,
+  { preview, asset }: { preview: boolean; asset: RegExp | null },
+): ReleaseUpdate | null {
+  if (!valid(current) || !asset) return null;
+  let best: { version: string; tag: string } | undefined;
+  for (const item of releases) {
+    const version = valid(item.tag_name);
+    if (!version || item.draft) continue;
+    if (!preview && (item.prerelease || prerelease(version))) continue;
+    if (!item.assets.some((a) => (a.state ?? 'uploaded') === 'uploaded' && asset.test(a.name)))
+      continue;
+    if (!gt(version, current)) continue;
+    if (!best || compare(version, best.version) > 0) best = { version, tag: item.tag_name };
+  }
+  return best
+    ? {
+        version: best.version,
+        url: `https://github.com/${repository}/releases/tag/${encodeURIComponent(best.tag)}`,
+      }
+    : null;
+}
+
+/**
+ * Anonymous GitHub release checks; no office data leaves the app. The startup check is one
+ * request per launch and channel, shared by renderer reloads: `preferences` is read on every
+ * ask, so with the setting off (or not known yet) nothing is fetched, and switching the
+ * preview channel asks again. `now()` is Settings' "Check now": it asks even with the startup
+ * check off, and rejects when GitHub could not be asked so the person hears it failed.
+ */
+export function releaseChecker(
   current: string,
   preferences: () => ReleasePrefs | Promise<ReleasePrefs>,
-  request: typeof fetch = fetch,
+  {
+    request = fetch,
+    platform = process.platform,
+    arch = process.arch,
+  }: { request?: typeof fetch; platform?: string; arch?: string } = {},
 ) {
-  let pending: Promise<{ version: string; url: string } | null> | undefined;
-  async function check() {
+  const asset = releaseAsset(platform, arch);
+  const pending = new Map<boolean, Promise<ReleaseUpdate | null>>();
+  async function fetchRelease(preview: boolean) {
     if (!valid(current)) return null;
-    try {
-      const response = await request(`https://api.github.com/repos/${repository}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-        credentials: 'omit',
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
+    const endpoint = preview ? 'releases?per_page=30' : 'releases/latest';
+    const response = await request(`https://api.github.com/repos/${repository}/${endpoint}`, {
+      headers: { Accept: 'application/vnd.github+json' },
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.status === 404) return null; // No release published yet.
+    if (!response.ok) throw Error(`GitHub answered ${response.status}`);
+    const body: unknown = await response.json();
+    const list = z
+      .array(z.unknown())
+      .max(100)
+      .parse(preview ? body : [body])
+      .flatMap((item) => {
+        const parsed = release.safeParse(item);
+        return parsed.success ? [parsed.data] : [];
       });
-      if (!response.ok) return null; // Includes a repo that hasn't published its first release.
-      const result = release.safeParse(await response.json());
-      if (!result.success) return null;
-      const tag = result.data.tag_name;
-      const version = valid(tag);
-      if (!version || prerelease(version) || !gt(version, current)) return null;
-      return {
-        version,
-        url: `https://github.com/${repository}/releases/tag/${encodeURIComponent(tag)}`,
-      };
+    return pickRelease(list, current, { preview, asset });
+  }
+  async function readPrefs(): Promise<ReleasePrefs> {
+    try {
+      return await preferences();
     } catch {
-      return null; // Offline, rate limited, or invalid response: keep the office usable.
+      return undefined; // Preferences unreadable: stay off the network.
     }
   }
-  return async () => {
-    let wanted = false;
-    try {
-      wanted = wantsReleaseCheck(await preferences());
-    } catch {
-      /* Preferences unreadable: stay off the network. */
-    }
-    return wanted ? (pending ??= check()) : null;
+  return {
+    async startup(): Promise<ReleaseUpdate | null> {
+      const prefs = await readPrefs();
+      if (!wantsReleaseCheck(prefs)) return null;
+      const preview = wantsPreviewUpdates(prefs);
+      let answer = pending.get(preview);
+      if (!answer) {
+        // Offline, rate limited, or a bad answer: keep the office usable, try next launch.
+        answer = fetchRelease(preview).catch(() => null);
+        pending.set(preview, answer);
+      }
+      return answer;
+    },
+    async now(): Promise<ReleaseUpdate | null> {
+      const preview = wantsPreviewUpdates(await readPrefs());
+      const answer = await fetchRelease(preview);
+      pending.set(preview, Promise.resolve(answer));
+      return answer;
+    },
   };
 }

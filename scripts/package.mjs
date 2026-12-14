@@ -2,7 +2,7 @@ import { packager } from '@electron/packager';
 import { cp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { releaseArchitecture, releaseInfo } from './release-utils.mjs';
+import { releaseArchitecture, releaseInfo, releaseVersion } from './release-utils.mjs';
 import { fixSpawnHelper } from './node-pty-helper.mjs';
 import { sign } from '@electron/osx-sign';
 import { assertNoPendingNotarization } from './notarize.mjs';
@@ -49,6 +49,7 @@ await writeFile(
   ),
 );
 await fixSpawnHelper(ptyTarget);
+const version = releaseVersion(pkg);
 const metadata = releaseInfo(pkg, arch);
 metadata.signing = signing.mode;
 metadata.teamId = signing.team ?? null;
@@ -63,7 +64,7 @@ await writeFile(
     {
       name: pkg.name,
       productName: pkg.productName,
-      version: pkg.version,
+      version,
       main: pkg.main,
       description: pkg.description,
       author: pkg.author,
@@ -81,7 +82,7 @@ const result = await packager({
   appCategoryType: 'public.app-category.developer-tools',
   platform: 'darwin',
   arch,
-  appVersion: pkg.version,
+  appVersion: version,
   electronVersion: pkg.devDependencies.electron,
   out: 'release',
   overwrite: true,
