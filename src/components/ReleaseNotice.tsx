@@ -5,29 +5,38 @@ import { useI18n } from '../lib/i18n';
 
 const dismissed = 'office:dismissed-release';
 
-/** `enabled`: Settings › General › Updates. Off asks nothing and hides a notice already shown. */
-export function ReleaseNotice({ enabled }: { enabled: boolean }) {
+/**
+ * `enabled`: Settings › General › Updates. Off asks nothing and hides a notice already shown.
+ * `preview`: the preview channel (#525). Switching it asks again and shows that channel's answer.
+ */
+export function ReleaseNotice({ enabled, preview }: { enabled: boolean; preview: boolean }) {
   const { t } = useI18n();
-  const [release, setRelease] = useState<{ version: string; url: string } | null>(null);
+  // The answer remembers the channel it came from: switching channel hides it at once, before
+  // the new channel's answer arrives.
+  const [answer, setAnswer] = useState<{
+    preview: boolean;
+    release: { version: string; url: string } | null;
+  } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
     void api
       .startupRelease?.()
       .then((next) => {
-        if (!active || !next) return;
+        if (!active) return;
         try {
-          if (localStorage.getItem(dismissed) === next.version) return;
+          if (next && localStorage.getItem(dismissed) === next.version) next = null;
         } catch {
           /* Storage may be unavailable. */
         }
-        setRelease(next);
+        setAnswer({ preview, release: next ?? null });
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [enabled]);
+  }, [enabled, preview]);
+  const release = answer?.preview === preview ? answer.release : null;
   if (!enabled || !release) return null;
   return (
     <div className="release-banner" role="status">
@@ -43,7 +52,7 @@ export function ReleaseNotice({ enabled }: { enabled: boolean }) {
           } catch {
             /* Still dismiss for this visit. */
           }
-          setRelease(null);
+          setAnswer(null);
         }}
       >
         {t.app.releaseNotice.dismiss}

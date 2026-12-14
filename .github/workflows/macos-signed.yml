@@ -9,6 +9,14 @@ on:
         default: arm64
         type: choice
         options: [arm64, x64, both]
+      channel:
+        # preview: v<package.json>-preview.N, a GitHub pre-release only opted-in apps notice.
+        # stable: v<package.json>, the latest release every installed app notices.
+        description: Update channel
+        required: true
+        default: preview
+        type: choice
+        options: [preview, stable]
 
 permissions:
   contents: read
@@ -79,8 +87,40 @@ jobs:
       - name: Recheck current runtime dependency advisories
         run: npm audit --package-lock-only --omit=dev --audit-level=high
 
-  package:
+  version:
+    # package.json "version" is the next stable version. Preview adds -preview.N after the
+    # highest existing tag; stable refuses a tag that already exists (#525).
     needs: verify
+    if: >-
+      github.repository == 'kys42/agent-branch-office' &&
+      github.actor_id == '25008566' && github.triggering_actor == 'kys42' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.compute.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Compute the release version
+        id: compute
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
+          version=$(node scripts/release-version.mjs "$CHANNEL" <<< "$tags")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          printf '### Release version\nv%s (%s)\n' "$version" "$CHANNEL" >> "$GITHUB_STEP_SUMMARY"
+
+  package:
+    needs: [verify, version]
     if: >-
       github.repository == 'kys42/agent-branch-office' &&
       github.actor_id == '25008566' && github.triggering_actor == 'kys42' &&
@@ -97,6 +137,8 @@ jobs:
       AGENT_OFFICE_SIGNING: developer-id
       AGENT_OFFICE_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
       AGENT_OFFICE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      # The packaged app reports exactly the version the Release is tagged with (#525).
+      AGENT_OFFICE_RELEASE_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -153,4 +195,87 @@ jobs:
           printf '%s\n' \
             '### Developer ID signed and notarized DMG' \
             'Final app and DMG tickets, Gatekeeper and installed app smoke passed.' \
-            'Artifacts only. Public publishing and automatic updates are separate.' >> "$GITHUB_STEP_SUMMARY"
+            'The publish job releases these artifacts once every requested architecture passes.' >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    # One GitHub Release per run, holding every requested architecture. Only this job may
+    # write; it holds no signing secrets (those stay behind macos-release on package).
+    needs: [version, package]
+    if: >-
+      github.repository == 'kys42/agent-branch-office' &&
+      github.actor_id == '25008566' && github.triggering_actor == 'kys42' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      ARCHITECTURE: ${{ inputs.architecture }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Refuse a stale run
+        run: |
+          set -euo pipefail
+          # A re-run of an old run must not publish behind a newer release. Main moving on while
+          # the signed build waited for approval is normal: the approved SHA is still released.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
+          node scripts/release-version.mjs --newer-than "$VERSION" <<< "$tags"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ $head != "$GITHUB_SHA" ]]; then
+            echo "::warning::main moved on to $head since this run's $GITHUB_SHA. Publishing the approved SHA. To release the newer main, dispatch a new run instead of re-running this one."
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: agent-office-signed-*-${{ github.sha }}
+          path: release
+          merge-multiple: true
+      - name: Check every requested architecture and its checksums
+        working-directory: release
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          if [[ $ARCHITECTURE == both ]]; then arches=(arm64 x64); else arches=("$ARCHITECTURE"); fi
+          for arch in "${arches[@]}"; do
+            shasum -a 256 -c "SHA256SUMS-$arch.txt"
+            dmgs=(Agent-Branch-Office-"$VERSION"-macOS-"$arch"-*.dmg)
+            test "${#dmgs[@]}" -eq 1
+          done
+          all=(*.dmg)
+          test "${#all[@]}" -eq "${#arches[@]}"
+      - name: Create the GitHub Release
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # The version job checked this before approval; check again right before writing.
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>&1); then
+            echo "::error::$tag already exists"
+            exit 1
+          elif ! grep -q 'HTTP 404' <<< "$out"; then
+            echo "::error::Could not check whether $tag exists: $out"
+            exit 1
+          fi
+          if [[ $CHANNEL == stable ]]; then
+            flags=(--latest)
+          else
+            flags=(--prerelease --latest=false)
+          fi
+          # Prepended to the notes generated from commits. Installed Windows 0.1.x apps still
+          # look at releases/latest without an installer filter, so say it plainly.
+          notes="macOS 전용 빌드예요(Windows 미포함). macOS only (no Windows build)."
+          shopt -s nullglob
+          windows=(release/*Windows*)
+          if (( ${#windows[@]} )); then notes=""; fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Agent Branch Office $VERSION" --notes "$notes" --generate-notes "${flags[@]}" \
+            release/*.dmg release/*.json release/SHA256SUMS-*.txt
+          url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          printf '### Published %s release\n%s\n' "$CHANNEL" "$url" >> "$GITHUB_STEP_SUMMARY"

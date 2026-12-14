@@ -2,7 +2,14 @@ import { packager } from '@electron/packager';
 import { cp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { releaseArchitecture, releaseInfo } from './release-utils.mjs';
+import {
+  bundleVersions,
+  packagedAppVersion,
+  releaseArchitecture,
+  releaseInfo,
+  releaseVersion,
+  stampMacBundleVersions,
+} from './release-utils.mjs';
 import { fixSpawnHelper } from './node-pty-helper.mjs';
 import { sign } from '@electron/osx-sign';
 import { assertNoPendingNotarization } from './notarize.mjs';
@@ -49,10 +56,10 @@ await writeFile(
   ),
 );
 await fixSpawnHelper(ptyTarget);
+const version = releaseVersion(pkg);
 const metadata = releaseInfo(pkg, arch);
 metadata.signing = signing.mode;
 metadata.teamId = signing.team ?? null;
-metadata.channel = signing.mode === 'developer-id' ? 'signed' : 'preview';
 // Embedded metadata describes signing time. The final DMG manifest and Apple's
 // stapled ticket attest notarization; never edit sealed resources after signing.
 metadata.notarizationStatusSource = 'stapled-ticket-and-dmg-manifest';
@@ -63,7 +70,7 @@ await writeFile(
     {
       name: pkg.name,
       productName: pkg.productName,
-      version: pkg.version,
+      version,
       main: pkg.main,
       description: pkg.description,
       author: pkg.author,
@@ -81,7 +88,10 @@ const result = await packager({
   appCategoryType: 'public.app-category.developer-tools',
   platform: 'darwin',
   arch,
-  appVersion: pkg.version,
+  // Packager writes appVersion into the app's package.json (app.getVersion()): the full semver.
+  // The numeric Info.plist versions are stamped right after, before signing.
+  appVersion: version,
+  buildVersion: bundleVersions(version).mac,
   electronVersion: pkg.devDependencies.electron,
   out: 'release',
   overwrite: true,
@@ -98,6 +108,9 @@ const result = await packager({
 });
 for (const directory of result) {
   const app = path.join(directory, 'Agent Branch Office.app');
+  const reported = packagedAppVersion(path.join(app, 'Contents/Resources/app.asar'));
+  if (reported !== version) throw new Error(`Packaged app reports ${reported}, not ${version}.`);
+  stampMacBundleVersions(app, version);
   const executableUuids = await namespaceAppExecutables(app);
   await writeFile(
     path.join(app, 'Contents/Resources/release.json'),
