@@ -2,7 +2,12 @@ import { packager } from '@electron/packager';
 import { cp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { releaseArchitecture, releaseInfo, releaseVersion } from './release-utils.mjs';
+import {
+  bundleVersions,
+  releaseArchitecture,
+  releaseInfo,
+  releaseVersion,
+} from './release-utils.mjs';
 import { fixSpawnHelper } from './node-pty-helper.mjs';
 import { sign } from '@electron/osx-sign';
 import { assertNoPendingNotarization } from './notarize.mjs';
@@ -53,7 +58,6 @@ const version = releaseVersion(pkg);
 const metadata = releaseInfo(pkg, arch);
 metadata.signing = signing.mode;
 metadata.teamId = signing.team ?? null;
-metadata.channel = signing.mode === 'developer-id' ? 'signed' : 'preview';
 // Embedded metadata describes signing time. The final DMG manifest and Apple's
 // stapled ticket attest notarization; never edit sealed resources after signing.
 metadata.notarizationStatusSource = 'stapled-ticket-and-dmg-manifest';
@@ -82,7 +86,8 @@ const result = await packager({
   appCategoryType: 'public.app-category.developer-tools',
   platform: 'darwin',
   arch,
-  appVersion: version,
+  appVersion: bundleVersions(version).short,
+  buildVersion: bundleVersions(version).build,
   electronVersion: pkg.devDependencies.electron,
   out: 'release',
   overwrite: true,

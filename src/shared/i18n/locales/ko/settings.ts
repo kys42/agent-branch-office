@@ -337,8 +337,10 @@ export const settings: Messages['settings'] = {
     checkButton: '지금 확인',
     checking: '확인하는 중…',
     upToDate: '최신 버전이에요.',
-    available: (version) => `새 버전 ${version}가 있어요.`,
+    available: (version) => `${version} 버전이 나왔어요.`,
     failed: 'GitHub에 물어보지 못했어요. 잠시 뒤 다시 해 보세요.',
+    unavailable:
+      '이 빌드에서는 업데이트를 확인할 수 없어요(개발용 빌드이거나 이 컴퓨터용 설치 파일이 게시되지 않아요).',
   },
   notifications: {
     title: '알림',

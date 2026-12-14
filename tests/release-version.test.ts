@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 // @ts-expect-error The release helpers run as plain Node scripts.
-import { nextReleaseVersion } from '../scripts/release-version.mjs';
+import { newerReleaseTags, nextReleaseVersion } from '../scripts/release-version.mjs';
+import semver from 'semver';
 // @ts-expect-error The release helpers run as plain Node scripts.
-import { releaseStem, releaseVersion } from '../scripts/release-utils.mjs';
+import * as utils from '../scripts/release-utils.mjs';
+
+const { bundleVersions, releaseChannel, releaseStem, releaseVersion } = utils;
 
 test('preview takes the next number after the highest existing preview tag', () => {
   assert.equal(nextReleaseVersion('0.2.0', 'preview', []), '0.2.0-preview.1');
@@ -57,15 +60,62 @@ test('the workflow CLI reads `git ls-remote` or ref lines from stdin', () => {
 
 test('the packaged app and its file names carry the injected release version', () => {
   const pkg = { version: '0.2.0' };
-  assert.equal(releaseVersion(pkg, {}), '0.2.0');
   assert.equal(
     releaseVersion(pkg, { AGENT_OFFICE_RELEASE_VERSION: '0.2.0-preview.3' }),
     '0.2.0-preview.3',
   );
-  for (const version of ['0.3.0', '0.2.1-preview.1', '0.2.0/../x', 'v0.2.0'])
+  assert.equal(releaseVersion(pkg, { AGENT_OFFICE_RELEASE_VERSION: '0.2.0' }), '0.2.0');
+  // Set but empty is a workflow mistake, not "no version given".
+  for (const version of ['', '0.3.0', '0.2.1-preview.1', '0.2.0/../x', 'v0.2.0'])
     assert.throws(() => releaseVersion(pkg, { AGENT_OFFICE_RELEASE_VERSION: version }));
+  assert.throws(() => releaseVersion({ version: '0.2.0-preview.1' }, {}));
   assert.equal(
     releaseStem('0.2.0-preview.3', 'arm64', 'b'.repeat(40)),
     'Agent-Branch-Office-0.2.0-preview.3-macOS-arm64-bbbbbbb',
   );
+});
+
+test('builds outside the signed workflow are dev builds that sort below the next releases', () => {
+  assert.equal(releaseVersion({ version: '0.2.0' }, {}), '0.2.0-dev');
+  assert.ok(semver.lt('0.2.0-dev', '0.2.0-preview.1'));
+  assert.ok(semver.lt('0.2.0-dev', '0.2.0'));
+  assert.ok(semver.gt('0.2.0-dev', '0.1.0'));
+  assert.equal(releaseChannel('0.2.0'), 'stable');
+  assert.equal(releaseChannel('0.2.0-preview.3'), 'preview');
+  assert.equal(releaseChannel('0.2.0-dev'), 'dev');
+});
+
+test('macOS/Windows bundle fields get numbers only, ordered like the releases', () => {
+  assert.deepEqual(bundleVersions('0.2.0-dev'), { short: '0.2.0', build: '0.2.0.0' });
+  assert.deepEqual(bundleVersions('0.2.0-preview.3'), { short: '0.2.0', build: '0.2.0.3' });
+  assert.deepEqual(bundleVersions('0.2.0-preview.12'), { short: '0.2.0', build: '0.2.0.12' });
+  assert.deepEqual(bundleVersions('0.2.0'), { short: '0.2.0', build: '0.2.0.9999' });
+  assert.throws(() => bundleVersions('0.2.0-preview.9999'));
+  assert.throws(() => bundleVersions('v0.2.0'));
+});
+
+test('publish refuses an older build once a newer release is out (re-run of an old run)', () => {
+  const tags = [
+    'refs/tags/v0.1.0',
+    'refs/tags/v0.1.0-preview.1',
+    'refs/tags/v0.2.0-preview.4',
+    'refs/tags/v0.2.0-preview.4^{}',
+    'refs/tags/v0.2.0-beta.9',
+    'refs/tags/latest',
+  ];
+  assert.deepEqual(newerReleaseTags('0.2.0-preview.5', tags), []);
+  assert.deepEqual(newerReleaseTags('0.2.0-preview.3', tags), ['v0.2.0-preview.4']);
+  assert.deepEqual(newerReleaseTags('0.2.0', tags), []);
+  assert.deepEqual(newerReleaseTags('0.1.9', ['v0.2.0-preview.1', 'v0.10.0']), [
+    'v0.2.0-preview.1',
+    'v0.10.0',
+  ]);
+  assert.throws(() => newerReleaseTags('latest', tags));
+  const run = (version: string, input: string) =>
+    execFileSync(process.execPath, ['scripts/release-version.mjs', '--newer-than', version], {
+      input,
+      stdio: 'pipe',
+    });
+  run('0.2.0-preview.5', tags.join('\n'));
+  assert.throws(() => run('0.2.0-preview.3', tags.join('\n')));
 });

@@ -226,7 +226,7 @@ test('the preview channel reads the release list; switching channel asks again',
   assert.equal(await check.startup(), null);
   assert.deepEqual(urls, [
     'https://api.github.com/repos/kys42/agent-branch-office/releases/latest',
-    'https://api.github.com/repos/kys42/agent-branch-office/releases?per_page=30',
+    'https://api.github.com/repos/kys42/agent-branch-office/releases?per_page=30&page=1',
   ]);
 });
 
@@ -242,8 +242,9 @@ test('check now asks even with the startup check off, and reports failure', asyn
   });
   assert.equal(await check.startup(), null);
   assert.equal(calls, 0);
-  assert.equal((await check.now())?.version, '0.2.0');
-  assert.equal((await check.now())?.version, '0.2.0');
+  const available = { status: 'available', version: '0.2.0', url: page('v0.2.0') };
+  assert.deepEqual(await check.now(), available);
+  assert.deepEqual(await check.now(), available);
   assert.equal(calls, 2);
   fail = true;
   await assert.rejects(check.now());
@@ -252,5 +253,95 @@ test('check now asks even with the startup check off, and reports failure', asyn
     ...mac,
     request: async () => new Response(null, { status: 404 }),
   });
-  assert.equal(await empty.now(), null);
+  assert.deepEqual(await empty.now(), { status: 'current' });
+});
+
+test('a build that cannot be compared says so instead of "up to date", without asking', async () => {
+  let calls = 0;
+  const request = async () => {
+    calls++;
+    return Response.json(item('v0.2.0'));
+  };
+  for (const [version, platform] of [
+    ['0.1.0', 'linux'],
+    ['not-a-version', 'darwin'],
+  ]) {
+    const check = releaseChecker(version, on, { platform, arch: 'arm64', request });
+    assert.deepEqual(await check.now(), { status: 'unavailable' });
+    assert.equal(await check.startup(), null);
+  }
+  assert.equal(calls, 0);
+});
+
+test('a dev build (ad-hoc DMG, Windows ZIP) of the next version hears its previews and stable', () => {
+  const asset = arm;
+  assert.equal(
+    pickRelease(feed, '0.2.0-dev', { preview: true, asset })?.version,
+    '0.2.0-preview.3',
+  );
+  assert.equal(pickRelease(feed, '0.2.0-dev', { preview: false, asset }), null);
+  assert.equal(
+    pickRelease([item('v0.2.0'), item('v0.1.0')], '0.2.0-dev', { preview: false, asset })?.version,
+    '0.2.0',
+  );
+});
+
+/** A fake release API: `releases/latest` and a paged list, newest first. */
+function api(latest: unknown, list: unknown[]) {
+  const urls: string[] = [];
+  const request = async (url: string | URL | Request) => {
+    const href = String(url);
+    urls.push(href.replace('https://api.github.com/repos/kys42/agent-branch-office/', ''));
+    if (href.endsWith('/releases/latest')) return Response.json(latest);
+    const at = new URL(href);
+    const size = Number(at.searchParams.get('per_page'));
+    const n = Number(at.searchParams.get('page'));
+    return Response.json(list.slice((n - 1) * size, n * size));
+  };
+  return { urls, request: request as typeof fetch };
+}
+const x64Only = (tag: string) => item(tag, { assets: [dmg(tag.slice(1), 'x64')] });
+const older = (n: number) => Array.from({ length: n }, (_, i) => item(`v0.0.${i + 1}`));
+
+test('stable: a latest release without this Mac’s DMG falls back to the newest one with it', async () => {
+  const feedApi = api(x64Only('v0.3.0'), [x64Only('v0.3.0'), item('v0.2.0'), item('v0.1.0')]);
+  const check = releaseChecker('0.1.0', on, { ...mac, request: feedApi.request });
+  assert.deepEqual(await check.startup(), { version: '0.2.0', url: page('v0.2.0') });
+  assert.deepEqual(feedApi.urls, ['releases/latest', 'releases?per_page=30&page=1']);
+  // The latest release fits: one request, no list.
+  const fits = api(item('v0.3.0'), []);
+  await releaseChecker('0.1.0', on, { ...mac, request: fits.request }).startup();
+  assert.deepEqual(fits.urls, ['releases/latest']);
+});
+
+test('the list is paged a few times at most, and stops once nothing is newer', async () => {
+  // 40 x64-only previews push the first arm64 build to page 2.
+  const previews = Array.from({ length: 40 }, (_, i) => x64Only(`v0.2.0-preview.${40 - i}`));
+  const paged = api(null, [...previews, item('v0.1.5'), ...older(30)]);
+  const check = releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
+    ...mac,
+    request: paged.request,
+  });
+  assert.equal((await check.startup())?.version, '0.1.5');
+  assert.deepEqual(paged.urls, ['releases?per_page=30&page=1', 'releases?per_page=30&page=2']);
+  // Never an arm64 build: three pages, then give up.
+  const none = api(
+    null,
+    Array.from({ length: 200 }, (_, i) => x64Only(`v0.2.0-preview.${200 - i}`)),
+  );
+  assert.deepEqual(
+    await releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
+      ...mac,
+      request: none.request,
+    }).now(),
+    { status: 'current' },
+  );
+  assert.equal(none.urls.length, 3);
+  // A page with nothing newer than this build ends the search.
+  const stale = api(null, older(40));
+  await releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
+    ...mac,
+    request: stale.request,
+  }).now();
+  assert.deepEqual(stale.urls, ['releases?per_page=30&page=1']);
 });

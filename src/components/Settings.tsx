@@ -291,19 +291,36 @@ export function Settings({
     if (await onPrefs({ [key]: Date.now() })) notify(done);
   };
   // Settings › General › Updates "Check now" (#525): its last answer, shown beside the button.
+  // The answer belongs to one channel: switching it (here or in another window) drops the
+  // answer, and a check still on its way for the old channel is ignored when it lands.
+  const previewChannel = p.updatePreviewChannel === true;
   const [releaseCheck, setReleaseCheck] = useState<
-    | { state: 'checking' | 'current' | 'failed' }
+    | { state: 'checking' | 'current' | 'failed' | 'unavailable' }
     | { state: 'available'; version: string; url: string }
     | null
   >(null);
+  const releaseGeneration = useRef(0);
+  const [savingChannel, setSavingChannel] = useState(false);
+  useEffect(() => {
+    releaseGeneration.current++;
+    setReleaseCheck(null);
+  }, [previewChannel]);
   const checkRelease = async () => {
+    const generation = ++releaseGeneration.current;
     setReleaseCheck({ state: 'checking' });
+    let next: NonNullable<typeof releaseCheck>;
     try {
-      const next = await api.checkRelease?.();
-      setReleaseCheck(next ? { state: 'available', ...next } : { state: 'current' });
+      const answer = api.checkRelease
+        ? await api.checkRelease()
+        : ({ status: 'unavailable' } as const);
+      next =
+        answer.status === 'available'
+          ? { state: 'available', version: answer.version, url: answer.url }
+          : { state: answer.status };
     } catch {
-      setReleaseCheck({ state: 'failed' });
+      next = { state: 'failed' };
     }
+    if (generation === releaseGeneration.current) setReleaseCheck(next);
   };
   const [customizing, setCustomizing] = useState<Provider | null>(null);
   const [decorating, setDecorating] = useState(false);
@@ -558,11 +575,13 @@ export function Settings({
               <p>{s.updates.previewHint}</p>
             </div>
             <Toggle
-              checked={p.updatePreviewChannel === true}
+              checked={previewChannel}
               label={s.updates.preview}
               onChange={() => {
-                setReleaseCheck(null);
-                void onPrefs({ updatePreviewChannel: p.updatePreviewChannel !== true });
+                setSavingChannel(true);
+                void onPrefs({ updatePreviewChannel: !previewChannel }).finally(() =>
+                  setSavingChannel(false),
+                );
               }}
             />
           </div>
@@ -579,10 +598,12 @@ export function Settings({
                       ? s.updates.available(releaseCheck.version)
                       : releaseCheck?.state === 'failed'
                         ? s.updates.failed
-                        : s.updates.checkNowHint}
+                        : releaseCheck?.state === 'unavailable'
+                          ? s.updates.unavailable
+                          : s.updates.checkNowHint}
               </p>
             </div>
-            {releaseCheck?.state === 'available' ? (
+            {releaseCheck?.state === 'available' && (
               <button
                 type="button"
                 className="setting-action"
@@ -590,16 +611,15 @@ export function Settings({
               >
                 {t.app.releaseNotice.view}
               </button>
-            ) : (
-              <button
-                type="button"
-                className="setting-action"
-                disabled={releaseCheck?.state === 'checking'}
-                onClick={() => void checkRelease()}
-              >
-                {s.updates.checkButton}
-              </button>
             )}
+            <button
+              type="button"
+              className="setting-action"
+              disabled={releaseCheck?.state === 'checking' || savingChannel}
+              onClick={() => void checkRelease()}
+            >
+              {s.updates.checkButton}
+            </button>
           </div>
         </section>
       )}

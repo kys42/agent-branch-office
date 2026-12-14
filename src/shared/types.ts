@@ -1125,9 +1125,9 @@ export interface OfficeAPI {
   startupRelease?: () => Promise<{ version: string; url: string } | null>;
   /**
    * Settings' "Check now" (#525): asks GitHub right away, even with the startup check off.
-   * Null: already up to date. Rejects when GitHub could not be asked.
+   * Rejects when GitHub could not be asked.
    */
-  checkRelease?: () => Promise<{ version: string; url: string } | null>;
+  checkRelease?: () => Promise<import('./release-check').ReleaseCheck>;
   appHealth?: () => Promise<import('./app-health').AppHealth>;
   openPrivacy?: (pane: import('./app-health').PrivacyPane) => Promise<void>;
   mobile?: (

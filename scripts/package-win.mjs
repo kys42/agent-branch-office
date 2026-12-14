@@ -2,11 +2,13 @@ import { packager } from '@electron/packager';
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { releaseInfo } from './release-utils.mjs';
+import { bundleVersions, releaseInfo, releaseVersion } from './release-utils.mjs';
 if (process.platform !== 'win32') throw new Error('Windows packaging requires a Windows host.');
 const arch = process.env.AGENT_OFFICE_ARCH ?? process.arch;
 if (!['x64', 'arm64'].includes(arch)) throw new Error('Windows architecture must be x64 or arm64.');
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+// Not published by the signed workflow: `<pkg>-dev`, so it sorts below the next releases (#525).
+const version = releaseVersion(pkg);
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', windowsHide: true }).trim();
 const commit = git('rev-parse', 'HEAD');
 const stamp = `${commit.slice(0, 7)}${git('status', '--porcelain') ? '-dirty' : ''}`;
@@ -22,7 +24,7 @@ await writeFile(
     {
       name: pkg.name,
       productName: pkg.productName,
-      version: pkg.version,
+      version,
       main: pkg.main,
       description: pkg.description,
       author: pkg.author,
@@ -45,7 +47,8 @@ const result = await packager({
   platform: 'win32',
   arch,
   electronVersion: pkg.devDependencies.electron,
-  appVersion: pkg.version,
+  appVersion: bundleVersions(version).short,
+  buildVersion: bundleVersions(version).build,
   out: path.resolve('release', path.basename(source)),
   overwrite: false,
   asar: true,

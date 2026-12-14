@@ -215,6 +215,24 @@ jobs:
       CHANNEL: ${{ inputs.channel }}
       ARCHITECTURE: ${{ inputs.architecture }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Refuse a stale run
+        run: |
+          set -euo pipefail
+          # A re-run of an old run must not publish behind a newer release. Main moving on while
+          # the signed build waited for approval is normal: the approved SHA is still released.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
+          node scripts/release-version.mjs --newer-than "$VERSION" <<< "$tags"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ $head != "$GITHUB_SHA" ]]; then
+            echo "::warning::main moved on to $head since this run's $GITHUB_SHA. Publishing the approved SHA. To release the newer main, dispatch a new run instead of re-running this one."
+          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: agent-office-signed-*-${{ github.sha }}
@@ -250,8 +268,14 @@ jobs:
           else
             flags=(--prerelease --latest=false)
           fi
+          # Prepended to the notes generated from commits. Installed Windows 0.1.x apps still
+          # look at releases/latest without an installer filter, so say it plainly.
+          notes="macOS 전용 빌드예요(Windows 미포함). macOS only (no Windows build)."
+          shopt -s nullglob
+          windows=(release/*Windows*)
+          if (( ${#windows[@]} )); then notes=""; fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Agent Branch Office $VERSION" --generate-notes "${flags[@]}" \
+            --title "Agent Branch Office $VERSION" --notes "$notes" --generate-notes "${flags[@]}" \
             release/*.dmg release/*.json release/SHA256SUMS-*.txt
           url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
           printf '### Published %s release\n%s\n' "$CHANNEL" "$url" >> "$GITHUB_STEP_SUMMARY"

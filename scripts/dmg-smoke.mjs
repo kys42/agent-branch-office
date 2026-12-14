@@ -3,9 +3,19 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { releaseArchitecture, releaseStem, sha256 } from './release-utils.mjs';
+// @electron/packager's own asar reader: the app's package.json is what app.getVersion() says.
+import { extractFile } from '@electron/asar';
+import {
+  bundleVersions,
+  releaseArchitecture,
+  releaseChannel,
+  releaseStem,
+  releaseVersion,
+  sha256,
+} from './release-utils.mjs';
 import { verifyDeveloperId } from './macos-signing.mjs';
 
+const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 const arch = releaseArchitecture(process.env.AGENT_OFFICE_ARCH ?? process.arch);
 const packaged = path.resolve(`release/Agent Branch Office-darwin-${arch}/Agent Branch Office.app`);
 const info = JSON.parse(
@@ -36,21 +46,22 @@ try {
   );
   assert.deepEqual(actual, info, 'Installed artifact metadata matches the package');
   // The signed release workflow tags the Release with this version (#525): the app must say so.
-  const bundleVersion = execFileSync(
-    'plutil',
-    [
-      '-extract',
-      'CFBundleShortVersionString',
-      'raw',
-      '-o',
-      '-',
-      path.join(installed, 'Contents/Info.plist'),
-    ],
-    { encoding: 'utf8' },
-  ).trim();
-  assert.equal(bundleVersion, actual.version, 'Installed app reports the release version');
-  if (process.env.AGENT_OFFICE_RELEASE_VERSION)
-    assert.equal(actual.version, process.env.AGENT_OFFICE_RELEASE_VERSION, 'Release version');
+  // Bundle fields take numbers only (X.Y.Z, X.Y.Z.N); the full semver is in release.json.
+  const plist = (key) =>
+    execFileSync(
+      'plutil',
+      ['-extract', key, 'raw', '-o', '-', path.join(installed, 'Contents/Info.plist')],
+      { encoding: 'utf8' },
+    ).trim();
+  const expected = bundleVersions(actual.version);
+  assert.equal(plist('CFBundleShortVersionString'), expected.short, 'Bundle short version');
+  assert.equal(plist('CFBundleVersion'), expected.build, 'Bundle build version');
+  assert.equal(actual.version, releaseVersion(pkg), 'Release version');
+  const appPackage = JSON.parse(
+    extractFile(path.join(installed, 'Contents/Resources/app.asar'), 'package.json').toString(),
+  );
+  assert.equal(appPackage.version, actual.version, 'app.getVersion() is the full release version');
+  assert.equal(actual.channel, releaseChannel(actual.version), 'Release channel');
   const iconFile = execFileSync(
     'plutil',
     ['-extract', 'CFBundleIconFile', 'raw', '-o', '-', path.join(installed, 'Contents/Info.plist')],

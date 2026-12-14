@@ -1,6 +1,10 @@
 import { compare, gt, prerelease, valid } from 'semver';
 import { z } from 'zod';
-import { wantsPreviewUpdates, wantsReleaseCheck } from '../src/shared/release-check.js';
+import {
+  wantsPreviewUpdates,
+  wantsReleaseCheck,
+  type ReleaseCheck,
+} from '../src/shared/release-check.js';
 import type { Preferences } from '../src/shared/types.js';
 
 const repository = 'kys42/agent-branch-office';
@@ -30,6 +34,9 @@ export function releaseAsset(platform: string, arch: string): RegExp | null {
   return null;
 }
 
+const fits = (a: { name: string; state?: string }, asset: RegExp | null) =>
+  !!asset && (a.state ?? 'uploaded') === 'uploaded' && asset.test(a.name);
+
 /**
  * Picks the release to offer, or null. Stable channel: only full releases. Preview channel:
  * pre-releases too, ordered by semver (0.2.0 > 0.2.0-preview.3 > 0.2.0-preview.2). Either way
@@ -47,8 +54,7 @@ export function pickRelease(
     const version = valid(item.tag_name);
     if (!version || item.draft) continue;
     if (!preview && (item.prerelease || prerelease(version))) continue;
-    if (!item.assets.some((a) => (a.state ?? 'uploaded') === 'uploaded' && asset.test(a.name)))
-      continue;
+    if (!item.assets.some((a) => fits(a, asset))) continue;
     if (!gt(version, current)) continue;
     if (!best || compare(version, best.version) > 0) best = { version, tag: item.tag_name };
   }
@@ -60,12 +66,22 @@ export function pickRelease(
     : null;
 }
 
+const PAGE = 30;
+/** Pages of the release list read at most, when no fitting build turns up sooner. */
+const PAGES = 3;
+
 /**
  * Anonymous GitHub release checks; no office data leaves the app. The startup check is one
- * request per launch and channel, shared by renderer reloads: `preferences` is read on every
+ * check per launch and channel, shared by renderer reloads: `preferences` is read on every
  * ask, so with the setting off (or not known yet) nothing is fetched, and switching the
  * preview channel asks again. `now()` is Settings' "Check now": it asks even with the startup
- * check off, and rejects when GitHub could not be asked so the person hears it failed.
+ * check off, says when this build cannot be checked, and rejects when GitHub could not be
+ * asked so the person hears it failed.
+ *
+ * Stable: `releases/latest`. When that release has no installer for this computer, the release
+ * list is read for the newest stable one that has. Preview: the release list. The list is read
+ * a page at a time (newest first), up to PAGES, stopping at the first page with an answer or
+ * with nothing newer than this build.
  */
 export function releaseChecker(
   current: string,
@@ -77,28 +93,45 @@ export function releaseChecker(
   }: { request?: typeof fetch; platform?: string; arch?: string } = {},
 ) {
   const asset = releaseAsset(platform, arch);
+  const checkable = !!valid(current) && !!asset;
   const pending = new Map<boolean, Promise<ReleaseUpdate | null>>();
-  async function fetchRelease(preview: boolean) {
-    if (!valid(current)) return null;
-    const endpoint = preview ? 'releases?per_page=30' : 'releases/latest';
+  /** The parsed JSON answer, or undefined when the repository has no release yet (404). */
+  async function ask(endpoint: string): Promise<unknown> {
     const response = await request(`https://api.github.com/repos/${repository}/${endpoint}`, {
       headers: { Accept: 'application/vnd.github+json' },
       credentials: 'omit',
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
-    if (response.status === 404) return null; // No release published yet.
+    if (response.status === 404) return undefined;
     if (!response.ok) throw Error(`GitHub answered ${response.status}`);
-    const body: unknown = await response.json();
-    const list = z
-      .array(z.unknown())
-      .max(100)
-      .parse(preview ? body : [body])
-      .flatMap((item) => {
+    return response.json();
+  }
+  async function fetchRelease(preview: boolean): Promise<ReleaseUpdate | null> {
+    if (!checkable) return null;
+    if (!preview) {
+      const latest = release.safeParse(await ask('releases/latest'));
+      if (!latest.success) return null; // None published yet, or not a release.
+      if (latest.data.assets.some((a) => fits(a, asset)))
+        return pickRelease([latest.data], current, { preview, asset });
+    }
+    for (let page = 1; page <= PAGES; page++) {
+      const body = await ask(`releases?per_page=${PAGE}&page=${page}`);
+      if (body === undefined) return null;
+      const items = z.array(z.unknown()).max(100).parse(body);
+      const list = items.flatMap((item) => {
         const parsed = release.safeParse(item);
         return parsed.success ? [parsed.data] : [];
       });
-    return pickRelease(list, current, { preview, asset });
+      const found = pickRelease(list, current, { preview, asset });
+      if (found) return found;
+      const newer = list.some((r) => {
+        const version = valid(r.tag_name);
+        return !!version && gt(version, current);
+      });
+      if (items.length < PAGE || !newer) return null;
+    }
+    return null;
   }
   async function readPrefs(): Promise<ReleasePrefs> {
     try {
@@ -120,11 +153,13 @@ export function releaseChecker(
       }
       return answer;
     },
-    async now(): Promise<ReleaseUpdate | null> {
+    async now(): Promise<ReleaseCheck> {
+      // No installer is published for this platform, or the build has no comparable version.
+      if (!checkable) return { status: 'unavailable' };
       const preview = wantsPreviewUpdates(await readPrefs());
       const answer = await fetchRelease(preview);
       pending.set(preview, Promise.resolve(answer));
-      return answer;
+      return answer ? { status: 'available', ...answer } : { status: 'current' };
     },
   };
 }

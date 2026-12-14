@@ -227,6 +227,7 @@ import { isSettingsSection, type SettingsSection } from '../src/shared/settings.
 import type { SnapshotPatch } from '../src/shared/snapshot-patch.js';
 import { present, quiet, quietStart } from './quiet.js';
 import { releaseChecker } from './release-update.js';
+import type { ReleaseCheck } from '../src/shared/release-check.js';
 import { Notifier } from './notify.js';
 /** Test runs read notifications instead of showing them, even when not quiet (CI). */
 const recordNotifications = process.env.AGENT_OFFICE_RECORD_NOTIFICATIONS === '1';
@@ -2457,16 +2458,13 @@ function setupIPC() {
     return releases.startup();
   });
   // "Check now" in Settings (the big office's page or the settings window): asked for, so it
-  // runs even with the startup check off. Unpackaged builds have no release to compare.
-  ipcMain.handle('office:check-release', (e) => {
+  // runs even with the startup check off. Unpackaged builds and test runs have no release to
+  // compare: they say so ("unavailable") rather than claim to be up to date.
+  ipcMain.handle('office:check-release', (e): Promise<ReleaseCheck> | ReleaseCheck => {
     trusted(e);
-    if (
-      (e.sender !== main?.webContents && e.sender !== settingsWindow?.webContents) ||
-      !app.isPackaged ||
-      quiet ||
-      recordNotifications
-    )
-      return null;
+    if (e.sender !== main?.webContents && e.sender !== settingsWindow?.webContents)
+      throw new Error(m().desktop.untrustedWindow);
+    if (!app.isPackaged || quiet || recordNotifications) return { status: 'unavailable' };
     return releases.now();
   });
   // Whether this page's window is on screen right now (the page also hears each change).

@@ -1,8 +1,9 @@
 ## 2026-12-14 — 업데이트 두 채널(정식/미리보기)과 서명 빌드 Release 자동 게시 (#525)
 
-- 서명 workflow(`macos-signed.yml`)에 `channel: preview|stable`(기본 preview) 입력. `version` job이 `scripts/release-version.mjs`로 버전을 정한다: `package.json`은 다음 정식 버전, 미리보기는 `<pkg>-preview.N`(기존 태그 최대 N + 1), 정식은 `<pkg>`(태그가 이미 있으면 실패). `AGENT_OFFICE_RELEASE_VERSION`으로 패키징에 넣어 앱·Info.plist·DMG/JSON 이름이 태그와 같다(`test:package`가 확인).
+- 서명 workflow(`macos-signed.yml`)에 `channel: preview|stable`(기본 preview) 입력. `version` job이 `scripts/release-version.mjs`로 버전을 정한다: `package.json`은 다음 정식 버전, 미리보기는 `<pkg>-preview.N`(기존 태그 최대 N + 1), 정식은 `<pkg>`(태그가 이미 있으면 실패). `AGENT_OFFICE_RELEASE_VERSION`으로 패키징에 넣어 앱 버전·release.json·DMG/JSON 이름이 태그와 같다(`test:package`가 확인).
 - 새 `publish` job만 `contents: write`. 모든 아키텍처 artifact의 체크섬을 확인하고 `v$VERSION` Release를 요청 SHA에 게시(미리보기 `--prerelease`, 정식 `--latest`, 노트 자동 생성). 서명 비밀값과 `macos-release` 승인은 `package` job에 그대로.
 - `package.json` 0.2.0. 앱: 설정 › 일반 › 업데이트에 ‘미리보기 업데이트도 받기’(기본 끔, `updatePreviewChannel`)와 ‘지금 확인’. 정식은 `releases/latest`, 미리보기는 `releases?per_page=30`에서 가장 높은 semver. 두 채널 모두 이 Mac 아키텍처 DMG가 있는 Release만. 채널을 바꾸면 다시 묻는다. PR #470의 미리보기 확인을 대신한다.
+- 리뷰 반영: 최신 정식에 이 아키텍처 DMG가 없으면 목록에서 맞는 정식을 찾고 목록은 최대 3쪽까지. 번들 필드는 숫자만(`CFBundleShortVersionString` X.Y.Z, `CFBundleVersion` X.Y.Z.N, 정식 9999). 워크플로 밖 빌드는 `<pkg>-dev`. ‘지금 확인’은 채널별 세대 토큰으로 지난 답을 버리고, 확인할 수 없는 빌드는 ‘확인할 수 없어요’로 알린다. publish는 더 높은 릴리스 태그가 있으면 실패, main이 움직였으면 경고, 노트에 ‘Windows 미포함’.
 
 ## 2026-12-14 — 터미널 관리 창·개별 터미널 창을 보통 창으로 (#523)
 

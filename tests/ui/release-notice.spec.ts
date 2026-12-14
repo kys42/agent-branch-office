@@ -120,7 +120,13 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
         w.asked.push(!!w.fixture.preferences.updatePreviewChannel);
         return answer();
       },
-      checkRelease: async () => answer(),
+      checkRelease: async () => {
+        // Asked on the channel set now; `hold` keeps the answer on its way until `release()`.
+        const found = answer();
+        if (w.hold) await new Promise((done) => (w.release = done));
+        if (w.unavailable) return { status: 'unavailable' };
+        return found ? { status: 'available', ...found } : { status: 'current' };
+      },
       openLink: async (url: string) => sessionStorage.setItem('fixture:opened', url),
     };
   }, snapshot);
@@ -142,12 +148,36 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   await expect.poll(() => page.evaluate(() => (window as any).asked)).toEqual([false, true]);
   await expect(page.locator('.release-banner')).toContainText('0.2.0-preview.1');
   await row.getByRole('button', { name: '지금 확인' }).click();
-  await expect(row).toContainText('새 버전 0.2.0-preview.1가 있어요.');
+  await expect(row).toContainText('0.2.0-preview.1 버전이 나왔어요.');
   await row.getByRole('button', { name: '새 버전 보기' }).click();
   expect(await page.evaluate(() => sessionStorage.getItem('fixture:opened'))).toBe(
     'https://github.com/kys42/agent-branch-office/releases/tag/v0.2.0-preview.1',
   );
-  // Back to stable only: the preview notice goes away.
+  // An answer can still be checked again.
+  await expect(row.getByRole('button', { name: '지금 확인' })).toBeEnabled();
+
+  // Back to stable only: the preview notice and the preview answer go away.
   await preview.click();
   await expect(page.locator('.release-banner')).toHaveCount(0);
+  await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+
+  // An answer for a channel switched away from while it was on its way is dropped.
+  await page.evaluate(() => ((window as any).hold = true));
+  await row.getByRole('button', { name: '지금 확인' }).click();
+  await expect(row).toContainText('확인하는 중');
+  await preview.click();
+  await expect(preview).toHaveAttribute('aria-checked', 'true');
+  await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+  await page.evaluate(() => {
+    (window as any).hold = false;
+    (window as any).release();
+  });
+  await page.waitForTimeout(200);
+  await expect(row).not.toContainText('최신 버전이에요.');
+  await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+
+  // A build that cannot be checked never claims to be up to date.
+  await page.evaluate(() => ((window as any).unavailable = true));
+  await row.getByRole('button', { name: '지금 확인' }).click();
+  await expect(row).toContainText('이 빌드에서는 업데이트를 확인할 수 없어요');
 });

@@ -18,15 +18,42 @@ export function releaseStem(version, arch, commit) {
 /**
  * The version the packaged app reports (#525). The signed release workflow computes it
  * (`scripts/release-version.mjs`) and passes AGENT_OFFICE_RELEASE_VERSION, so the committed
- * tree stays clean; it must be package.json's version or a prerelease of it.
+ * tree stays clean; it must be package.json's version or a prerelease of it. Any other build
+ * (ad-hoc DMG, Windows ZIP, a local signed build) is `<pkg>-dev`: package.json names the NEXT
+ * stable version, and `dev` sorts below its `preview.N`, so such an install still hears about
+ * the published previews and the stable release.
  */
 export function releaseVersion(pkg, env = process.env) {
-  const version = env.AGENT_OFFICE_RELEASE_VERSION || pkg.version;
-  if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version))
-    throw new Error('Invalid release version.');
-  if (version !== pkg.version && !version.startsWith(`${pkg.version}-`))
-    throw new Error(`Release version ${version} does not match package.json ${pkg.version}.`);
-  return version;
+  if (!/^\d+\.\d+\.\d+$/.test(pkg.version))
+    throw new Error(`package.json version must be a plain X.Y.Z, got "${pkg.version}".`);
+  const injected = env.AGENT_OFFICE_RELEASE_VERSION;
+  if (injected === undefined) return `${pkg.version}-dev`;
+  if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(injected))
+    throw new Error(`Invalid AGENT_OFFICE_RELEASE_VERSION "${injected}".`);
+  if (injected !== pkg.version && !injected.startsWith(`${pkg.version}-`))
+    throw new Error(`Release version ${injected} does not match package.json ${pkg.version}.`);
+  return injected;
+}
+
+/** release.json's `channel`: which update channel this build belongs to (stable, preview, dev). */
+export function releaseChannel(version) {
+  if (/^\d+\.\d+\.\d+$/.test(version)) return 'stable';
+  return /^\d+\.\d+\.\d+-preview\.\d+$/.test(version) ? 'preview' : 'dev';
+}
+
+/**
+ * OS bundle versions. macOS CFBundleShortVersionString and Windows ProductVersion take only
+ * numbers, so they get `X.Y.Z`; the build number (CFBundleVersion, Windows FileVersion) is
+ * `X.Y.Z.N`, N = the preview number, 9999 for stable (after every preview), 0 for dev. The full
+ * semver stays in the app's package.json (`app.getVersion()`), release.json and file names.
+ */
+export function bundleVersions(version) {
+  const match = /^(\d+\.\d+\.\d+)(?:-(.+))?$/.exec(version);
+  if (!match) throw new Error('Invalid release version.');
+  const [, short, pre] = match;
+  const preview = pre && /^preview\.(\d+)$/.exec(pre);
+  if (preview && Number(preview[1]) >= 9999) throw new Error('Preview number too large.');
+  return { short, build: `${short}.${pre ? (preview ? Number(preview[1]) : 0) : 9999}` };
 }
 
 export function releaseInfo(pkg, arch) {
@@ -44,7 +71,7 @@ export function releaseInfo(pkg, arch) {
     sourceBranch: git('rev-parse', '--abbrev-ref', 'HEAD'),
     sourceDirty: !!git('status', '--porcelain'),
     builtAt: new Date().toISOString(),
-    channel: 'preview',
+    channel: releaseChannel(version),
     signing: 'ad-hoc',
     notarized: false,
   };
