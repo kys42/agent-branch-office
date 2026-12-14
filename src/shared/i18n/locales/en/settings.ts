@@ -309,6 +309,9 @@ export const settings = {
     'The terminal manager keeps one window and draws only the session you look at; its own window opens a window per session.',
   builtinOpenInManager: 'In the terminal manager',
   builtinOpenInWindow: 'In its own window',
+  builtinOnTop: 'Keep terminal windows above other windows',
+  builtinOnTopHint:
+    "On, the terminal manager and a session's own window float above other windows and on every desktop when the window they were opened from floats. Off, they open as ordinary windows other windows can cover, on the current desktop only, so opening one over a full-screen app may switch desktops. The window's own Keep on top toggle still works.",
   builtinPreview: 'Terminal manager preview',
   builtinPreviewHint:
     'What shows under the sessions you are not looking at. The latest message shows the latest reply of the conversation there, or a few rows of its screen when none is linked.',

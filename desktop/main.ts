@@ -87,7 +87,7 @@ import {
   rereadsOnReopen,
   type ReaderTarget,
 } from '../src/shared/bookmark-window.js';
-import { popupFloats } from '../src/shared/popup-window.js';
+import { popupFloats, popupOpener, termFollowsOpener } from '../src/shared/popup-window.js';
 import { parseShellWindowTarget } from '../src/shared/shell-window.js';
 import { parseShellCommand, validShellInput } from '../src/shared/mini-shell.js';
 import { shellFolders } from '../src/shared/term-add.js';
@@ -331,13 +331,17 @@ else {
       secure,
       blurred: () => cards.recheck(),
     });
-    // The built-in terminal's windows (#401): a view of one session each.
+    // The built-in terminal's windows (#401): a view of one session each. Like the manager, an
+    // ordinary window whatever opened it, unless 'Keep terminal windows above other windows' is
+    // on (#523): then it floats like the window it was opened from.
+    const termFollows = () => termFollowsOpener(delivery.latest?.preferences);
     termWindows = new TermWindows({
       index,
       preload: path.join(__dirname, 'preload.cjs'),
       dir: process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
       secure,
       blurred: () => cards.recheck(),
+      followsOpener: termFollows,
     });
     // The terminal manager: the same view, one session at a time, chosen in its own list.
     termManager = new TermManagerWindow({
@@ -346,6 +350,7 @@ else {
       dir: process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
       secure,
       blurred: () => cards.recheck(),
+      followsOpener: termFollows,
     });
     // The bookmark reader's windows read the office like the other windows: snapshots too.
     readerWindows = new ReaderWindows({
@@ -410,6 +415,17 @@ else {
       termManager.closeAll();
       readerWindows.closeAll();
     };
+    // Settings › 터미널 › 'Keep terminal windows above other windows' (#523): the open terminal
+    // windows and manager follow a change right away. Read after delivery holds the snapshot
+    // (the windows' own `followsOpener` reads `delivery.latest`).
+    let termOnTop = termFollowsOpener(null);
+    const followTermLayer = (s: Snapshot) => {
+      const next = termFollowsOpener(s.preferences);
+      if (next === termOnTop) return;
+      termOnTop = next;
+      termWindows.relayer();
+      termManager.relayer();
+    };
     // Settings › Look › Glass: cards on the clearer glass while the person set their own level.
     let material = cardMaterial(null);
     const followGlass = (s: Snapshot) => {
@@ -438,6 +454,7 @@ else {
       followGlass(s);
       restorePinned(s);
       delivery.publish(s, windows());
+      followTermLayer(s);
       builtinPrefsChanged?.();
       notifier.observe(s);
     };
@@ -449,6 +466,7 @@ else {
         hidePopups(delivery.latest!);
         followGlass(delivery.latest!);
         restorePinned(delivery.latest!);
+        followTermLayer(delivery.latest!);
         builtinPrefsChanged?.();
         notifier.observe(delivery.latest!);
       }
@@ -1339,26 +1357,43 @@ function setupBuiltinViews(
       if (!sender.isDestroyed()) sender.send('office:term-lost', viewId);
     },
   });
-  /** Beside the window in front, floating if that one does (as every popup opens). */
-  const placement = () => {
-    const from = BrowserWindow.getFocusedWindow() ?? main;
+  /**
+   * Beside the window in front. `float`: whether that one floats (as every popup opens); the
+   * terminal's windows follow it only with 'Keep terminal windows above other windows' on, else
+   * they open as ordinary windows (#523, `followsOpener` in `PopupWindows`).
+   */
+  /**
+   * The window that asked, read before any lookup (`popupOpener`): the focus may move meanwhile,
+   * and the window it lands on is not the opener.
+   */
+  const asking = (inactive: boolean) =>
+    popupOpener(BrowserWindow.getFocusedWindow(), main, inactive);
+  const placement = ({ from, putAway }: ReturnType<typeof asking>) => {
     const shown = !!from && !from.isDestroyed();
     return {
       anchor: shown ? from.getBounds() : screen.getPrimaryDisplay().workArea,
       float: shown && popupFloats({ main: from === main, alwaysOnTop: from.isAlwaysOnTop() }),
+      // Only placeable under the floating card that asked for it: that card goes if it is a
+      // passing preview (as after a terminal jump); a pinned card stays. Never on an inactive
+      // request, and never another card the focus moved to (#523).
+      covered: () => {
+        if (putAway && !putAway.isDestroyed()) cards.putAwayFor(putAway);
+      },
     };
   };
   /** A session's own window (refused while hidden, or once the session is gone). */
   const showWindow = async (session: string, inactive = false) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
+    const asked = asking(inactive);
     const stats = await builtin.session(session).catch(() => null);
     if (!stats) throw new TerminalFocusError(m().shell.gone);
     // Hidden while it was looked up: its title and folder never show after that.
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
-    const { anchor, float } = placement();
+    const { anchor, float, covered } = placement(asked);
     termWindows.open(session, { session, title: termTitle(stats), cwd: stats.cwd }, anchor, {
       float,
       inactive,
+      covered,
     });
     return m().desktop.terminal.builtinOpened;
   };
@@ -1374,9 +1409,10 @@ function setupBuiltinViews(
   /** The terminal manager, showing `session` when one is named (refused while hidden). */
   const showManager = async (session?: string, inactive = false) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
+    const asked = asking(inactive);
     const target = session ? await managerSelect(managerDeps, session) : undefined;
-    const { anchor, float } = placement();
-    termManager.show(anchor, target, { float, inactive });
+    const { anchor, float, covered } = placement(asked);
+    termManager.show(anchor, target, { float, inactive, covered });
     return m().desktop.terminal.builtinOpened;
   };
   openTermManager = () => showManager();

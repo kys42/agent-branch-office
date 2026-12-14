@@ -609,6 +609,12 @@ export interface Preferences {
    */
   builtinTerminalRestoreAfterRestart?: boolean;
   /**
+   * Desktop (#523): the terminal manager and a session's own terminal window float (above other
+   * windows, on every Space) when the window they were opened from floats, like other popups.
+   * Missing or off: they open as ordinary windows, whatever opened them.
+   */
+  builtinTerminalOnTop?: boolean;
+  /**
    * Desktop (#458): when the built-in terminal's daemon is of an earlier install, `auto` hands
    * its sessions over to a new one by itself once every one is quiet and can be resumed (and
    * says so, waiting, otherwise); `ask` only says so. Missing: auto.
