@@ -352,6 +352,8 @@ export const settings = {
     upToDate: "You're up to date.",
     available: (version: string) => `Version ${version} is available.`,
     failed: "Couldn't reach GitHub. Try again in a moment.",
+    inconclusive:
+      "Couldn't find a build for this computer among the recent releases. Check the Releases page on GitHub.",
     unavailable:
       "This build can't check for updates (a development build, or no installer is published for this computer).",
   },

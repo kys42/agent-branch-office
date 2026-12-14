@@ -11,7 +11,12 @@ const dismissed = 'office:dismissed-release';
  */
 export function ReleaseNotice({ enabled, preview }: { enabled: boolean; preview: boolean }) {
   const { t } = useI18n();
-  const [release, setRelease] = useState<{ version: string; url: string } | null>(null);
+  // The answer remembers the channel it came from: switching channel hides it at once, before
+  // the new channel's answer arrives.
+  const [answer, setAnswer] = useState<{
+    preview: boolean;
+    release: { version: string; url: string } | null;
+  } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
@@ -24,13 +29,14 @@ export function ReleaseNotice({ enabled, preview }: { enabled: boolean; preview:
         } catch {
           /* Storage may be unavailable. */
         }
-        setRelease(next ?? null);
+        setAnswer({ preview, release: next ?? null });
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, [enabled, preview]);
+  const release = answer?.preview === preview ? answer.release : null;
   if (!enabled || !release) return null;
   return (
     <div className="release-banner" role="status">
@@ -46,7 +52,7 @@ export function ReleaseNotice({ enabled, preview }: { enabled: boolean; preview:
           } catch {
             /* Still dismiss for this visit. */
           }
-          setRelease(null);
+          setAnswer(null);
         }}
       >
         {t.app.releaseNotice.dismiss}

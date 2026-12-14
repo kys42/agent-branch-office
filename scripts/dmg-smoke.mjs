@@ -3,10 +3,9 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-// @electron/packager's own asar reader: the app's package.json is what app.getVersion() says.
-import { extractFile } from '@electron/asar';
 import {
   bundleVersions,
+  packagedAppVersion,
   releaseArchitecture,
   releaseChannel,
   releaseStem,
@@ -55,12 +54,13 @@ try {
     ).trim();
   const expected = bundleVersions(actual.version);
   assert.equal(plist('CFBundleShortVersionString'), expected.short, 'Bundle short version');
-  assert.equal(plist('CFBundleVersion'), expected.build, 'Bundle build version');
+  assert.equal(plist('CFBundleVersion'), expected.mac, 'Bundle build version');
   assert.equal(actual.version, releaseVersion(pkg), 'Release version');
-  const appPackage = JSON.parse(
-    extractFile(path.join(installed, 'Contents/Resources/app.asar'), 'package.json').toString(),
+  assert.equal(
+    packagedAppVersion(path.join(installed, 'Contents/Resources/app.asar')),
+    actual.version,
+    'app.getVersion() is the full release version',
   );
-  assert.equal(appPackage.version, actual.version, 'app.getVersion() is the full release version');
   assert.equal(actual.channel, releaseChannel(actual.version), 'Release channel');
   const iconFile = execFileSync(
     'plutil',

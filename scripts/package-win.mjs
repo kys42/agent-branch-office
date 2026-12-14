@@ -2,7 +2,12 @@ import { packager } from '@electron/packager';
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { bundleVersions, releaseInfo, releaseVersion } from './release-utils.mjs';
+import {
+  bundleVersions,
+  packagedAppVersion,
+  releaseInfo,
+  releaseVersion,
+} from './release-utils.mjs';
 if (process.platform !== 'win32') throw new Error('Windows packaging requires a Windows host.');
 const arch = process.env.AGENT_OFFICE_ARCH ?? process.arch;
 if (!['x64', 'arm64'].includes(arch)) throw new Error('Windows architecture must be x64 or arm64.');
@@ -47,8 +52,11 @@ const result = await packager({
   platform: 'win32',
   arch,
   electronVersion: pkg.devDependencies.electron,
-  appVersion: bundleVersions(version).short,
-  buildVersion: bundleVersions(version).build,
+  // Packager writes appVersion into the app's package.json (app.getVersion()): the full semver.
+  // ProductVersion keeps that string (its numeric field reads the leading numbers); FileVersion
+  // is the numeric X.Y.Z.N.
+  appVersion: version,
+  buildVersion: bundleVersions(version).windows,
   out: path.resolve('release', path.basename(source)),
   overwrite: false,
   asar: true,
@@ -63,4 +71,6 @@ const result = await packager({
 });
 if (result.length !== 1)
   throw new Error('No Windows package was produced; existing output was not replaced.');
+const reported = packagedAppVersion(path.join(result[0], 'resources', 'app.asar'));
+if (reported !== version) throw new Error(`Packaged app reports ${reported}, not ${version}.`);
 console.log(result.join('\n'));

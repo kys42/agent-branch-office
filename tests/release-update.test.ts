@@ -324,19 +324,18 @@ test('the list is paged a few times at most, and stops once nothing is newer', a
   });
   assert.equal((await check.startup())?.version, '0.1.5');
   assert.deepEqual(paged.urls, ['releases?per_page=30&page=1', 'releases?per_page=30&page=2']);
-  // Never an arm64 build: three pages, then give up.
+  // Never an arm64 build: three pages, then give up without claiming "up to date".
   const none = api(
     null,
     Array.from({ length: 200 }, (_, i) => x64Only(`v0.2.0-preview.${200 - i}`)),
   );
-  assert.deepEqual(
-    await releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
-      ...mac,
-      request: none.request,
-    }).now(),
-    { status: 'current' },
-  );
+  const gaveUp = releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
+    ...mac,
+    request: none.request,
+  });
+  assert.deepEqual(await gaveUp.now(), { status: 'inconclusive' });
   assert.equal(none.urls.length, 3);
+  assert.equal(await gaveUp.startup(), null);
   // A page with nothing newer than this build ends the search.
   const stale = api(null, older(40));
   await releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
@@ -344,4 +343,25 @@ test('the list is paged a few times at most, and stops once nothing is newer', a
     request: stale.request,
   }).now();
   assert.deepEqual(stale.urls, ['releases?per_page=30&page=1']);
+});
+
+test('a malformed answer fails the manual check; the startup check stays silent', async () => {
+  for (const [prefs, body] of [
+    [{}, { message: 'not a release' }],
+    [{}, 'not json'],
+    [{ updatePreviewChannel: true }, { not: 'a list' }],
+    [{ updatePreviewChannel: true }, 'not json'],
+  ] as const) {
+    const request = async () =>
+      typeof body === 'string' ? new Response(body) : Response.json(body);
+    const check = releaseChecker('0.1.0', () => prefs, { ...mac, request });
+    await assert.rejects(check.now());
+    assert.equal(await check.startup(), null);
+  }
+  // No release at all (404) is an answer: up to date.
+  const empty = releaseChecker('0.1.0', () => ({ updatePreviewChannel: true }), {
+    ...mac,
+    request: async () => new Response(null, { status: 404 }),
+  });
+  assert.deepEqual(await empty.now(), { status: 'current' });
 });

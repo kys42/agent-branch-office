@@ -295,7 +295,7 @@ export function Settings({
   // answer, and a check still on its way for the old channel is ignored when it lands.
   const previewChannel = p.updatePreviewChannel === true;
   const [releaseCheck, setReleaseCheck] = useState<
-    | { state: 'checking' | 'current' | 'failed' | 'unavailable' }
+    | { state: 'checking' | 'current' | 'failed' | 'unavailable' | 'inconclusive' }
     | { state: 'available'; version: string; url: string }
     | null
   >(null);
@@ -600,7 +600,9 @@ export function Settings({
                         ? s.updates.failed
                         : releaseCheck?.state === 'unavailable'
                           ? s.updates.unavailable
-                          : s.updates.checkNowHint}
+                          : releaseCheck?.state === 'inconclusive'
+                            ? s.updates.inconclusive
+                            : s.updates.checkNowHint}
               </p>
             </div>
             {releaseCheck?.state === 'available' && (

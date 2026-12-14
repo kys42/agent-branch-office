@@ -118,13 +118,17 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
       },
       startupRelease: async () => {
         w.asked.push(!!w.fixture.preferences.updatePreviewChannel);
-        return answer();
+        const found = answer();
+        // `holdStartup`: the new channel's answer is slow, so the old notice must not linger.
+        if (w.holdStartup) await new Promise((done) => (w.releaseStartup = done));
+        return found;
       },
       checkRelease: async () => {
         // Asked on the channel set now; `hold` keeps the answer on its way until `release()`.
         const found = answer();
         if (w.hold) await new Promise((done) => (w.release = done));
         if (w.unavailable) return { status: 'unavailable' };
+        if (w.inconclusive) return { status: 'inconclusive' };
         return found ? { status: 'available', ...found } : { status: 'current' };
       },
       openLink: async (url: string) => sessionStorage.setItem('fixture:opened', url),
@@ -156,10 +160,17 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   // An answer can still be checked again.
   await expect(row.getByRole('button', { name: '지금 확인' })).toBeEnabled();
 
-  // Back to stable only: the preview notice and the preview answer go away.
+  // Back to stable only: the preview notice goes away at once, before the stable answer
+  // arrives, and so does the preview answer beside the button.
+  await page.evaluate(() => ((window as any).holdStartup = true));
   await preview.click();
   await expect(page.locator('.release-banner')).toHaveCount(0);
   await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+  await page.evaluate(() => {
+    (window as any).holdStartup = false;
+    (window as any).releaseStartup();
+  });
+  await expect(page.locator('.release-banner')).toHaveCount(0);
 
   // An answer for a channel switched away from while it was on its way is dropped.
   await page.evaluate(() => ((window as any).hold = true));
@@ -175,6 +186,12 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   await page.waitForTimeout(200);
   await expect(row).not.toContainText('최신 버전이에요.');
   await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+
+  // Paged through the recent releases without a build for this computer: not "up to date".
+  await page.evaluate(() => ((window as any).inconclusive = true));
+  await row.getByRole('button', { name: '지금 확인' }).click();
+  await expect(row).toContainText('최근 릴리스에서 이 컴퓨터용 설치 파일을 찾지 못했어요');
+  await page.evaluate(() => ((window as any).inconclusive = false));
 
   // A build that cannot be checked never claims to be up to date.
   await page.evaluate(() => ((window as any).unavailable = true));

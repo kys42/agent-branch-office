@@ -86,12 +86,51 @@ test('builds outside the signed workflow are dev builds that sort below the next
 });
 
 test('macOS/Windows bundle fields get numbers only, ordered like the releases', () => {
-  assert.deepEqual(bundleVersions('0.2.0-dev'), { short: '0.2.0', build: '0.2.0.0' });
-  assert.deepEqual(bundleVersions('0.2.0-preview.3'), { short: '0.2.0', build: '0.2.0.3' });
-  assert.deepEqual(bundleVersions('0.2.0-preview.12'), { short: '0.2.0', build: '0.2.0.12' });
-  assert.deepEqual(bundleVersions('0.2.0'), { short: '0.2.0', build: '0.2.0.9999' });
-  assert.throws(() => bundleVersions('0.2.0-preview.9999'));
-  assert.throws(() => bundleVersions('v0.2.0'));
+  assert.deepEqual(bundleVersions('0.2.0-dev'), {
+    short: '0.2.0',
+    mac: '0.2.0',
+    windows: '0.2.0.0',
+  });
+  assert.deepEqual(bundleVersions('0.2.0-preview.3'), {
+    short: '0.2.0',
+    mac: '0.2.3',
+    windows: '0.2.0.3',
+  });
+  assert.deepEqual(bundleVersions('0.2.0'), {
+    short: '0.2.0',
+    mac: '0.2.9999',
+    windows: '0.2.0.9999',
+  });
+  assert.deepEqual(bundleVersions('1.4.2-preview.12'), {
+    short: '1.4.2',
+    mac: '1.4.20012',
+    windows: '1.4.2.12',
+  });
+  // macOS reads three components; every one is numeric. dev < preview.1 < preview.2 < stable,
+  // and the next patch's dev build sorts after this patch's stable.
+  const order = [
+    '0.2.0-dev',
+    '0.2.0-preview.1',
+    '0.2.0-preview.2',
+    '0.2.0',
+    '0.2.1-dev',
+    '0.3.0-dev',
+  ];
+  for (const key of ['mac', 'windows'] as const) {
+    const numbers: number[][] = order.map((v) =>
+      (bundleVersions(v)[key] as string).split('.').map(Number),
+    );
+    for (const n of numbers) assert.ok(n.every(Number.isSafeInteger));
+    assert.equal(numbers[0].length, key === 'mac' ? 3 : 4);
+    for (let i = 1; i < numbers.length; i++) {
+      const [a, b] = [numbers[i - 1], numbers[i]];
+      const k = a.findIndex((x, j) => x !== b[j]);
+      assert.ok(k >= 0 && a[k] < b[k], `${key}: ${order[i - 1]} < ${order[i]}`);
+    }
+    for (const n of numbers) if (key === 'windows') assert.ok(n.every((x) => x <= 65535));
+  }
+  for (const version of ['0.2.0-preview.9999', '0.2.0-preview.0', 'v0.2.0'])
+    assert.throws(() => bundleVersions(version));
 });
 
 test('publish refuses an older build once a newer release is out (re-run of an old run)', () => {

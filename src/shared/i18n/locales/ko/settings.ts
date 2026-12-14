@@ -339,6 +339,8 @@ export const settings: Messages['settings'] = {
     upToDate: '최신 버전이에요.',
     available: (version) => `${version} 버전이 나왔어요.`,
     failed: 'GitHub에 물어보지 못했어요. 잠시 뒤 다시 해 보세요.',
+    inconclusive:
+      '최근 릴리스에서 이 컴퓨터용 설치 파일을 찾지 못했어요. GitHub Releases 페이지에서 직접 확인해 주세요.',
     unavailable:
       '이 빌드에서는 업데이트를 확인할 수 없어요(개발용 빌드이거나 이 컴퓨터용 설치 파일이 게시되지 않아요).',
   },
