@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { LaunchWithdrawnError } from '../desktop/launch/attention.js';
 import assert from 'node:assert/strict';
 import { TermBuiltin, builtinSupported } from '../desktop/term-builtin.js';
 import { TermHostClient, TermHostError, type ConnectOptions } from '../desktop/term-host/client.js';
@@ -130,6 +131,27 @@ test('Windows looks nothing up', async () => {
   });
   assert.equal(await builtin.sessions(), null);
   await assert.rejects(builtin.create({ argv: ['/bin/sh'], cwd: '/', cols: 10, rows: 5 }));
+});
+
+test('a create looks at its guard once connected, before the request goes out (#528)', async () => {
+  const w = wired();
+  let looked = 0;
+  await assert.rejects(
+    w.builtin.create({ id: 'ao-1', argv: ['/bin/sh'], cwd: '/tmp', cols: 40, rows: 5 }, () => {
+      looked++;
+      // Connected (the daemon started) by the time it is asked.
+      assert.equal(w.spawned, 1);
+      return false;
+    }),
+    (e) => e instanceof LaunchWithdrawnError,
+  );
+  assert.equal(looked, 1);
+  assert.deepEqual((await w.builtin.sessions(true))?.sessions ?? [], []);
+  const made = await w.builtin.create(
+    { id: 'ao-2', argv: ['/bin/sh'], cwd: '/tmp', cols: 40, rows: 5 },
+    () => true,
+  );
+  assert.equal(made.id, 'ao-2');
 });
 
 test('a launch starts the daemon; lookups share one connection and see live sessions only', async () => {
@@ -381,6 +403,59 @@ test('a start creates the session from the probe; one gone at once never started
     g.start(NEW, { probe: await g.probe(NEW, true), hold: () => {} }),
     /시작하자마자 끝났어요/,
   );
+});
+
+test('a launch nobody watches starts nothing once no longer wanted (#528), before or after its preflight', async () => {
+  let wanted = false;
+  const target = { ...RESUME, unattended: true, stillWanted: () => wanted };
+  const before = destinationDeps();
+  let preflights = 0;
+  before.deps.preflight = async () => void preflights++;
+  const b = builtinDestination(before.deps);
+  await assert.rejects(
+    b.start(target, { probe: await b.probe(target, true), hold: () => {} }),
+    (e) => e instanceof LaunchWithdrawnError,
+  );
+  assert.equal(preflights, 0);
+  assert.deepEqual(before.created, []);
+  // Withdrawn while its preflight waited: released, nothing made.
+  const during = destinationDeps();
+  let released = 0;
+  during.deps.preflight = async () => {
+    wanted = false;
+    return { release: () => void released++, waited: false };
+  };
+  const d = builtinDestination(during.deps);
+  wanted = true;
+  await assert.rejects(
+    d.start(target, { probe: await d.probe(target, true), hold: () => {} }),
+    (e) => e instanceof LaunchWithdrawnError,
+  );
+  assert.equal(released, 1);
+  assert.deepEqual(during.created, []);
+  // Withdrawn while the daemon started (inside create): kept as withdrawn, never wrapped.
+  const connecting = destinationDeps();
+  let guarded = 0;
+  connecting.deps.terminals.create = async (_spec, guard) => {
+    wanted = false;
+    guarded++;
+    if (guard && !guard()) throw new LaunchWithdrawnError('no longer wanted');
+    throw new Error('created');
+  };
+  const c = builtinDestination(connecting.deps);
+  wanted = true;
+  await assert.rejects(
+    c.start(target, { probe: await c.probe(target, true), hold: () => {} }),
+    (e) => e instanceof LaunchWithdrawnError,
+  );
+  assert.equal(guarded, 1);
+  // Still wanted: it starts as usual.
+  const ok = destinationDeps();
+  const o = builtinDestination(ok.deps);
+  wanted = true;
+  const started = await o.start(target, { probe: await o.probe(target, true), hold: () => {} });
+  assert.equal(started.state, 'launched');
+  assert.equal(ok.created.length, 1);
 });
 
 test('a create cut off by a closed connection may have started: uncertain and held, never retried', async () => {

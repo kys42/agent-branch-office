@@ -1,3 +1,14 @@
+## 2026-12-15 — 재시작 뒤 '잠듦(재시작 전)' 세션 모두 이어서 열기 확인 (#528)
+
+- 맥 재시동·데몬 종료 뒤 복원된 '잠듦 · 재시작 전' 세션이 새로 생기면 한 번 묻는다: "재시작 전에 열려 있던 세션 N개를 모두 이어서 열까요?" [모두 이어서 열기] [나중에]. 예면 기존 깨우기(`TermSleeper.wake` → `resumeAsleep`: 같은 폴더, 큐·중복 확인, 원래 권한 플래그)로 1초 간격 하나씩 이어 연다. 창은 띄우지 않고 목록에서 실행 중으로 보인다. 일부가 실패해도 나머지를 계속 열고, 끝나면 앱 알림 한 번으로 결과를 알린다(누르면 터미널 관리 창).
+- 질문 위치: main의 네이티브 대화상자(`dialog.showMessageBox`). 앱 알림은 설정으로 꺼질 수 있고 관리 창 안내는 창이 열려 있어야 보여, 한 번만 묻는 질문을 놓치지 않는 곳 중 가장 가벼운 기존 표면으로 골랐다(시작 전 데몬 사전 확인과 같은 방식). 결과는 기존 앱 알림(`notifier.app`).
+- 판단은 순수 함수·작은 클래스(`desktop/term-restore-resume.ts`: `pendingBatch`·`restoreStep`·`resumeBatch`·`RestoreOffer`), main은 배선만. 묶음 = 그 전 데몬(pid·시작 시각). 물었거나 설정으로 처리한 묶음은 `term-restore-asked.json`(최근 20개)에 남겨 앱 재실행 뒤에도 다시 묻지 않는다. 설정 미수신·내장 터미널/복원 꺼짐·화면 내용 숨기기 중이면 묻지도 기록하지도 않고 기다리며, 깨우기마다 다시 확인해 멈춘다.
+- 설정 › 터미널 '재시작 뒤 이어 열기'(`builtinTerminalRestoreResume`: 묻기(기본)·항상 모두 이어 열기·잠듦으로만 두기), 복원 설정 아래·복원이 켜져 있을 때만. types·zod·Settings·ko/en.
+- 테스트: `term-restore-resume.test.ts`(모드·단계, 묶음 고르기와 두 재시작, 물은 묶음 파일, 차례·간격·실패 계속·건너뜀·멈춤, 한 번만 묻기(재실행 포함)·나중에·항상·안 묻기·대기·동시 확인·쓰기 실패), `builtin-terminals.spec.ts`(설정 기본값·선택지·저장).
+- 리뷰 반영: 대화상자는 개수만(이름 없음, 화면 숨기기로 가려지지 않으므로), 기본 버튼·Esc 모두 '나중에'. 결과 알림은 개수와 내용 없는 분류만(오류 원문에 Orca 작업공간 이름이 들어갈 수 있어 뺌). 묶음 깨우기는 무인(`unattended`)으로: 데몬 사전 확인 대화상자·자동 넘겨주기 없이 `LaunchAttentionError`로 거절해 '확인 필요'로 셈(중복 확인 취소 포함). 사람이 같은 행을 그사이 깨우거나 지운 경우(`SleepError` waking·gone)는 실패가 아닌 건너뜀. 깨우기마다 모드 재확인(`goesOn`: 예로 답한 묶음은 '잠듦으로만 두기'면, '항상'으로 시작한 묶음은 '항상'이 아니면 멈춤, 질문 중 변경 포함), 멈추면 내용 없는 알림 한 번. '항상'이어도 8개(`ALWAYS_ASK_OVER`) 넘으면 한 번 물음. 물은 키 20개 정리 때 기록이 남은 묶음은 보존. 첫 실행(파일 없음)은 그 전에 복원된 묶음을 처리됨으로, 복원 24시간 지난 묶음은 묻지도 열지도 않음. 앱 종료 중에는 다음 깨우기 전에 멈춤(`abort`). 테스트 `term-restore-resume.test.ts` 26개, `term-daemon-health.test.ts`(무인 preflight), `term-sleep.test.ts`(깨우기 옵션 전달).
+- 2차 리뷰 반영: 무인 깨우기는 `stillWanted`(설정 허용 + 행이 아직 잠듦)를 `LaunchTarget`으로 넘겨 내장 대상이 사전 확인 앞뒤, 세션 생성 직전에 다시 봄. 거짓이면 띄우지 않고 `LaunchWithdrawnError` → 행이 사라졌으면 건너뜀, 설정이 바뀌었으면 멈춤(큐에서 기다리는 사이 화면 숨김·'never'·행 지우기 대응). 일반 깨우기는 그대로. 첫 실행 경계는 대기와 무관하게 첫 확인에서 바로 정해 씀. 무인 깨우기의 `DuplicateLaunchError`(이미 실행 중·두 번째 확인 악화)도 '확인 필요'. 테스트: `term-restore-resume.test.ts` 30개, `term-builtin.test.ts`(무인 런치 철회).
+- 3차 리뷰 반영: `stillWanted`를 `TermBuiltin.create`의 guard로 넘겨 연결(데몬 기동·재시도) 뒤 `client.create` 직전에 다시 봄(withdrawn은 감싸지 않고 그대로). 큐 대기 중 프로젝트 제외·에이전트 끄기로 가려진 행은 `still`에서 걸러 건너뜀. 시작 전 거절(내장 터미널 끔 등)은 그 순간 자격을 다시 보아 가려짐·사라짐은 건너뜀, 설정 변경은 멈춤, 자격이 그대로일 때만 실패. 테스트: `term-restore-resume.test.ts` 32개, `term-builtin.test.ts`(create guard, 연결 중 철회).
+
 ## 2026-12-14 — 업데이트 두 채널(정식/미리보기)과 서명 빌드 Release 자동 게시 (#525)
 
 - 서명 workflow(`macos-signed.yml`)에 `channel: preview|stable`(기본 preview) 입력. `version` job이 `scripts/release-version.mjs`로 버전을 정한다: `package.json`은 다음 정식 버전, 미리보기는 `<pkg>-preview.N`(기존 태그 최대 N + 1), 정식은 `<pkg>`(태그가 이미 있으면 실패). `AGENT_OFFICE_RELEASE_VERSION`으로 패키징에 넣어 앱 버전·release.json·DMG/JSON 이름이 태그와 같다(`test:package`가 확인).

@@ -145,6 +145,16 @@ export const builtinSleepMinutes = (value: unknown): BuiltinSleepMinutes =>
     ? (value as BuiltinSleepMinutes)
     : BUILTIN_SLEEP_DEFAULT_MINUTES;
 
+/**
+ * Settings › 터미널 › 재시작 뒤 이어 열기 (#528): once sessions open before a restart are listed
+ * again as asleep (#494), ask whether to resume them all, always resume them, or leave them
+ * asleep. Missing or unknown: ask.
+ */
+export const RESTORE_RESUME_MODES = ['ask', 'always', 'never'] as const;
+export type RestoreResumeMode = (typeof RESTORE_RESUME_MODES)[number];
+export const restoreResumeMode = (value: unknown): RestoreResumeMode =>
+  value === 'always' || value === 'never' ? value : 'ask';
+
 /** Checks an action request from a page: a session id the daemon accepts and a known action. */
 export function parseBuiltinAction(
   session: unknown,

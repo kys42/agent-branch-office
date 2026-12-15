@@ -502,6 +502,15 @@ export function asleepRow(r: SleptSession, said = ''): BuiltinSessionRow {
 }
 
 /** Why the person's 지금 재우기 or 깨우기 was refused (in their language, by main). */
+/**
+ * How a wake runs (#528): `unattended`, nobody watches it (it never asks anything);
+ * `stillWanted`, looked at again right before its session starts (false: nothing starts).
+ */
+export interface WakeOptions {
+  unattended?: boolean;
+  stillWanted?: () => boolean;
+}
+
 export class SleepError extends Error {
   constructor(
     readonly code: SleepBlock | 'gone' | 'waking',
@@ -533,7 +542,7 @@ export interface TermSleeperDeps {
    * Resumes an asleep session's conversation in a new built-in session; answers its id (null:
    * it may have started but was not seen yet). Throws with the reason when it was refused.
    */
-  resume(record: SleptSession): Promise<string | null>;
+  resume(record: SleptSession, options?: WakeOptions): Promise<string | null>;
   store: SleepStore;
   now?: () => number;
 }
@@ -783,13 +792,13 @@ export class TermSleeper {
    * 깨우기: resumes it in a new session and forgets it once that started (or may have: waking it
    * again would start it twice); answers the new session's id when seen.
    */
-  async wake(id: string): Promise<string | null> {
+  async wake(id: string, options?: WakeOptions): Promise<string | null> {
     const record = this.deps.store.get(id);
     if (!record) throw new SleepError('gone');
     if (this.waking.has(id)) throw new SleepError('waking');
     this.waking.add(id);
     try {
-      const session = await this.deps.resume(record);
+      const session = await this.deps.resume(record, options);
       this.deps.store.remove(id);
       return session;
     } finally {

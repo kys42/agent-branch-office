@@ -11,12 +11,18 @@ import { FederationSettings } from './FederationSettings';
 import { AppHealth } from './AppHealth';
 import { BriefSettings } from './BriefSettings';
 import { BuiltinTerminals } from './BuiltinTerminals';
-import { BUILTIN_SLEEP_MINUTES, builtinSleepMinutes } from '../shared/term-list';
+import {
+  BUILTIN_SLEEP_MINUTES,
+  builtinSleepMinutes,
+  RESTORE_RESUME_MODES,
+  restoreResumeMode,
+} from '../shared/term-list';
 import { daemonUpdateMode } from '../shared/term-daemon';
 import { petLook, PET_CHARACTERS, PET_ACCESSORIES } from '../shared/pets';
 import {
   ShieldCheck,
   RotateCw,
+  ListRestart,
   RefreshCcw,
   Check,
   Eye,
@@ -864,6 +870,37 @@ export function Settings({
                     })
                   }
                 />
+              </div>
+            )}
+          {terminalSend !== undefined &&
+            !isWindows &&
+            snapshot.preferences?.builtinTerminal === true &&
+            snapshot.preferences?.builtinTerminalRestoreAfterRestart !== false && (
+              <div className="setting-row" data-setting="builtin-terminal-restore-resume">
+                <ListRestart size={18} />
+                <div>
+                  <b>{s.builtinRestoreResume}</b>
+                  <p>{s.builtinRestoreResumeHint}</p>
+                </div>
+                <select
+                  aria-label={s.builtinRestoreResume}
+                  value={restoreResumeMode(snapshot.preferences?.builtinTerminalRestoreResume)}
+                  onChange={(e) =>
+                    onPrefs({ builtinTerminalRestoreResume: restoreResumeMode(e.target.value) })
+                  }
+                >
+                  {RESTORE_RESUME_MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {
+                        {
+                          ask: s.builtinRestoreResumeAsk,
+                          always: s.builtinRestoreResumeAlways,
+                          never: s.builtinRestoreResumeNever,
+                        }[mode]
+                      }
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
           {terminalSend !== undefined &&

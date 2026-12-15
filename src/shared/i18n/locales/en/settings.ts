@@ -270,6 +270,12 @@ export const settings = {
   builtinRestore: 'Restore open sessions when the daemon restarts',
   builtinRestoreHint:
     'When the Mac restarts or the terminal daemon stops and starts again, the sessions open before it that can be continued are listed again as asleep (before restart). Nothing starts by itself: opening one continues the same conversation in the same folder. Sessions you ended, or that ended by themselves, are not restored.',
+  builtinRestoreResume: 'Resume after a restart',
+  builtinRestoreResumeHint:
+    'When sessions open before a restart come back as asleep: ask once whether to resume them all, always resume them one after another, or leave them asleep.',
+  builtinRestoreResumeAsk: 'Ask',
+  builtinRestoreResumeAlways: 'Always resume all',
+  builtinRestoreResumeNever: 'Leave asleep',
   builtinTerminal: 'Built-in terminal (experimental)',
   builtinTerminalHint:
     "Offers the app's own terminal when starting a session, without tmux or Orca. Conversations started there keep running when windows close, and replies from a card reach them like tmux. macOS and Linux.",

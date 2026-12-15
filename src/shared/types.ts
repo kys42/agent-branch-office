@@ -614,6 +614,12 @@ export interface Preferences {
    */
   builtinTerminalRestoreAfterRestart?: boolean;
   /**
+   * Desktop (#528): when sessions open before a restart come back listed as asleep, `ask` asks
+   * once (per restart) whether to resume them all, `always` resumes them without asking, `never`
+   * leaves them asleep. Missing: ask.
+   */
+  builtinTerminalRestoreResume?: import('./term-list').RestoreResumeMode;
+  /**
    * Desktop (#523): the terminal manager and a session's own terminal window float (above other
    * windows, on every Space) when the window they were opened from floats, like other popups.
    * Missing or off: they open as ordinary windows, whatever opened them.

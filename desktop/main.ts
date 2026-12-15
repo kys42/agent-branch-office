@@ -64,8 +64,11 @@ import {
   TermSleeper,
   type SleepConversation,
   type SleptSession,
+  type WakeOptions,
 } from './term-sleep.js';
+import { LaunchAttentionError } from './launch/attention.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
+import { RestoreOffer, restoreStep } from './term-restore-resume.js';
 import { canonicalProject } from '../src/shared/canonical.js';
 import { parseTermCommand, validTermInput } from '../src/shared/term-view.js';
 import { DaemonControl, HEALTH_TICK_MS, daemonPids, type Ask } from './term-daemon-control.js';
@@ -98,6 +101,7 @@ import { TerminalFocusError } from './terminal-host.js';
 import { reachHost } from './host-app.js';
 import {
   checkDuplicate,
+  DuplicateLaunchError,
   duplicateNote,
   livenessFor,
   livenessProvesAbsence,
@@ -1329,7 +1333,11 @@ const typedTerminals: Partial<
  */
 function setupBuiltinViews(
   builtin: TermBuiltin,
-  resumeAsleep: (record: SleptSession, ended?: boolean) => Promise<string | null>,
+  resumeAsleep: (
+    record: SleptSession,
+    ended?: boolean,
+    options?: WakeOptions,
+  ) => Promise<string | null>,
 ): DaemonControl | undefined {
   const views = new TermViews({ connect: () => builtin.connectView() });
   app.on('before-quit', () => views.dispose());
@@ -1577,7 +1585,7 @@ function setupBuiltinViews(
     },
     // Asleep now (its own record), or handed over: never restored as well (#494).
     kill: (id) => endAndForget(id),
-    resume: (record) => resumeAsleep(record),
+    resume: (record, options) => resumeAsleep(record, false, options),
     store: sleeperStore,
   });
   // A look once a minute, only while the option is on (it never starts a daemon).
@@ -1905,7 +1913,84 @@ function setupBuiltinViews(
       'term-restore.json',
     ),
   });
-  builtinPrefsChanged = () => restorer.prefsChanged();
+  /**
+   * The sessions open before a restart, resumed all at once (#528, desktop/term-restore-resume.ts):
+   * asked once per restart in main's own dialog (shown with or without a window open, whatever
+   * the notification settings; a count only, no names: the dialog is not hidden with screen
+   * content), then woken one after another by the usual wake, unattended (nothing asked, no
+   * window, no focus taken). How it went is said in an app notification, counts only.
+   */
+  const restoreOffer = new RestoreOffer({
+    records: () => sleeper.asleep(),
+    // Restored ones excluded from the office are not listed (`shownAsleep`): never offered.
+    hidden: (r) => !!r.restored && excludedFromOffice(r) === true,
+    step: () => restoreStep(delivery.latest?.preferences ?? null),
+    ask: async (batch) => {
+      // A quiet test run never puts a dialog on the person's screen: asked in a later run.
+      if (quiet) return null;
+      const t = m().termDaemon;
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        title: t.restoreAskTitle,
+        message: t.restoreAskMessage(batch.records.length),
+        detail: t.restoreAskDetail,
+        buttons: [t.restoreAskLater, t.restoreAskResume],
+        // Not asked for by the person: Enter and Escape both leave them asleep.
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    // Errors as thrown (`wakeOutcome` tells a row woken meanwhile from a failure).
+    wake: (id, stillWanted) => sleeper.wake(id, { unattended: true, stillWanted }),
+    report: (result, batch) => {
+      const t = m().termDaemon;
+      const woke = result.woke.length;
+      const trouble = result.failed > 0 || result.uncertain > 0 || result.attention > 0;
+      // Counts only: a reason may name a folder or an Orca workspace (the rows say why).
+      const details = [
+        result.attention ? t.restoreNeedsLook(result.attention) : '',
+        result.uncertain ? t.wakeUncertain(result.uncertain) : '',
+        result.failed ? t.wakeFailed(result.failed) : '',
+      ];
+      notifier?.app({
+        key: `restore-resume:${batch.keys.join(',')}`,
+        ...(result.stopped
+          ? {
+              title: t.restoreStopped,
+              body: [
+                woke ? `${t.restoreResumed(woke)}.` : '',
+                t.restoreStoppedBody(result.left),
+                ...details,
+              ]
+                .filter(Boolean)
+                .join(' '),
+            }
+          : trouble
+            ? {
+                title: t.restoreResumeFailed,
+                body: [woke ? `${t.restoreResumed(woke)}.` : '', ...details]
+                  .filter(Boolean)
+                  .join(' '),
+              }
+            : { title: t.restoreResumed(woke), body: t.restoreResumedBody }),
+        // The manager lists them all (the first one woken selected).
+        click: () => void showManager(result.woke[0]).catch(() => undefined),
+      });
+    },
+    file: sleepFile(
+      process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
+      'term-restore-asked.json',
+    ),
+  });
+  // Quitting: a batch under way stops before its next wake (no daemon connected or started).
+  app.on('before-quit', () => restoreOffer.abort());
+  const offerRestored = () => void restoreOffer.check().catch(() => undefined);
+  builtinPrefsChanged = () => {
+    restorer.prefsChanged();
+    // Settings now known, privacy off, the feature on: a batch waiting is asked about now.
+    offerRestored();
+  };
   // Every list read (the health watch's own minute included) refreshes the snapshot (#494).
   builtin.seen = (list) => {
     try {
@@ -1913,6 +1998,8 @@ function setupBuiltinViews(
     } catch {
       /* the snapshot is a convenience: never in the way of a list */
     }
+    // Sessions it just listed again as asleep (or ones from before a relaunch, not asked yet).
+    offerRestored();
   };
   const endedActions = (inManager: boolean) => ({
     dismiss: (id: string) => {
@@ -2735,8 +2822,8 @@ function setupIPC() {
   useBuiltinTerminals(builtinTerminals);
   // Its sessions keep running in the daemon: only this app's connection ends.
   app.on('before-quit', () => builtinTerminals.close());
-  const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended) =>
-    resumeAsleep(record, ended),
+  const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended, options) =>
+    resumeAsleep(record, ended, options),
   );
   /** Every launch of this app (#318): one core, one queue, one pending record. */
   const launchCore = new LaunchCore({
@@ -2754,7 +2841,8 @@ function setupIPC() {
         preflight: async (target) =>
           daemonControl?.preflight(
             target,
-            target.background
+            // A remote office's launch, or one nobody watches (#528): never a dialog.
+            target.background || target.unattended
               ? null
               : async (options) => (await dialog.showMessageBox(options)).response,
           ),
@@ -2795,7 +2883,11 @@ function setupIPC() {
    * runs or is open somewhere else is refused with the reason, never started twice. The
    * destination is not remembered as the person's choice.
    */
-  const resumeAsleep = async (record: SleptSession, ended = false): Promise<string | null> => {
+  const resumeAsleep = async (
+    record: SleptSession,
+    ended = false,
+    options: WakeOptions = {},
+  ): Promise<string | null> => {
     const provider = record.provider as Provider;
     const known: Session | null = await bridge.call('detail', [record.officeId]).catch(() => null);
     const from =
@@ -2815,6 +2907,10 @@ function setupIPC() {
       // As it ran before it slept (its own skip flag), never today's setting; unknown: prompts.
       skipPermissions: record.skipPermissions === true,
       from,
+      // Nobody watches it (#528): nothing is asked, a launch needing the person is refused,
+      // and one no longer wanted once out of the queue does not start.
+      ...(options.unattended && { unattended: true }),
+      ...(options.stillWanted && { stillWanted: options.stillWanted }),
     };
     const key = `${provider}:${record.nativeId}`;
     if (waking.has(key)) throw new Error(m().shell.term.waking);
@@ -2845,9 +2941,16 @@ function setupIPC() {
         },
         remember: false,
       });
-      if (outcome.state === 'refused') throw outcome.error;
-      if (outcome.state === 'cancelled')
-        throw new Error(duplicateNote(seen ?? { state: 'unknown' }).trim() || m().shell.gone);
+      if (outcome.state === 'refused')
+        // Running or open somewhere already: for the person to look at, not a failure.
+        throw options.unattended && outcome.error instanceof DuplicateLaunchError
+          ? new LaunchAttentionError(outcome.error.message)
+          : outcome.error;
+      if (outcome.state === 'cancelled') {
+        const why = duplicateNote(seen ?? { state: 'unknown' }).trim() || m().shell.gone;
+        // Open somewhere, or not verified: for the person to look at, not a failure.
+        throw options.unattended ? new LaunchAttentionError(why) : new Error(why);
+      }
       return started;
     } finally {
       waking.delete(key);
