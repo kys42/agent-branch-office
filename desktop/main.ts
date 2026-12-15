@@ -101,6 +101,7 @@ import { TerminalFocusError } from './terminal-host.js';
 import { reachHost } from './host-app.js';
 import {
   checkDuplicate,
+  DuplicateLaunchError,
   duplicateNote,
   livenessFor,
   livenessProvesAbsence,
@@ -1941,7 +1942,7 @@ function setupBuiltinViews(
       return response === 1;
     },
     // Errors as thrown (`wakeOutcome` tells a row woken meanwhile from a failure).
-    wake: (id) => sleeper.wake(id, { unattended: true }),
+    wake: (id, stillWanted) => sleeper.wake(id, { unattended: true, stillWanted }),
     report: (result, batch) => {
       const t = m().termDaemon;
       const woke = result.woke.length;
@@ -2906,8 +2907,10 @@ function setupIPC() {
       // As it ran before it slept (its own skip flag), never today's setting; unknown: prompts.
       skipPermissions: record.skipPermissions === true,
       from,
-      // Nobody watches it (#528): nothing is asked, a launch needing the person is refused.
+      // Nobody watches it (#528): nothing is asked, a launch needing the person is refused,
+      // and one no longer wanted once out of the queue does not start.
       ...(options.unattended && { unattended: true }),
+      ...(options.stillWanted && { stillWanted: options.stillWanted }),
     };
     const key = `${provider}:${record.nativeId}`;
     if (waking.has(key)) throw new Error(m().shell.term.waking);
@@ -2938,7 +2941,11 @@ function setupIPC() {
         },
         remember: false,
       });
-      if (outcome.state === 'refused') throw outcome.error;
+      if (outcome.state === 'refused')
+        // Running or open somewhere already: for the person to look at, not a failure.
+        throw options.unattended && outcome.error instanceof DuplicateLaunchError
+          ? new LaunchAttentionError(outcome.error.message)
+          : outcome.error;
       if (outcome.state === 'cancelled') {
         const why = duplicateNote(seen ?? { state: 'unknown' }).trim() || m().shell.gone;
         // Open somewhere, or not verified: for the person to look at, not a failure.

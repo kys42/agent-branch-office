@@ -4,3 +4,9 @@
  * elsewhere): refused without asking, so the caller can count it apart and leave it to them.
  */
 export class LaunchAttentionError extends Error {}
+
+/**
+ * A launch nobody watches that is no longer wanted when its turn comes
+ * (`LaunchTarget.stillWanted`: its row closed, the settings changed): nothing was started.
+ */
+export class LaunchWithdrawnError extends Error {}

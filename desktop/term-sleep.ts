@@ -502,9 +502,13 @@ export function asleepRow(r: SleptSession, said = ''): BuiltinSessionRow {
 }
 
 /** Why the person's 지금 재우기 or 깨우기 was refused (in their language, by main). */
-/** How a wake runs: `unattended`, nobody watches it (it never asks anything, #528). */
+/**
+ * How a wake runs (#528): `unattended`, nobody watches it (it never asks anything);
+ * `stillWanted`, looked at again right before its session starts (false: nothing starts).
+ */
 export interface WakeOptions {
   unattended?: boolean;
+  stillWanted?: () => boolean;
 }
 
 export class SleepError extends Error {

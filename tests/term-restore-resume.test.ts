@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LaunchAttentionError } from '../desktop/launch/attention.js';
+import { LaunchAttentionError, LaunchWithdrawnError } from '../desktop/launch/attention.js';
 import { SleepError, type SleepFile, type SleptSession } from '../desktop/term-sleep.js';
 import {
   ALWAYS_ASK_OVER,
@@ -143,6 +143,7 @@ test('a thrown wake counts: woken or closed meanwhile is skipped, a launch needi
   assert.equal(wakeOutcome(new SleepError('gone')), 'skipped');
   assert.equal(wakeOutcome(new SleepError('busy')), 'failed');
   assert.equal(wakeOutcome(new LaunchAttentionError('open in Orca')), 'attention');
+  assert.equal(wakeOutcome(new LaunchWithdrawnError('gone')), 'withdrawn');
   assert.equal(wakeOutcome(new Error('no conversation')), 'failed');
   assert.equal(wakeOutcome('odd'), 'failed');
 });
@@ -209,6 +210,32 @@ test('resumeBatch skips one gone meanwhile and stops once no longer allowed', as
   assert.equal(result.left, 2);
 });
 
+test('resumeBatch hands each wake a check for right before it starts; withdrawn ones stop or skip', async () => {
+  const gone = new Set<string>();
+  let allowed = true;
+  const checks: boolean[] = [];
+  const { deps: d } = deps({
+    still: (id) => !gone.has(id),
+    allowed: () => allowed,
+    wake: async (id, stillWanted) => {
+      // Waiting in the launch queue: the person closes b's row, then hides screen content.
+      if (id === 'b') gone.add('b');
+      if (id === 'c') allowed = false;
+      checks.push(stillWanted());
+      if (!stillWanted()) throw new LaunchWithdrawnError('gone');
+      return `new-${id}`;
+    },
+  });
+  const result = await resumeBatch(['a', 'b', 'c', 'd'], d);
+  assert.deepEqual(checks, [true, false, false]);
+  assert.deepEqual(result.woke, ['new-a']);
+  // b: its row closed (skipped, not a failure); c: settings changed (stopped, c and d left).
+  assert.equal(result.skipped, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(result.stopped, true);
+  assert.equal(result.left, 2);
+});
+
 const offer = (
   over: {
     records?: SleptSession[];
@@ -228,8 +255,10 @@ const offer = (
     reports: [] as ResumeResult[],
     answer: over.answer === undefined ? true : over.answer,
     now: over.now ?? NOW,
-    /** Runs before each wake (a setting changed meanwhile). */
+    /** Runs while a wake waits in the launch queue (a setting changed meanwhile). */
     beforeWake: undefined as undefined | ((id: string) => void),
+    /** Runs once a wake started (a setting changed before the next one). */
+    afterWake: undefined as undefined | ((id: string) => void),
     /** Runs while the question shows. */
     whileAsking: undefined as undefined | (() => void),
   };
@@ -243,13 +272,16 @@ const offer = (
       state.whileAsking?.();
       return state.answer;
     },
-    wake: async (id) => {
+    wake: async (id, stillWanted) => {
       state.beforeWake?.(id);
       const error = over.fail?.get(id);
       if (error) throw error;
+      // As the launch does right before its session starts.
+      if (!stillWanted()) throw new LaunchWithdrawnError('gone');
       state.woken.push(id);
       // The usual wake forgets the record once it started.
       state.records = state.records.filter((r) => r.id !== id);
+      state.afterWake?.(id);
       return `new-${id}`;
     },
     report: (result) => state.reports.push(result),
@@ -316,6 +348,37 @@ test('the first run with nothing restored writes an empty list (the next run is 
   assert.equal(file.text, '[]');
 });
 
+test('the first run sets its boundary while waiting: a batch restored meanwhile is asked next run', async () => {
+  const file = memoryFile(null);
+  // Screen content hidden: nothing asked, but the boundary is set (no earlier batch).
+  const first = offer({ file, step: 'wait', records: [] });
+  assert.equal(await first.o.check(), null);
+  assert.equal(file.text, '[]');
+  // Restored in this run while still hidden, then the app quits; the next run asks about it.
+  first.state.records = [record({ id: 'meanwhile' })];
+  assert.equal(await first.o.check(), null);
+  const next = offer({ file, records: first.state.records, now: NOW + 60_000 });
+  await next.o.check();
+  assert.deepEqual(
+    next.state.asked[0]!.records.map((r) => r.id),
+    ['meanwhile'],
+  );
+});
+
+test('withdrawn once its turn came: settings changed while queued stop the batch, said once', async () => {
+  const { o, state } = offer({ records: many(3) });
+  // Changed while s1 waits in the launch queue (after the check before it).
+  state.beforeWake = (id) => {
+    if (id === 's1') state.step = 'leave';
+  };
+  const result = await o.check();
+  assert.deepEqual(state.woken, ['s0']);
+  assert.equal(result?.stopped, true);
+  assert.equal(result?.left, 2);
+  assert.equal(result?.failed, 0);
+  assert.equal(state.reports.length, 1);
+});
+
 test('a newer restart is a new batch: asked about only its own records', async () => {
   const file = memoryFile(JSON.stringify([batchKey(OLDER)]));
   const { o, state } = offer({
@@ -375,7 +438,7 @@ test(`always still asks about a batch larger than ${ALWAYS_ASK_OVER}`, async () 
 
 test('set to leave them asleep meanwhile: the batch said yes to stops and says so', async () => {
   const { o, state } = offer({ records: many(4) });
-  state.beforeWake = (id) => {
+  state.afterWake = (id) => {
     if (id === 's1') state.step = 'leave';
   };
   const result = await o.check();
@@ -387,12 +450,12 @@ test('set to leave them asleep meanwhile: the batch said yes to stops and says s
 
 test('a yes goes on when switched to always meanwhile; always stops once switched to ask', async () => {
   const yes = offer({ records: many(3) });
-  yes.state.beforeWake = () => void (yes.state.step = 'resume');
+  yes.state.afterWake = () => void (yes.state.step = 'resume');
   await yes.o.check();
   assert.equal(yes.state.woken.length, 3);
 
   const always = offer({ step: 'resume', records: many(3) });
-  always.state.beforeWake = () => void (always.state.step = 'ask');
+  always.state.afterWake = () => void (always.state.step = 'ask');
   const result = await always.o.check();
   assert.deepEqual(always.state.woken, ['s0']);
   assert.equal(result?.stopped, true);
@@ -455,7 +518,7 @@ test('failures and ones needing the person are counted; the rest still wake', as
 
 test('quitting stops the batch before its next wake, without a report', async () => {
   const { o, state } = offer({ records: many(3) });
-  state.beforeWake = (id) => {
+  state.afterWake = (id) => {
     if (id === 's0') o.abort();
   };
   const result = await o.check();
@@ -463,6 +526,15 @@ test('quitting stops the batch before its next wake, without a report', async ()
   assert.equal(result?.stopped, true);
   assert.equal(state.reports.length, 0);
   assert.equal(await o.check(), null);
+});
+
+test('quitting while a wake waits in the launch queue starts nothing', async () => {
+  const { o, state } = offer({ records: many(2) });
+  state.beforeWake = () => o.abort();
+  const result = await o.check();
+  assert.deepEqual(state.woken, []);
+  assert.equal(result?.stopped, true);
+  assert.equal(state.reports.length, 0);
 });
 
 test('one question at a time: a check while asking does nothing', async () => {

@@ -54,6 +54,11 @@ export interface LaunchTarget {
    */
   unattended?: boolean;
   /**
+   * A launch nobody watches waits in the shared queue: looked at again right before anything
+   * starts (false: nothing starts, `LaunchWithdrawnError`). Only the built-in destination asks.
+   */
+  stillWanted?: () => boolean;
+  /**
    * Asked from the terminal manager's "+" (#496): a built-in session it starts is selected in
    * that same manager window (its page's id), whatever 터미널로 이동 시 says, and only while it
    * is still open.

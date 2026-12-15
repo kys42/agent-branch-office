@@ -1,6 +1,6 @@
 import type { Preferences } from '../src/shared/types.js';
 import { restoreResumeMode } from '../src/shared/term-list.js';
-import { LaunchAttentionError } from './launch/attention.js';
+import { LaunchAttentionError, LaunchWithdrawnError } from './launch/attention.js';
 import type { DaemonMark } from './term-restore.js';
 import { SleepError, type SleepFile, type SleptSession } from './term-sleep.js';
 
@@ -140,10 +140,14 @@ export function withAsked(
   });
 }
 
-/** How a wake that threw counts: someone else woke or closed it, the person's to look at, or failed. */
-export function wakeOutcome(error: unknown): 'skipped' | 'attention' | 'failed' {
+/**
+ * How a wake that threw counts: someone else woke or closed it (skipped), no longer wanted once
+ * its turn came (withdrawn: nothing started), the person's to look at, or failed.
+ */
+export function wakeOutcome(error: unknown): 'skipped' | 'withdrawn' | 'attention' | 'failed' {
   if (error instanceof SleepError && (error.code === 'waking' || error.code === 'gone'))
     return 'skipped';
+  if (error instanceof LaunchWithdrawnError) return 'withdrawn';
   if (error instanceof LaunchAttentionError) return 'attention';
   return 'failed';
 }
@@ -171,8 +175,12 @@ export interface ResumeDeps {
   still(id: string): boolean;
   /** Still allowed now (settings checked again before each wake). */
   allowed(): boolean;
-  /** The usual wake: answers the new session, or null when it may have started unseen. */
-  wake(id: string): Promise<string | null>;
+  /**
+   * The usual wake: answers the new session, or null when it may have started unseen.
+   * `stillWanted` is looked at again right before its session starts (it waits in the launch
+   * queue meanwhile); false: nothing starts (`LaunchWithdrawnError`).
+   */
+  wake(id: string, stillWanted: () => boolean): Promise<string | null>;
   pause(ms: number): Promise<void>;
   gapMs?: number;
 }
@@ -189,6 +197,10 @@ export async function resumeBatch(ids: readonly string[], deps: ResumeDeps): Pro
     left: 0,
   };
   let first = true;
+  const stop = (from: number) => {
+    result.stopped = true;
+    result.left = ids.slice(from).filter((x) => deps.still(x)).length;
+  };
   for (const [i, id] of ids.entries()) {
     if (!deps.still(id)) {
       result.skipped++;
@@ -197,8 +209,7 @@ export async function resumeBatch(ids: readonly string[], deps: ResumeDeps): Pro
     if (!first) await deps.pause(deps.gapMs ?? RESUME_GAP_MS);
     first = false;
     if (!deps.allowed()) {
-      result.stopped = true;
-      result.left = ids.slice(i).filter((x) => deps.still(x)).length;
+      stop(i);
       break;
     }
     // Checked again after the pause: woken or closed by the person meanwhile.
@@ -207,11 +218,23 @@ export async function resumeBatch(ids: readonly string[], deps: ResumeDeps): Pro
       continue;
     }
     try {
-      const next = await deps.wake(id);
+      const next = await deps.wake(id, () => deps.allowed() && deps.still(id));
       if (next === null) result.uncertain++;
       else result.woke.push(next);
     } catch (error) {
-      result[wakeOutcome(error)]++;
+      const outcome = wakeOutcome(error);
+      if (outcome !== 'withdrawn') {
+        result[outcome]++;
+        continue;
+      }
+      // Not started once its turn came: its row closed meanwhile (skipped), or the settings
+      // changed (the rest stop too).
+      if (!deps.still(id)) {
+        result.skipped++;
+        continue;
+      }
+      stop(i);
+      break;
     }
   }
   return result;
@@ -229,8 +252,11 @@ export interface RestoreOfferDeps {
    * null when it could not be asked now (asked again later).
    */
   ask(batch: RestoreBatch): Promise<boolean | null>;
-  /** The usual wake of one asleep record, unattended (its errors as thrown: `wakeOutcome`). */
-  wake(id: string): Promise<string | null>;
+  /**
+   * The usual wake of one asleep record, unattended, with `stillWanted` checked right before its
+   * session starts (its errors as thrown: `wakeOutcome`).
+   */
+  wake(id: string, stillWanted: () => boolean): Promise<string | null>;
   /** Says how the wakes went (once per batch resumed, not when the app quits). */
   report(result: ResumeResult, batch: RestoreBatch): void;
   /** Where the asked batches are kept (`sleepFile(dataDir, 'term-restore-asked.json')`). */
@@ -298,11 +324,14 @@ export class RestoreOffer {
    */
   async check(): Promise<ResumeResult | null> {
     if (this.busy || this.aborted) return null;
+    const all = this.deps.records();
+    // The first run's boundary is set whether or not anything can be asked now: a batch restored
+    // while waiting (screen content hidden) stays this run's, not an earlier version's.
+    const asked = new Set(this.load(all));
     const step = this.deps.step();
     if (step === 'wait') return null;
-    const all = this.deps.records();
     const shown = all.filter((r) => !this.deps.hidden?.(r));
-    const batch = pendingBatch(shown, new Set(this.load(all)), this.now());
+    const batch = pendingBatch(shown, asked, this.now());
     if (!batch) return null;
     this.busy = true;
     try {
@@ -322,7 +351,7 @@ export class RestoreOffer {
         {
           still: (id) => this.deps.records().some((r) => r.id === id),
           allowed: () => !this.aborted && goesOn(asking, this.deps.step()),
-          wake: (id) => this.deps.wake(id),
+          wake: (id, wanted) => this.deps.wake(id, wanted),
           pause: this.deps.pause ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
           ...(this.deps.gapMs !== undefined && { gapMs: this.deps.gapMs }),
         },
