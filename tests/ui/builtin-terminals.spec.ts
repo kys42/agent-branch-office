@@ -407,6 +407,18 @@ test('a session open before the daemon restarted is listed asleep, marked, and w
   await expect(back.locator('.term-asleep-badge')).toHaveAttribute('data-restored', 'true');
   await back.getByRole('button', { name: '깨우기' }).click();
   expect(await page.evaluate(() => (window as any).acts)).toEqual(['wake:ao-7']);
+  // Below it (#528): ask by default, the three choices, saved as chosen.
+  const resume = page.getByLabel('재시작 뒤 이어 열기');
+  await expect(resume).toHaveValue('ask');
+  await expect(resume.locator('option')).toHaveText([
+    '묻기',
+    '항상 모두 이어 열기',
+    '잠듦으로만 두기',
+  ]);
+  await resume.selectOption('always');
+  expect(await page.evaluate(() => (window as any).saved)).toContainEqual({
+    builtinTerminalRestoreResume: 'always',
+  });
   // The option is on by default (missing) and saves off explicitly.
   const toggle = page.getByRole('switch', { name: '데몬이 다시 켜지면 열려 있던 세션 복원' });
   await expect(toggle).toBeChecked();

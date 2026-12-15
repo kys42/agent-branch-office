@@ -66,6 +66,7 @@ import {
   type SleptSession,
 } from './term-sleep.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
+import { RestoreOffer, restoreStep } from './term-restore-resume.js';
 import { canonicalProject } from '../src/shared/canonical.js';
 import { parseTermCommand, validTermInput } from '../src/shared/term-view.js';
 import { DaemonControl, HEALTH_TICK_MS, daemonPids, type Ask } from './term-daemon-control.js';
@@ -1905,7 +1906,74 @@ function setupBuiltinViews(
       'term-restore.json',
     ),
   });
-  builtinPrefsChanged = () => restorer.prefsChanged();
+  /**
+   * The sessions open before a restart, resumed all at once (#528, desktop/term-restore-resume.ts):
+   * asked once per restart in main's own dialog (shown with or without a window open, whatever
+   * the notification settings), then woken one after another by the usual wake (no window each);
+   * how it went is said in an app notification.
+   */
+  const restoreOffer = new RestoreOffer({
+    records: () => shownAsleep(sleeper.asleep(), (r) => excludedFromOffice(r)),
+    step: () => restoreStep(delivery.latest?.preferences ?? null),
+    ask: async (batch) => {
+      // A quiet test run never puts a dialog on the person's screen: asked in a later run.
+      if (quiet) return null;
+      const t = m().termDaemon;
+      const names = delivery.latest?.preferences?.privacy
+        ? []
+        : batch.records.map((r) => (r.alias || r.name || r.title || r.program).slice(0, 80));
+      const shown = names.slice(0, 8);
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        title: t.restoreAskTitle,
+        message: t.restoreAskMessage(batch.records.length),
+        detail: [
+          t.restoreAskDetail,
+          ...(shown.length ? ['', ...shown.map((n) => `· ${n}`)] : []),
+          ...(names.length > shown.length ? [t.restoreAskMore(names.length - shown.length)] : []),
+        ].join('\n'),
+        buttons: [t.restoreAskLater, t.restoreAskResume],
+        defaultId: 1,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    wake: (id) =>
+      sleeper.wake(id).catch((error) => {
+        throw sleepMessage(error);
+      }),
+    report: (result, batch) => {
+      const t = m().termDaemon;
+      const trouble = result.failed > 0 || result.uncertain > 0 || result.stopped;
+      notifier?.app({
+        key: `restore-resume:${batch.keys.join(',')}`,
+        title: trouble ? t.restoreResumeFailed : t.restoreResumed(result.woke.length),
+        body: trouble
+          ? [
+              result.woke.length ? `${t.restoreResumed(result.woke.length)}.` : '',
+              result.uncertain ? t.wakeUncertain(result.uncertain) : '',
+              result.failed ? t.wakeFailed(result.failed) : '',
+              result.errors[0]?.slice(0, 200) ?? '',
+              result.stopped ? t.restoreResumeStopped : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : t.restoreResumedBody,
+        // The manager lists them all (the first one woken selected).
+        click: () => void showManager(result.woke[0]).catch(() => undefined),
+      });
+    },
+    file: sleepFile(
+      process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
+      'term-restore-asked.json',
+    ),
+  });
+  const offerRestored = () => void restoreOffer.check().catch(() => undefined);
+  builtinPrefsChanged = () => {
+    restorer.prefsChanged();
+    // Settings now known, privacy off, the feature on: a batch waiting is asked about now.
+    offerRestored();
+  };
   // Every list read (the health watch's own minute included) refreshes the snapshot (#494).
   builtin.seen = (list) => {
     try {
@@ -1913,6 +1981,8 @@ function setupBuiltinViews(
     } catch {
       /* the snapshot is a convenience: never in the way of a list */
     }
+    // Sessions it just listed again as asleep (or ones from before a relaunch, not asked yet).
+    offerRestored();
   };
   const endedActions = (inManager: boolean) => ({
     dismiss: (id: string) => {

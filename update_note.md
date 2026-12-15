@@ -1,3 +1,11 @@
+## 2026-12-15 — 재시작 뒤 '잠듦(재시작 전)' 세션 모두 이어서 열기 확인 (#528)
+
+- 맥 재시동·데몬 종료 뒤 복원된 '잠듦 · 재시작 전' 세션이 새로 생기면 한 번 묻는다: "재시작 전에 열려 있던 세션 N개를 모두 이어서 열까요?" [모두 이어서 열기] [나중에]. 예면 기존 깨우기(`TermSleeper.wake` → `resumeAsleep`: 같은 폴더, 큐·중복 확인, 원래 권한 플래그)로 1초 간격 하나씩 이어 연다. 창은 띄우지 않고 목록에서 실행 중으로 보인다. 일부가 실패해도 나머지를 계속 열고, 끝나면 앱 알림 한 번으로 결과를 알린다(누르면 터미널 관리 창).
+- 질문 위치: main의 네이티브 대화상자(`dialog.showMessageBox`). 앱 알림은 설정으로 꺼질 수 있고 관리 창 안내는 창이 열려 있어야 보여, 한 번만 묻는 질문을 놓치지 않는 곳 중 가장 가벼운 기존 표면으로 골랐다(시작 전 데몬 사전 확인과 같은 방식). 결과는 기존 앱 알림(`notifier.app`).
+- 판단은 순수 함수·작은 클래스(`desktop/term-restore-resume.ts`: `pendingBatch`·`restoreStep`·`resumeBatch`·`RestoreOffer`), main은 배선만. 묶음 = 그 전 데몬(pid·시작 시각). 물었거나 설정으로 처리한 묶음은 `term-restore-asked.json`(최근 20개)에 남겨 앱 재실행 뒤에도 다시 묻지 않는다. 설정 미수신·내장 터미널/복원 꺼짐·화면 내용 숨기기 중이면 묻지도 기록하지도 않고 기다리며, 깨우기마다 다시 확인해 멈춘다.
+- 설정 › 터미널 '재시작 뒤 이어 열기'(`builtinTerminalRestoreResume`: 묻기(기본)·항상 모두 이어 열기·잠듦으로만 두기), 복원 설정 아래·복원이 켜져 있을 때만. types·zod·Settings·ko/en.
+- 테스트: `term-restore-resume.test.ts`(모드·단계, 묶음 고르기와 두 재시작, 물은 묶음 파일, 차례·간격·실패 계속·건너뜀·멈춤, 한 번만 묻기(재실행 포함)·나중에·항상·안 묻기·대기·동시 확인·쓰기 실패), `builtin-terminals.spec.ts`(설정 기본값·선택지·저장).
+
 ## 2026-12-14 — 업데이트 두 채널(정식/미리보기)과 서명 빌드 Release 자동 게시 (#525)
 
 - 서명 workflow(`macos-signed.yml`)에 `channel: preview|stable`(기본 preview) 입력. `version` job이 `scripts/release-version.mjs`로 버전을 정한다: `package.json`은 다음 정식 버전, 미리보기는 `<pkg>-preview.N`(기존 태그 최대 N + 1), 정식은 `<pkg>`(태그가 이미 있으면 실패). `AGENT_OFFICE_RELEASE_VERSION`으로 패키징에 넣어 앱 버전·release.json·DMG/JSON 이름이 태그와 같다(`test:package`가 확인).

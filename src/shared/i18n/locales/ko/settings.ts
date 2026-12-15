@@ -260,6 +260,12 @@ export const settings: Messages['settings'] = {
   builtinRestore: '데몬이 다시 켜지면 열려 있던 세션 복원',
   builtinRestoreHint:
     '맥을 다시 켜거나 터미널 데몬이 꺼졌다 다시 켜지면, 그 전에 열려 있던 세션 중 이어서 열 수 있는 것을 목록에 ‘잠듦’(재시작 전)으로 다시 보여 줘요. 저절로 다시 띄우지는 않고, 누르면 같은 폴더에서 그 대화를 이어서 열어요. 직접 종료했거나 스스로 끝난 세션은 복원하지 않아요.',
+  builtinRestoreResume: '재시작 뒤 이어 열기',
+  builtinRestoreResumeHint:
+    '재시작 전에 열려 있던 세션이 ‘잠듦’으로 돌아오면, 모두 이어서 열지 한 번 묻거나, 묻지 않고 차례대로 모두 이어 열거나, 잠듦으로만 둬요.',
+  builtinRestoreResumeAsk: '묻기',
+  builtinRestoreResumeAlways: '항상 모두 이어 열기',
+  builtinRestoreResumeNever: '잠듦으로만 두기',
   builtinTerminal: '내장 터미널(실험)',
   builtinTerminalHint:
     '세션을 시작할 때 tmux·Orca 없이 앱 안의 터미널을 고를 수 있어요. 그곳에서 띄운 대화는 창을 닫아도 계속 실행되고, 카드에서 쓴 답장도 tmux처럼 그 터미널로 가요. macOS·Linux에서 써요.',
