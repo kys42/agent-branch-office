@@ -5,6 +5,7 @@
 - 판단은 순수 함수·작은 클래스(`desktop/term-restore-resume.ts`: `pendingBatch`·`restoreStep`·`resumeBatch`·`RestoreOffer`), main은 배선만. 묶음 = 그 전 데몬(pid·시작 시각). 물었거나 설정으로 처리한 묶음은 `term-restore-asked.json`(최근 20개)에 남겨 앱 재실행 뒤에도 다시 묻지 않는다. 설정 미수신·내장 터미널/복원 꺼짐·화면 내용 숨기기 중이면 묻지도 기록하지도 않고 기다리며, 깨우기마다 다시 확인해 멈춘다.
 - 설정 › 터미널 '재시작 뒤 이어 열기'(`builtinTerminalRestoreResume`: 묻기(기본)·항상 모두 이어 열기·잠듦으로만 두기), 복원 설정 아래·복원이 켜져 있을 때만. types·zod·Settings·ko/en.
 - 테스트: `term-restore-resume.test.ts`(모드·단계, 묶음 고르기와 두 재시작, 물은 묶음 파일, 차례·간격·실패 계속·건너뜀·멈춤, 한 번만 묻기(재실행 포함)·나중에·항상·안 묻기·대기·동시 확인·쓰기 실패), `builtin-terminals.spec.ts`(설정 기본값·선택지·저장).
+- 리뷰 반영: 대화상자는 개수만(이름 없음, 화면 숨기기로 가려지지 않으므로), 기본 버튼·Esc 모두 '나중에'. 결과 알림은 개수와 내용 없는 분류만(오류 원문에 Orca 작업공간 이름이 들어갈 수 있어 뺌). 묶음 깨우기는 무인(`unattended`)으로: 데몬 사전 확인 대화상자·자동 넘겨주기 없이 `LaunchAttentionError`로 거절해 '확인 필요'로 셈(중복 확인 취소 포함). 사람이 같은 행을 그사이 깨우거나 지운 경우(`SleepError` waking·gone)는 실패가 아닌 건너뜀. 깨우기마다 모드 재확인(`goesOn`: 예로 답한 묶음은 '잠듦으로만 두기'면, '항상'으로 시작한 묶음은 '항상'이 아니면 멈춤, 질문 중 변경 포함), 멈추면 내용 없는 알림 한 번. '항상'이어도 8개(`ALWAYS_ASK_OVER`) 넘으면 한 번 물음. 물은 키 20개 정리 때 기록이 남은 묶음은 보존. 첫 실행(파일 없음)은 그 전에 복원된 묶음을 처리됨으로, 복원 24시간 지난 묶음은 묻지도 열지도 않음. 앱 종료 중에는 다음 깨우기 전에 멈춤(`abort`). 테스트 `term-restore-resume.test.ts` 26개, `term-daemon-health.test.ts`(무인 preflight), `term-sleep.test.ts`(깨우기 옵션 전달).
 
 ## 2026-12-14 — 업데이트 두 채널(정식/미리보기)과 서명 빌드 Release 자동 게시 (#525)
 

@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { SleepFile, SleptSession } from '../desktop/term-sleep.js';
+import { LaunchAttentionError } from '../desktop/launch/attention.js';
+import { SleepError, type SleepFile, type SleptSession } from '../desktop/term-sleep.js';
 import {
+  ALWAYS_ASK_OVER,
   ASKED_MAX,
   batchKey,
+  goesOn,
+  OFFER_MAX_AGE_MS,
   parseAsked,
   pendingBatch,
   RestoreOffer,
@@ -12,12 +16,14 @@ import {
   type ResumeResult,
   restoreStep,
   resumeBatch,
+  wakeOutcome,
   withAsked,
 } from '../desktop/term-restore-resume.js';
 import { restoreResumeMode } from '../src/shared/term-list.js';
 
 /** Resuming the sessions open before a restart all at once (#528). */
 
+const NOW = 50_000_000;
 const OLD = { pid: 9, startedAt: 500 };
 const OLDER = { pid: 4, startedAt: 100 };
 
@@ -28,14 +34,15 @@ const record = (over: Partial<SleptSession> = {}): SleptSession => ({
   cwd: '/work/app',
   program: 'claude',
   startedAt: 1_000,
-  at: 2_000,
+  // Restored in this run (after the offer was set up).
+  at: NOW + 10,
   officeId: 'c1',
   name: 'Ada',
   restored: { daemon: OLD },
   ...over,
 });
 
-const memoryFile = (text: string | null = null) => {
+const memoryFile = (text: string | null = '[]') => {
   const file = { text, writes: 0, fail: false } as {
     text: string | null;
     writes: number;
@@ -70,31 +77,48 @@ test('the step follows the settings: unknown, off or hidden waits', () => {
   assert.equal(restoreStep({ ...on, builtinTerminalRestoreResume: 'never' }), 'leave');
 });
 
+test('goes on: a yes until set to leave them asleep; always only while always', () => {
+  assert.equal(goesOn(true, 'ask'), true);
+  assert.equal(goesOn(true, 'resume'), true);
+  assert.equal(goesOn(true, 'leave'), false);
+  assert.equal(goesOn(true, 'wait'), false);
+  assert.equal(goesOn(false, 'resume'), true);
+  assert.equal(goesOn(false, 'ask'), false);
+  assert.equal(goesOn(false, 'leave'), false);
+  assert.equal(goesOn(false, 'wait'), false);
+});
+
 test('a batch: the restored records not asked about, oldest first, across daemons', () => {
   const records = [
-    record({ id: 'a', at: 30 }),
+    record({ id: 'a', at: NOW + 30 }),
     record({ id: 'slept', restored: undefined }),
     record({ id: 'moved', handover: {} }),
-    record({ id: 'b', at: 10, restored: { daemon: OLDER } }),
-    record({ id: 'c', at: 20 }),
+    record({ id: 'b', at: NOW + 10, restored: { daemon: OLDER } }),
+    record({ id: 'c', at: NOW + 20 }),
   ];
-  const batch = pendingBatch(records, new Set());
+  const batch = pendingBatch(records, new Set(), NOW + 100);
   assert.deepEqual(
     batch?.records.map((r) => r.id),
     ['b', 'c', 'a'],
   );
   assert.deepEqual(batch?.keys, [batchKey(OLD), batchKey(OLDER)]);
   // An asked daemon's records are never asked about again.
-  const later = pendingBatch(records, new Set([batchKey(OLD)]));
+  const later = pendingBatch(records, new Set([batchKey(OLD)]), NOW + 100);
   assert.deepEqual(
     later?.records.map((r) => r.id),
     ['b'],
   );
-  assert.equal(pendingBatch(records, new Set([batchKey(OLD), batchKey(OLDER)])), null);
-  assert.equal(pendingBatch([record({ restored: undefined })], new Set()), null);
+  assert.equal(pendingBatch(records, new Set([batchKey(OLD), batchKey(OLDER)]), NOW), null);
+  assert.equal(pendingBatch([record({ restored: undefined })], new Set(), NOW), null);
 });
 
-test('asked batches: parsed leniently, kept to the last ASKED_MAX', () => {
+test('a batch restored longer ago than the limit is never offered', () => {
+  const r = record({ at: NOW });
+  assert.ok(pendingBatch([r], new Set(), NOW + OFFER_MAX_AGE_MS));
+  assert.equal(pendingBatch([r], new Set(), NOW + OFFER_MAX_AGE_MS + 1), null);
+});
+
+test('asked batches: parsed leniently; past ASKED_MAX the oldest go unless still listed', () => {
   assert.deepEqual(parseAsked(null), []);
   assert.deepEqual(parseAsked('not json'), []);
   assert.deepEqual(parseAsked('{"a":1}'), []);
@@ -105,6 +129,22 @@ test('asked batches: parsed leniently, kept to the last ASKED_MAX', () => {
   assert.equal(next.length, ASKED_MAX);
   assert.equal(next.at(-1), 'new');
   assert.equal(next[0], 'k1');
+  // k0 and k1 still have records listed: kept; the oldest others go instead.
+  const kept = withAsked(many, ['n1', 'n2'], new Set(['k0', 'k1']));
+  assert.equal(kept.length, ASKED_MAX);
+  assert.deepEqual(kept.slice(0, 3), ['k0', 'k1', 'k4']);
+  assert.deepEqual(kept.slice(-2), ['n1', 'n2']);
+  // All of them still listed: none dropped (it never asks again about a listed batch).
+  assert.equal(withAsked(many, ['n'], new Set(many)).length, ASKED_MAX + 1);
+});
+
+test('a thrown wake counts: woken or closed meanwhile is skipped, a launch needing the person apart', () => {
+  assert.equal(wakeOutcome(new SleepError('waking')), 'skipped');
+  assert.equal(wakeOutcome(new SleepError('gone')), 'skipped');
+  assert.equal(wakeOutcome(new SleepError('busy')), 'failed');
+  assert.equal(wakeOutcome(new LaunchAttentionError('open in Orca')), 'attention');
+  assert.equal(wakeOutcome(new Error('no conversation')), 'failed');
+  assert.equal(wakeOutcome('odd'), 'failed');
 });
 
 const deps = (over: Partial<Parameters<typeof resumeBatch>[1]> = {}) => {
@@ -122,26 +162,29 @@ const deps = (over: Partial<Parameters<typeof resumeBatch>[1]> = {}) => {
   };
 };
 
-test('resumeBatch wakes one after another with a gap, and goes on after a failure', async () => {
+test('resumeBatch wakes one after another with a gap, and goes on after failures', async () => {
   const order: string[] = [];
   const { deps: d, pauses } = deps({
     wake: async (id) => {
       order.push(id);
       if (id === 'b') throw new Error('runs elsewhere');
       if (id === 'c') return null;
+      if (id === 'e') throw new LaunchAttentionError('protected folder');
+      if (id === 'f') throw new SleepError('waking');
       return `new-${id}`;
     },
   });
-  const result = await resumeBatch(['a', 'b', 'c', 'd'], d);
-  assert.deepEqual(order, ['a', 'b', 'c', 'd']);
-  assert.deepEqual(pauses, [5, 5, 5]);
+  const result = await resumeBatch(['a', 'b', 'c', 'd', 'e', 'f'], d);
+  assert.deepEqual(order, ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(pauses, [5, 5, 5, 5, 5]);
   assert.deepEqual(result, {
     woke: ['new-a', 'new-d'],
     uncertain: 1,
     failed: 1,
-    errors: ['runs elsewhere'],
-    skipped: 0,
+    attention: 1,
+    skipped: 1,
     stopped: false,
+    left: 0,
   });
 });
 
@@ -159,10 +202,11 @@ test('resumeBatch skips one gone meanwhile and stops once no longer allowed', as
       return `new-${id}`;
     },
   });
-  const result = await resumeBatch(['a', 'b', 'c'], d);
+  const result = await resumeBatch(['a', 'b', 'c', 'd'], d);
   assert.deepEqual(woken, ['a']);
   assert.equal(result.skipped, 1);
   assert.equal(result.stopped, true);
+  assert.equal(result.left, 2);
 });
 
 const offer = (
@@ -171,7 +215,9 @@ const offer = (
     step?: RestoreStep;
     answer?: boolean | null;
     file?: ReturnType<typeof memoryFile>;
-    fail?: Set<string>;
+    fail?: Map<string, unknown>;
+    hidden?: (r: SleptSession) => boolean;
+    now?: number;
   } = {},
 ) => {
   const state = {
@@ -181,17 +227,26 @@ const offer = (
     woken: [] as string[],
     reports: [] as ResumeResult[],
     answer: over.answer === undefined ? true : over.answer,
+    now: over.now ?? NOW,
+    /** Runs before each wake (a setting changed meanwhile). */
+    beforeWake: undefined as undefined | ((id: string) => void),
+    /** Runs while the question shows. */
+    whileAsking: undefined as undefined | (() => void),
   };
   const file = over.file ?? memoryFile();
   const o = new RestoreOffer({
     records: () => state.records,
+    ...(over.hidden && { hidden: over.hidden }),
     step: () => state.step,
     ask: async (batch) => {
       state.asked.push(batch);
+      state.whileAsking?.();
       return state.answer;
     },
     wake: async (id) => {
-      if (over.fail?.has(id)) throw new Error(`no ${id}`);
+      state.beforeWake?.(id);
+      const error = over.fail?.get(id);
+      if (error) throw error;
       state.woken.push(id);
       // The usual wake forgets the record once it started.
       state.records = state.records.filter((r) => r.id !== id);
@@ -199,10 +254,14 @@ const offer = (
     },
     report: (result) => state.reports.push(result),
     file,
+    now: () => state.now,
     pause: async () => {},
   });
   return { o, state, file };
 };
+
+const many = (n: number) =>
+  Array.from({ length: n }, (_, i) => record({ id: `s${i}`, officeId: `c${i}` }));
 
 test('asks once; yes wakes every record of the batch and reports', async () => {
   const { o, state, file } = offer();
@@ -226,9 +285,35 @@ test('later: asked once, records stay asleep, never asked again (relaunch includ
   assert.deepEqual(state.woken, []);
   assert.equal(state.records.length, 2);
   // A relaunch reads what was asked from the file.
-  const again = offer({ answer: true, file });
+  const again = offer({ answer: true, file, now: NOW + 1_000 });
   assert.equal(await again.o.check(), null);
   assert.equal(again.state.asked.length, 0);
+});
+
+test('the first run with it settles batches restored before it started, not later ones', async () => {
+  const file = memoryFile(null);
+  const { o, state } = offer({
+    file,
+    records: [record({ id: 'before', at: NOW - 60_000, restored: { daemon: OLDER } })],
+  });
+  assert.equal(await o.check(), null);
+  assert.equal(state.asked.length, 0);
+  assert.deepEqual(parseAsked(file.text), [batchKey(OLDER)]);
+  // A restart's batch restored in this run is asked about.
+  state.records = [...state.records, record({ id: 'now', officeId: 'c9' })];
+  await o.check();
+  assert.deepEqual(
+    state.asked[0]!.records.map((r) => r.id),
+    ['now'],
+  );
+});
+
+test('the first run with nothing restored writes an empty list (the next run is not a first)', async () => {
+  const file = memoryFile(null);
+  const { o } = offer({ file, records: [] });
+  assert.equal(await o.check(), null);
+  assert.deepEqual(parseAsked(file.text), []);
+  assert.equal(file.text, '[]');
 });
 
 test('a newer restart is a new batch: asked about only its own records', async () => {
@@ -249,6 +334,16 @@ test('a newer restart is a new batch: asked about only its own records', async (
   assert.deepEqual(parseAsked(file.text), [batchKey(OLDER), batchKey(OLD)]);
 });
 
+test('a hidden record (excluded from the office) is not offered', async () => {
+  const { o, state } = offer({ hidden: (r) => r.id === 'b' });
+  await o.check();
+  assert.deepEqual(
+    state.asked[0]!.records.map((r) => r.id),
+    ['a'],
+  );
+  assert.deepEqual(state.woken, ['a']);
+});
+
 test('always resumes without asking; never settles without asking or waking', async () => {
   const always = offer({ step: 'resume' });
   await always.o.check();
@@ -264,6 +359,57 @@ test('always resumes without asking; never settles without asking or waking', as
   never.state.step = 'ask';
   assert.equal(await never.o.check(), null);
   assert.equal(never.state.asked.length, 0);
+});
+
+test(`always still asks about a batch larger than ${ALWAYS_ASK_OVER}`, async () => {
+  const exactly = offer({ step: 'resume', records: many(ALWAYS_ASK_OVER) });
+  await exactly.o.check();
+  assert.equal(exactly.state.asked.length, 0);
+  assert.equal(exactly.state.woken.length, ALWAYS_ASK_OVER);
+
+  const larger = offer({ step: 'resume', records: many(ALWAYS_ASK_OVER + 1), answer: false });
+  await larger.o.check();
+  assert.equal(larger.state.asked.length, 1);
+  assert.deepEqual(larger.state.woken, []);
+});
+
+test('set to leave them asleep meanwhile: the batch said yes to stops and says so', async () => {
+  const { o, state } = offer({ records: many(4) });
+  state.beforeWake = (id) => {
+    if (id === 's1') state.step = 'leave';
+  };
+  const result = await o.check();
+  assert.deepEqual(state.woken, ['s0', 's1']);
+  assert.equal(result?.stopped, true);
+  assert.equal(result?.left, 2);
+  assert.equal(state.reports.length, 1);
+});
+
+test('a yes goes on when switched to always meanwhile; always stops once switched to ask', async () => {
+  const yes = offer({ records: many(3) });
+  yes.state.beforeWake = () => void (yes.state.step = 'resume');
+  await yes.o.check();
+  assert.equal(yes.state.woken.length, 3);
+
+  const always = offer({ step: 'resume', records: many(3) });
+  always.state.beforeWake = () => void (always.state.step = 'ask');
+  const result = await always.o.check();
+  assert.deepEqual(always.state.woken, ['s0']);
+  assert.equal(result?.stopped, true);
+  assert.equal(result?.left, 2);
+});
+
+test('changed while the question shows: a yes after switching to never wakes nothing', async () => {
+  const { o, state } = offer();
+  state.whileAsking = () => void (state.step = 'leave');
+  const result = await o.check();
+  assert.deepEqual(state.woken, []);
+  assert.equal(result?.stopped, true);
+  assert.equal(result?.left, 2);
+  // Said once, never asked again.
+  assert.equal(state.reports.length, 1);
+  state.step = 'ask';
+  assert.equal(await o.check(), null);
 });
 
 test('waits unasked while off, hidden or unknown; asked once allowed', async () => {
@@ -286,25 +432,36 @@ test('not asked now (null): nothing is marked, asked again later', async () => {
   assert.deepEqual(state.woken, ['a', 'b']);
 });
 
-test('a failure is reported and left asleep; the rest still wake', async () => {
+test('failures and ones needing the person are counted; the rest still wake', async () => {
   const { o, state } = offer({
-    records: [
-      record({ id: 'a' }),
-      record({ id: 'b', officeId: 'c2' }),
-      record({ id: 'c', officeId: 'c3' }),
-    ],
-    fail: new Set(['b']),
+    records: many(5),
+    fail: new Map<string, unknown>([
+      ['s1', new Error('no conversation')],
+      ['s2', new LaunchAttentionError('open in Orca: work')],
+      ['s3', new SleepError('waking')],
+    ]),
   });
   const result = await o.check();
-  assert.deepEqual(state.woken, ['a', 'c']);
+  assert.deepEqual(state.woken, ['s0', 's4']);
   assert.equal(result?.failed, 1);
-  assert.deepEqual(result?.errors, ['no b']);
-  assert.deepEqual(
-    state.records.map((r) => r.id),
-    ['b'],
-  );
+  assert.equal(result?.attention, 1);
+  assert.equal(result?.skipped, 1);
+  // Counts only: nothing of what the reasons said.
+  assert.ok(!JSON.stringify(result).includes('Orca'));
   assert.equal(state.reports.length, 1);
-  // The failed one is not offered again (its batch was asked).
+  // The ones left are not offered again (their batch was asked).
+  assert.equal(await o.check(), null);
+});
+
+test('quitting stops the batch before its next wake, without a report', async () => {
+  const { o, state } = offer({ records: many(3) });
+  state.beforeWake = (id) => {
+    if (id === 's0') o.abort();
+  };
+  const result = await o.check();
+  assert.deepEqual(state.woken, ['s0']);
+  assert.equal(result?.stopped, true);
+  assert.equal(state.reports.length, 0);
   assert.equal(await o.check(), null);
 });
 
@@ -321,6 +478,7 @@ test('one question at a time: a check while asking does nothing', async () => {
     wake: async () => 'new',
     report: () => {},
     file: memoryFile(),
+    now: () => NOW,
     pause: async () => {},
   });
   const first = o.check();

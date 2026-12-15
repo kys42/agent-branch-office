@@ -48,6 +48,12 @@ export interface LaunchTarget {
   /** A remote office's launch: never brings anything to the front of this computer. */
   background?: boolean;
   /**
+   * Nobody watches this launch (#528: a restart's sessions resumed in a row): it never asks
+   * anything (a dialog would take the person's focus); one that would need the person is
+   * refused with `LaunchAttentionError` instead.
+   */
+  unattended?: boolean;
+  /**
    * Asked from the terminal manager's "+" (#496): a built-in session it starts is selected in
    * that same manager window (its page's id), whatever 터미널로 이동 시 says, and only while it
    * is still open.

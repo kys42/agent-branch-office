@@ -18,6 +18,7 @@ import {
   quickExit,
   type LaunchFailure,
 } from '../src/shared/term-failure.js';
+import { LaunchAttentionError } from './launch/attention.js';
 import type { LaunchTarget } from './launch/core.js';
 import type { TermBuiltin } from './term-builtin.js';
 import { TermHealth } from './term-health.js';
@@ -36,7 +37,7 @@ import type { ListResult } from './term-host/protocol.js';
  * launch its conversation (a session a handover moved is woken without asking again). A plain
  * shell (#496) has a folder only.
  */
-export type PreflightTarget = Pick<LaunchTarget, 'cwd' | 'background'> &
+export type PreflightTarget = Pick<LaunchTarget, 'cwd' | 'background' | 'unattended'> &
   Partial<Pick<LaunchTarget, 'provider' | 'nativeId'>>;
 
 /**
@@ -598,6 +599,8 @@ export class DaemonControl {
     const health = await this.health.look().catch(() => null);
     if (health?.state !== 'outdated') return false;
     const t = m().termDaemon;
+    // Nobody watches it: neither asked nor handed over by itself (a handover may show windows).
+    if (target.unattended) throw new LaunchAttentionError(t.preflightTitle);
     if (this.mode() === 'auto' && updatesByItself(health.reasons) && this.autoAllowed()) {
       // By itself only when every session has been quiet as long as an automatic one needs.
       const plan = await this.handover.plan(HANDOVER_QUIET_MS).catch(() => null);

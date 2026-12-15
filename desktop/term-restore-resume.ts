@@ -1,7 +1,8 @@
 import type { Preferences } from '../src/shared/types.js';
 import { restoreResumeMode } from '../src/shared/term-list.js';
+import { LaunchAttentionError } from './launch/attention.js';
 import type { DaemonMark } from './term-restore.js';
-import type { SleepFile, SleptSession } from './term-sleep.js';
+import { SleepError, type SleepFile, type SleptSession } from './term-sleep.js';
 
 /**
  * Resuming the sessions open before a restart all at once (#528, TERM-HOST.md). When the
@@ -9,25 +10,37 @@ import type { SleepFile, SleptSession } from './term-sleep.js';
  * (`SleptSession.restored`), the person is asked once whether to resume them all (Settings ›
  * 터미널 › 재시작 뒤 이어 열기: ask, always, never). Yes wakes each of them one after another
  * through the usual wake (`TermSleeper.wake` → `resumeAsleep`: same folder, queue and duplicate
- * checks, its own permission flag), without a window for each; one that fails does not stop the
- * others, and the result is said once at the end.
+ * checks, its own permission flag), unattended (nothing asked, no window, no focus taken); one
+ * that fails or needs the person does not stop the others, and the result is said once at the
+ * end, with counts only (the rows say why).
  *
  * - A batch is the restored records of one earlier daemon (`batchKey`: pid + start time). A
  *   batch asked about (or settled by the setting: always, never) is never asked about again,
  *   after a relaunch either: its key is kept in a small file of the app's data folder
- *   (`term-restore-asked.json`), the last `ASKED_MAX` of them.
+ *   (`term-restore-asked.json`). The first run with it (no file yet) settles the batches restored
+ *   before it started, and a batch restored more than `OFFER_MAX_AGE_MS` ago is never offered.
  * - Nothing is asked or started while the settings are not known yet, the built-in terminal or
- *   its restore is off, or screen content is hidden (privacy): the batch waits, unasked.
+ *   its restore is off, or screen content is hidden (privacy): the batch waits, unasked. Before
+ *   each wake the settings are looked at again (see `RestoreOffer.check`).
  */
 
 /** A batch's name: the earlier daemon its sessions were open in. */
 export const batchKey = (daemon: DaemonMark) => `${daemon.pid}:${daemon.startedAt}`;
 
-/** At most this many asked batches are remembered (the oldest go first). */
+/**
+ * About this many asked batches are remembered: the oldest go first, except a batch whose
+ * records are still listed (it would be asked about again).
+ */
 export const ASKED_MAX = 20;
 
 /** Between two wakes of a batch (the launch queue is one at a time anyway). */
 export const RESUME_GAP_MS = 1_000;
+
+/** A batch larger than this is asked about even when set to always resume. */
+export const ALWAYS_ASK_OVER = 8;
+
+/** A batch restored longer ago than this is neither asked about nor resumed by itself. */
+export const OFFER_MAX_AGE_MS = 24 * 60 * 60_000;
 
 /** The restored records not asked about yet, and the batches they belong to. */
 export interface RestoreBatch {
@@ -35,20 +48,29 @@ export interface RestoreBatch {
   records: SleptSession[];
 }
 
+/** The batch of a restored record (none for a handover's or a sleep's). */
+const keyOf = (r: SleptSession) =>
+  r.restored && !r.handover ? batchKey(r.restored.daemon) : undefined;
+
+/** The batches with records among these. */
+export const batchKeys = (records: readonly SleptSession[]) =>
+  new Set(records.flatMap((r) => keyOf(r) ?? []));
+
 /**
- * The restored records whose batch was not asked about yet, oldest first (one question for all
- * of them, even from two restarts in a row); null: none. A handover's record is never one.
+ * The restored records whose batch was not asked about yet and was restored within
+ * `OFFER_MAX_AGE_MS`, oldest first (one question for all of them, even from two restarts in a
+ * row); null: none. A handover's record is never one.
  */
 export function pendingBatch(
   records: readonly SleptSession[],
   asked: ReadonlySet<string>,
+  now: number,
 ): RestoreBatch | null {
   const keys: string[] = [];
   const out: SleptSession[] = [];
   for (const r of records) {
-    if (!r.restored || r.handover) continue;
-    const key = batchKey(r.restored.daemon);
-    if (asked.has(key)) continue;
+    const key = keyOf(r);
+    if (!key || asked.has(key) || now - r.at > OFFER_MAX_AGE_MS) continue;
     if (!keys.includes(key)) keys.push(key);
     out.push(r);
   }
@@ -81,6 +103,14 @@ export function restoreStep(
   return mode === 'always' ? 'resume' : mode === 'never' ? 'leave' : 'ask';
 }
 
+/**
+ * Whether the wakes of a batch go on with the settings as they are now: one the person said yes
+ * to, unless set to leave them asleep (or waiting); one started without a question (always),
+ * only while still set to always.
+ */
+export const goesOn = (asked: boolean, now: RestoreStep) =>
+  asked ? now === 'ask' || now === 'resume' : now === 'resume';
+
 /** The asked batches as kept in their file; missing or broken: none. */
 export function parseAsked(text: string | null): string[] {
   if (!text) return [];
@@ -92,24 +122,48 @@ export function parseAsked(text: string | null): string[] {
   }
 }
 
-/** The asked batches with these added, the last `ASKED_MAX`. */
-export function withAsked(asked: readonly string[], keys: readonly string[]): string[] {
-  return [...asked.filter((k) => !keys.includes(k)), ...keys].slice(-ASKED_MAX);
+/**
+ * The asked batches with these added: past `ASKED_MAX` the oldest go, but never one in `keep`
+ * (its records are still listed) nor one just added.
+ */
+export function withAsked(
+  asked: readonly string[],
+  keys: readonly string[],
+  keep: ReadonlySet<string> = new Set(),
+): string[] {
+  const all = [...asked.filter((k) => !keys.includes(k)), ...keys];
+  let drop = all.length - ASKED_MAX;
+  return all.filter((k) => {
+    if (drop <= 0 || keep.has(k) || keys.includes(k)) return true;
+    drop--;
+    return false;
+  });
 }
 
-/** How a batch's wakes went. */
+/** How a wake that threw counts: someone else woke or closed it, the person's to look at, or failed. */
+export function wakeOutcome(error: unknown): 'skipped' | 'attention' | 'failed' {
+  if (error instanceof SleepError && (error.code === 'waking' || error.code === 'gone'))
+    return 'skipped';
+  if (error instanceof LaunchAttentionError) return 'attention';
+  return 'failed';
+}
+
+/** How a batch's wakes went (counts only: no names, folders or reasons). */
 export interface ResumeResult {
   /** Started, with their new sessions. */
   woke: string[];
   /** May have started, not seen (`resumeAsleep` answered null): its row is gone. */
   uncertain: number;
-  /** Refused or failed: left asleep, with why. */
+  /** Refused or failed: left asleep (its row says why when woken). */
   failed: number;
-  errors: string[];
-  /** Gone meanwhile (woken or closed by the person): not counted. */
+  /** Would have needed the person (a dialog, a conversation open elsewhere): left asleep. */
+  attention: number;
+  /** Woken or closed by the person meanwhile: not counted. */
   skipped: number;
-  /** Stopped before the end (the feature turned off, or screen content hidden). */
+  /** Stopped before the end (settings changed, the app quitting). */
   stopped: boolean;
+  /** Left asleep by the stop. */
+  left: number;
 }
 
 export interface ResumeDeps {
@@ -129,12 +183,13 @@ export async function resumeBatch(ids: readonly string[], deps: ResumeDeps): Pro
     woke: [],
     uncertain: 0,
     failed: 0,
-    errors: [],
+    attention: 0,
     skipped: 0,
     stopped: false,
+    left: 0,
   };
   let first = true;
-  for (const id of ids) {
+  for (const [i, id] of ids.entries()) {
     if (!deps.still(id)) {
       result.skipped++;
       continue;
@@ -143,6 +198,7 @@ export async function resumeBatch(ids: readonly string[], deps: ResumeDeps): Pro
     first = false;
     if (!deps.allowed()) {
       result.stopped = true;
+      result.left = ids.slice(i).filter((x) => deps.still(x)).length;
       break;
     }
     // Checked again after the pause: woken or closed by the person meanwhile.
@@ -155,16 +211,17 @@ export async function resumeBatch(ids: readonly string[], deps: ResumeDeps): Pro
       if (next === null) result.uncertain++;
       else result.woke.push(next);
     } catch (error) {
-      result.failed++;
-      result.errors.push(error instanceof Error ? error.message : String(error));
+      result[wakeOutcome(error)]++;
     }
   }
   return result;
 }
 
 export interface RestoreOfferDeps {
-  /** The asleep records as the lists show them (restored ones excluded from the office left out). */
+  /** The asleep records now (all of them). */
   records(): SleptSession[];
+  /** Not listed now (a restored one excluded from the office): never offered while so. */
+  hidden?(record: SleptSession): boolean;
   /** The settings now (`restoreStep` of the latest preferences). */
   step(): RestoreStep;
   /**
@@ -172,12 +229,13 @@ export interface RestoreOfferDeps {
    * null when it could not be asked now (asked again later).
    */
   ask(batch: RestoreBatch): Promise<boolean | null>;
-  /** The usual wake of one asleep record. */
+  /** The usual wake of one asleep record, unattended (its errors as thrown: `wakeOutcome`). */
   wake(id: string): Promise<string | null>;
-  /** Says how the wakes went (once per batch resumed). */
+  /** Says how the wakes went (once per batch resumed, not when the app quits). */
   report(result: ResumeResult, batch: RestoreBatch): void;
   /** Where the asked batches are kept (`sleepFile(dataDir, 'term-restore-asked.json')`). */
   file: SleepFile;
+  now?: () => number;
   pause?: (ms: number) => Promise<void>;
   gapMs?: number;
 }
@@ -186,17 +244,33 @@ export interface RestoreOfferDeps {
 export class RestoreOffer {
   private asked: string[] | undefined;
   private busy = false;
+  private aborted = false;
+  private readonly now: () => number;
+  /** When this run started: batches restored before it are an earlier version's (see `load`). */
+  private readonly since: number;
 
-  constructor(private readonly deps: RestoreOfferDeps) {}
+  constructor(private readonly deps: RestoreOfferDeps) {
+    this.now = deps.now ?? Date.now;
+    this.since = this.now();
+  }
 
-  private load(): string[] {
-    this.asked ??= parseAsked(this.deps.file.read());
+  /**
+   * The asked batches. The first run with this (no file yet) settles every batch restored before
+   * it started: an update never asks about sessions restored long before.
+   */
+  private load(all: readonly SleptSession[]): string[] {
+    if (this.asked) return this.asked;
+    const text = this.deps.file.read();
+    if (text !== null) return (this.asked = parseAsked(text));
+    const earlier = batchKeys(all.filter((r) => r.at < this.since));
+    this.asked = [];
+    this.mark([...earlier], all);
     return this.asked;
   }
 
   /** Settled for good (kept in memory even if the write fails: never asked twice in a run). */
-  private mark(keys: string[]) {
-    this.asked = withAsked(this.load(), keys);
+  private mark(keys: string[], all: readonly SleptSession[]) {
+    this.asked = withAsked(this.asked ?? [], keys, batchKeys(all));
     try {
       this.deps.file.write(JSON.stringify(this.asked));
     } catch {
@@ -206,43 +280,62 @@ export class RestoreOffer {
 
   /** The asked batches (tests, diagnostics). */
   current(): string[] {
-    return [...this.load()];
+    return [...this.load(this.deps.records())];
+  }
+
+  /** The app quits: the wakes under way stop before the next one (no daemon started then). */
+  abort() {
+    this.aborted = true;
   }
 
   /**
    * Looks for a batch not asked about yet and settles it (asks, resumes, or leaves it). Cheap
    * when there is none: call it whenever the asleep records or the settings may have changed.
+   * Always resuming still asks about a batch larger than `ALWAYS_ASK_OVER`. Before each wake the
+   * settings are looked at again (`goesOn`): a batch the person said yes to stops once set to
+   * leave them asleep, one resumed without a question once no longer set to always.
    * Answers how the wakes went, or null when nothing was woken.
    */
   async check(): Promise<ResumeResult | null> {
-    if (this.busy) return null;
+    if (this.busy || this.aborted) return null;
     const step = this.deps.step();
     if (step === 'wait') return null;
-    const batch = pendingBatch(this.deps.records(), new Set(this.load()));
+    const all = this.deps.records();
+    const shown = all.filter((r) => !this.deps.hidden?.(r));
+    const batch = pendingBatch(shown, new Set(this.load(all)), this.now());
     if (!batch) return null;
     this.busy = true;
     try {
       if (step === 'leave') {
-        this.mark(batch.keys);
+        this.mark(batch.keys, all);
         return null;
       }
-      if (step === 'ask') {
+      const asking = step === 'ask' || batch.records.length > ALWAYS_ASK_OVER;
+      if (asking) {
         const yes = await this.deps.ask(batch);
         if (yes === null) return null;
-        this.mark(batch.keys);
+        this.mark(batch.keys, this.deps.records());
         if (!yes) return null;
-      } else this.mark(batch.keys);
+      } else this.mark(batch.keys, all);
       const result = await resumeBatch(
         batch.records.map((r) => r.id),
         {
           still: (id) => this.deps.records().some((r) => r.id === id),
-          allowed: () => this.deps.step() !== 'wait',
+          allowed: () => !this.aborted && goesOn(asking, this.deps.step()),
           wake: (id) => this.deps.wake(id),
           pause: this.deps.pause ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
           ...(this.deps.gapMs !== undefined && { gapMs: this.deps.gapMs }),
         },
       );
-      if (result.woke.length || result.uncertain || result.failed) this.deps.report(result, batch);
+      if (this.aborted) return result;
+      if (
+        result.woke.length ||
+        result.uncertain ||
+        result.failed ||
+        result.attention ||
+        result.stopped
+      )
+        this.deps.report(result, batch);
       return result;
     } finally {
       this.busy = false;

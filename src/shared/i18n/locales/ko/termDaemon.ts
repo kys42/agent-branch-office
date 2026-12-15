@@ -102,13 +102,15 @@ export const termDaemon: Messages['termDaemon'] = {
   restoreAskMessage: (n) => `재시작 전에 열려 있던 세션 ${n}개를 모두 이어서 열까요?`,
   restoreAskDetail:
     '같은 폴더에서 같은 대화를, 원래 권한 설정 그대로 하나씩 차례대로 이어서 열어요. 창은 따로 띄우지 않고 터미널 목록에서 실행 중으로 보여요. 나중에 하나씩 열어도 돼요.',
-  restoreAskMore: (n) => `외 ${n}개`,
   restoreAskResume: '모두 이어서 열기',
   restoreAskLater: '나중에',
   restoreResumed: (n) => `재시작 전 세션 ${n}개를 이어서 열었어요`,
   restoreResumedBody: '내장 터미널에서 실행 중이에요. 터미널 관리에서 볼 수 있어요.',
   restoreResumeFailed: '재시작 전 세션 일부를 이어서 열지 못했어요',
-  restoreResumeStopped: '내장 터미널이 꺼졌거나 화면 내용 숨김이 켜져 멈췄어요.',
+  restoreNeedsLook: (n) =>
+    `세션 ${n}개는 직접 확인이 필요해 ‘잠듦’으로 남겨 뒀어요. 목록에서 열어 주세요.`,
+  restoreStopped: '이어 열기를 멈췄어요',
+  restoreStoppedBody: (n) => `남은 ${n}개는 ‘잠듦’으로 남아 있어요.`,
   preflightTitle: '터미널 데몬이 이전 버전이에요',
   preflightMessage: (folder) =>
     `macOS는 폴더 접근 권한을 앱 버전에 묶어 둬서, ${folder}에서 띄운 세션이 그 폴더를 읽지 못할 수 있어요.`,
