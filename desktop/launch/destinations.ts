@@ -424,11 +424,14 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
       }
       let id: string;
       try {
-        id = (await deps.terminals.create(plan.spec)).id;
+        // Looked at again once connected (starting the daemon may take seconds).
+        id = (await deps.terminals.create(plan.spec, t.stillWanted)).id;
         // Which conversation runs in it, known right away (an ended session can resume it).
         deps.created?.(id, t);
       } catch (error) {
         release?.();
+        // No longer wanted once connected: nothing was created.
+        if (error instanceof LaunchWithdrawnError) throw error;
         // The request went out but the connection closed before the answer: it may have started.
         if (error instanceof TermHostError && error.code === 'closed') {
           context.hold();

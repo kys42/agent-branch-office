@@ -133,6 +133,27 @@ test('Windows looks nothing up', async () => {
   await assert.rejects(builtin.create({ argv: ['/bin/sh'], cwd: '/', cols: 10, rows: 5 }));
 });
 
+test('a create looks at its guard once connected, before the request goes out (#528)', async () => {
+  const w = wired();
+  let looked = 0;
+  await assert.rejects(
+    w.builtin.create({ id: 'ao-1', argv: ['/bin/sh'], cwd: '/tmp', cols: 40, rows: 5 }, () => {
+      looked++;
+      // Connected (the daemon started) by the time it is asked.
+      assert.equal(w.spawned, 1);
+      return false;
+    }),
+    (e) => e instanceof LaunchWithdrawnError,
+  );
+  assert.equal(looked, 1);
+  assert.deepEqual((await w.builtin.sessions(true))?.sessions ?? [], []);
+  const made = await w.builtin.create(
+    { id: 'ao-2', argv: ['/bin/sh'], cwd: '/tmp', cols: 40, rows: 5 },
+    () => true,
+  );
+  assert.equal(made.id, 'ao-2');
+});
+
 test('a launch starts the daemon; lookups share one connection and see live sessions only', async () => {
   const w = wired();
   const created = await w.builtin.create({
@@ -412,6 +433,22 @@ test('a launch nobody watches starts nothing once no longer wanted (#528), befor
   );
   assert.equal(released, 1);
   assert.deepEqual(during.created, []);
+  // Withdrawn while the daemon started (inside create): kept as withdrawn, never wrapped.
+  const connecting = destinationDeps();
+  let guarded = 0;
+  connecting.deps.terminals.create = async (_spec, guard) => {
+    wanted = false;
+    guarded++;
+    if (guard && !guard()) throw new LaunchWithdrawnError('no longer wanted');
+    throw new Error('created');
+  };
+  const c = builtinDestination(connecting.deps);
+  wanted = true;
+  await assert.rejects(
+    c.start(target, { probe: await c.probe(target, true), hold: () => {} }),
+    (e) => e instanceof LaunchWithdrawnError,
+  );
+  assert.equal(guarded, 1);
   // Still wanted: it starts as usual.
   const ok = destinationDeps();
   const o = builtinDestination(ok.deps);

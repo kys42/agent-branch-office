@@ -236,6 +236,36 @@ test('resumeBatch hands each wake a check for right before it starts; withdrawn 
   assert.equal(result.left, 2);
 });
 
+test('refused before starting while it waited: looked at again, stopped or skipped, not failed', async () => {
+  let allowed = true;
+  const hidden = new Set<string>();
+  const { deps: d } = deps({
+    still: (id) => !hidden.has(id),
+    allowed: () => allowed,
+    wake: async (id) => {
+      // Its destination refuses before starting (the built-in terminal turned off, the row
+      // hidden): a plain error, not a withdrawal.
+      if (id === 'a') hidden.add('a');
+      if (id === 'b') allowed = false;
+      throw new Error('설정에서 ‘내장 터미널(실험)’을 먼저 켜 주세요.');
+    },
+  });
+  const result = await resumeBatch(['a', 'b', 'c'], d);
+  assert.equal(result.failed, 0);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.stopped, true);
+  assert.equal(result.left, 2);
+  // Still allowed and listed: a refusal is a failure as before.
+  const plain = deps({
+    wake: async () => {
+      throw new Error('no conversation');
+    },
+  });
+  const failed = await resumeBatch(['x'], plain.deps);
+  assert.equal(failed.failed, 1);
+  assert.equal(failed.stopped, false);
+});
+
 const offer = (
   over: {
     records?: SleptSession[];
@@ -377,6 +407,19 @@ test('withdrawn once its turn came: settings changed while queued stop the batch
   assert.equal(result?.left, 2);
   assert.equal(result?.failed, 0);
   assert.equal(state.reports.length, 1);
+});
+
+test('hidden while it waits (its project excluded): skipped, the rest still wake', async () => {
+  const gone = new Set<string>();
+  const { o, state } = offer({ records: many(3), hidden: (r) => gone.has(r.id) });
+  state.beforeWake = (id) => {
+    if (id === 's1') gone.add('s1');
+  };
+  const result = await o.check();
+  assert.deepEqual(state.woken, ['s0', 's2']);
+  assert.equal(result?.skipped, 1);
+  assert.equal(result?.failed, 0);
+  assert.equal(result?.stopped, false);
 });
 
 test('a newer restart is a new batch: asked about only its own records', async () => {

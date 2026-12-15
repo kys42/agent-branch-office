@@ -223,18 +223,18 @@ export async function resumeBatch(ids: readonly string[], deps: ResumeDeps): Pro
       else result.woke.push(next);
     } catch (error) {
       const outcome = wakeOutcome(error);
-      if (outcome !== 'withdrawn') {
-        result[outcome]++;
-        continue;
-      }
-      // Not started once its turn came: its row closed meanwhile (skipped), or the settings
-      // changed (the rest stop too).
-      if (!deps.still(id)) {
+      // Refused while it waited (withdrawn, or refused before starting: the built-in terminal
+      // turned off makes its destination unavailable): looked at again now. Its row closed or
+      // hidden meanwhile is skipped; settings changed stop the rest too.
+      if (outcome === 'skipped' || !deps.still(id)) {
         result.skipped++;
         continue;
       }
-      stop(i);
-      break;
+      if (outcome === 'withdrawn' || !deps.allowed()) {
+        stop(i);
+        break;
+      }
+      result[outcome]++;
     }
   }
   return result;
@@ -349,7 +349,9 @@ export class RestoreOffer {
       const result = await resumeBatch(
         batch.records.map((r) => r.id),
         {
-          still: (id) => this.deps.records().some((r) => r.id === id),
+          // Still listed: not woken or closed meanwhile, nor hidden since (its project excluded,
+          // its agent turned off while it waited).
+          still: (id) => this.deps.records().some((r) => r.id === id && !this.deps.hidden?.(r)),
           allowed: () => !this.aborted && goesOn(asking, this.deps.step()),
           wake: (id, wanted) => this.deps.wake(id, wanted),
           pause: this.deps.pause ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
