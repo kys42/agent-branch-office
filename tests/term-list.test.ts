@@ -346,6 +346,23 @@ test('actions: open shows, hide closes only the window, kill asks first', async 
   );
 });
 
+test("a card's end asks first like kill, and never forgets a session that went to sleep", async () => {
+  const done: string[] = [];
+  const app = {
+    show: async () => {},
+    hide: () => false,
+    kill: async (id: string) => (done.push(`kill:${id}`), true),
+    asleep: (id: string) => id === 'sleepy',
+    forget: (id: string) => (done.push(`forget:${id}`), true),
+  };
+  assert.equal(await builtinAction(app, 'live', 'end'), true);
+  assert.equal(await builtinAction(app, 'sleepy', 'end'), false);
+  // `kill` of an asleep row forgets it (Settings' 지우기); `end` left it alone.
+  assert.equal(await builtinAction(app, 'sleepy', 'kill'), true);
+  assert.deepEqual(done, ['kill:live', 'forget:sleepy']);
+  assert.deepEqual(parseBuiltinAction('ao-1', 'end'), { session: 'ao-1', action: 'end' });
+});
+
 test('an action request names a valid session and a known action, nothing else', () => {
   assert.deepEqual(parseBuiltinAction('ao-1', 'kill'), { session: 'ao-1', action: 'kill' });
   assert.deepEqual(parseBuiltinAction('a.b_c-1', 'open'), { session: 'a.b_c-1', action: 'open' });

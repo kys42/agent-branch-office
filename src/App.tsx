@@ -88,6 +88,7 @@ import { dockLookName } from './shared/dock-look';
 import { cardReadSettings } from './shared/card-reads';
 import { resetDue, resolveViews } from './shared/view-prefs';
 import { OfficeReturnButton } from './components/OfficeReturnButton';
+import { veilFacts } from './shared/session-actions';
 // Labels live in the `app.tabs` catalog so they follow a language switch.
 const tabs = [
   { id: 'office', icon: Home },
@@ -333,6 +334,16 @@ export default function App() {
   // J/K walks what the office shows: hidden colleagues stay out until they talk again.
   const ordered = model.scene;
   const current = sessions.find((s) => s.id === selected);
+  // The card's menu hides as the desks do: the colleague's own toggle and its project's.
+  const currentVeil = useMemo(
+    () => (current ? veilFacts(allModel, current.id) : undefined),
+    [allModel, current?.id],
+  );
+  const hideSessions = (ids: string[], on: boolean) => {
+    void veil(ids, on).then((saved) => {
+      if (saved) notify(on ? t.app.toast.hidden : t.app.toast.shown);
+    });
+  };
   // The desktop skips notifications about the colleague whose card is open here (#229).
   const currentId = current?.id ?? null;
   useEffect(() => {
@@ -1031,11 +1042,7 @@ export default function App() {
               snapshot={snapshot}
               model={model}
               showOffice={roomsEnabled && activeRoom === ALL_ROOMS}
-              onVeil={(ids, on) => {
-                void veil(ids, on).then((saved) => {
-                  if (saved) notify(on ? t.app.toast.hidden : t.app.toast.shown);
-                });
-              }}
+              onVeil={hideSessions}
               onPin={onPin}
               onSettings={() => openSettings('office')}
               selected={selected}
@@ -1158,6 +1165,8 @@ export default function App() {
             onPatch={onPatch}
             onPin={onPin}
             onReturn={returnToOffice}
+            veil={currentVeil}
+            onVeil={hideSessions}
             notify={notify}
             demo={demo}
             privacy={prefs?.privacy ?? false}

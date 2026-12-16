@@ -119,6 +119,11 @@ export type BuiltinSessionAction =
   | 'open'
   | 'hide'
   | 'kill'
+  /**
+   * End the agent running now, after main asks (a card's menu, #530): unlike `kill`, never
+   * forgets a session that went to sleep since the list was read.
+   */
+  | 'end'
   | 'sleep'
   | 'wake'
   /** An ended session: resume its conversation in a new session (이어서 다시 열기). */
@@ -129,6 +134,7 @@ export const BUILTIN_SESSION_ACTIONS: readonly BuiltinSessionAction[] = [
   'open',
   'hide',
   'kill',
+  'end',
   'sleep',
   'wake',
   'reopen',

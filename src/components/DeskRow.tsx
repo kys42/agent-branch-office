@@ -34,6 +34,7 @@ import { useDockPill } from '../lib/useDockPill';
 import { useDeskReorder } from '../lib/useDeskReorder';
 import { api } from '../lib/api';
 import { jumpOrCopy } from '../lib/resume';
+import { canJumpTo } from '../shared/session-actions';
 import { openColleague } from '../lib/dockCard';
 import { useSendTargets } from '../lib/useSendTargets';
 import { DeskActionButton } from './DeskActionButton';
@@ -741,7 +742,7 @@ export function DeskRow({
                         {!tiny && (
                           <PinButton name={label.name} pinned={s.pinned} onPin={() => onPin(s)} />
                         )}
-                        {!tiny && deskTarget?.canFocus && api.jump && (
+                        {!tiny && canJumpTo(deskTarget, { jump: !!api.jump, privacy }) && (
                           <DeskActionButton
                             className="jump-button"
                             label={t.terminal.jumpToTerminal(label.name)}
