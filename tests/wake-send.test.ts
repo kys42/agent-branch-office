@@ -876,3 +876,63 @@ test("the transport's own check runs before anything is woken (#536 review 7)", 
   const images = world({ validate: () => {} });
   assert.equal((await wakeAndSend(record(), images.deps)).status, 'sent');
 });
+
+test('mobile: its own wake held in the launch queue (a confirmation open): not-ready at 45 s, and it starts nothing after (#536 review 8)', async () => {
+  let release!: () => void;
+  let started = false;
+  let withdrawn = false;
+  const w = world({
+    totalMs: WAKE_SEND_UNATTENDED_MS,
+    // The launch queue holds it until a confirmation elsewhere is answered.
+    wake: (_r, stillWanted) =>
+      new Promise((ok, no) => {
+        release = () => {
+          if (stillWanted()) {
+            started = true;
+            ok('ao-9');
+          } else {
+            withdrawn = true;
+            no(new LaunchWithdrawnError('no longer wanted'));
+          }
+        };
+      }),
+  });
+  w.deps.tick = tickingIn(w);
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready'));
+  assert.ok(w.elapsed() < WAKE_SEND_UNATTENDED_MS + 2_000, 'within its time (the server frees it)');
+  // The confirmation is answered; the queue moves on: nothing starts.
+  release();
+  assert.equal(started, false);
+  assert.equal(withdrawn, true);
+});
+
+test('a wake given up on starts nothing later, even once the reason went away (#536 review 8)', async () => {
+  let release!: () => void;
+  let started = false;
+  let hidden = false;
+  const w = world({
+    hidden: () => hidden,
+    wake: (_r, stillWanted) =>
+      new Promise((ok, no) => {
+        release = () => {
+          if (stillWanted()) {
+            started = true;
+            ok('ao-9');
+          } else no(new LaunchWithdrawnError('no longer wanted'));
+        };
+      }),
+  });
+  w.deps.tick = (ms, fn) => {
+    // Screen content hidden for a moment while it waits: this send gives up.
+    setImmediate(() => {
+      hidden = true;
+      fn();
+    });
+    return { cancel: () => {} };
+  };
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('hidden'));
+  // Shown again before the queue moves: still, this send gave up, so nothing starts for it.
+  hidden = false;
+  release();
+  assert.equal(started, false);
+});

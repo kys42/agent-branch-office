@@ -231,11 +231,26 @@ export async function wakeAndSend(
     }
     woke = true;
   };
+  /**
+   * Set once this send stops waiting for its own wake (past its deadline, or given up): that
+   * wake, still queued (a launch held behind a confirmation), then starts nothing (#536 review 8).
+   */
+  let gaveUp = false;
   if (record)
     try {
-      await deps.wake(record, () => stop() === null && now() < endsBy && deps.stillAsleep(record));
+      await bounded(
+        deps.wake(
+          record,
+          () => !gaveUp && stop() === null && now() < endsBy && deps.stillAsleep(record),
+        ),
+        endsBy,
+      ).catch((error: unknown) => {
+        if (error instanceof WakeSendError) gaveUp = true;
+        throw error;
+      });
       woke = true;
     } catch (error) {
+      if (error instanceof WakeSendError) throw error;
       // Being woken already (that wake is shared), or awake just now (waited for below).
       if (error instanceof SleepError && error.code === 'waking') await join();
       else if (!(error instanceof SleepError && error.code === 'gone')) throw failed(error);

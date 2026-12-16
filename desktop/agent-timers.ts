@@ -166,9 +166,15 @@ export function claudeParser() {
     const content = row.message?.content;
     if (!Array.isArray(content)) return;
     for (const b of content as Block[]) {
-      if (b?.type === 'tool_use' && b.name && b.id) {
-        const input = b.input ?? {};
+      if (b?.type === 'tool_use') {
+        // Known as one of these calls first, then its id asked for (#536 review 8): one with no
+        // id (or an empty one) cannot be matched with its result, so what it did is not known.
         if (!isTimerCall(b)) continue;
+        if (typeof b.id !== 'string' || !b.id.trim()) {
+          unknown = true;
+          continue;
+        }
+        const input = b.input ?? {};
         // A call whose time is not known: when it is due cannot be told.
         if (!Number.isFinite(at)) {
           unknown = true;

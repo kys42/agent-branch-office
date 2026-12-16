@@ -765,3 +765,28 @@ test('background shells and monitors are judged by the process tree: running, it
   // Finished: no process left, nothing holds it.
   assert.equal(processTree(table(), ROOT), 'quiet');
 });
+
+test('claude: one of these calls with no id (or an empty one): not known, never asleep (#536 review 8)', () => {
+  const noId = (name: string, input: Record<string, unknown>, id?: unknown) =>
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: iso(NOW - MIN),
+      message: {
+        content: [{ type: 'tool_use', ...(id !== undefined && { id }), name, input }],
+      },
+    });
+  for (const [name, input] of [
+    ['ScheduleWakeup', { delaySeconds: 60 }],
+    ['CronCreate', { cron: '*/5 * * * *' }],
+    ['CronDelete', { id: '5a1b2c3d' }],
+    ['Agent', { prompt: 'x', run_in_background: true }],
+  ] as const)
+    for (const id of [undefined, '', '   ', 42, null])
+      assert.equal(
+        dueNow(claudeDue([noId(name, input as Record<string, unknown>, id)]), NOW),
+        null,
+        `${name} id=${JSON.stringify(id)}`,
+      );
+  // Other tools without an id change nothing.
+  assert.equal(dueNow(claudeDue([noId('Read', { file_path: '/x' })]), NOW), false);
+});

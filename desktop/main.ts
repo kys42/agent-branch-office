@@ -215,6 +215,7 @@ import {
   defaultTerminalDeps,
   focusTerminal,
   cleanInput,
+  terminalText,
   forgetTerminal,
   hostName,
   useBuiltinTerminals,
@@ -3962,8 +3963,12 @@ function setupIPC() {
           stillAsleep: (record) => sends.stillAsleep(record),
           coming: () => sends.coming(known.id),
           waking: () => sends.waking(known.id),
-          // The transport's own check first: a send that could never go wakes nothing.
-          validate: () => void cleanInput(text, { allowEmpty: images.length > 0 }),
+          // The transport's own check first (the very one it runs): a send that could never go
+          // wakes nothing. The Codex queue keeps its own rule.
+          validate: () =>
+            void (delivery === 'queue'
+              ? cleanInput(text, { allowEmpty: images.length > 0 })
+              : terminalText(text, composer, images)),
           wake: async (record, stillWanted) => {
             await authorized?.();
             return sends.wake(record, {
