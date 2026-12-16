@@ -260,6 +260,12 @@ export const settings: Messages['settings'] = {
   builtinRestore: '데몬이 다시 켜지면 열려 있던 세션 복원',
   builtinRestoreHint:
     '맥을 다시 켜거나 터미널 데몬이 꺼졌다 다시 켜지면, 그 전에 열려 있던 세션 중 이어서 열 수 있는 것을 목록에 ‘잠듦’(재시작 전)으로 다시 보여 줘요. 저절로 다시 띄우지는 않고, 누르면 같은 폴더에서 그 대화를 이어서 열어요. 직접 종료했거나 스스로 끝난 세션은 복원하지 않아요.',
+  builtinRestoreResume: '재시작 뒤 이어 열기',
+  builtinRestoreResumeHint:
+    '재시작 전에 열려 있던 세션이 ‘잠듦’으로 돌아오면, 모두 이어서 열지 한 번 묻거나, 묻지 않고 차례대로 모두 이어 열거나, 잠듦으로만 둬요.',
+  builtinRestoreResumeAsk: '묻기',
+  builtinRestoreResumeAlways: '항상 모두 이어 열기',
+  builtinRestoreResumeNever: '잠듦으로만 두기',
   builtinTerminal: '내장 터미널(실험)',
   builtinTerminalHint:
     '세션을 시작할 때 tmux·Orca 없이 앱 안의 터미널을 고를 수 있어요. 그곳에서 띄운 대화는 창을 닫아도 계속 실행되고, 카드에서 쓴 답장도 tmux처럼 그 터미널로 가요. macOS·Linux에서 써요.',
@@ -298,6 +304,9 @@ export const settings: Messages['settings'] = {
     '관리 창은 창 하나에서 보고 있는 세션만 그려 가벼워요. 개별 창은 세션마다 창을 하나씩 띄워요.',
   builtinOpenInManager: '관리 창에서',
   builtinOpenInWindow: '개별 창으로',
+  builtinOnTop: '터미널 창을 다른 창 위에 띄우기',
+  builtinOnTopHint:
+    '켜면 관리 창·개별 창을 연 창이 다른 창 위에 떠 있을 때 터미널 창도 그 창처럼 다른 창 위에, 모든 데스크탑에 떠요. 끄면 보통 창으로 열려 다른 창에 가려질 수 있고 지금 데스크탑에만 있어요. 그래서 전체 화면 앱 위에서 열면 macOS가 다른 데스크탑으로 넘어갈 수 있어요. 창 머리줄의 ‘맨 위에 두기’는 그대로 쓸 수 있어요.',
   builtinPreview: '관리 창 미리보기',
   builtinPreviewHint:
     '보고 있지 않은 세션 아래에 보여줄 내용이에요. 마지막 메시지는 대화가 연결된 세션의 최근 답을, 연결된 대화가 없으면 화면 몇 줄을 보여줘요.',
@@ -325,7 +334,21 @@ export const settings: Messages['settings'] = {
     title: '업데이트',
     startupCheck: '시작할 때 새 버전 확인',
     startupCheckHint:
-      '설치한 앱을 열 때 GitHub에 새 정식 버전이 나왔는지 한 번 물어봐요. 사무실 정보는 보내지 않고, 끄면 아무 요청도 하지 않아요.',
+      '설치한 앱을 열 때 GitHub에 새 버전이 나왔는지 한 번 물어봐요. 사무실 정보는 보내지 않고, 끄면 아무 요청도 하지 않아요.',
+    preview: '미리보기 업데이트도 받기',
+    previewHint:
+      '정식 버전 사이에 나오는 미리보기 빌드도 알려 줘요. 새 기능을 먼저 써 볼 수 있지만 덜 다듬어졌을 수 있어요.',
+    checkNow: '업데이트 확인',
+    checkNowHint: '시작할 때 확인을 꺼 둬도 지금 한 번 물어봐요. 사무실 정보는 보내지 않아요.',
+    checkButton: '지금 확인',
+    checking: '확인하는 중…',
+    upToDate: '최신 버전이에요.',
+    available: (version) => `${version} 버전이 나왔어요.`,
+    failed: 'GitHub에 물어보지 못했어요. 잠시 뒤 다시 해 보세요.',
+    inconclusive:
+      '최근 릴리스에서 이 컴퓨터용 설치 파일을 찾지 못했어요. GitHub Releases 페이지에서 직접 확인해 주세요.',
+    unavailable:
+      '이 빌드에서는 업데이트를 확인할 수 없어요(개발용 빌드이거나 이 컴퓨터용 설치 파일이 게시되지 않아요).',
   },
   notifications: {
     title: '알림',

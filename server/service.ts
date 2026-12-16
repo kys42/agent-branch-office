@@ -48,6 +48,7 @@ import { LAUNCH_DESTINATIONS } from '../src/shared/launch.js';
 import {
   BUILTIN_OPEN_IN,
   BUILTIN_SLEEP_MINUTES,
+  RESTORE_RESUME_MODES,
   TERM_PREVIEW_MODES,
 } from '../src/shared/term-list.js';
 import { DAEMON_UPDATE_MODES } from '../src/shared/term-daemon.js';
@@ -236,6 +237,7 @@ const prefsSchema = z
       .refine((v) => !!parseAccelerator(v))
       .optional(),
     startupUpdateCheck: z.boolean().optional(),
+    updatePreviewChannel: z.boolean().optional(),
     launchDestination: z.enum(LAUNCH_DESTINATIONS).optional(),
     builtinTerminal: z.boolean().optional(),
     builtinTerminalWindow: z.boolean().optional(),
@@ -244,6 +246,8 @@ const prefsSchema = z
     builtinTerminalSleep: z.boolean().optional(),
     builtinTerminalSleepMinutes: z.literal(BUILTIN_SLEEP_MINUTES).optional(),
     builtinTerminalRestoreAfterRestart: z.boolean().optional(),
+    builtinTerminalRestoreResume: z.enum(RESTORE_RESUME_MODES).optional(),
+    builtinTerminalOnTop: z.boolean().optional(),
     builtinTerminalDaemonUpdate: z.enum(DAEMON_UPDATE_MODES).optional(),
     textSize: z.enum(['small', 'normal', 'large', 'larger']).optional(),
     readingFont: z.enum(['system', 'pretendard', 'mono']).optional(),

@@ -28,6 +28,7 @@ const api: OfficeAPI = {
   openFile: (path) => action('office:open-file', path),
   copyText: (text) => action('office:copy', text),
   startupRelease: () => ipcRenderer.invoke('office:startup-release'),
+  checkRelease: () => ipcRenderer.invoke('office:check-release'),
   refresh: () => call('refresh'),
   patch: (id, p) => call('patch', id, p),
   veil: (ids, on) => call('veil', ids, on),

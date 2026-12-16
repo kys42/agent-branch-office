@@ -9,6 +9,7 @@ import {
   type OrcaPlan,
 } from '../orca-launch.js';
 import { randomBytes } from 'node:crypto';
+import { LaunchWithdrawnError } from './attention.js';
 import { shellEnv } from '../mini-shell.js';
 import { builtinSupported, type BuiltinTerminals } from '../term-builtin.js';
 import { TermHostError } from '../term-host/client.js';
@@ -403,6 +404,8 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
     },
     async start(t, context) {
       const plan = context.probe.detail as BuiltinPlan;
+      // Out of the queue: a launch nobody watches may no longer be wanted (#528).
+      if (t.stillWanted && !t.stillWanted()) throw new LaunchWithdrawnError(m().shell.gone);
       context.authorized?.();
       const pre = await deps.preflight?.(t);
       const release = pre ? pre.release : undefined;
@@ -414,13 +417,21 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
           throw error;
         }
       }
+      // And right before the session is made (the preflight may have waited).
+      if (t.stillWanted && !t.stillWanted()) {
+        release?.();
+        throw new LaunchWithdrawnError(m().shell.gone);
+      }
       let id: string;
       try {
-        id = (await deps.terminals.create(plan.spec)).id;
+        // Looked at again once connected (starting the daemon may take seconds).
+        id = (await deps.terminals.create(plan.spec, t.stillWanted)).id;
         // Which conversation runs in it, known right away (an ended session can resume it).
         deps.created?.(id, t);
       } catch (error) {
         release?.();
+        // No longer wanted once connected: nothing was created.
+        if (error instanceof LaunchWithdrawnError) throw error;
         // The request went out but the connection closed before the answer: it may have started.
         if (error instanceof TermHostError && error.code === 'closed') {
           context.hold();

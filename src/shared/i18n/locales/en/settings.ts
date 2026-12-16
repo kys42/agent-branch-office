@@ -270,6 +270,12 @@ export const settings = {
   builtinRestore: 'Restore open sessions when the daemon restarts',
   builtinRestoreHint:
     'When the Mac restarts or the terminal daemon stops and starts again, the sessions open before it that can be continued are listed again as asleep (before restart). Nothing starts by itself: opening one continues the same conversation in the same folder. Sessions you ended, or that ended by themselves, are not restored.',
+  builtinRestoreResume: 'Resume after a restart',
+  builtinRestoreResumeHint:
+    'When sessions open before a restart come back as asleep: ask once whether to resume them all, always resume them one after another, or leave them asleep.',
+  builtinRestoreResumeAsk: 'Ask',
+  builtinRestoreResumeAlways: 'Always resume all',
+  builtinRestoreResumeNever: 'Leave asleep',
   builtinTerminal: 'Built-in terminal (experimental)',
   builtinTerminalHint:
     "Offers the app's own terminal when starting a session, without tmux or Orca. Conversations started there keep running when windows close, and replies from a card reach them like tmux. macOS and Linux.",
@@ -309,6 +315,9 @@ export const settings = {
     'The terminal manager keeps one window and draws only the session you look at; its own window opens a window per session.',
   builtinOpenInManager: 'In the terminal manager',
   builtinOpenInWindow: 'In its own window',
+  builtinOnTop: 'Keep terminal windows above other windows',
+  builtinOnTopHint:
+    "On, the terminal manager and a session's own window float above other windows and on every desktop when the window they were opened from floats. Off, they open as ordinary windows other windows can cover, on the current desktop only, so opening one over a full-screen app may switch desktops. The window's own Keep on top toggle still works.",
   builtinPreview: 'Terminal manager preview',
   builtinPreviewHint:
     'What shows under the sessions you are not looking at. The latest message shows the latest reply of the conversation there, or a few rows of its screen when none is linked.',
@@ -337,7 +346,22 @@ export const settings = {
     title: 'Updates',
     startupCheck: 'Check for a new version on launch',
     startupCheckHint:
-      'When the installed app opens, it asks GitHub once whether a newer stable release is out, without sending any office data. Turn this off and no request is made.',
+      'When the installed app opens, it asks GitHub once whether a newer release is out, without sending any office data. Turn this off and no request is made.',
+    preview: 'Also get preview updates',
+    previewHint:
+      'Also tells you about preview builds released between stable versions. You get new features sooner, but they may be less polished.',
+    checkNow: 'Check for updates',
+    checkNowHint:
+      'Asks GitHub once right now, even with the launch check off. No office data is sent.',
+    checkButton: 'Check now',
+    checking: 'Checking…',
+    upToDate: "You're up to date.",
+    available: (version: string) => `Version ${version} is available.`,
+    failed: "Couldn't reach GitHub. Try again in a moment.",
+    inconclusive:
+      "Couldn't find a build for this computer among the recent releases. Check the Releases page on GitHub.",
+    unavailable:
+      "This build can't check for updates (a development build, or no installer is published for this computer).",
   },
   /** Desktop only (#229). */
   notifications: {

@@ -108,6 +108,23 @@ export const termDaemon = {
   notifyLostBody: 'Restart it in Settings › Terminal.',
   notifyRecovered: 'The terminal host is back',
   notifyRecoveredBody: 'Built-in terminal sessions can start again.',
+  // Resuming the sessions open before a restart all at once (#528).
+  restoreAskTitle: 'Sessions open before the restart',
+  restoreAskMessage: (n: number) =>
+    `Resume all ${n} ${n === 1 ? 'session' : 'sessions'} that were open before the restart?`,
+  restoreAskDetail:
+    'Each continues the same conversation in the same folder, with the permission setting it ran with, one after another. No window opens: they show as running in the terminal list. You can still open them one by one later.',
+  restoreAskResume: 'Resume all',
+  restoreAskLater: 'Later',
+  restoreResumed: (n: number) =>
+    `Resumed ${n} ${n === 1 ? 'session' : 'sessions'} open before the restart`,
+  restoreResumedBody: 'They run in the built-in terminal. Open the terminal manager to see them.',
+  restoreResumeFailed: 'Some sessions open before the restart did not resume',
+  restoreNeedsLook: (n: number) =>
+    `${n} ${n === 1 ? 'session needs' : 'sessions need'} you to look first and ${n === 1 ? 'stays' : 'stay'} asleep: open ${n === 1 ? 'it' : 'them'} from the list.`,
+  restoreStopped: 'Stopped resuming sessions open before the restart',
+  restoreStoppedBody: (n: number) =>
+    `The other ${n} ${n === 1 ? 'session stays' : 'sessions stay'} asleep.`,
   // Preflight before a launch into a protected folder.
   preflightTitle: 'The terminal host is an earlier version',
   preflightMessage: (folder: string) =>

@@ -64,8 +64,11 @@ import {
   TermSleeper,
   type SleepConversation,
   type SleptSession,
+  type WakeOptions,
 } from './term-sleep.js';
+import { LaunchAttentionError } from './launch/attention.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
+import { RestoreOffer, restoreStep } from './term-restore-resume.js';
 import { canonicalProject } from '../src/shared/canonical.js';
 import { parseTermCommand, validTermInput } from '../src/shared/term-view.js';
 import { DaemonControl, HEALTH_TICK_MS, daemonPids, type Ask } from './term-daemon-control.js';
@@ -87,7 +90,7 @@ import {
   rereadsOnReopen,
   type ReaderTarget,
 } from '../src/shared/bookmark-window.js';
-import { popupFloats } from '../src/shared/popup-window.js';
+import { popupFloats, popupOpener, termFollowsOpener } from '../src/shared/popup-window.js';
 import { parseShellWindowTarget } from '../src/shared/shell-window.js';
 import { parseShellCommand, validShellInput } from '../src/shared/mini-shell.js';
 import { shellFolders } from '../src/shared/term-add.js';
@@ -98,6 +101,7 @@ import { TerminalFocusError } from './terminal-host.js';
 import { reachHost } from './host-app.js';
 import {
   checkDuplicate,
+  DuplicateLaunchError,
   duplicateNote,
   livenessFor,
   livenessProvesAbsence,
@@ -227,7 +231,8 @@ import { isSettingsSection, type SettingsSection } from '../src/shared/settings.
 import type { SnapshotPatch } from '../src/shared/snapshot-patch.js';
 import { present, quiet, quietStart } from './quiet.js';
 import { tagWindow } from './window-kinds.js';
-import { startupRelease } from './release-update.js';
+import { releaseChecker } from './release-update.js';
+import type { ReleaseCheck } from '../src/shared/release-check.js';
 import { Notifier } from './notify.js';
 /** Test runs read notifications instead of showing them, even when not quiet (CI). */
 const recordNotifications = process.env.AGENT_OFFICE_RECORD_NOTIFICATIONS === '1';
@@ -332,13 +337,17 @@ else {
       secure,
       blurred: () => cards.recheck(),
     });
-    // The built-in terminal's windows (#401): a view of one session each.
+    // The built-in terminal's windows (#401): a view of one session each. Like the manager, an
+    // ordinary window whatever opened it, unless 'Keep terminal windows above other windows' is
+    // on (#523): then it floats like the window it was opened from.
+    const termFollows = () => termFollowsOpener(delivery.latest?.preferences);
     termWindows = new TermWindows({
       index,
       preload: path.join(__dirname, 'preload.cjs'),
       dir: process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
       secure,
       blurred: () => cards.recheck(),
+      followsOpener: termFollows,
     });
     // The terminal manager: the same view, one session at a time, chosen in its own list.
     termManager = new TermManagerWindow({
@@ -347,6 +356,7 @@ else {
       dir: process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
       secure,
       blurred: () => cards.recheck(),
+      followsOpener: termFollows,
     });
     // The bookmark reader's windows read the office like the other windows: snapshots too.
     readerWindows = new ReaderWindows({
@@ -411,6 +421,17 @@ else {
       termManager.closeAll();
       readerWindows.closeAll();
     };
+    // Settings › 터미널 › 'Keep terminal windows above other windows' (#523): the open terminal
+    // windows and manager follow a change right away. Read after delivery holds the snapshot
+    // (the windows' own `followsOpener` reads `delivery.latest`).
+    let termOnTop = termFollowsOpener(null);
+    const followTermLayer = (s: Snapshot) => {
+      const next = termFollowsOpener(s.preferences);
+      if (next === termOnTop) return;
+      termOnTop = next;
+      termWindows.relayer();
+      termManager.relayer();
+    };
     // Settings › Look › Glass: cards on the clearer glass while the person set their own level.
     let material = cardMaterial(null);
     const followGlass = (s: Snapshot) => {
@@ -439,6 +460,7 @@ else {
       followGlass(s);
       restorePinned(s);
       delivery.publish(s, windows());
+      followTermLayer(s);
       builtinPrefsChanged?.();
       notifier.observe(s);
     };
@@ -450,6 +472,7 @@ else {
         hidePopups(delivery.latest!);
         followGlass(delivery.latest!);
         restorePinned(delivery.latest!);
+        followTermLayer(delivery.latest!);
         builtinPrefsChanged?.();
         notifier.observe(delivery.latest!);
       }
@@ -1314,7 +1337,11 @@ const typedTerminals: Partial<
  */
 function setupBuiltinViews(
   builtin: TermBuiltin,
-  resumeAsleep: (record: SleptSession, ended?: boolean) => Promise<string | null>,
+  resumeAsleep: (
+    record: SleptSession,
+    ended?: boolean,
+    options?: WakeOptions,
+  ) => Promise<string | null>,
 ): DaemonControl | undefined {
   const views = new TermViews({ connect: () => builtin.connectView() });
   app.on('before-quit', () => views.dispose());
@@ -1343,26 +1370,43 @@ function setupBuiltinViews(
       if (!sender.isDestroyed()) sender.send('office:term-lost', viewId);
     },
   });
-  /** Beside the window in front, floating if that one does (as every popup opens). */
-  const placement = () => {
-    const from = BrowserWindow.getFocusedWindow() ?? main;
+  /**
+   * Beside the window in front. `float`: whether that one floats (as every popup opens); the
+   * terminal's windows follow it only with 'Keep terminal windows above other windows' on, else
+   * they open as ordinary windows (#523, `followsOpener` in `PopupWindows`).
+   */
+  /**
+   * The window that asked, read before any lookup (`popupOpener`): the focus may move meanwhile,
+   * and the window it lands on is not the opener.
+   */
+  const asking = (inactive: boolean) =>
+    popupOpener(BrowserWindow.getFocusedWindow(), main, inactive);
+  const placement = ({ from, putAway }: ReturnType<typeof asking>) => {
     const shown = !!from && !from.isDestroyed();
     return {
       anchor: shown ? from.getBounds() : screen.getPrimaryDisplay().workArea,
       float: shown && popupFloats({ main: from === main, alwaysOnTop: from.isAlwaysOnTop() }),
+      // Only placeable under the floating card that asked for it: that card goes if it is a
+      // passing preview (as after a terminal jump); a pinned card stays. Never on an inactive
+      // request, and never another card the focus moved to (#523).
+      covered: () => {
+        if (putAway && !putAway.isDestroyed()) cards.putAwayFor(putAway);
+      },
     };
   };
   /** A session's own window (refused while hidden, or once the session is gone). */
   const showWindow = async (session: string, inactive = false) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
+    const asked = asking(inactive);
     const stats = await builtin.session(session).catch(() => null);
     if (!stats) throw new TerminalFocusError(m().shell.gone);
     // Hidden while it was looked up: its title and folder never show after that.
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
-    const { anchor, float } = placement();
+    const { anchor, float, covered } = placement(asked);
     termWindows.open(session, { session, title: termTitle(stats), cwd: stats.cwd }, anchor, {
       float,
       inactive,
+      covered,
     });
     return m().desktop.terminal.builtinOpened;
   };
@@ -1378,9 +1422,10 @@ function setupBuiltinViews(
   /** The terminal manager, showing `session` when one is named (refused while hidden). */
   const showManager = async (session?: string, inactive = false) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
+    const asked = asking(inactive);
     const target = session ? await managerSelect(managerDeps, session) : undefined;
-    const { anchor, float } = placement();
-    termManager.show(anchor, target, { float, inactive });
+    const { anchor, float, covered } = placement(asked);
+    termManager.show(anchor, target, { float, inactive, covered });
     return m().desktop.terminal.builtinOpened;
   };
   openTermManager = () => showManager();
@@ -1544,7 +1589,7 @@ function setupBuiltinViews(
     },
     // Asleep now (its own record), or handed over: never restored as well (#494).
     kill: (id) => endAndForget(id),
-    resume: (record) => resumeAsleep(record),
+    resume: (record, options) => resumeAsleep(record, false, options),
     store: sleeperStore,
   });
   // A look once a minute, only while the option is on (it never starts a daemon).
@@ -1872,7 +1917,84 @@ function setupBuiltinViews(
       'term-restore.json',
     ),
   });
-  builtinPrefsChanged = () => restorer.prefsChanged();
+  /**
+   * The sessions open before a restart, resumed all at once (#528, desktop/term-restore-resume.ts):
+   * asked once per restart in main's own dialog (shown with or without a window open, whatever
+   * the notification settings; a count only, no names: the dialog is not hidden with screen
+   * content), then woken one after another by the usual wake, unattended (nothing asked, no
+   * window, no focus taken). How it went is said in an app notification, counts only.
+   */
+  const restoreOffer = new RestoreOffer({
+    records: () => sleeper.asleep(),
+    // Restored ones excluded from the office are not listed (`shownAsleep`): never offered.
+    hidden: (r) => !!r.restored && excludedFromOffice(r) === true,
+    step: () => restoreStep(delivery.latest?.preferences ?? null),
+    ask: async (batch) => {
+      // A quiet test run never puts a dialog on the person's screen: asked in a later run.
+      if (quiet) return null;
+      const t = m().termDaemon;
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        title: t.restoreAskTitle,
+        message: t.restoreAskMessage(batch.records.length),
+        detail: t.restoreAskDetail,
+        buttons: [t.restoreAskLater, t.restoreAskResume],
+        // Not asked for by the person: Enter and Escape both leave them asleep.
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    // Errors as thrown (`wakeOutcome` tells a row woken meanwhile from a failure).
+    wake: (id, stillWanted) => sleeper.wake(id, { unattended: true, stillWanted }),
+    report: (result, batch) => {
+      const t = m().termDaemon;
+      const woke = result.woke.length;
+      const trouble = result.failed > 0 || result.uncertain > 0 || result.attention > 0;
+      // Counts only: a reason may name a folder or an Orca workspace (the rows say why).
+      const details = [
+        result.attention ? t.restoreNeedsLook(result.attention) : '',
+        result.uncertain ? t.wakeUncertain(result.uncertain) : '',
+        result.failed ? t.wakeFailed(result.failed) : '',
+      ];
+      notifier?.app({
+        key: `restore-resume:${batch.keys.join(',')}`,
+        ...(result.stopped
+          ? {
+              title: t.restoreStopped,
+              body: [
+                woke ? `${t.restoreResumed(woke)}.` : '',
+                t.restoreStoppedBody(result.left),
+                ...details,
+              ]
+                .filter(Boolean)
+                .join(' '),
+            }
+          : trouble
+            ? {
+                title: t.restoreResumeFailed,
+                body: [woke ? `${t.restoreResumed(woke)}.` : '', ...details]
+                  .filter(Boolean)
+                  .join(' '),
+              }
+            : { title: t.restoreResumed(woke), body: t.restoreResumedBody }),
+        // The manager lists them all (the first one woken selected).
+        click: () => void showManager(result.woke[0]).catch(() => undefined),
+      });
+    },
+    file: sleepFile(
+      process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
+      'term-restore-asked.json',
+    ),
+  });
+  // Quitting: a batch under way stops before its next wake (no daemon connected or started).
+  app.on('before-quit', () => restoreOffer.abort());
+  const offerRestored = () => void restoreOffer.check().catch(() => undefined);
+  builtinPrefsChanged = () => {
+    restorer.prefsChanged();
+    // Settings now known, privacy off, the feature on: a batch waiting is asked about now.
+    offerRestored();
+  };
   // Every list read (the health watch's own minute included) refreshes the snapshot (#494).
   builtin.seen = (list) => {
     try {
@@ -1880,6 +2002,8 @@ function setupBuiltinViews(
     } catch {
       /* the snapshot is a convenience: never in the way of a list */
     }
+    // Sessions it just listed again as asleep (or ones from before a relaunch, not asked yet).
+    offerRestored();
   };
   const endedActions = (inManager: boolean) => ({
     dismiss: (id: string) => {
@@ -2413,7 +2537,8 @@ function setupIPC() {
   });
   // Settings › General › Updates (default on). Off: no request leaves the app. Before the first
   // pushed snapshot the collector is asked, so a launch never checks while the setting is off.
-  const latestRelease = startupRelease(
+  // The preview channel (#525, default off) also offers pre-releases; switching it asks again.
+  const releases = releaseChecker(
     app.getVersion(),
     async () => (delivery.latest ?? ((await bridge.call('snapshot')) as Snapshot))?.preferences,
   );
@@ -2421,7 +2546,17 @@ function setupIPC() {
     trusted(e);
     if (e.sender !== main?.webContents || !app.isPackaged || quiet || recordNotifications)
       return null;
-    return latestRelease();
+    return releases.startup();
+  });
+  // "Check now" in Settings (the big office's page or the settings window): asked for, so it
+  // runs even with the startup check off. Unpackaged builds and test runs have no release to
+  // compare: they say so ("unavailable") rather than claim to be up to date.
+  ipcMain.handle('office:check-release', (e): Promise<ReleaseCheck> | ReleaseCheck => {
+    trusted(e);
+    if (e.sender !== main?.webContents && e.sender !== settingsWindow?.webContents)
+      throw new Error(m().desktop.untrustedWindow);
+    if (!app.isPackaged || quiet || recordNotifications) return { status: 'unavailable' };
+    return releases.now();
   });
   // Whether this page's window is on screen right now (the page also hears each change).
   ipcMain.handle('office:visible', (e) => {
@@ -2691,8 +2826,8 @@ function setupIPC() {
   useBuiltinTerminals(builtinTerminals);
   // Its sessions keep running in the daemon: only this app's connection ends.
   app.on('before-quit', () => builtinTerminals.close());
-  const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended) =>
-    resumeAsleep(record, ended),
+  const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended, options) =>
+    resumeAsleep(record, ended, options),
   );
   /** Every launch of this app (#318): one core, one queue, one pending record. */
   const launchCore = new LaunchCore({
@@ -2710,7 +2845,8 @@ function setupIPC() {
         preflight: async (target) =>
           daemonControl?.preflight(
             target,
-            target.background
+            // A remote office's launch, or one nobody watches (#528): never a dialog.
+            target.background || target.unattended
               ? null
               : async (options) => (await dialog.showMessageBox(options)).response,
           ),
@@ -2751,7 +2887,11 @@ function setupIPC() {
    * runs or is open somewhere else is refused with the reason, never started twice. The
    * destination is not remembered as the person's choice.
    */
-  const resumeAsleep = async (record: SleptSession, ended = false): Promise<string | null> => {
+  const resumeAsleep = async (
+    record: SleptSession,
+    ended = false,
+    options: WakeOptions = {},
+  ): Promise<string | null> => {
     const provider = record.provider as Provider;
     const known: Session | null = await bridge.call('detail', [record.officeId]).catch(() => null);
     const from =
@@ -2771,6 +2911,10 @@ function setupIPC() {
       // As it ran before it slept (its own skip flag), never today's setting; unknown: prompts.
       skipPermissions: record.skipPermissions === true,
       from,
+      // Nobody watches it (#528): nothing is asked, a launch needing the person is refused,
+      // and one no longer wanted once out of the queue does not start.
+      ...(options.unattended && { unattended: true }),
+      ...(options.stillWanted && { stillWanted: options.stillWanted }),
     };
     const key = `${provider}:${record.nativeId}`;
     if (waking.has(key)) throw new Error(m().shell.term.waking);
@@ -2801,9 +2945,16 @@ function setupIPC() {
         },
         remember: false,
       });
-      if (outcome.state === 'refused') throw outcome.error;
-      if (outcome.state === 'cancelled')
-        throw new Error(duplicateNote(seen ?? { state: 'unknown' }).trim() || m().shell.gone);
+      if (outcome.state === 'refused')
+        // Running or open somewhere already: for the person to look at, not a failure.
+        throw options.unattended && outcome.error instanceof DuplicateLaunchError
+          ? new LaunchAttentionError(outcome.error.message)
+          : outcome.error;
+      if (outcome.state === 'cancelled') {
+        const why = duplicateNote(seen ?? { state: 'unknown' }).trim() || m().shell.gone;
+        // Open somewhere, or not verified: for the person to look at, not a failure.
+        throw options.unattended ? new LaunchAttentionError(why) : new Error(why);
+      }
       return started;
     } finally {
       waking.delete(key);

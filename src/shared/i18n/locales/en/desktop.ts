@@ -174,6 +174,9 @@ export const desktop = {
     draftNotTaken: (host: string) =>
       `Pressed Enter in ${host}, but the input box still shows the same text. Check the terminal.`,
     /** [Send as is] on text the screen can't tell from Claude's suggestion, and Enter didn't take it. */
+    /** [Send as is]: Enter went in, but no look at the screen afterwards could be read. */
+    draftUnconfirmed: (host: string) =>
+      `Pressed Enter in ${host}, but the screen couldn't be read afterwards, so it's not known whether it was sent. Check the terminal.`,
     draftNotTakenSuggestion: (host: string) =>
       `Pressed Enter in ${host}, but the input box still shows the same text. If it's Claude's suggestion, Enter doesn't send it: press Tab in the terminal to take it, then send.`,
     /** [Send suggestion] on text that can't go that way (more than one line, no such adapter). */

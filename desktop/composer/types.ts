@@ -25,6 +25,8 @@ export interface ComposerHost {
   /** The agent's submit key (Enter): tmux `send-keys Enter`, Orca's own `--enter`. */
   submit(): Promise<void>;
   wait(ms: number): Promise<void>;
+  /** The clock a watch's deadline is kept by (absent: `Date.now`). */
+  now?(): number;
 }
 
 /**
@@ -129,13 +131,31 @@ export type ClearResult =
  * box may now hold the suggestion as typed text; nothing more was pressed.
  */
 export type DraftSubmitOutcome =
-  | { status: 'submitted'; state: ComposerState }
+  | {
+      status: 'submitted';
+      state: ComposerState;
+      /**
+       * Only when asked to `confirm`: whether the box let go of `expected` after Enter (emptied,
+       * queued, replaced): `true`. `false`: every readable look until the adapter's deadline still
+       * found exactly that text. `null`: no look could read the screen, so it is not known.
+       * Absent: not watched (the caller checks).
+       */
+      taken?: boolean | null;
+    }
   | { status: 'changed'; state: ComposerState; accepted?: boolean }
   | {
       status: 'refused';
       reason: 'partial' | 'lost' | 'closed' | 'cut' | 'unreadable' | 'unsupported';
       accepted?: boolean;
     };
+
+/**
+ * `confirm`: after Enter, the adapter watches the box (by the clock, a few seconds) until the
+ * agent lets go of the text, and reports it as the outcome's `taken`. Enter goes in once only.
+ */
+export interface SubmitConfirmOptions {
+  confirm?: boolean;
+}
 
 export interface ComposerAdapter {
   /** The agent's name as shown to the person ("Claude", "Codex"). A brand, never translated. */
@@ -165,6 +185,7 @@ export interface ComposerAdapter {
     host: ComposerHost,
     expected: string,
     proceed: () => Promise<boolean>,
+    options?: SubmitConfirmOptions,
   ): Promise<DraftSubmitOutcome>;
   /**
    * Submits the agent's own suggestion: only while the box holds just `expected` as the
@@ -177,6 +198,7 @@ export interface ComposerAdapter {
     host: ComposerHost,
     expected: string,
     proceed: () => Promise<boolean>,
+    options?: SubmitConfirmOptions,
   ): Promise<DraftSubmitOutcome>;
   /**
    * `text` may be typed into a box cut off by the bottom edge of the screen (`cut` with `room`),

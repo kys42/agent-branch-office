@@ -7,6 +7,7 @@ import {
   type ConnectOptions,
   type DaemonCommand,
 } from './term-host/client.js';
+import { LaunchWithdrawnError } from './launch/attention.js';
 import { termHostPaths } from './term-host/endpoint.js';
 import {
   fileIdentity,
@@ -51,8 +52,12 @@ export interface BuiltinTerminals {
   screen(sessionId: string): Promise<ScreenRead>;
   /** Keyboard input, in order with every other request (never starts a daemon). */
   write(sessionId: string, data: string): Promise<void>;
-  /** Starts a session, starting the daemon first when none runs. */
-  create(spec: SessionSpec): Promise<SessionStats>;
+  /**
+   * Starts a session, starting the daemon first when none runs. `guard` is looked at once
+   * connected, right before the request goes out (starting the daemon may take seconds): false
+   * creates nothing (`LaunchWithdrawnError`, #528).
+   */
+  create(spec: SessionSpec, guard?: () => boolean): Promise<SessionStats>;
   /** Ends a session and everything in its process group (never starts a daemon). */
   kill?(sessionId: string): Promise<boolean>;
   /**
@@ -174,9 +179,10 @@ export class TermBuiltin implements BuiltinTerminals {
     client.write(sessionId, data);
   }
 
-  async create(spec: SessionSpec): Promise<SessionStats> {
+  async create(spec: SessionSpec, guard?: () => boolean): Promise<SessionStats> {
     if (!this.supported) throw new TermHostError('unavailable', 'not supported here');
     const client = await this.connection(true);
+    if (guard && !guard()) throw new LaunchWithdrawnError('no longer wanted');
     try {
       return await client.create(spec);
     } finally {

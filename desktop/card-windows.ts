@@ -817,6 +817,15 @@ export class CardWindows {
     if (e.pinned || e !== this.preview) e.window.destroy();
     else e.window.hide();
   }
+  /**
+   * A window opened from `window` could only be placed under it (#523): the passing preview card
+   * goes, as after a terminal jump. A pinned card (on top or not), or one with a dialog open,
+   * stays; any other window is not a card's to put away.
+   */
+  putAwayFor(window: BrowserWindow) {
+    const e = [...this.entries].find((x) => x.window === window);
+    if (e && e === this.preview && !e.pinned && !e.dialogs && !e.window.isDestroyed()) this.hide(e);
+  }
   /** A terminal jump puts away only an ordinary preview, never a pinned card. */
   afterJump(sender: WebContents) {
     const e = this.entry(sender);

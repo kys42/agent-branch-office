@@ -567,6 +567,11 @@ export interface Preferences {
    */
   startupUpdateCheck?: boolean;
   /**
+   * Desktop: the update check also offers preview pre-releases (`vX.Y.Z-preview.N`), not only
+   * stable releases (#525). Missing: off.
+   */
+  updatePreviewChannel?: boolean;
+  /**
    * Desktop: where the person last started a session (#318): the launch sheet offers it first
    * while it is available, else Orca, else tmux. Missing: never chosen.
    */
@@ -608,6 +613,18 @@ export interface Preferences {
    * as open before the restart; nothing starts them by itself. Missing: on.
    */
   builtinTerminalRestoreAfterRestart?: boolean;
+  /**
+   * Desktop (#528): when sessions open before a restart come back listed as asleep, `ask` asks
+   * once (per restart) whether to resume them all, `always` resumes them without asking, `never`
+   * leaves them asleep. Missing: ask.
+   */
+  builtinTerminalRestoreResume?: import('./term-list').RestoreResumeMode;
+  /**
+   * Desktop (#523): the terminal manager and a session's own terminal window float (above other
+   * windows, on every Space) when the window they were opened from floats, like other popups.
+   * Missing or off: they open as ordinary windows, whatever opened them.
+   */
+  builtinTerminalOnTop?: boolean;
   /**
    * Desktop (#458): when the built-in terminal's daemon is of an earlier install, `auto` hands
    * its sessions over to a new one by itself once every one is quiet and can be resumed (and
@@ -1112,6 +1129,11 @@ export type DockAction =
   | 'room-off';
 export interface OfficeAPI {
   startupRelease?: () => Promise<{ version: string; url: string } | null>;
+  /**
+   * Settings' "Check now" (#525): asks GitHub right away, even with the startup check off.
+   * Rejects when GitHub could not be asked.
+   */
+  checkRelease?: () => Promise<import('./release-check').ReleaseCheck>;
   appHealth?: () => Promise<import('./app-health').AppHealth>;
   openPrivacy?: (pane: import('./app-health').PrivacyPane) => Promise<void>;
   mobile?: (

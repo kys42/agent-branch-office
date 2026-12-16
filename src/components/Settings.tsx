@@ -11,12 +11,18 @@ import { FederationSettings } from './FederationSettings';
 import { AppHealth } from './AppHealth';
 import { BriefSettings } from './BriefSettings';
 import { BuiltinTerminals } from './BuiltinTerminals';
-import { BUILTIN_SLEEP_MINUTES, builtinSleepMinutes } from '../shared/term-list';
+import {
+  BUILTIN_SLEEP_MINUTES,
+  builtinSleepMinutes,
+  RESTORE_RESUME_MODES,
+  restoreResumeMode,
+} from '../shared/term-list';
 import { daemonUpdateMode } from '../shared/term-daemon';
 import { petLook, PET_CHARACTERS, PET_ACCESSORIES } from '../shared/pets';
 import {
   ShieldCheck,
   RotateCw,
+  ListRestart,
   RefreshCcw,
   Check,
   Eye,
@@ -71,6 +77,7 @@ import {
   PackageOpen,
   FileText,
   Download,
+  FlaskConical,
 } from 'lucide-react';
 import type {
   AnswerSettings,
@@ -288,6 +295,38 @@ export function Settings({
     done: string,
   ): Promise<void> => {
     if (await onPrefs({ [key]: Date.now() })) notify(done);
+  };
+  // Settings › General › Updates "Check now" (#525): its last answer, shown beside the button.
+  // The answer belongs to one channel: switching it (here or in another window) drops the
+  // answer, and a check still on its way for the old channel is ignored when it lands.
+  const previewChannel = p.updatePreviewChannel === true;
+  const [releaseCheck, setReleaseCheck] = useState<
+    | { state: 'checking' | 'current' | 'failed' | 'unavailable' | 'inconclusive' }
+    | { state: 'available'; version: string; url: string }
+    | null
+  >(null);
+  const releaseGeneration = useRef(0);
+  const [savingChannel, setSavingChannel] = useState(false);
+  useEffect(() => {
+    releaseGeneration.current++;
+    setReleaseCheck(null);
+  }, [previewChannel]);
+  const checkRelease = async () => {
+    const generation = ++releaseGeneration.current;
+    setReleaseCheck({ state: 'checking' });
+    let next: NonNullable<typeof releaseCheck>;
+    try {
+      const answer = api.checkRelease
+        ? await api.checkRelease()
+        : ({ status: 'unavailable' } as const);
+      next =
+        answer.status === 'available'
+          ? { state: 'available', version: answer.version, url: answer.url }
+          : { state: answer.status };
+    } catch {
+      next = { state: 'failed' };
+    }
+    if (generation === releaseGeneration.current) setReleaseCheck(next);
   };
   const [customizing, setCustomizing] = useState<Provider | null>(null);
   const [decorating, setDecorating] = useState(false);
@@ -535,6 +574,61 @@ export function Settings({
               onChange={() => onPrefs({ startupUpdateCheck: p.startupUpdateCheck === false })}
             />
           </div>
+          <div className="setting-row">
+            <FlaskConical size={18} />
+            <div>
+              <b>{s.updates.preview}</b>
+              <p>{s.updates.previewHint}</p>
+            </div>
+            <Toggle
+              checked={previewChannel}
+              label={s.updates.preview}
+              onChange={() => {
+                setSavingChannel(true);
+                void onPrefs({ updatePreviewChannel: !previewChannel }).finally(() =>
+                  setSavingChannel(false),
+                );
+              }}
+            />
+          </div>
+          <div className="setting-row">
+            <RotateCw size={18} />
+            <div>
+              <b>{s.updates.checkNow}</b>
+              <p role="status">
+                {releaseCheck?.state === 'checking'
+                  ? s.updates.checking
+                  : releaseCheck?.state === 'current'
+                    ? s.updates.upToDate
+                    : releaseCheck?.state === 'available'
+                      ? s.updates.available(releaseCheck.version)
+                      : releaseCheck?.state === 'failed'
+                        ? s.updates.failed
+                        : releaseCheck?.state === 'unavailable'
+                          ? s.updates.unavailable
+                          : releaseCheck?.state === 'inconclusive'
+                            ? s.updates.inconclusive
+                            : s.updates.checkNowHint}
+              </p>
+            </div>
+            {releaseCheck?.state === 'available' && (
+              <button
+                type="button"
+                className="setting-action"
+                onClick={() => void api.openLink?.(releaseCheck.url)}
+              >
+                {t.app.releaseNotice.view}
+              </button>
+            )}
+            <button
+              type="button"
+              className="setting-action"
+              disabled={releaseCheck?.state === 'checking' || savingChannel}
+              onClick={() => void checkRelease()}
+            >
+              {s.updates.checkButton}
+            </button>
+          </div>
         </section>
       )}
       {((terminalSend !== undefined && onTerminalSend) || (answers && onAnswers)) && (
@@ -671,6 +765,26 @@ export function Settings({
           {terminalSend !== undefined &&
             !isWindows &&
             snapshot.preferences?.builtinTerminal === true && (
+              <div className="setting-row" data-setting="builtin-terminal-on-top">
+                <Layers size={18} />
+                <div>
+                  <b>{s.builtinOnTop}</b>
+                  <p>{s.builtinOnTopHint}</p>
+                </div>
+                <Toggle
+                  checked={snapshot.preferences?.builtinTerminalOnTop === true}
+                  label={s.builtinOnTop}
+                  onChange={() =>
+                    onPrefs({
+                      builtinTerminalOnTop: snapshot.preferences?.builtinTerminalOnTop !== true,
+                    })
+                  }
+                />
+              </div>
+            )}
+          {terminalSend !== undefined &&
+            !isWindows &&
+            snapshot.preferences?.builtinTerminal === true && (
               <div className="setting-row" data-setting="builtin-terminal-preview">
                 <SquareTerminal size={18} />
                 <div>
@@ -756,6 +870,37 @@ export function Settings({
                     })
                   }
                 />
+              </div>
+            )}
+          {terminalSend !== undefined &&
+            !isWindows &&
+            snapshot.preferences?.builtinTerminal === true &&
+            snapshot.preferences?.builtinTerminalRestoreAfterRestart !== false && (
+              <div className="setting-row" data-setting="builtin-terminal-restore-resume">
+                <ListRestart size={18} />
+                <div>
+                  <b>{s.builtinRestoreResume}</b>
+                  <p>{s.builtinRestoreResumeHint}</p>
+                </div>
+                <select
+                  aria-label={s.builtinRestoreResume}
+                  value={restoreResumeMode(snapshot.preferences?.builtinTerminalRestoreResume)}
+                  onChange={(e) =>
+                    onPrefs({ builtinTerminalRestoreResume: restoreResumeMode(e.target.value) })
+                  }
+                >
+                  {RESTORE_RESUME_MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {
+                        {
+                          ask: s.builtinRestoreResumeAsk,
+                          always: s.builtinRestoreResumeAlways,
+                          never: s.builtinRestoreResumeNever,
+                        }[mode]
+                      }
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
           {terminalSend !== undefined &&
