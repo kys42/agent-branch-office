@@ -1386,7 +1386,7 @@ export class OfficeStore {
         )
         .map((n) => localizeNotice(n, locale));
       // Native ordering survives equal timestamps; excerpt ties use their persistent notice id.
-      const events = retainedConversation(source, [...notices].reverse());
+      const events = retainedConversation(source, [...notices].reverse(), s.provider);
       // A saved/selected excerpt can be arbitrarily far back. Reach its bounded neighborhood
       // directly, rather than expanding a page from today all the way to that message.
       if (page.reach && !events.some((e) => e.id === page.reach)) {
@@ -1396,7 +1396,7 @@ export class OfficeStore {
             .through(id, target, limit + 1)
             .map((n) => localizeNotice(n, locale));
           const reached = detailPage(
-            { ...s, events: retainedConversation([], [...earlier].reverse()) },
+            { ...s, events: retainedConversation([], [...earlier].reverse(), s.provider) },
             { limit },
             earlier,
           );
@@ -1536,7 +1536,7 @@ export class OfficeStore {
     const s = this.detail(sessionId, { reach: eventId, limit: 400 });
     const b = makeBookmark(
       s,
-      retainedConversation(s.events, s.notices ?? []),
+      retainedConversation(s.events, s.notices ?? [], s.provider),
       eventId,
       randomUUID(),
       now,

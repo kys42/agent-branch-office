@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRecords } from '../server/adapters/normalize.js';
-import { claudeSlashCommand, requestCommand, typedRequest } from '../src/shared/claude-commands.js';
+import { hash, parseRecords } from '../server/adapters/normalize.js';
+import {
+  claudeSlashCommand,
+  requestCommand,
+  typedEvents,
+  typedRequest,
+} from '../src/shared/claude-commands.js';
 import { settleSends, typedRecords, type PendingSend } from '../src/lib/pendingSends.js';
 import { retainedConversation } from '../src/shared/conversation.js';
 import { OfficeStore } from '../server/store.js';
@@ -152,8 +157,8 @@ test('A skill invoked with arguments is one request shown as typed, with its com
     ['Fix the flaky test', `/work-manager ${ARGS}`],
   );
   // The conversation's chip: the command, then its words.
-  assert.deepEqual(requestCommand(asked[1], 'claude'), { command: '/work-manager', args: ARGS });
-  assert.equal(requestCommand(asked[0], 'claude'), undefined);
+  assert.deepEqual(requestCommand(asked[1]), { command: '/work-manager', args: ARGS });
+  assert.equal(requestCommand(asked[0]), undefined);
 });
 
 test('A command without arguments opening a session titles it as typed', () => {
@@ -163,7 +168,7 @@ test('A command without arguments opening a session titles it as typed', () => {
     [['/review', '/review']],
   );
   assert.equal(s.title, '/review');
-  assert.deepEqual(requestCommand(requests(s)[0], 'claude'), { command: '/review', args: '' });
+  assert.deepEqual(requestCommand(requests(s)[0]), { command: '/review', args: '' });
 });
 
 test('A local command and its output still show as a line, never a request', () => {
@@ -191,7 +196,7 @@ test('A message that only mentions the tags stays the person’s words', () => {
     requests(s).map((e) => [e.text, e.command]),
     [[text, undefined]],
   );
-  assert.equal(requestCommand(requests(s)[0], 'claude'), undefined);
+  assert.equal(requestCommand(requests(s)[0]), undefined);
 });
 
 const send = (id: string, text: string, sentAt: number): PendingSend => ({
@@ -228,23 +233,58 @@ test('A slash command sent from the card settles against its recorded request', 
     assert.equal(settle(typedRecords([{ ...raw[0], text: other }], 'claude')), 1);
 });
 
-test('A Claude record still in tags shows as a command chip in the conversation', () => {
-  const tagged = { kind: 'user', text: invoked('work-manager', ARGS, '\n') };
-  assert.deepEqual(requestCommand(tagged, 'claude'), { command: '/work-manager', args: ARGS });
-  // Another agent's words stay as written.
-  assert.equal(requestCommand(tagged, 'codex'), undefined);
+test('A Claude record still in tags reads as typed in the conversation, copies included', () => {
+  const tagged = {
+    id: 'raw',
+    kind: 'user' as const,
+    text: invoked('work-manager', ARGS, '\n'),
+    at: now,
+  };
+  const [typed] = typedEvents([tagged], 'claude');
+  assert.deepEqual(typed, { ...tagged, text: `/work-manager ${ARGS}`, command: '/work-manager' });
+  assert.deepEqual(requestCommand(typed), { command: '/work-manager', args: ARGS });
+  // Another agent's words, a local command and a reply stay as written.
+  const local = { ...tagged, text: '<command-name>/usage</command-name>' };
+  const replied = { ...tagged, kind: 'assistant' };
+  for (const [events, provider] of [
+    [[tagged], 'codex'],
+    [[local], 'claude'],
+    [[replied], 'claude'],
+  ] as const)
+    assert.equal(typedEvents([...events], provider)[0], events[0]);
+  // The conversation the card and bookmarks read (excerpts included) gets the typed form.
+  const notice = {
+    id: 's::kept',
+    sessionId: 's',
+    eventId: 'kept',
+    kind: 'request' as const,
+    text: invoked('review', '#3'),
+    at: now - 1000,
+    receivedAt: now,
+    version: 'v',
+    seenAt: null,
+    viewedAt: null,
+    dismissedAt: null,
+    resolvedAt: null,
+    bootstrap: false,
+  };
+  assert.deepEqual(
+    retainedConversation([{ ...tagged, sourceRef: 'x' }], [notice], 'claude').map((e) => [
+      e.text,
+      e.command,
+    ]),
+    [
+      ['/review #3', '/review'],
+      [`/work-manager ${ARGS}`, '/work-manager'],
+    ],
+  );
   // Only a request; a recorded command must lead the text it belongs to.
   assert.equal(
-    requestCommand({ kind: 'assistant', text: invoked('review', '') }, 'claude'),
+    requestCommand({ kind: 'assistant', text: '/review', command: '/review' }),
     undefined,
   );
   for (const text of ['see /review', '/reviewer x'])
-    assert.equal(requestCommand({ kind: 'user', text, command: '/review' }, 'claude'), undefined);
-  // The ingest's own record shows its chip whatever reads it.
-  assert.deepEqual(
-    requestCommand({ kind: 'user', text: '/review #1', command: '/review' }, undefined),
-    { command: '/review', args: '#1' },
-  );
+    assert.equal(requestCommand({ kind: 'user', text, command: '/review' }), undefined);
 });
 
 test('A skill file Codex expands into the turn is not a request', () => {
@@ -287,7 +327,7 @@ test('A command name holding a secret is redacted and never kept apart', () => {
   const [asked] = requests(s);
   assert.equal(asked.command, undefined);
   assert.doesNotMatch(JSON.stringify(s.events), new RegExp(secret));
-  assert.equal(requestCommand(asked, 'claude'), undefined);
+  assert.equal(requestCommand(asked), undefined);
 });
 
 test('A long command title is redacted whole before it is cut', () => {
@@ -315,17 +355,16 @@ test('A retained notice an older version kept for a Codex skill file is not a re
     resolvedAt: null,
     bootstrap: false,
   });
-  const events = retainedConversation(
-    [],
-    [
-      notice('skill', '<skill> <name>release</name> <path>/skills/release/SKILL.md</path> Steps…'),
-      notice('asked', '<skill> 태그가 왜 대화에 보여?'),
-    ],
-  );
+  const kept = [
+    notice('skill', '<skill> <name>release</name> <path>/skills/release/SKILL.md</path> Steps…'),
+    notice('asked', '<skill> 태그가 왜 대화에 보여?'),
+  ];
   assert.deepEqual(
-    events.map((e) => e.text),
+    retainedConversation([], kept, 'codex').map((e) => e.text),
     ['<skill> 태그가 왜 대화에 보여?'],
   );
+  // Another agent's person may paste a skill file: theirs stays.
+  assert.equal(retainedConversation([], kept, 'claude').length, 2);
 });
 
 test('Reading a command as typed after an upgrade keeps its receipts and is not news again', () => {
@@ -363,4 +402,14 @@ test('Reading a command as typed after an upgrade keeps its receipts and is not 
     store.close();
     rmSync(dir, { recursive: true });
   }
+});
+
+test('A record without a native id keeps its id when read as typed', () => {
+  const tagged = invoked('work-manager', ARGS);
+  const { uuid: _, ...bare } = user('u2', 30, tagged);
+  const s = parseRecords([bare], claude);
+  const [asked] = requests(s);
+  assert.equal(asked.text, `/work-manager ${ARGS}`);
+  // The id an older version gave it: from the record's own words.
+  assert.equal(asked.id, hash(`${Date.parse(at(30))}:user:${tagged}`));
 });

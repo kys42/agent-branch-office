@@ -67,22 +67,38 @@ export function typedRequest(text: string): string {
 }
 
 /**
- * The slash command a request starts with, for the conversation to show apart from its words:
- * the one the ingest recorded (`OfficeEvent.command`), or, in a Claude session only, one read
- * from a record still in tags.
+ * A Claude session's requests as the person typed them: one an older version stored (or a peer
+ * sent) still in its command tags reads as `/name args`, with its `command`, as the ingest now
+ * records it. Other agents' words, and everything else, stay as they are.
  */
-export function requestCommand(
-  e: { kind: string; text: string; command?: string },
+export function typedEvents<T extends { kind: string; text: string; command?: string }>(
+  events: T[],
   provider: string | undefined,
-): { command: string; args: string } | undefined {
-  if (e.kind !== 'user') return undefined;
-  if (e.command) {
-    const t = e.text.trimStart();
-    if (t === e.command || t.startsWith(`${e.command} `) || t.startsWith(`${e.command}\n`))
-      return { command: e.command, args: t.slice(e.command.length).trim() };
-    return undefined;
-  }
-  if (provider !== 'claude') return undefined;
-  const slash = claudeSlashCommand(e.text);
-  return slash && !slash.local ? { command: slash.command, args: slash.args } : undefined;
+): T[] {
+  if (provider !== 'claude') return events;
+  let changed = false;
+  const out = events.map((e) => {
+    if (e.kind !== 'user' || e.command) return e;
+    const slash = claudeSlashCommand(e.text);
+    if (!slash || slash.local) return e;
+    changed = true;
+    return { ...e, text: slash.text, command: slash.command };
+  });
+  return changed ? out : events;
+}
+
+/**
+ * The slash command a request starts with (`OfficeEvent.command`), for the conversation to show
+ * apart from its words. Only when it leads the text it belongs to.
+ */
+export function requestCommand(e: {
+  kind: string;
+  text: string;
+  command?: string;
+}): { command: string; args: string } | undefined {
+  if (e.kind !== 'user' || !e.command) return undefined;
+  const t = e.text.trimStart();
+  if (t === e.command || t.startsWith(`${e.command} `) || t.startsWith(`${e.command}\n`))
+    return { command: e.command, args: t.slice(e.command.length).trim() };
+  return undefined;
 }

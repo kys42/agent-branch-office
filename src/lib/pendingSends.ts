@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { SAVED_IMAGE_PATH } from '../shared/attachments';
-import { typedRequest } from '../shared/claude-commands';
+import { typedEvents } from '../shared/claude-commands';
 
 /** A message the person sent that the session's record does not show yet. */
 export type PendingSend = {
@@ -284,13 +284,8 @@ function recordForms(text: string, images: number): string[] {
  * A session's recorded requests as the person typed them: a Claude slash command still in its
  * tags (stored by an older version, or a peer's) reads as `/name args`. Other agents' words stay.
  */
-export function typedRecords<T extends Recorded>(events: T[], provider?: string): T[] {
-  if (provider !== 'claude') return events;
-  return events.map((e) => {
-    const text = e.kind === 'user' ? typedRequest(e.text) : e.text;
-    return text === e.text ? e : { ...e, text };
-  });
-}
+export const typedRecords = <T extends Recorded>(events: T[], provider?: string): T[] =>
+  typedEvents(events, provider);
 
 // Serializing settlement avoids two open inspectors consuming the same record in one renderer.
 let settlement = Promise.resolve();

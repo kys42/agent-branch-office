@@ -313,11 +313,13 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
     tool?: string,
     suffix = '',
     metadata: Pick<OfficeEvent, 'phase' | 'lifecycle' | 'callId' | 'command'> = {},
+    /** The record's own words, when `text` reads them otherwise: an id without a native one. */
+    identity = text,
   ): OfficeEvent | undefined => {
     if (!text.trim()) return;
     // An ordinal is local to a transport page, not a native event ID. Using it
     // across continuation files silently overwrites different turns.
-    const fallback = hash(`${at}:${kind}:${text}`);
+    const fallback = hash(`${at}:${kind}:${identity}`);
     const id = String(r.uuid ?? r.id ?? fallback) + suffix;
     const legacyId = String(r.uuid ?? r.id ?? r.ordinal ?? fallback) + suffix;
     const index = seen.get(id) ?? events.length;
@@ -605,7 +607,8 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         if (!title) title = redact(typed, 100_000).slice(0, 140);
         // The command is kept apart only as the redacted text shows it: never a hidden secret.
         const command = slash && redact(slash.command) === slash.command ? slash.command : '';
-        add(r, at, 'user', typed, undefined, '', command ? { command } : {});
+        // Identified by the record's own words, as before it was read as typed.
+        add(r, at, 'user', typed, undefined, '', command ? { command } : {}, text);
         set('think', t.reason.afterUser);
       }
       // Stopped by the person: the turn ended without a final answer, as Codex's turn_aborted.

@@ -64,7 +64,6 @@ function Message({
   onStartHere,
   onMenu,
   pick,
-  provider,
 }: {
   event: OfficeEvent;
   /** What the bubbles call each side (the copy's speaker lines read the same). */
@@ -89,15 +88,13 @@ function Message({
    * click on the bubble, Shift+click too, moves the run's end here).
    */
   pick?: { picked: boolean; start: boolean; onPick: () => void };
-  /** The session's agent: how its records write what the person typed. */
-  provider?: string;
 }) {
   const { t } = useI18n();
   const work = event.kind === 'tool' || event.kind === 'result';
   const limit = work ? 200 : 300;
   // Folded at about `limit` characters (never through a link); "more" only if anything is left.
   // A slash command the person typed: the command as a chip, its arguments as the words.
-  const slash = requestCommand(event, provider);
+  const slash = requestCommand(event);
   const body = slash ? slash.args : event.text;
   const folded = clipMarkdown(body, limit);
   const long = folded !== body;
@@ -326,8 +323,9 @@ export function Conversation({
       notices.filter(
         (n) => (first === undefined || n.at >= first) && (last === undefined || n.at <= last),
       ),
+      session.provider,
     );
-  }, [session.events, notices, older, newer]);
+  }, [session.events, notices, older, newer, session.provider]);
   useEffect(() => {
     const ids = new Set(events.map((e) => e.id));
     setExpanded((old) => {
@@ -851,7 +849,6 @@ export function Conversation({
                 {g.events.map((e, i) => (
                   <Message
                     event={e}
-                    provider={session.provider}
                     speakers={speakers}
                     notify={notify}
                     key={e.id + i}
@@ -866,7 +863,6 @@ export function Conversation({
             <Message
               key={g.id}
               event={g.events[0]}
-              provider={session.provider}
               speakers={speakers}
               notify={notify}
               expanded={expanded.has(g.id)}
