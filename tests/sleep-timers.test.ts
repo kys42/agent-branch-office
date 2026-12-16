@@ -181,11 +181,8 @@ test('claude: a one-shot cron job holds it until its time (read from its express
   assert.equal(dueNow(claudeDue(once), NOW), true);
   assert.equal(dueNow(claudeDue(once), NOW + 3 * 60 * MIN + 4 * MIN), true, 'a little late');
   assert.equal(dueNow(claudeDue(once), NOW + 3 * 60 * MIN + 6 * MIN), false, 'past its time');
-  // Seen fired (its prompt said after it was made): over before its grace ends.
-  assert.equal(
-    dueNow(claudeDue([...once, said(NOW + 3 * 60 * MIN, 'deploy')]), NOW + 3 * 60 * MIN),
-    false,
-  );
+  // Its prompt said in the conversation is no sign it fired (#536 review 5): only its time.
+  assert.equal(dueNow(claudeDue([...once, said(NOW, 'deploy')]), NOW + 60 * MIN), true);
   // More than a day off: not cut short at a day (#536 review 4).
   const later = new Date(NOW + 3 * 24 * 60 * MIN);
   const far = [
@@ -198,7 +195,7 @@ test('claude: a one-shot cron job holds it until its time (read from its express
   assert.equal(dueNow(claudeDue(far), NOW + 2 * 24 * 60 * MIN), true);
 });
 
-test('claude: a one-shot job whose time cannot be read waits for its firing or a deletion (#536 review 4)', () => {
+test('claude: a one-shot job whose time cannot be read waits for its deletion only (#536 review 4, 5)', () => {
   const once = [
     use(NOW - 60 * MIN, 'tu3', 'CronCreate', {
       cron: '0 9 * JAN MON',
@@ -209,15 +206,10 @@ test('claude: a one-shot job whose time cannot be read waits for its firing or a
   ];
   assert.equal(dueNow(claudeDue(once), NOW), true);
   assert.equal(dueNow(claudeDue(once), NOW + 30 * 24 * 60 * MIN), true, 'no day limit');
-  // Its prompt said before it was made, or only inside a tool's result: not a firing.
-  assert.equal(
-    dueNow(claudeDue([said(NOW - 90 * MIN, 'send the weekly note'), ...once, filler(NOW)]), NOW),
-    true,
-  );
-  // Fired: over.
+  // Its prompt said again is not a firing (the person may just be asking about it).
   assert.equal(
     dueNow(claudeDue([...once, said(NOW - 5 * MIN, 'send the weekly note')]), NOW),
-    false,
+    true,
   );
   // Deleted (and the deletion worked): over.
   const deleted = [
@@ -226,6 +218,100 @@ test('claude: a one-shot job whose time cannot be read waits for its firing or a
     result(NOW - 5 * MIN, 'tu4', 'Deleted.'),
   ];
   assert.equal(dueNow(claudeDue(deleted), NOW), false);
+});
+
+test("claude: a deploy set for tomorrow, then the person asks 'when will you deploy?': still due (#536 review 5)", () => {
+  const tomorrow = new Date(NOW + 24 * 60 * MIN);
+  tomorrow.setHours(9, 0, 0, 0);
+  const expr = `0 9 ${tomorrow.getDate()} ${tomorrow.getMonth() + 1} *`;
+  const lines = [
+    use(NOW - 10 * MIN, 'tc1', 'CronCreate', { cron: expr, recurring: false, prompt: 'deploy' }),
+    result(NOW - 10 * MIN, 'tc1', 'Scheduled one-shot job 3f3f3f3f.'),
+    said(NOW - 5 * MIN, 'when will you deploy?'),
+    said(NOW - 4 * MIN, 'deploy'),
+    filler(NOW - 3 * MIN),
+  ];
+  assert.equal(dueNow(claudeDue(lines), NOW), true);
+  assert.equal(dueNow(claudeDue(lines), tomorrow.getTime() - MIN), true, 'right before it');
+  assert.equal(dueNow(claudeDue(lines), tomorrow.getTime() + 10 * MIN), false, 'past its time');
+});
+
+test('claude: a 60-minute wakeup approved 40 minutes late counts from its approval (#536 review 5)', () => {
+  const asked = NOW - 50 * MIN;
+  const approved = asked + 40 * MIN; // NOW - 10 min
+  const lines = [
+    use(asked, 'tw', 'ScheduleWakeup', { delaySeconds: 3600 }),
+    result(approved, 'tw', 'Scheduled wakeup in 3600s'),
+  ];
+  // Counted from the ask it would be over at NOW + 15 min; from the approval, NOW + 55 min.
+  assert.equal(dueNow(claudeDue(lines), NOW + 30 * MIN), true);
+  assert.equal(dueNow(claudeDue(lines), NOW + 54 * MIN), true);
+  assert.equal(dueNow(claudeDue(lines), NOW + 56 * MIN), false);
+  // A result with no time: when it fires is not known, so due until another replaces it.
+  const timeless = [
+    use(asked, 'tw', 'ScheduleWakeup', { delaySeconds: 3600 }),
+    JSON.stringify({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tw', content: 'Scheduled' }] },
+    }),
+  ];
+  assert.equal(dueNow(claudeDue(timeless), NOW + 30 * 24 * 60 * MIN), true);
+  // Not answered yet: may be set, from a time not known.
+  assert.equal(
+    dueNow(claudeDue([use(asked, 'tw', 'ScheduleWakeup', { delaySeconds: 60 })]), NOW + 60 * MIN),
+    true,
+  );
+});
+
+test("claude: a task ends only by the harness's own notification with a status that ends it (#536 review 5)", () => {
+  const started = [
+    use(NOW - 30 * MIN, 'tb', 'Bash', { command: 'npm test', run_in_background: true }),
+    result(NOW - 30 * MIN, 'tb', 'Command running in background with ID: b7k2p.'),
+  ];
+  // A notification copied into a tool's result (a file read, a log) is not one.
+  const copied = [
+    ...started,
+    use(NOW - 5 * MIN, 'tr', 'Read', { file_path: '/tmp/log' }),
+    result(NOW - 5 * MIN, 'tr', notification('b7k2p', 'completed')),
+  ];
+  assert.equal(dueNow(claudeDue(copied), NOW), true);
+  // Nor one quoted in an answer.
+  const quoted = [
+    ...started,
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: iso(NOW - 4 * MIN),
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: notification('b7k2p', 'completed') }],
+      },
+    }),
+  ];
+  assert.equal(dueNow(claudeDue(quoted), NOW), true);
+  // Pending, running, or a status not known: not over.
+  for (const status of ['pending', 'running', 'started', 'paused', 'whatever'])
+    assert.equal(
+      dueNow(claudeDue([...started, said(NOW - MIN, notification('b7k2p', status))]), NOW),
+      true,
+      status,
+    );
+  // The ones that end it.
+  for (const status of ['completed', 'failed', 'killed', 'stopped', 'cancelled'])
+    assert.equal(
+      dueNow(claudeDue([...started, said(NOW - MIN, notification('b7k2p', status))]), NOW),
+      false,
+      status,
+    );
+  // The same in a user row's text block.
+  const block = JSON.stringify({
+    type: 'user',
+    timestamp: iso(NOW - MIN),
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: notification('b7k2p', 'completed') }],
+    },
+  });
+  assert.equal(dueNow(claudeDue([...started, block]), NOW), false);
 });
 
 test('nextCronAt: the next local time a cron expression fires; null when it cannot be read', () => {
@@ -338,7 +424,11 @@ test('the adapters: Claude reads its record file (not known without one); Codex 
     const file = path.join(dir, 'session.jsonl');
     await writeFile(
       file,
-      [filler(NOW - 40 * MIN), use(NOW - 5 * MIN, 'tu1', 'ScheduleWakeup', { delaySeconds: 600 })]
+      [
+        filler(NOW - 40 * MIN),
+        use(NOW - 5 * MIN, 'tu1', 'ScheduleWakeup', { delaySeconds: 600 }),
+        result(NOW - 5 * MIN, 'tu1', 'Scheduled'),
+      ]
         .map((l) => l + '\n')
         .join(''),
     );

@@ -60,7 +60,7 @@ const textOf = (content: unknown): string =>
           .join('\n')
       : '';
 
-/** What a person (or a fired job) said in a row: its text, never a tool's result. */
+/** The text of a user row itself: never a tool's result (which may quote anything). */
 const saidIn = (content: unknown): string =>
   typeof content === 'string'
     ? content
@@ -79,13 +79,21 @@ const taskIdIn = (text: string): string | null =>
   /\bID:\s*([\w-]+)/.exec(text)?.[1] ??
   null;
 
-/** Tasks a notification says are over (`<task-id>x</task-id> … <status>completed</status>`). */
+/** A task notification's statuses that end it. Any other (pending, running, unknown): not over. */
+const FINISHED = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled', 'canceled']);
+
+/**
+ * Tasks a notification says are over (`<task-notification>` … `<task-id>x</task-id>` …
+ * `<status>completed</status>`), read only from the text of a user row (the harness's own
+ * notification): never from an assistant's words or a tool's result quoting one.
+ */
 function finishedIn(text: string): string[] {
   const out: string[] = [];
   for (const block of text.split(/<task-notification>/).slice(1)) {
-    const id = /<task-id>\s*([\w-]+)\s*<\/task-id>/.exec(block)?.[1];
-    const status = /<status>\s*([\w-]+)\s*<\/status>/.exec(block)?.[1]?.toLowerCase();
-    if (id && status && status !== 'running' && status !== 'started') out.push(id);
+    const body = block.split(/<\/task-notification>/)[0];
+    const id = /<task-id>\s*([\w-]+)\s*<\/task-id>/.exec(body)?.[1];
+    const status = /<status>\s*([\w-]+)\s*<\/status>/.exec(body)?.[1]?.toLowerCase();
+    if (id && status && FINISHED.has(status)) out.push(id);
   }
   return out;
 }
@@ -166,33 +174,32 @@ const isTimerCall = (b: Block) =>
  * Pure: what is still due in a Claude Code record (its JSONL lines, oldest first). Not known
  * for sure to be over: still due (#536 review: nothing is put to sleep on a guess).
  * - `ScheduleWakeup` (a self-paced `/loop`): the latest one taken (its result not an error),
- *   unless it stops the loop, is due until its delay has passed (plus a grace: it fires late when
- *   the machine slept). One not answered yet leaves the one before in place and may be set too;
- *   one refused changes nothing; one whose delay cannot be read is due until another replaces it.
+ *   unless it stops the loop, is due until its delay has passed counted from its result's time
+ *   (when it was taken), plus a grace (it fires late when the machine slept). A result with no
+ *   time, or a delay it cannot read: due until another replaces it. One not answered yet may be
+ *   set (due) and leaves the one before in place; one refused changes nothing.
  * - `CronCreate`: a job until a `CronDelete` of its id says it worked. A one-shot job also ends
- *   at its time (read from its expression) plus a grace, or once it is seen fired (its prompt
- *   said in the conversation after it was made); one whose time cannot be read waits for either.
- *   A recurring one never ends by itself here.
- * - Background work (`run_in_background`, `Monitor`): due until a task notification says it is
- *   over, or it is stopped (`TaskStop`, `KillShell`); its id read from its result. A deletion
+ *   once its time (read from its expression) plus a grace has passed; one whose time cannot be
+ *   read waits for the deletion. A recurring one never ends by itself here. Nothing else (what
+ *   the conversation says afterwards) is taken as a sign it fired.
+ * - Background work (`run_in_background`, `Monitor`): due until a task notification (a user
+ *   row's own text, never a quote in an answer or a tool's result) says it ended (`FINISHED`:
+ *   pending, running or a status not known is not), or it is stopped (`TaskStop`, `KillShell`);
+ *   its id read from its result. A deletion
  *   or a stop counts only once its own result says it worked (an error, or no result: still
  *   due). One whose result names no id, or a call with no result yet, stays due; one whose
  *   result is an error never started.
  * - A line naming these tools that cannot be read (cut short, no time on a call): `unknown`.
  * Lines are taken one at a time (`line`), so a long record is never held whole; only lines that
- * name one of these tools, a notification, a call still waiting for its result, or a one-shot
- * job's prompt are parsed.
+ * name one of these tools, a notification, or a call still waiting for its result are parsed.
  */
 export function claudeParser() {
   let wakeup: number | null = null;
   let unknown = false;
-  /** Cron jobs by id: due until; a one-shot one's prompt and when it was made (to see it fire). */
-  const crons = new Map<string, { until: number; prompt?: string; at: number }>();
+  /** Cron jobs by id: due until. */
+  const crons = new Map<string, number>();
   /** Calls by their tool-use id, until their result names the job or the task. */
-  const cronCalls = new Map<
-    string,
-    { at: number; recurring: boolean; cron?: string; prompt?: string }
-  >();
+  const cronCalls = new Map<string, { at: number; recurring: boolean; cron?: string }>();
   const backgroundCalls = new Map<string, number>();
   /**
    * Calls that would end a cron job or a task (`CronDelete`, `TaskStop`, `KillShell`), by their
@@ -202,22 +209,19 @@ export function claudeParser() {
   const stopCalls = new Map<string, { cron?: string; task?: string }>();
   /**
    * `ScheduleWakeup` calls by their tool-use id: until its result says it was taken, the wakeup
-   * set before stays (and this one may be set too). `until`: when it would be over, null for a
-   * stop of the loop.
+   * set before stays (and this one may be set too). Its delay in ms (NaN: not readable), null
+   * for a stop of the loop.
    */
   const wakeCalls = new Map<string, number | null>();
   const tasks = new Set<string>();
   const done = new Set<string>();
   /** Background work whose id was not read: never seen over. */
   let unnamed = false;
-  /** A one-shot job's prompt as it stands escaped in a JSON line (enough of it to find). */
-  const inLine = (prompt: string) => JSON.stringify(prompt).slice(1, -1).slice(0, 200);
   const waitsFor = (line: string) => {
     for (const id of cronCalls.keys()) if (line.includes(id)) return true;
     for (const id of backgroundCalls.keys()) if (line.includes(id)) return true;
     for (const id of stopCalls.keys()) if (line.includes(id)) return true;
     for (const id of wakeCalls.keys()) if (line.includes(id)) return true;
-    for (const c of crons.values()) if (c.prompt && line.includes(inLine(c.prompt))) return true;
     return false;
   };
   const line = (text: string) => {
@@ -232,13 +236,9 @@ export function claudeParser() {
     }
     const at = Date.parse(row.timestamp ?? '');
     const content = row.message?.content;
-    for (const id of finishedIn(textOf(content))) done.add(id);
-    // A one-shot job fired: its prompt said in the conversation after it was made.
-    if ((row.type === 'user' || row.message?.role === 'user') && crons.size) {
-      const words = saidIn(content);
-      for (const [id, c] of crons)
-        if (c.prompt && words.includes(c.prompt) && at > c.at) crons.delete(id);
-    }
+    // Only the harness's own notification: a user row's text, not a tool's result in it.
+    if (row.type === 'user' || row.message?.role === 'user')
+      for (const id of finishedIn(saidIn(content))) done.add(id);
     if (!Array.isArray(content)) return;
     for (const b of content as Block[]) {
       if (b?.type === 'tool_use' && b.name && b.id) {
@@ -251,24 +251,16 @@ export function claudeParser() {
         }
         if (b.name === 'ScheduleWakeup') {
           const delay = Number(input.delaySeconds);
-          // A delay it cannot read: not known when it fires, due until replaced.
+          // Counted from when it is taken (its result), not asked; not readable: NaN.
           wakeCalls.set(
             b.id,
-            input.stop === true
-              ? null
-              : Number.isFinite(delay) && delay >= 0
-                ? at + delay * 1000 + WAKEUP_GRACE_MS
-                : Infinity,
+            input.stop === true ? null : Number.isFinite(delay) && delay >= 0 ? delay * 1000 : NaN,
           );
         } else if (b.name === 'CronCreate')
           cronCalls.set(b.id, {
             at,
             recurring: input.recurring !== false,
             ...(typeof input.cron === 'string' && { cron: input.cron }),
-            ...(typeof input.prompt === 'string' &&
-              input.prompt.trim() && {
-                prompt: input.prompt.trim(),
-              }),
           });
         else if (b.name === 'CronDelete') {
           if (typeof input.id === 'string') stopCalls.set(b.id, { cron: input.id });
@@ -279,10 +271,18 @@ export function claudeParser() {
       } else if (b?.type === 'tool_result' && b.tool_use_id) {
         const result = textOf(b.content);
         if (wakeCalls.has(b.tool_use_id)) {
-          const until = wakeCalls.get(b.tool_use_id)!;
+          const delay = wakeCalls.get(b.tool_use_id)!;
           wakeCalls.delete(b.tool_use_id);
           // Taken: it replaces (or, a stop, ends) the wakeup set before. Refused: that one stays.
-          if (!b.is_error) wakeup = until;
+          // Its time from the result (when it was taken); a result with no time, or a delay not
+          // read: not known when it fires, due until another replaces it.
+          if (!b.is_error)
+            wakeup =
+              delay === null
+                ? null
+                : Number.isFinite(at) && Number.isFinite(delay)
+                  ? at + delay + WAKEUP_GRACE_MS
+                  : Infinity;
         }
         const stop = stopCalls.get(b.tool_use_id);
         if (stop) {
@@ -301,12 +301,8 @@ export function claudeParser() {
               taskIdIn(result) ??
                 /\b([0-9a-f]{6,})\b/i.exec(result)?.[1] ??
                 `call:${b.tool_use_id}`,
-              {
-                // Recurring: until deleted. One-shot: its time and a grace, or until seen fired.
-                until: fires === null ? Infinity : fires + CRON_GRACE_MS,
-                at: cron.at,
-                ...(!cron.recurring && cron.prompt && { prompt: cron.prompt }),
-              },
+              // Recurring, or a time not read: until deleted. One-shot: its time and a grace.
+              fires === null ? Infinity : fires + CRON_GRACE_MS,
             );
           }
         }
@@ -322,14 +318,14 @@ export function claudeParser() {
     }
   };
   const result = (): DueItems => {
-    const until: number[] = [...crons.values()].map((c) => c.until);
+    const until: number[] = [...crons.values()];
     if (wakeup !== null) until.push(wakeup);
     for (const id of tasks) if (!done.has(id)) until.push(Infinity);
     if (unnamed) until.push(Infinity);
     // A call whose result is not written yet: it may have started.
     if (cronCalls.size || backgroundCalls.size) until.push(Infinity);
-    // A wakeup asked for, its result not written yet: it may be set.
-    for (const w of wakeCalls.values()) if (w !== null) until.push(w);
+    // A wakeup asked for, its result not written yet: it may be set (from when, not known).
+    for (const w of wakeCalls.values()) if (w !== null) until.push(Infinity);
     return { until, ...(unknown && { unknown }) };
   };
   return { line, result };
