@@ -650,7 +650,22 @@ test('HTTPS export is read-only, authenticates before data and scopes every deta
     configDir = path.join(dir, 'export');
   mkdirSync(configDir);
   const writer = new OfficeStore(data);
-  const session = fixture();
+  const base = fixture();
+  // A request that is a slash command (`OfficeEvent.command`), sent only to readers that ask.
+  const session = {
+    ...base,
+    events: [
+      {
+        id: 'asked',
+        at: base.events[0].at - 1000,
+        kind: 'user' as const,
+        text: '/work-manager exp 정리',
+        command: '/work-manager',
+        sourceRef: '/PRIVATE/SOURCE:1',
+      },
+      ...base.events,
+    ],
+  };
   writer.upsert([session], session.provider);
   const agy = { ...session, provider: 'antigravity' as const, id: 'antigravity:proof' };
   writer.upsert([agy], agy.provider);
@@ -705,6 +720,7 @@ test('HTTPS export is read-only, authenticates before data and scopes every deta
     // Emulate a v1 receiver on the same pinned transport. Its enum excludes AGY.
     const legacy = (req: import('node:http').IncomingMessage) => {
       delete req.headers['x-agent-office-agy'];
+      delete req.headers['x-agent-office-commands'];
     };
     exporter.server.prependListener('request', legacy);
     const old = (await peerRequest(p, '/office/v1/snapshot')) as WireSnapshot;
@@ -716,6 +732,12 @@ test('HTTPS export is read-only, authenticates before data and scopes every deta
       peerRequest(p, '/office/v1/detail?id=' + wireId(agy.id)),
       (e: unknown) => e instanceof PeerError && e.code === 404,
     );
+    // An older reader's strict schema never meets the command field.
+    const oldDetail = (await peerRequest(p, `/office/v1/detail?id=${wireId(session.id)}`)) as {
+      session: { events: { text: string; command?: string }[] };
+    };
+    assert.ok(oldDetail.session.events.every((e) => !('command' in e)));
+    assert.ok(oldDetail.session.events.some((e) => e.text === '/work-manager exp 정리'));
     exporter.server.off('request', legacy);
     const same = (await peerRequest(
       p,
@@ -723,9 +745,14 @@ test('HTTPS export is read-only, authenticates before data and scopes every deta
     )) as { unchanged: boolean };
     assert.equal(same.unchanged, true);
     const detail = (await peerRequest(p, `/office/v1/detail?id=${wireId(session.id)}`)) as {
-      session: { events: unknown[] };
+      session: { events: { text: string; command?: string }[] };
     };
-    assert.equal(detail.session.events.length, 1);
+    assert.equal(detail.session.events.length, 2);
+    // This reader asked for commands: the chip survives the trip.
+    assert.deepEqual(
+      detail.session.events.filter((e) => e.command).map((e) => [e.text, e.command]),
+      [['/work-manager exp 정리', '/work-manager']],
+    );
     await assert.rejects(
       peerRequest({ ...p, token: 'wrong'.repeat(10) }, '/office/v1/snapshot'),
       (e: unknown) => e instanceof PeerError && e.code === 401,
@@ -935,4 +962,30 @@ test('reconnecting is bounded and never permits sends with stale observations', 
     manager.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('A request’s slash command crosses to a reader that asked for it, and only to it', () => {
+  const base = fixture();
+  const s = {
+    ...base,
+    events: [
+      {
+        id: 'asked',
+        at: base.events[0].at - 1000,
+        kind: 'user' as const,
+        text: '/review #12',
+        command: '/review',
+        sourceRef: '/PRIVATE/SOURCE:1',
+      },
+    ],
+  };
+  // A strict older reader: the default export has no command field.
+  assert.ok(exportSession(s, [], true).events.every((e) => !('command' in e)));
+  const wire = exportSession(s, [], true, { commands: true });
+  assert.equal(wire.events[0].command, '/review');
+  const imported = importSession(wire, peer(), Date.now(), false);
+  assert.deepEqual(
+    imported.events.map((e) => [e.text, e.command]),
+    [['/review #12', '/review']],
+  );
 });

@@ -829,6 +829,18 @@ export class OfficeStore {
     const observe = (eventId: string, version: string) => {
       if (versions.get(eventId) !== version) io.setVersion(eventId, version);
     };
+    // A slash command an older version read as Claude Code's tags now reads as typed
+    // (`OfficeEvent.command`): the same request in other words, so its receipts stay and it is
+    // never news again. A record's words never change otherwise.
+    const commands = new Set(s.events.filter((e) => e.command).map((e) => e.id));
+    for (const n of all) {
+      if (n.kind !== 'request' || !commands.has(n.eventId)) continue;
+      const before = versions.get(n.eventId);
+      if (before === undefined || before === n.version) continue;
+      const old = io.get(n.id);
+      if (old && old.version !== n.version) io.put({ ...old, text: n.text, version: n.version });
+      observe(n.eventId, n.version);
+    }
     // Classify legacy replies without turning a parser upgrade into a fresh notification.
     // Old rows outside the retained source window stay available in All, but never count as finals.
     // Stored notices with a phase need nothing here; unphased replies/progress may be reclassified.
@@ -1374,7 +1386,7 @@ export class OfficeStore {
         )
         .map((n) => localizeNotice(n, locale));
       // Native ordering survives equal timestamps; excerpt ties use their persistent notice id.
-      const events = retainedConversation(source, [...notices].reverse());
+      const events = retainedConversation(source, [...notices].reverse(), s.provider);
       // A saved/selected excerpt can be arbitrarily far back. Reach its bounded neighborhood
       // directly, rather than expanding a page from today all the way to that message.
       if (page.reach && !events.some((e) => e.id === page.reach)) {
@@ -1384,7 +1396,7 @@ export class OfficeStore {
             .through(id, target, limit + 1)
             .map((n) => localizeNotice(n, locale));
           const reached = detailPage(
-            { ...s, events: retainedConversation([], [...earlier].reverse()) },
+            { ...s, events: retainedConversation([], [...earlier].reverse(), s.provider) },
             { limit },
             earlier,
           );
@@ -1524,7 +1536,7 @@ export class OfficeStore {
     const s = this.detail(sessionId, { reach: eventId, limit: 400 });
     const b = makeBookmark(
       s,
-      retainedConversation(s.events, s.notices ?? []),
+      retainedConversation(s.events, s.notices ?? [], s.provider),
       eventId,
       randomUUID(),
       now,

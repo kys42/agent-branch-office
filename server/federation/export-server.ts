@@ -114,6 +114,7 @@ export async function startExportServer(
                 { ...detail, partial: detail.partial || !!detail.olderEvents },
                 sessions,
                 true,
+                { commands: req.headers['x-agent-office-commands'] === '1' },
               ),
             });
             return;

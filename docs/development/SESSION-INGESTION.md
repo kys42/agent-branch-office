@@ -29,18 +29,18 @@ SQLite의 이벤트 JSON도 JSONL과 같이 null·스칼라·배열을 정상 �
 
 ## 모듈 출처와 실제 실행 경계
 
-| 책임 | 실행 코드 | 출처와 수정 범위 |
-| --- | --- | --- |
-| JSONL 바이트/줄 경계, 불완전 꼬리, 레코드 예산 | [Orca runtime](../../vendor/orca/runtime/session-scanner-jsonl-reader.ts), `session-transcript-record-budget.ts` | **외부 모듈 직접 사용.** MIT, Orca `ea6a6d60774ac2b74bb6692d1798e3ab13b99ae0`. 바이트 fold 유지, 원본 WSL opener를 주입 가능한 stream으로 교체 |
-| Codex non-user source/부모·역할 해석 | [Orca origin classifier](../../vendor/orca/runtime/session-scanner-codex-non-user-origin.ts) | **외부 모듈 직접 사용.** 같은 고정 커밋. 로컬 value helper import만 조정 |
-| 탐색 범위, head/tail 선택, fd 소유·닫기, 큰 첫 metadata 복구 | [files.ts](../../server/adapters/files.ts) | **자체 통합 코드.** 위 외부 reader에 bounded async byte generator를 주입 |
-| Claude 중첩 subagent 경로, sidecar, 제목 우선순위 | [identity.ts](../../server/adapters/identity.ts), [claude.ts](../../server/adapters/claude.ts), [normalize.ts](../../server/adapters/normalize.ts) | **정책의 TypeScript 이식.** Agent Sessions `b7893c772b0014918211f1c45a5ab58add229703`, MIT. Swift 앱/파서 전체를 실행하지 않음 |
-| 공급자별 canonical ID 결정, continuation 정확 병합 | [identity.ts](../../server/adapters/identity.ts), [merge.ts](../../server/adapters/merge.ts) | **자체 구현.** 내부 ID와 파일 ID 분리 원칙은 비교 조사, Codex origin 해석은 위 외부 함수 호출 |
-| 공개 이벤트·phase·usage 정규화 | [normalize.ts](../../server/adapters/normalize.ts) | **자체 구현.** Claude 제목 정책 이식 부분은 위 출처에 해당 |
-| Codex 표시 이름/작업 위치 metadata | [codex.ts](../../server/adapters/codex.ts) | **자체 구현.** JSONL index와 read-only threads DB |
-| OpenClaw SQLite·rewrite watermark·namespace | [openclaw.ts](../../server/adapters/openclaw.ts) | **자체 구현.** 로컬 `session_nodes` / `transcript_events` 형식 지원 |
-| 관측·활동·공간·대화·소식 정책 | [shared](../../src/shared), [store.ts](../../server/store.ts), [workspaces.ts](../../server/workspaces.ts) | **자체 구현.** 외부 수집기가 UI 좌석이나 읽음 정책을 결정하지 않음 |
-| 4방향 BFS 경로 탐색 | [pathfinding.ts](../../src/lib/pathfinding.ts) | **Pixel Agents 이식.** `3537e14`, MIT. 현재 메인 좌석 이동에는 사용하지 않는 확장용 코드 |
+| 책임                                                         | 실행 코드                                                                                                                                          | 출처와 수정 범위                                                                                                                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| JSONL 바이트/줄 경계, 불완전 꼬리, 레코드 예산               | [Orca runtime](../../vendor/orca/runtime/session-scanner-jsonl-reader.ts), `session-transcript-record-budget.ts`                                   | **외부 모듈 직접 사용.** MIT, Orca `ea6a6d60774ac2b74bb6692d1798e3ab13b99ae0`. 바이트 fold 유지, 원본 WSL opener를 주입 가능한 stream으로 교체 |
+| Codex non-user source/부모·역할 해석                         | [Orca origin classifier](../../vendor/orca/runtime/session-scanner-codex-non-user-origin.ts)                                                       | **외부 모듈 직접 사용.** 같은 고정 커밋. 로컬 value helper import만 조정                                                                       |
+| 탐색 범위, head/tail 선택, fd 소유·닫기, 큰 첫 metadata 복구 | [files.ts](../../server/adapters/files.ts)                                                                                                         | **자체 통합 코드.** 위 외부 reader에 bounded async byte generator를 주입                                                                       |
+| Claude 중첩 subagent 경로, sidecar, 제목 우선순위            | [identity.ts](../../server/adapters/identity.ts), [claude.ts](../../server/adapters/claude.ts), [normalize.ts](../../server/adapters/normalize.ts) | **정책의 TypeScript 이식.** Agent Sessions `b7893c772b0014918211f1c45a5ab58add229703`, MIT. Swift 앱/파서 전체를 실행하지 않음                 |
+| 공급자별 canonical ID 결정, continuation 정확 병합           | [identity.ts](../../server/adapters/identity.ts), [merge.ts](../../server/adapters/merge.ts)                                                       | **자체 구현.** 내부 ID와 파일 ID 분리 원칙은 비교 조사, Codex origin 해석은 위 외부 함수 호출                                                  |
+| 공개 이벤트·phase·usage 정규화                               | [normalize.ts](../../server/adapters/normalize.ts)                                                                                                 | **자체 구현.** Claude 제목 정책 이식 부분은 위 출처에 해당                                                                                     |
+| Codex 표시 이름/작업 위치 metadata                           | [codex.ts](../../server/adapters/codex.ts)                                                                                                         | **자체 구현.** JSONL index와 read-only threads DB                                                                                              |
+| OpenClaw SQLite·rewrite watermark·namespace                  | [openclaw.ts](../../server/adapters/openclaw.ts)                                                                                                   | **자체 구현.** 로컬 `session_nodes` / `transcript_events` 형식 지원                                                                            |
+| 관측·활동·공간·대화·소식 정책                                | [shared](../../src/shared), [store.ts](../../server/store.ts), [workspaces.ts](../../server/workspaces.ts)                                         | **자체 구현.** 외부 수집기가 UI 좌석이나 읽음 정책을 결정하지 않음                                                                             |
+| 4방향 BFS 경로 탐색                                          | [pathfinding.ts](../../src/lib/pathfinding.ts)                                                                                                     | **Pixel Agents 이식.** `3537e14`, MIT. 현재 메인 좌석 이동에는 사용하지 않는 확장용 코드                                                       |
 
 Orca 원본, 파일별 checksum, 수정 설명은 [manifest](../../vendor/orca/manifest.json)에 있다. Agent Sessions 원본과 이식 위치는 [vendor README](../../vendor/agent-sessions/README.md)에 있다. 원본 보존용 `upstream/`은 실행 코드가 아니다. `.research/`는 비교용 clone이며 Git·빌드에서 제외한다. 런타임 의존성의 정확한 버전은 `package-lock.json`을 따른다.
 
@@ -48,11 +48,11 @@ Claude-Mem, AgentPet은 비교 조사만 했고 현재 수집 런타임에 포�
 
 ## 세 종류의 ID
 
-| ID | 의미 | 사용처 |
-| --- | --- | --- |
-| native/canonical session ID | 공급자가 정한 대화 정체성에 provider/agent namespace를 더한 값 | 세션 병합, 개인 메모·좌석 연결 |
-| transport ID / source path | 해당 로그 파일·전송 조각의 식별자 | 읽기 캐시, 출처, 디버깅. 대화 ID의 대체물로 우선하지 않음 |
-| event ID | 대화 안의 실제 메시지/이벤트 식별자 | 중복 제거, 스트리밍 갱신, 소식·읽음 버전 |
+| ID                          | 의미                                                           | 사용처                                                    |
+| --------------------------- | -------------------------------------------------------------- | --------------------------------------------------------- |
+| native/canonical session ID | 공급자가 정한 대화 정체성에 provider/agent namespace를 더한 값 | 세션 병합, 개인 메모·좌석 연결                            |
+| transport ID / source path  | 해당 로그 파일·전송 조각의 식별자                              | 읽기 캐시, 출처, 디버깅. 대화 ID의 대체물로 우선하지 않음 |
+| event ID                    | 대화 안의 실제 메시지/이벤트 식별자                            | 중복 제거, 스트리밍 갱신, 소식·읽음 버전                  |
 
 - Codex는 첫 owner `session_meta`의 `payload.id` → `session_id` → `thread_id`를 사용한다. 뒤에 상속된 부모 metadata가 있어도 owner를 바꾸지 않는다. 파일명이 달라도 native ID가 같으면 continuation으로 합친다.
 - Claude root는 `sessionId`; subagent는 마지막 `subagents` 경로 앞 부모 UUID와 agent ID를 함께 사용해 `subagent:<parent>:<agent>`로 범위를 나눈다. `parentUuid` 하나만으로 부모 세션을 추론하지 않는다.
@@ -65,12 +65,12 @@ Claude-Mem, AgentPet은 비교 조사만 했고 현재 수집 런타임에 포�
 
 ## 원본별로 읽는 범위
 
-| 소스 | 경로 / 형식 | 주요 보완과 경계 |
-| --- | --- | --- |
+| 소스        | 경로 / 형식                                                                                                                                            | 주요 보완과 경계                                                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code | `$CLAUDE_CONFIG_DIR/projects`, 기본 `~/.claude/projects`; JSONL, sessions-index, `.meta.json`. 실행 중 상태는 `$CLAUDE_CONFIG_DIR/sessions/<pid>.json` | custom/AI/agent title 우선순위와 sidecar 역할. tool-use는 진행, end_turn/stop은 최종 근거. AskUserQuestion·ExitPlanMode는 결과 전까지 호출. 실행 기록은 권한 확인 대기만 읽음([아래](#claude-실행-기록과-호출-office-v11)) |
-| Codex | `$CODEX_HOME/sessions`, 기본 `~/.codex/sessions`; `session_index.jsonl`, `state_N.sqlite`의 threads | 표시 이름은 threads.name → index → 정제된 threads.title. 명시 commentary/final 및 lifecycle; native metadata 우선 |
-| OpenClaw | `$OPENCLAW_STATE_DIR/agents`, 기본 `~/.openclaw/agents`; agent별 sessions와 `agent/openclaw-agent.sqlite` | JSONL이 이관되어 없어도 DB 수집. DB는 최근 180개 + 초기 12개 표본. seq 외 rewrite watermark로 변경 감지 |
-| Antigravity | `~/.gemini/antigravity-cli`(agy), `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`(앱·IDE) | 허용 목록 안의 파일만 연다. 앱·IDE 대화는 읽기 전용([아래](#antigravity-464)) |
+| Codex       | `$CODEX_HOME/sessions`, 기본 `~/.codex/sessions`; `session_index.jsonl`, `state_N.sqlite`의 threads                                                    | 표시 이름은 threads.name → index → 정제된 threads.title. 명시 commentary/final 및 lifecycle; native metadata 우선                                                                                                          |
+| OpenClaw    | `$OPENCLAW_STATE_DIR/agents`, 기본 `~/.openclaw/agents`; agent별 sessions와 `agent/openclaw-agent.sqlite`                                              | JSONL이 이관되어 없어도 DB 수집. DB는 최근 180개 + 초기 12개 표본. seq 외 rewrite watermark로 변경 감지                                                                                                                    |
+| Antigravity | `~/.gemini/antigravity-cli`(agy), `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`(앱·IDE)                                                         | 허용 목록 안의 파일만 연다. 앱·IDE 대화는 읽기 전용([아래](#antigravity-464))                                                                                                                                              |
 
 기본 수집 상한은 공급자당 최근 120개, 설정 범위는 60~300개다. JSONL은 파일 mtime 기준 탐색 후보에도 상한을 적용하므로 모든 대화 조각을 영구 보장하는 것이 아니다. DB/파일 결과는 병합 후 다시 상한을 적용한다. 오류 보존 경로에서 마지막 정상 기록을 추가로 남길 수 있다.
 
@@ -105,17 +105,17 @@ JSONL 읽기 캐시는 size+mtime+파서 버전([증분 읽기](#jsonl-증분-�
 
 ## 실패 사례와 회귀 근거
 
-| 증상 | 원인 / 방지 원칙 | 관련 검증 |
-| --- | --- | --- |
-| 한 Codex 대화가 여러 동료로 나뉨 | 파일 UUID를 owner ID보다 우선함. native identity와 continuation 병합으로 수정 | `ingestion-conformance.test.ts`, `adapters.test.ts` |
-| 자식과 부모가 합쳐지거나 서로 다른 Claude 자식이 충돌 | 상속 metadata 또는 짧은 agent ID만 사용. owner 고정·parent namespace 적용 | `ingestion-conformance.test.ts`, `orca-origin.test.ts` |
-| 중간 도구 호출이 공개 설명을 밀어냄 | tool 명칭을 주 행동으로 사용. 공개 activity와 tool을 분리 | `activity.test.ts`, UI public progress |
-| OpenClaw 이관 뒤 사라짐 / 재작성 내용이 안 바뀜 | JSONL만 읽거나 seq만 캐시. DB 어댑터·rewrite watermark 적용 | `adapters.test.ts`, `service.test.ts` |
-| 지난 소식이 분류 변경 후 다시 미확인으로 생김 | observed-only cursor의 버전 전환 누락. receipt와 관측 cursor 모두 재분류 | `conversation-news.test.ts`, `store.test.ts` |
-| 플랜 승인·권한 확인을 기다리는데 부르지 않음 | ExitPlanMode를 일반 도구로 봄, 권한 확인은 transcript에 없음. ExitPlanMode를 입력 요청으로, 실행 기록 `waiting`을 호출로 | `live-calls.test.ts` |
-| 업그레이드 뒤 지난 플랜 승인이 한꺼번에 '응답 필요'로 | 결과가 있는 지난 요청까지 소식 후보로 봄. 열린 요청만 후보, 퇴근 시간보다 오래된 요청은 소식으로 만들지 않음 | `live-calls.test.ts` |
-| 큰 첫 metadata를 읽다가 EBADF / 잘못된 ID | stream iterator가 공유 fd를 닫음. bounded generator가 fd를 소유 | `ingestion-conformance.test.ts` |
-| 모든 브랜치가 미확인 또는 main으로 오표시 | 기록 Git과 현재 Git 혼동. detached/비 Git/null을 별도 표시 | `office-layout.test.ts`, `office-policy.test.ts` |
+| 증상                                                  | 원인 / 방지 원칙                                                                                                         | 관련 검증                                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| 한 Codex 대화가 여러 동료로 나뉨                      | 파일 UUID를 owner ID보다 우선함. native identity와 continuation 병합으로 수정                                            | `ingestion-conformance.test.ts`, `adapters.test.ts`    |
+| 자식과 부모가 합쳐지거나 서로 다른 Claude 자식이 충돌 | 상속 metadata 또는 짧은 agent ID만 사용. owner 고정·parent namespace 적용                                                | `ingestion-conformance.test.ts`, `orca-origin.test.ts` |
+| 중간 도구 호출이 공개 설명을 밀어냄                   | tool 명칭을 주 행동으로 사용. 공개 activity와 tool을 분리                                                                | `activity.test.ts`, UI public progress                 |
+| OpenClaw 이관 뒤 사라짐 / 재작성 내용이 안 바뀜       | JSONL만 읽거나 seq만 캐시. DB 어댑터·rewrite watermark 적용                                                              | `adapters.test.ts`, `service.test.ts`                  |
+| 지난 소식이 분류 변경 후 다시 미확인으로 생김         | observed-only cursor의 버전 전환 누락. receipt와 관측 cursor 모두 재분류                                                 | `conversation-news.test.ts`, `store.test.ts`           |
+| 플랜 승인·권한 확인을 기다리는데 부르지 않음          | ExitPlanMode를 일반 도구로 봄, 권한 확인은 transcript에 없음. ExitPlanMode를 입력 요청으로, 실행 기록 `waiting`을 호출로 | `live-calls.test.ts`                                   |
+| 업그레이드 뒤 지난 플랜 승인이 한꺼번에 '응답 필요'로 | 결과가 있는 지난 요청까지 소식 후보로 봄. 열린 요청만 후보, 퇴근 시간보다 오래된 요청은 소식으로 만들지 않음             | `live-calls.test.ts`                                   |
+| 큰 첫 metadata를 읽다가 EBADF / 잘못된 ID             | stream iterator가 공유 fd를 닫음. bounded generator가 fd를 소유                                                          | `ingestion-conformance.test.ts`                        |
+| 모든 브랜치가 미확인 또는 main으로 오표시             | 기록 Git과 현재 Git 혼동. detached/비 Git/null을 별도 표시                                                               | `office-layout.test.ts`, `office-policy.test.ts`       |
 
 세션 중복을 조사할 때는 개인 본문 대신 provider, canonical ID, `identity.evidence`, transport ID, `sourcePaths`, relation, partial, revision을 먼저 비교한다. 관계가 잘못되었는지, 단순 공간 그룹이 잘못되었는지를 분리한다. 실제 읽음 이력을 삭제하거나 DB를 초기화해서 재현을 숨기지 않는다.
 
@@ -138,7 +138,6 @@ OpenClaw의 `session_nodes` optional 열은 PRAGMA로 확인한다. `created_via
 ### 현재 작업 경계 보존
 
 office-v9는 `taskStartedAt`을 새로 채우도록 캐시를 갱신한다. 정제된 공통 이벤트에서 요청/명시적 턴 시작을 찾는 자체 `shared/lifecycle.ts`를 사용한다. 본문·소스명을 UI에서 다시 분석하지 않는다. 어댑터의 events 180개 절단과 store snapshot의 4개 절단 전에 경계를 추출하고, partial tail 재수집에서 이미 관측한 경계가 사라져 보조가 재등장하지 않도록 저장한다. 전체 native history가 제공되지 않으면 경계를 추측하지 않고 일반 대기 정책으로 제한한다. fixture는 `tests/lifecycle-settings.test.ts`와 `tests/residents.test.ts`다.
-
 
 ### office-v10 · 사용 표본과 실행 경로
 
@@ -196,7 +195,6 @@ office-v9는 `taskStartedAt`을 새로 채우도록 캐시를 갱신한다. 정�
 
 검증은 `tests/hot-path.test.ts`(append가 전체 수집 없이 다음 tick에 저장·patch, 전체 수집·새 수집기와 같은 revision, 승격·유예·강등·상한 8, 실행 기록 승격과 권한 대기, 전체 수집과 겹치지 않음·한 번만 읽음, 감시 힌트와 감시 실패 시 stat 폴백, `stop()` 뒤 타이머·감시 없음, 부분 upsert, 실행 기록 캐시, hot patch를 직전 게시본에 적용한 결과와 전체 재구성의 동일성(부모·도우미·최종 응답·동시 변경), 전체 재구성으로 되돌아가는 경우, 실어 보내는 소식에서 밀려난 소식 제거, hot pass는 디스크에 쓰지 않고 다음 전체 수집이 보인 그대로 씀, 그사이 읽은 소식이 한 번만·읽은 채로 남음, 바로 쓴 경우와 같은 소식, 닫을 때 기록)다.
 
-
 ## 대량 기록의 조회·상주 경계 (#296)
 
 `notice_meta`/`notice_generation`은 `notices`에서 SQL 트리거로 유지하는 파생 자료다. 정본은 소식 JSON과 receipt이며, 읽음/접기 이관 규칙은 바뀌지 않는다. `officeView`와 hot patch는 전체 notice 본문을 불러오지 않는다. UI cursor 페이지와 정확한 count는 DB에서 읽고, 세션별 최신 소식 cache는 generation/현재 staged receipt/시간으로 무효화한다. 구버전 writer가 저장한 변경도 같은 트리거를 거친다.
@@ -240,6 +238,17 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 - 칩은 언급한 답의 이벤트 id에 붙는다. 같은 턴에 아무것도 언급하지 않는 짧은 답이 이어져도(목표 루프의 대기 답) 칩은 처음 언급한 최종 답 아래에 남는다.
 - **파서 의미 변경**: 파싱 캐시 stamp를 `office-v13` → `office-v14`로 올렸다(서비스 JSONL·hot path·OpenClaw DB 캐시). 업그레이드 후 첫 수집에서 기록을 다시 파싱해 지난 답의 언급도 채운다.
 
+## 슬래시 명령을 입력한 그대로 (#533, office-v15)
+
+- **기록 모양**: 모델에게 가는 Claude Code 명령(사용자 정의 명령·스킬)은 `<command-message>name</command-message> <command-name>/name</command-name> <command-args>…</command-args>`처럼 명령 태그만으로 된 user 레코드이고, 펼친 프롬프트(`Base directory for this skill: …`)가 `isMeta` user 레코드로 이어진다.
+- **정규화(`src/shared/claude-commands.ts`)**: 레코드가 명령 태그만으로 되어 있을 때만 `{command, args, text}`로 읽는다. 태그 앞뒤나 사이에 다른 글·태그가 있으면 사람이 쓴 글 그대로 둔다. 수집은 요청을 `/name args`로 넣고 `OfficeEvent.command`에 명령을 남긴다(제목·활동·알림·브리핑도 같은 글). 명령도 가린(`redact`) 모양으로만 남기고, 기록에 id가 없을 때의 대체 id는 원래 태그 글로 만든다.
+- **이전 기록**: 이전 버전이 태그로 저장한 요청 알림은 새 글로 바꾸고 읽음·닫음을 유지한다(새 소식이 아님). 대화(발췌·복사·공유·책갈피)와 보낸 말풍선 짝짓기는 Claude 세션의 태그 기록도 같은 함수로 읽는다(`typedEvents`). 800자로 잘린 알림 발췌도 명령 머리가 온전하면 명령으로 읽는다.
+- **Codex 스킬 파일**: `<skill><name>…</name><path>…</path>…</skill>` user 레코드는 요청이 아니다(`src/shared/codex-records.ts`). 이전 버전이 남긴 같은 알림은 Codex 대화 발췌로 되살리지 않는다.
+- **피어**: 대화 상세를 요청하는 쪽이 `X-Agent-Office-Commands: 1`을 보내면 `command`를 함께 보낸다. strict 스키마를 쓰는 이전 버전에는 보내지 않는다.
+- **파서 의미 변경**: 서비스 JSONL·hot path 파싱 캐시 stamp를 `office-v14` → `office-v15`로 올렸다. 업그레이드 후 첫 수집에서 Claude·Codex 기록을 다시 파싱한다.
+
+검증은 `tests/slash-commands.test.ts`, `tests/federation.test.ts`, `tests/ui/slash-command-message.spec.ts`다.
+
 ## Antigravity (#464)
 
 `server/adapters/antigravity.ts`. Gemini CLI는 범위 밖이다(지원 중단 예정). 형식은 공개 리더들의 문서·구현 설명을 근거로 다시 구현했다(코드 복사 없음, 출처는 파일 머리 주석).
@@ -254,4 +263,3 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 - **토큰.** 읽지 않는다. 대화별 `.db`의 protobuf 필드 번호가 agy 마이너 버전마다 바뀐다(tokscale).
 - **federation.** AGY를 지원하는 수신기는 `X-Agent-Office-Agy: 1`을 보낸다. 송신기는 이 요청에만 AGY를 포함하고 기존 수신기의 스냅샷 커서를 별도로 유지한다. 앱과 IDE 대화는 읽기 전용이며 CLI 후속 입력은 송신기의 로컬 터미널 어댑터를 거친다.
 - **실행·답장(데스크탑).** `agy --conversation <id>`로 이어하고 새 대화는 첫 메시지를 `--prompt-interactive=<text>`로 넘긴다. 답장은 기존 터미널 보내기 경로를 쓰며, 대화는 agy 프로세스 인자로만 찾는다(`desktop/agy-terminal.ts`). 입력창 규칙(`desktop/composer/antigravity.ts`)은 Orca가 공개한 agy 1.2~1.4 화면 캡처를 근거로 했고 이 앱에서는 아직 실측 전이다. 빈 입력창이 확실할 때만 한 줄을 붙여넣고, 그 줄이 그대로 그려졌는지 확인한 뒤 Enter를 누른다. 초안·대화상자·작업 중·여러 줄·이미지는 거절한다.
-

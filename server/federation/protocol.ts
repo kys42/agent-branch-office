@@ -22,6 +22,8 @@ export const eventSchema = z
     excerpt: z.boolean(),
     tool: z.string().max(200).optional(),
     phase: z.enum(['commentary', 'final']).optional(),
+    // Only to a reader that asked for it (`X-Agent-Office-Commands`): older readers are strict.
+    command: z.string().max(200).optional(),
   })
   .strict();
 export const sessionSchema = z
@@ -160,7 +162,13 @@ export const peerSchema = z
   .strict();
 
 /** Allowlist, never a spread of a stored Session. Paths/personal settings do not cross. */
-export function exportSession(s: Session, peers: Session[], detail = false): WireSession {
+/** `commands`: the reader understands `OfficeEvent.command` (a request's slash command). */
+export function exportSession(
+  s: Session,
+  peers: Session[],
+  detail = false,
+  options: { commands?: boolean } = {},
+): WireSession {
   const parent = parentSession(s, peers);
   const limit = detail ? 180 : 4;
   const eventLimit = detail ? 64000 : 2000;
@@ -198,6 +206,7 @@ export function exportSession(s: Session, peers: Session[], detail = false): Wir
       excerpt: !detail || !!e.excerpt || e.text.length > eventLimit,
       ...(e.tool ? { tool: e.tool.slice(0, 200) } : {}),
       ...(e.phase ? { phase: e.phase } : {}),
+      ...(options.commands && e.command && e.command.length <= 200 ? { command: e.command } : {}),
     })),
     activity:
       s.activity && activityKinds.includes(s.activity.kind)

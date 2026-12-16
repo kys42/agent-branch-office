@@ -318,6 +318,12 @@ export interface OfficeEvent {
    */
   callId?: string;
   phase?: 'commentary' | 'final';
+  /**
+   * The slash command a request is (`/work-manager`), when the agent recorded it apart from what
+   * the person typed (Claude Code's command tags, see `claudeSlashCommand`). The text is the
+   * command as typed (`/work-manager args`); the conversation shows the command as a chip.
+   */
+  command?: string;
   /** Locally retained public notice excerpt, not the complete source message. */
   excerpt?: boolean;
   lifecycle?: 'started' | 'completed' | 'aborted';

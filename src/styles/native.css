@@ -324,6 +324,22 @@
 .message-text code {
   background: var(--bg-4);
 }
+/* A slash command the person typed (`/work-manager`): a chip above its arguments. */
+.message-text .message-command {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0 0 4px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.message-text .message-command:only-child {
+  margin-bottom: 0;
+}
 .message-text pre {
   background: var(--bg-3);
   border: 0;

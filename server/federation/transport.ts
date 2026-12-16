@@ -70,6 +70,8 @@ export function peerRequest(
           Accept: 'application/json',
           'X-Agent-Office-Agy': '1',
           ...(route === '/office/v1/commands/targets' ? { 'X-Agent-Office-Builtin': '1' } : {}),
+          // A conversation's requests may carry their slash command (`OfficeEvent.command`).
+          ...(route.startsWith('/office/v1/detail') ? { 'X-Agent-Office-Commands': '1' } : {}),
           ...(options.codexIdentities ? { 'X-Agent-Office-Codex-Identities': '1' } : {}),
           ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },

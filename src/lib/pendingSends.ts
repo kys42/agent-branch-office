@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { SAVED_IMAGE_PATH } from '../shared/attachments';
+import { typedEvents } from '../shared/claude-commands';
 
 /** A message the person sent that the session's record does not show yet. */
 export type PendingSend = {
@@ -20,7 +21,8 @@ export type PendingSend = {
    */
   wrapped?: boolean;
 };
-type Recorded = { id: string; kind: string; text: string; at: number };
+/** `excerpt`: a retained notice's words, cut at 800 characters (`messageExcerpt`). */
+type Recorded = { id: string; kind: string; text: string; at: number; excerpt?: boolean };
 
 // Lives outside the card's inspector, which is remounted on every open or colleague switch:
 // a busy Claude can take minutes to read queued input, and the bubble should wait that long.
@@ -279,9 +281,17 @@ function recordForms(text: string, images: number): string[] {
   ];
 }
 
+/**
+ * A session's recorded requests as the person typed them: a Claude slash command still in its
+ * tags (stored by an older version, or a peer's) reads as `/name args`. Other agents' words stay.
+ */
+export const typedRecords = <T extends Recorded>(events: T[], provider?: string): T[] =>
+  typedEvents(events, provider);
+
 // Serializing settlement avoids two open inspectors consuming the same record in one renderer.
 let settlement = Promise.resolve();
-export function settlePending(sessionId: string, events: Recorded[]) {
+export function settlePending(sessionId: string, recorded: Recorded[], provider?: string) {
+  const events = typedRecords(recorded, provider);
   const reconcile = async () => {
     if (!pending.length) return;
     const stored = saved();

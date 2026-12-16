@@ -19,6 +19,8 @@ import { runtimeObservation, deriveState } from '../../src/shared/runtime.js';
 import { messagesFor, type Locale } from '../../src/shared/i18n/index.js';
 import { CANONICAL, canonical } from '../../src/shared/canonical.js';
 import { inputRequest } from './requests.js';
+import { claudeSlashCommand } from '../../src/shared/claude-commands.js';
+import { CODEX_SKILL_FILE } from '../../src/shared/codex-records.js';
 export { deriveState } from '../../src/shared/runtime.js';
 
 type Obj = Record<string, any>;
@@ -310,12 +312,14 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
     text: string,
     tool?: string,
     suffix = '',
-    metadata: Pick<OfficeEvent, 'phase' | 'lifecycle' | 'callId'> = {},
+    metadata: Pick<OfficeEvent, 'phase' | 'lifecycle' | 'callId' | 'command'> = {},
+    /** The record's own words, when `text` reads them otherwise: an id without a native one. */
+    identity = text,
   ): OfficeEvent | undefined => {
     if (!text.trim()) return;
     // An ordinal is local to a transport page, not a native event ID. Using it
     // across continuation files silently overwrites different turns.
-    const fallback = hash(`${at}:${kind}:${text}`);
+    const fallback = hash(`${at}:${kind}:${identity}`);
     const id = String(r.uuid ?? r.id ?? fallback) + suffix;
     const legacyId = String(r.uuid ?? r.id ?? r.ordinal ?? fallback) + suffix;
     const index = seen.get(id) ?? events.length;
@@ -516,6 +520,9 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
           continue;
         const text =
           p.role === 'user' ? cleanPrompt(contentText(p.content)) : contentText(p.content);
+        // A skill file Codex expanded into the turn, like Claude Code's `isMeta` skill body:
+        // the person's own words come as their own message.
+        if (p.role === 'user' && CODEX_SKILL_FILE.test(text)) continue;
         if (p.role === 'user' && !title && text) title = text.slice(0, 140);
         const e = add({ ...r, id: p.id ?? r.id }, at, p.role, text, undefined, '', {
           phase: publicPhase(p.phase ?? p.channel),
@@ -593,8 +600,15 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
       // Neither a local command nor a compaction summary (written by the model, not the person)
       // is a request: no turn opens, nothing waits for an answer.
       else if (!local && role === 'user' && !r.isMeta && !r.isCompactSummary && text) {
-        if (!title) title = text.slice(0, 140);
-        add(r, at, 'user', text);
+        // A custom command or skill is recorded as tags: shown and matched as typed (`/name args`).
+        const slash = r.type === 'user' ? claudeSlashCommand(text) : undefined;
+        const typed = slash?.text ?? text;
+        // Redacted whole first: clipping could leave a secret too short for redact to match.
+        if (!title) title = redact(typed, 100_000).slice(0, 140);
+        // The command is kept as the redacted text shows it: never a hidden secret.
+        const command = slash ? redact(slash.command) : '';
+        // Identified by the record's own words, as before it was read as typed.
+        add(r, at, 'user', typed, undefined, '', command ? { command } : {}, text);
         set('think', t.reason.afterUser);
       }
       // Stopped by the person: the turn ended without a final answer, as Codex's turn_aborted.

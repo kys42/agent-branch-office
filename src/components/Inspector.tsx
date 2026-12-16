@@ -491,17 +491,22 @@ export function Inspector({
   useEffect(() => {
     // The transcript may arrive before the send's IPC reply, and a retained request can be
     // visible even after it left the source window. Both settle the temporary receipt.
-    settlePending(view.session.id, [
-      ...view.session.events,
-      ...conversationNotices
-        .filter((n) => n.kind === 'request')
-        .map((n) => ({
-          id: n.eventId,
-          kind: 'user',
-          text: n.text,
-          at: n.at,
-        })),
-    ]);
+    settlePending(
+      view.session.id,
+      [
+        ...view.session.events,
+        ...conversationNotices
+          .filter((n) => n.kind === 'request')
+          .map((n) => ({
+            id: n.eventId,
+            kind: 'user',
+            text: n.text,
+            at: n.at,
+            excerpt: true,
+          })),
+      ],
+      view.session.provider,
+    );
   }, [view.session.events, view.session.id, notices, view.notices, sentAll]);
   const members = new Set(memberIds ?? [s.id]);
   const colleagueNews = notices.filter((n) => members.has(n.sessionId) || n.sessionId === s.id);
