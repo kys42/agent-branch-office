@@ -940,6 +940,13 @@ export class OfficeStore {
       const resolvedAt = requestClosedAt(s.events, request) ?? now;
       io.put({ ...n, resolvedAt });
     }
+    // Confirmed open (#537): a cue resolved meanwhile (by words written after the call, before the
+    // dialog was confirmed) calls again. Its content did not change, so nothing above rewrote it.
+    if (confirmed) {
+      const cue = all.find((n) => n.kind === 'attention' && n.eventId === confirmed);
+      const old = cue && io.get(cue.id);
+      if (old && old.resolvedAt != null) io.put({ ...old, resolvedAt: null });
+    }
     io.setCursor(Math.max(cursor ?? 0, s.updatedAt));
   }
   private noticeIndex(sessions: Session[]) {

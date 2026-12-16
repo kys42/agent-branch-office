@@ -449,6 +449,51 @@ test('#542: a confirmed call stays the request, and calls for attention, until i
   }
 });
 
+test('#542: a cue resolved by words after the call calls again once its dialog is confirmed', async () => {
+  const said = (uuid: string, at: number, text: string) => ({
+    ...base,
+    type: 'assistant',
+    uuid,
+    timestamp: iso(at),
+    message: { id: `msg-${uuid}`, role: 'assistant', content: [{ type: 'text', text }] },
+  });
+  const asked = [
+    user('u1', now - 6000, 'pick a color'),
+    toolUse('a1', now - 5000, 'toolu_q', 'AskUserQuestion', COLOR),
+  ];
+  const explained = [...asked, said('a2', now - 4000, '색을 골라 주시면 이어서 할게요.')];
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-reopen-'));
+  try {
+    const store = new OfficeStore(dir);
+    const cue = () =>
+      store.noticeList().find((n) => n.kind === 'attention' && n.eventId.startsWith('a1'));
+    // 1. Before it is confirmed: the question calls.
+    store.upsert([parse(asked)], 'claude');
+    const first = cue()!;
+    assert.equal(first.resolvedAt, null);
+    // 2. Words written after the call: taken as moved past, resolved.
+    store.upsert([parse(explained)], 'claude');
+    assert.ok(cue()!.resolvedAt);
+    // 3. The dialog is confirmed open: the same cue (same version) calls again.
+    const confirmed = applyConfirmedDialog(
+      parse(explained),
+      { callId: 'toolu_q', tool: 'AskUserQuestion', at: now - 3000 },
+      now,
+    )!;
+    store.upsert([confirmed], 'claude');
+    assert.equal(cue()!.id, first.id);
+    assert.equal(cue()!.version, first.version);
+    assert.equal(cue()!.resolvedAt, null, 'calling again');
+    assert.equal(openRequest(confirmed)?.callId, 'toolu_q');
+    // Its answer: resolved for good.
+    store.upsert([parse([...explained, toolResult('r1', now - 1000, 'toolu_q', 'Red')])], 'claude');
+    assert.ok(cue()!.resolvedAt);
+    store.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Codex tool arguments are never kept; its questions are', () => {
   const codex = parse(
     [
