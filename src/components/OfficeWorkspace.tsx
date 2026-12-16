@@ -1,4 +1,11 @@
-import { ArchiveTools, archiveFilter, archiveDate, matchesArchive } from './ArchiveTools';
+import { ArchiveTools } from './ArchiveTools';
+import {
+  archiveFilter,
+  archiveDate,
+  matchesArchive,
+  type ArchivePage,
+} from '../shared/archive-query';
+import { api } from '../lib/api';
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { zoneLabel } from '../shared/zones';
@@ -125,6 +132,50 @@ export function OfficeWorkspace({
   const [criteria, setCriteria] = useState(archiveFilter);
   const [page, setPage] = useState(0);
   const zones = { ...model.zones, archive: snapshot.sessions.filter((s) => s.zone === 'archive') };
+  const [result, setResult] = useState<ArchivePage>();
+  const remotePage =
+    !demo && zone === 'archive' && snapshot.archiveCount !== undefined && !!api.archivePage;
+  const total = snapshot.archiveCount ?? zones.archive.length;
+  const zoneSize = (z: OfficeZone) => (z === 'archive' ? total : zones[z].length);
+  useEffect(() => {
+    if (!remotePage) {
+      setResult(undefined);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(
+      () =>
+        api.archivePage!({ ...criteria, page, provider: filter, sort, query }).then(
+          (data) => {
+            if (active) setResult(data);
+          },
+          (error) => {
+            if (active) {
+              setResult(undefined);
+              notify?.(error.message);
+            }
+          },
+        ),
+      query ? 130 : 0,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [
+    remotePage,
+    criteria,
+    page,
+    filter,
+    sort,
+    query,
+    snapshot.archiveStamp,
+    snapshot.epoch,
+    snapshot.locale,
+    notify,
+  ]);
+  const loaded = remotePage ? result : undefined;
+  const parentId = (s: Session) => loaded?.parents[s.id] ?? parentSession(s, snapshot.sessions)?.id;
   useEffect(() => {
     setPage(0);
   }, [filter, query, criteria, sort, zone]);
@@ -193,10 +244,14 @@ export function OfficeWorkspace({
       // Viewing the office works even when this viewer cannot remember preferences.
     }
   }, [key, zone, sort, officeView, listOrder]);
-  const lastPage = Math.max(0, Math.ceil(filtered.length / 40) - 1),
+  const matchCount = loaded?.count ?? filtered.length;
+  const lastPage = Math.max(0, Math.ceil(matchCount / 40) - 1),
     currentPage = Math.min(page, lastPage);
-  const rows =
-    zone === 'archive' ? filtered.slice(40 * currentPage, 40 * (currentPage + 1)) : filtered;
+  const rows = loaded
+    ? loaded.rows
+    : zone === 'archive'
+      ? filtered.slice(40 * currentPage, 40 * (currentPage + 1))
+      : filtered;
   const listView = officeView === 'list';
   const scope =
     project && zone === 'office'
@@ -225,7 +280,7 @@ export function OfficeWorkspace({
           >
             <z.icon size={15} strokeWidth={1.9} />
             {t.office.zones[z.id]}
-            <span>{zones[z.id].length}</span>
+            <span>{zoneSize(z.id)}</span>
           </button>
         ))}
       </div>
@@ -342,7 +397,7 @@ export function OfficeWorkspace({
         {toolbarSlot ? createPortal(stageToolbar, toolbarSlot) : stageToolbar}
         <div className="office-view-bar">
           <span>
-            {t.office.list.count(listView || zone !== 'office' ? filtered.length : office.length)}
+            {t.office.list.count(listView || zone !== 'office' ? matchCount : office.length)}
           </span>
           <div
             className="zone-tabs office-view-switch"
@@ -365,11 +420,14 @@ export function OfficeWorkspace({
         {zone === 'archive' && (
           <div className="archive-head">
             <ArchiveTools
-              items={zones.archive}
+              total={total}
+              projects={
+                loaded?.projects ?? [...new Set(zones.archive.map((s) => s.project))].sort()
+              }
               value={criteria}
               onChange={setCriteria}
               privacy={prefs.privacy}
-              count={filtered.length}
+              count={matchCount}
             />
             {lastPage > 0 && (
               <div className="archive-nav">
@@ -416,7 +474,7 @@ export function OfficeWorkspace({
                   : undefined
               }
               empty={
-                zones[zone].length
+                zoneSize(zone)
                   ? undefined
                   : {
                       icon:
@@ -524,8 +582,8 @@ export function OfficeWorkspace({
                             {s.favorite ? '★' : '☆'}
                           </button>
                         )}
-                        {parentSession(s, snapshot.sessions) && (
-                          <button onClick={() => onSelect(parentSession(s, snapshot.sessions)!.id)}>
+                        {parentId(s) && (
+                          <button onClick={() => onSelect(parentId(s)!)}>
                             {t.office.archive.parent}
                           </button>
                         )}
@@ -555,7 +613,7 @@ export function OfficeWorkspace({
           zone={zone}
           sessions={rows}
           totalSessions={office}
-          zoneCount={zones[zone].length}
+          zoneCount={zoneSize(zone)}
           notices={snapshot.notices ?? []}
           onReceipt={onReceipt}
           hovered={deskHover ?? listHover}

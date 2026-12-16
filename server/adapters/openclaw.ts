@@ -12,6 +12,7 @@ export async function readOpenClawDatabases(
   cache: Map<string, Session>,
   historyOffset?: number,
   onMore?: () => void,
+  unchanged?: (key: string, revision: string) => boolean,
 ): Promise<{ sessions: Session[]; errors: number }> {
   const agents = await readdir(root, { withFileTypes: true });
   const sessions: Session[] = [];
@@ -81,6 +82,7 @@ export async function readOpenClawDatabases(
           );
           const key = `${file}:${nativeId}`;
           seen.add(key);
+          if (unchanged?.(key, revision)) continue;
           const prior = cache.get(key);
           if (prior?.revision === revision) {
             sessions.push(prior);

@@ -1,51 +1,27 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import type { Session } from '../shared/types';
-import { isHelper, isBackground } from '../shared/residents';
+
+import { archiveFilter } from '../shared/archive-query';
 import './archive-tools.css';
 
-export const archiveDate = (at: number) => {
-  const d = new Date(at);
-  return new Date(at - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
-export const archiveFilter = { project: '', kind: '', start: '', end: '' };
-export function matchesArchive(s: Session, f: typeof archiveFilter) {
-  const date = archiveDate(s.updatedAt);
-  const helper = isHelper(s) || isBackground(s);
-  return (
-    (!f.project || f.project === s.project) &&
-    (!f.start || date >= f.start) &&
-    (!f.end || date <= f.end) &&
-    (!f.kind ||
-      (
-        {
-          main: !helper,
-          helper,
-          manual: s.archived,
-          auto: !s.archived,
-          favorite: s.favorite,
-          missing: s.sourceMissing,
-          partial: s.partial,
-        } as Record<string, boolean | undefined>
-      )[f.kind])
-  );
-}
 export function ArchiveTools({
-  items,
+  projects,
+  total,
   value,
   onChange,
   privacy,
   count,
 }: {
-  items: Session[];
+  projects: string[];
+  total: number;
   value: typeof archiveFilter;
   onChange: (f: typeof archiveFilter) => void;
   privacy: boolean;
   count: number;
 }) {
   const { t } = useI18n();
-  const projects = [...new Set(items.map((s) => s.project))].sort();
+
   const options = {
     main: t.office.storage.main,
     helper: t.office.storage.helper,
@@ -60,7 +36,7 @@ export function ArchiveTools({
   return (
     <div className="archive-tools">
       <strong>
-        {count} / {items.length}
+        {count} / {total}
       </strong>
       <select
         aria-label={all}

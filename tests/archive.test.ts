@@ -86,12 +86,38 @@ test('Backfill keeps old sessions through source removal and recovery', async (t
   }
   for (let i = 0; i < 6; i++) await service.refresh();
   assert.equal(service.store.list().length, 60);
+  const reads = t.mock.method(service as any, 'readSession');
+  await service.refresh();
+  assert.equal(reads.mock.callCount(), 0);
   await rename(paths[0], paths[0] + '.moved');
   const snapshot = await service.refresh();
-  assert.equal(snapshot.sessions.length, 60);
-  assert.equal(snapshot.sessions.filter((x) => x.sourceMissing).length, 1);
+  assert.equal(snapshot.sessions.length, 0);
+  assert.equal(snapshot.archiveCount, 60);
+  const request = {
+    project: '',
+    kind: '',
+    start: '',
+    end: '',
+    query: '',
+    page: 0,
+    provider: 'all',
+    sort: 'recent',
+  } as const;
+  const page = service.store.archivePage(request);
+  assert.equal(page.rows.length, 40);
+  assert.equal(service.store.archivePage({ ...request, page: 1 }).rows.length, 20);
+  assert.ok(page.rows.every((s) => !s.events.length));
+  assert.equal(service.store.archivePage({ ...request, kind: 'missing' }).count, 1);
   await rename(paths[0] + '.moved', paths[0]);
-  assert.equal((await service.refresh()).sessions.filter((x) => x.sourceMissing).length, 0);
+  await service.refresh();
+  assert.equal(service.store.archivePage({ ...request, kind: 'missing' }).count, 0);
+  const id = paths[0].split('rollout-')[1].slice(0, -6);
+  const newer = { ...records(id, '다시 시작')[1], timestamp: new Date().toISOString() };
+  await writeFile(paths[0], JSON.stringify(newer) + '\n', { flag: 'a' });
+  const resumed = await service.refresh();
+  assert.equal(resumed.archiveCount, 59);
+  assert.equal(resumed.sessions[0].zone, 'office');
+  assert.equal(resumed.sessions[0].nativeId, id);
 });
 test('Reports count shared responses once and keep unread and important notices', async (t) => {
   const store = new OfficeStore(await fixture(t));
@@ -99,21 +125,19 @@ test('Reports count shared responses once and keep unread and important notices'
   const rows = [session('a'), session('b')];
   store.upsert(rows, 'codex');
   for (const s of rows)
-    store.db
-      .prepare('INSERT INTO usage_ledger VALUES(?,?,?)')
-      .run(
-        s.id,
-        'response:shared',
-        JSON.stringify({
-          id: 'response:shared',
-          at: old,
-          input: 4,
-          output: 2,
-          cached: 0,
-          cacheWrite: 0,
-          cacheWriteHour: 0,
-        }),
-      );
+    store.db.prepare('INSERT INTO usage_ledger VALUES(?,?,?)').run(
+      s.id,
+      'response:shared',
+      JSON.stringify({
+        id: 'response:shared',
+        at: old,
+        input: 4,
+        output: 2,
+        cached: 0,
+        cacheWrite: 0,
+        cacheWriteHour: 0,
+      }),
+    );
   const report = store.archive.report(store.preferences(), 'project');
   assert.equal(report.duplicates, 1);
   assert.equal(report.usage[0].tokens, 6);
@@ -151,9 +175,9 @@ test('Initial JSONL import retains the beginning beyond the live 180 events', as
     [records(id, '')[0], ...messages].map((x) => JSON.stringify(x)).join('\n') + '\n',
   );
   const snapshot = await service.refresh();
-  assert.equal(snapshot.sessions.length, 1);
+  assert.equal(snapshot.archiveCount, 1);
   assert.equal(service.store.search('고유본문0002').length, 1);
-  const detail = service.store.detail(snapshot.sessions[0].id, { limit: 400 });
+  const detail = service.store.detail(service.store.list()[0].id, { limit: 400 });
   assert.equal(detail.events.length, 225);
   assert.match(detail.events[0].text, /0000/);
 });

@@ -168,6 +168,7 @@ function BookmarkReader({
   const session = bookmark
     ? snapshot?.sessions.find((s) => s.id === bookmark.sessionId)
     : undefined;
+  const canOpen = !!session || !!bookmark?.sourceAvailable;
   const name = bookmark && !privacy ? bookmarkName(bookmark, session) : '';
   useEffect(() => {
     document.title = name ? `${t.memory.read} · ${name}` : t.memory.read;
@@ -186,7 +187,7 @@ function BookmarkReader({
         <BookmarkCheck size={14} aria-hidden />
         <b title={name || undefined}>{privacy ? t.memory.hiddenTitle : name || t.memory.read}</b>
         <span className="reader-window-actions">
-          {shown && session && (
+          {shown && canOpen && (
             <button className="button primary" onClick={go}>
               {t.memory.open}
               <ArrowUpRight size={13} />
@@ -209,7 +210,7 @@ function BookmarkReader({
         {privacy ? (
           <Hidden title={t.memory.hiddenTitle} body={t.memory.hiddenBody} />
         ) : shown ? (
-          <BookmarkReading bookmark={shown} name={name} canOpen={!!session} notify={notify} />
+          <BookmarkReading bookmark={shown} name={name} canOpen={canOpen} notify={notify} />
         ) : error ? (
           <p className="inline-error" role="alert">
             {error}

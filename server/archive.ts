@@ -111,6 +111,18 @@ export class Archive {
  CREATE TABLE IF NOT EXISTS source_state(id TEXT PRIMARY KEY,missing INTEGER);
  CREATE TABLE IF NOT EXISTS file_stamps(path TEXT PRIMARY KEY,stamp TEXT,id TEXT);
  CREATE INDEX IF NOT EXISTS recent_sessions ON sessions(updated_at DESC,id DESC);`);
+    // Keep routing and list data separate from transcripts. SQL triggers also cover
+    // restore, repricing and writes from a second app process.
+    const projection = (prefix: string) =>
+      `${prefix}id,coalesce(json_extract(${prefix}data,'$.archived'),0),coalesce(json_extract(${prefix}data,'$.pinned'),0),json_extract(${prefix}data,'$.revision'),json_set(${prefix}data,'$.events',json('[]'))`;
+    this.db
+      .exec(`CREATE TABLE IF NOT EXISTS session_catalog(id TEXT PRIMARY KEY,archived INTEGER,pinned INTEGER,revision TEXT,summary TEXT);
+    CREATE INDEX IF NOT EXISTS catalog_clock ON session_catalog(id,archived,pinned,revision);
+    CREATE INDEX IF NOT EXISTS session_clock ON sessions(updated_at DESC,id DESC,provider,project);
+    CREATE TRIGGER IF NOT EXISTS catalog_insert AFTER INSERT ON sessions BEGIN INSERT OR REPLACE INTO session_catalog VALUES(${projection('new.')}); END;
+    CREATE TRIGGER IF NOT EXISTS catalog_update AFTER UPDATE OF data ON sessions BEGIN INSERT OR REPLACE INTO session_catalog VALUES(${projection('new.')}); END;
+    CREATE TRIGGER IF NOT EXISTS catalog_remove AFTER DELETE ON sessions BEGIN DELETE FROM session_catalog WHERE id=old.id; END;
+    INSERT OR IGNORE INTO session_catalog SELECT ${projection('')} FROM sessions WHERE id NOT IN (SELECT id FROM session_catalog);`);
     const pending = path.join(this.dir, 'restore.json');
     if (existsSync(pending)) {
       try {

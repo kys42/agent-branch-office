@@ -46,6 +46,7 @@ export const api: OfficeAPI = window.office ?? {
   veil: (ids, on) => rpc('veil', ids, on),
   pin: (ids, on) => rpc('pin', ids, on),
   reorderSeats: (ids) => rpc('reorderSeats', ids),
+  archivePage: (q) => rpc('archivePage', q),
   search: (...args) => rpc('search', ...args),
   bookmarks: (query) => rpc('bookmarks', query),
   bookmark: (sessionId, eventId, note) => rpc('bookmark', sessionId, eventId, note),

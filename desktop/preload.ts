@@ -35,6 +35,7 @@ const api: OfficeAPI = {
   pin: (ids, on) => call('pin', ids, on),
   reorderSeats: (ids) => call('reorderSeats', ids),
   storage: (...args) => call('storage', ...args),
+  archivePage: (q) => call('archivePage', q),
   search: (...args) => call('search', ...args),
   bookmarks: (query) => call('bookmarks', query),
   bookmark: (sessionId, eventId, note) => call('bookmark', sessionId, eventId, note),

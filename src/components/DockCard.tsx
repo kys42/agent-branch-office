@@ -1,3 +1,4 @@
+import { useSelectedRecord } from '../lib/useSelectedRecord';
 import { PetAppearanceContext } from './PetAppearanceContext';
 import { DeskAppearanceContext } from './DeskAppearanceContext';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -191,7 +192,7 @@ export function DockCard() {
     };
   }, []);
   const sessions = snapshot?.sessions ?? [];
-  const session = target ? sessions.find((s) => s.id === target.id) : undefined;
+  const session = useSelectedRecord(snapshot, target?.id);
   useEffect(() => {
     if (!compose || target?.id !== compose.id) return;
     const take = () => {

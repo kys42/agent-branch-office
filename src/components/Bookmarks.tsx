@@ -114,7 +114,9 @@ function BookmarkCard({
           )}
         </>
       )}
-      {!session && <small className="bookmark-flag">{t.memory.sourceGone}</small>}
+      {!session && !b.sourceAvailable && (
+        <small className="bookmark-flag">{t.memory.sourceGone}</small>
+      )}
       <div className="bookmark-actions">
         <span title={date(b.createdAt)}>
           <BookmarkCheck size={11} />
@@ -145,7 +147,7 @@ function BookmarkCard({
         <button aria-label={t.memory.remove} title={t.memory.remove} onClick={() => onRemove(b)}>
           <Trash2 size={13} />
         </button>
-        {session && (
+        {(session || b.sourceAvailable) && (
           <button className="bookmark-open" onClick={() => onOpen(b)}>
             {t.memory.open}
             <ArrowUpRight size={13} />
@@ -156,7 +158,7 @@ function BookmarkCard({
         <BookmarkReader
           bookmark={b}
           name={name}
-          canOpen={!!session}
+          canOpen={!!session || !!b.sourceAvailable}
           notify={notify}
           onClose={() => setReading(false)}
           onOpen={() => {

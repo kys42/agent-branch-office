@@ -642,6 +642,7 @@ export async function readAntigravity(
   cache: Map<string, Session>,
   now = Date.now(),
   historyOffset?: number,
+  unchanged?: (key: string, revision: string) => boolean,
 ): Promise<{ sessions: Session[]; errors: number }> {
   const surfaces: [AntigravitySurface, string][] = [];
   let unseen = 0;
@@ -687,6 +688,7 @@ export async function readAntigravity(
     const revision = hash(
       `office-v14:antigravity:${JSON.stringify([found.row, found.transcript, found.encrypted, found.brain, found.artifacts, found.at])}`,
     );
+    if (unchanged?.(key, revision)) continue;
     const prior = cache.get(key);
     if (prior?.revision === revision) {
       sessions.push(prior);

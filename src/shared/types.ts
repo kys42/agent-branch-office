@@ -149,6 +149,8 @@ export interface BookmarkLine {
  * The session's own record is never touched: the copy stays when the record moves on or goes.
  */
 export interface Bookmark extends BookmarkLine {
+  /** Read-side availability of a session outside the resident snapshot. */
+  sourceAvailable?: boolean;
   id: string;
   sessionId: string;
   /** When it was bookmarked. */
@@ -740,6 +742,8 @@ export interface NotifyPreferences {
   sound: boolean;
 }
 export interface Snapshot {
+  archiveCount?: number;
+  archiveStamp?: string;
   federation?: import('./federation').FederationState;
   sessions: Session[];
   connectors: Connector[];
@@ -1194,6 +1198,9 @@ export interface OfficeAPI {
   pin: (ids: string[], on: boolean) => Promise<Snapshot>;
   /** Desks of one zone in this order (ids of any of a persona's runs), for every presentation. */
   reorderSeats: (ids: string[]) => Promise<Snapshot>;
+  archivePage?: (
+    query: import('./archive-query').ArchiveQuery,
+  ) => Promise<import('./archive-query').ArchivePage>;
   storage?: (
     action: 'report' | 'backup' | 'restore' | 'clean' | 'rescan',
     group: 'day' | 'month' | 'project',
