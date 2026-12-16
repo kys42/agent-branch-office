@@ -23,7 +23,18 @@ import {
   EyeOff,
   List,
 } from 'lucide-react';
-import type { OfficeZone, Provider, ReplySender, Session, Snapshot } from '../shared/types';
+import type {
+  OfficeZone,
+  Preferences,
+  Provider,
+  ReplySender,
+  Session,
+  Snapshot,
+} from '../shared/types';
+import { excludeProjects, projectPanelFacts } from '../shared/project-panel';
+import type { SettingsSection } from '../shared/settings';
+import type { ProjectPanelTools } from './ProjectPanel';
+import { DeskCustomizer, type DeskZone } from './DeskCustomizer';
 import { veilToggle, zoneVeilIds, type OfficeModel } from '../shared/office-model';
 import { PROVIDERS } from '../shared/types';
 import { parentSession, helperName, projectKey, sessionName } from '../shared/office';
@@ -77,7 +88,13 @@ export function OfficeWorkspace({
   onReply,
   notify,
   floating,
+  onPrefs,
+  onSettingsAt,
 }: {
+  /** Project-level settings from the zone's panel (#540): desk looks, excluding a project. */
+  onPrefs?: (patch: Partial<Preferences>) => Promise<boolean>;
+  /** Opens the settings page at one section (a custom zone's rules). */
+  onSettingsAt?: (section: SettingsSection) => void;
   onFavorite?: (s: Session) => Promise<void>;
   snapshot: Snapshot;
   onReceipt: ReceiptHandler;
@@ -129,6 +146,21 @@ export function OfficeWorkspace({
   );
   const { preferences: prefs } = snapshot;
   const { residents: sessions, hidden } = model;
+  // The project panel's desk customizer, open on one zone's own layer.
+  const [deskZone, setDeskZone] = useState<DeskZone | null>(null);
+  const projectPanel: ProjectPanelTools = {
+    facts: (key, stationIds) => projectPanelFacts(model, key, stationIds),
+    onVeil,
+    onDesks: onPrefs ? setDeskZone : undefined,
+    onZones: onSettingsAt ? () => onSettingsAt('zones') : undefined,
+    onExclude:
+      onPrefs && !demo
+        ? (projects, name) =>
+            void onPrefs(excludeProjects(prefs, projects)).then((saved) => {
+              if (saved) notify?.(t.office.projectPanel.excluded(name));
+            })
+        : undefined,
+  };
   const [criteria, setCriteria] = useState(archiveFilter);
   const [page, setPage] = useState(0);
   const zones = { ...model.zones, archive: snapshot.sessions.filter((s) => s.zone === 'archive') };
@@ -522,6 +554,7 @@ export function OfficeWorkspace({
             notify={notify}
             bringBack={{ zones: model.zones, onReturn }}
             footer={workspaceFooter}
+            projectPanel={projectPanel}
           />
         ) : (
           <section className={`session-room room-${zone}`}>
@@ -629,6 +662,16 @@ export function OfficeWorkspace({
           sort={sort}
           onSort={setSort}
           tools={zone === 'office' ? { model, onVeil, onPin } : undefined}
+        />
+      )}
+      {deskZone && onPrefs && (
+        <DeskCustomizer
+          key={deskZone.key}
+          zones={[deskZone]}
+          start="project"
+          privacy={prefs.privacy}
+          onPrefs={onPrefs}
+          onClose={() => setDeskZone(null)}
         />
       )}
     </div>

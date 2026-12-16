@@ -44,6 +44,7 @@ import { Sprite } from './Sprite';
 import { SpeechBubble } from './SpeechBubble';
 import { HelperDesk, HelperStack } from './HelperDesk';
 import { VeilButton } from './VeilButton';
+import { ProjectPanel, type ProjectPanelTools } from './ProjectPanel';
 import { PinButton } from './PinButton';
 import { DeskActionButton } from './DeskActionButton';
 import { focusLine, focusName } from '../shared/terminal-target';
@@ -105,7 +106,10 @@ export function Office({
   bringBack,
   show = DEFAULT_DESK_VIEW,
   preview = false,
+  projectPanel,
 }: {
+  /** The zone sign opens its project's panel (#540); without it the sign only zooms. */
+  projectPanel?: ProjectPanelTools;
   showOffice?: boolean;
   /** What the person chose to see on the desks (#324). Missing: the look from before. */
   show?: DeskView;
@@ -300,6 +304,14 @@ export function Office({
     setFocusKey(null);
   };
   const focusZone = (key: string) => (focusKey === key ? fit() : setFocusKey(key));
+  // One project's panel at a time, beside its zone sign.
+  const [panelKey, setPanelKey] = useState<string | null>(null);
+  const signs = useRef(new Map<string, HTMLButtonElement>());
+  const panelTools = preview ? undefined : projectPanel;
+  const closePanel = (refocus = true) => {
+    if (panelKey && refocus) signs.current.get(panelKey)?.focus({ preventScroll: true });
+    setPanelKey(null);
+  };
   useEffect(() => {
     if (preview) return;
     const command = (e: Event) => {
@@ -381,6 +393,21 @@ export function Office({
     return () => window.removeEventListener('keydown', key);
   }, [focusKey, selected]);
   const callers = primary.filter((s) => s.status === 'call' || s.status === 'error');
+  /** A zone's name on its sign: masked while sharing, with its office in the combined room. */
+  const zoneName = (area: (typeof layout.projects)[number]) => {
+    const source = byId.get(area.stations[0]?.id);
+    return privacy
+      ? t.desk.project
+      : showOffice && source
+        ? `${officeLabel(source)} · ${area.name}`
+        : area.name;
+  };
+  const panelArea = panelKey ? layout.projects.find((p) => p.key === panelKey) : undefined;
+  const panelAnchor = panelArea && signs.current.get(panelArea.key);
+  // Its zone left the room (everyone hidden, the last desk gone): the panel goes with it.
+  useEffect(() => {
+    if (panelKey && !panelArea) setPanelKey(null);
+  }, [panelKey, !panelArea]);
   return (
     <section
       className={`office-card dynamic-office phase-${phase} ${reducedMotion || hidden ? 'motion-paused' : ''} ${dragging ? 'is-dragging' : ''} ${focused ? 'is-zone-focus' : ''}`}
@@ -467,11 +494,7 @@ export function Office({
             <i className="wall-plant plant-right" aria-hidden="true" />
             {layout.projects.map((area, index) => {
               const source = byId.get(area.stations[0]?.id);
-              const areaName = privacy
-                ? t.desk.project
-                : showOffice && source
-                  ? `${officeLabel(source)} · ${area.name}`
-                  : area.name;
+              const areaName = zoneName(area);
               const veilIds = zoneVeilIds?.(area.stations.map((s) => s.id)) ?? [];
               return (
                 <div
@@ -522,19 +545,36 @@ export function Office({
                     <button
                       type="button"
                       className="zone-mark-focus"
-                      aria-label={`${t.office.zoom.zoneLabel(areaName)}, ${t.desk.headcount(
+                      ref={(el) => {
+                        if (el) signs.current.set(area.key, el);
+                        else signs.current.delete(area.key);
+                      }}
+                      aria-label={`${
+                        panelTools
+                          ? t.office.projectPanel.open(areaName)
+                          : t.office.zoom.zoneLabel(areaName)
+                      }, ${t.desk.headcount(
                         area.stations.length,
                         area.stations.some((s) => s.children.length > 0),
                       )}`}
-                      aria-pressed={focusKey === area.key}
+                      {...(panelTools
+                        ? {
+                            'aria-haspopup': 'dialog' as const,
+                            'aria-expanded': panelKey === area.key,
+                          }
+                        : { 'aria-pressed': focusKey === area.key })}
                       title={`${
                         privacy
                           ? ''
                           : area.custom
                             ? `${areaName} · ${t.desk.customZone(area.custom.join(', '))}\n`
                             : `${areaName}\n`
-                      }${t.office.zoom.zoneTitle}`}
-                      onClick={() => focusZone(area.key)}
+                      }${panelTools ? t.office.projectPanel.openTitle : t.office.zoom.zoneTitle}`}
+                      onClick={() =>
+                        panelTools
+                          ? setPanelKey((key) => (key === area.key ? null : area.key))
+                          : focusZone(area.key)
+                      }
                     >
                       <span>{String(index + 1).padStart(2, '0')}</span>
                       <b>{areaName}</b>
@@ -969,6 +1009,22 @@ export function Office({
           <Plus size={14} />
         </button>
       </div>
+      {panelTools && panelArea && panelAnchor && (
+        <ProjectPanel
+          key={panelArea.key}
+          anchor={panelAnchor}
+          name={zoneName(panelArea)}
+          facts={panelTools.facts(
+            panelArea.key,
+            panelArea.stations.map((st) => st.id),
+          )}
+          focused={focusKey === panelArea.key}
+          tools={panelTools}
+          privacy={privacy}
+          onFocus={() => focusZone(panelArea.key)}
+          onClose={closePanel}
+        />
+      )}
     </section>
   );
 }

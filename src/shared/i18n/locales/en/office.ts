@@ -70,6 +70,31 @@ export const office = {
   settingsTitle: 'Change off-duty and archive rules',
   refreshLabel: 'Refresh sessions',
   refreshTitle: 'Check again now',
+  projectPanel: {
+    open: (zone: string) => `${zone} project`,
+    openTitle: 'Project · hide, decorate, zoom',
+    label: (zone: string) => `${zone} project`,
+    focus: 'Zoom into this zone',
+    unfocus: 'See the whole office',
+    veil: 'Hide everyone',
+    veilHint: (waiting: number) =>
+      waiting
+        ? `Including ${waiting} waiting for you. Each comes back on a new conversation or question.`
+        : 'Each comes back on their next conversation.',
+    show: (n: number) => `Show ${n} hidden again`,
+    desks: 'Decorate desks',
+    desksHint: 'Desks, monitors and chairs in this zone',
+    zones: 'Zone settings',
+    zonesHint: 'Rename it or change who sits here',
+    exclude: 'Exclude project…',
+    excludeHint: 'Leave its records out of the office',
+    confirmTitle: (names: string) => `Exclude ${names}?`,
+    confirmBody:
+      'Its sessions leave the office, search, hand-offs and MCP. Undo any time in Settings › Projects to exclude.',
+    confirm: 'Exclude',
+    cancel: 'Cancel',
+    excluded: (names: string) => `Excluded ${names} · undo in Settings`,
+  },
   veiled: {
     summary: 'Hidden teammates',
     body: 'They come back on their own with their next conversation. Pick one to show them now.',
