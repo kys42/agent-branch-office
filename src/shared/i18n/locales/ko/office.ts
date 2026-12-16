@@ -86,17 +86,8 @@ export const office: Messages['office'] = {
     desksHint: '이 구역 책상·모니터·의자',
     zones: '구역 설정',
     zonesHint: '이름·모이는 기준 바꾸기',
-    exclude: '프로젝트 제외…',
-    excludeHint: '기록을 사무실에서 빼요',
-    confirmTitle: (names) => `${names} 제외할까요?`,
-    confirmBody:
-      '사무실·검색·인수인계·MCP에서 함께 숨겨져요. 설정 › 기록에서 제외할 프로젝트에서 언제든 되돌릴 수 있어요.',
-    confirmReach: (name: string, n: number, folders: string) =>
-      `${name} 이름을 쓰는 폴더 ${n}곳이 모두 빠져요: ${folders}`,
-    confirmOthers: (folders: string) => `사무실의 다른 구역도 함께 빠져요: ${folders}`,
-    confirm: '제외',
-    cancel: '취소',
-    excluded: (names) => `${names} 제외했어요 · 설정에서 되돌릴 수 있어요`,
+    excludes: '설정에서 제외 관리',
+    excludesHint: '기록에서 제외할 프로젝트 고르기',
   },
   veiled: {
     summary: '가린 동료',

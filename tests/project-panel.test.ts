@@ -2,13 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demoSnapshot } from '../src/lib/demo.js';
 import { buildOfficeModel } from '../src/shared/office-model.js';
-import {
-  excludeProjects,
-  excludeReach,
-  excludeStillAsked,
-  projectPanelActions,
-  projectPanelFacts,
-} from '../src/shared/project-panel.js';
+import { projectPanelActions, projectPanelFacts } from '../src/shared/project-panel.js';
 import { waitingAmong } from '../src/shared/office-model.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
 
@@ -109,14 +103,13 @@ test('the panel offers showing hidden ones again, and excluding only local folde
   assert.deepEqual(facts.veilIds, ['a']);
   assert.deepEqual(facts.showIds, ['b']);
   assert.equal(facts.hidden, 1);
-  assert.deepEqual(facts.projects, ['w3', 'w3-api'], 'every folder filed under the zone');
   assert.equal(facts.custom, false);
-  assert.deepEqual(projectPanelActions(facts, { desks: true, zones: true, exclude: true }), [
+  assert.deepEqual(projectPanelActions(facts, { desks: true, zones: true, excludes: true }), [
     'focus',
     'veil',
     'show',
     'desks',
-    'exclude',
+    'excludes',
   ]);
   // A user-defined area links its zone rules.
   const custom = buildOfficeModel(
@@ -125,16 +118,17 @@ test('the panel offers showing hidden ones again, and excluding only local folde
   );
   const zf = projectPanelFacts(custom, 'area:실험', ['z']);
   assert.equal(zf.custom, true);
-  // A user-defined area may hold part of a repository: excluding would take the whole folder,
-  // so it is not offered there; its zone rules are.
-  assert.deepEqual(projectPanelActions(zf, { desks: true, zones: true, exclude: true }), [
+  assert.deepEqual(projectPanelActions(zf, { desks: true, zones: true, excludes: true }), [
     'focus',
     'veil',
     'desks',
     'zones',
+    'excludes',
   ]);
-  // While the screen is shared the folders cannot be named: no excluding either.
-  assert.ok(!projectPanelActions(facts, { exclude: true, privacy: true }).includes('exclude'));
+  // The panel never excludes itself (by name, app-wide): it only leads to Settings, and not
+  // while the screen is shared.
+  assert.ok(!projectPanelActions(facts, { excludes: true, privacy: true }).includes('excludes'));
+  assert.ok(!projectPanelActions(facts, {}).includes('excludes'), 'demo: no settings');
   // A remote office's zone: hiding yes, excluding or zone rules no.
   const remote = buildOfficeModel(
     snap([
@@ -146,18 +140,11 @@ test('the panel offers showing hidden ones again, and excluding only local folde
     now,
   );
   const rf = projectPanelFacts(remote, 'w3', ['r']);
-  assert.deepEqual(rf.projects, []);
-  assert.deepEqual(projectPanelActions(rf, { desks: true, zones: true, exclude: true }), [
+  assert.deepEqual(projectPanelActions(rf, { desks: true, zones: true, excludes: true }), [
     'focus',
     'veil',
     'desks',
   ]);
-});
-
-test('excluding adds the folders once, keeping what was excluded', () => {
-  assert.deepEqual(excludeProjects({ excludedProjects: ['old', 'w3'] }, ['w3', 'w3-api']), {
-    excludedProjects: ['old', 'w3', 'w3-api'],
-  });
 });
 
 test("showing a project's hidden colleagues again never touches another project's", () => {
@@ -185,56 +172,6 @@ test("showing a project's hidden colleagues again never touches another project'
   assert.deepEqual(facts.showIds, ['b']);
   assert.equal(facts.hidden, 1);
   assert.deepEqual(projectPanelFacts(model, 'alpha', []).showIds, ['h']);
-});
-
-test('an open exclude question closes when the zone changes under it (#540)', () => {
-  const reach = { folders: ['w3'], others: [] };
-  const asked = { projects: ['w3'], reach };
-  assert.equal(excludeStillAsked(asked, { projects: ['w3'], reach }, ['veil', 'exclude']), true);
-  assert.equal(excludeStillAsked(asked, { projects: ['w3', 'w3-api'], reach }, ['exclude']), false);
-  assert.equal(excludeStillAsked(asked, { projects: ['w3'], reach }, ['veil', 'zones']), false);
-  // Another folder of that name turned up in the office: the question no longer says it all.
-  const more = { folders: ['a/w3', 'b/w3'], others: ['b/w3'] };
-  assert.equal(excludeStillAsked(asked, { projects: ['w3'], reach: more }, ['exclude']), false);
-});
-
-test('excluding by name names every folder it takes, and the other zones among them (#540)', () => {
-  const at = (id: string, cwd: string, patch: Partial<Session> = {}) =>
-    make(id, {
-      project: 'api',
-      cwd,
-      workspace: undefined,
-      area: undefined,
-      officeSeat: Number(id.replace(/\D/g, '')) || 0,
-      ...patch,
-    });
-  const sessions = [
-    at('a1', '/work/client-a/api'),
-    at('a2', '/work/client-a/api'),
-    at('b1', '/work/client-b/api'),
-    at('w1', '/work/client-a/web', { project: 'web' }),
-    at('r1', '/elsewhere/api', { remote: { officeId: 'x' } as Session['remote'] }),
-  ];
-  const reach = excludeReach(sessions, ['api'], '/work/client-a/api');
-  assert.deepEqual(reach.folders, ['client-a/api', 'client-b/api'], 'a remote office is not');
-  assert.deepEqual(reach.others, ['client-b/api'], 'in the office in another zone');
-  // Only one folder of the name: nothing more to say.
-  assert.deepEqual(excludeReach(sessions, ['web'], '/work/client-a/web'), {
-    folders: ['client-a/web'],
-    others: [],
-  });
-  // Two folders that end the same: enough of the path to tell them apart.
-  const deep = excludeReach(
-    [at('x1', '/a/team/api'), at('x2', '/b/team/api', { zone: 'archive' })],
-    ['api'],
-    '/a/team/api',
-  );
-  assert.deepEqual(deep.folders, ['a/team/api', 'b/team/api']);
-  assert.deepEqual(deep.others, [], 'an archived one is not in the office now');
-  // The panel's facts carry it.
-  const model = buildOfficeModel(snap(sessions.slice(0, 4)), now);
-  const facts = projectPanelFacts(model, '/work/client-a/api', ['a1', 'a2']);
-  assert.deepEqual(facts.reach.others, ['client-b/api']);
 });
 
 test('the waiting count takes every waiting one the hide takes, helpers with their host (#540)', () => {

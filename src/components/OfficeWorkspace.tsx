@@ -31,7 +31,7 @@ import type {
   Session,
   Snapshot,
 } from '../shared/types';
-import { excludeProjects, projectPanelFacts } from '../shared/project-panel';
+import { projectPanelFacts } from '../shared/project-panel';
 import type { SettingsSection } from '../shared/settings';
 import type { ProjectPanelTools } from './ProjectPanel';
 import { DeskCustomizer, type DeskZone } from './DeskCustomizer';
@@ -153,13 +153,8 @@ export function OfficeWorkspace({
     onVeil,
     onDesks: onPrefs ? setDeskZone : undefined,
     onZones: onSettingsAt ? () => onSettingsAt('zones') : undefined,
-    onExclude:
-      onPrefs && !demo
-        ? (projects, name) =>
-            void onPrefs(excludeProjects(prefs, projects)).then((saved) => {
-              if (saved) notify?.(t.office.projectPanel.excluded(name));
-            })
-        : undefined,
+    // Excluding is by project name, app-wide: the panel only leads to where it is chosen.
+    onExcludes: onSettingsAt && !demo ? () => onSettingsAt('exclude') : undefined,
   };
   const [criteria, setCriteria] = useState(archiveFilter);
   const [page, setPage] = useState(0);

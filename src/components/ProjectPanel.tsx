@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Eye, EyeOff, LayoutGrid, Maximize2, Minimize2, Paintbrush, X } from 'lucide-react';
+import { Ban, Eye, EyeOff, LayoutGrid, Maximize2, Minimize2, Paintbrush } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import {
-  excludeStillAsked,
   projectPanelActions,
   type ProjectPanelAction,
   type ProjectPanelFacts,
@@ -18,8 +17,8 @@ export interface ProjectPanelTools {
   onDesks?: (zone: DeskZone) => void;
   /** Settings › 구역, for a user-defined zone. */
   onZones?: () => void;
-  /** Adds the folders to Settings › 기록에서 제외할 프로젝트 (asked first, here). */
-  onExclude?: (projects: string[], name: string) => void;
+  /** Settings › 기록에서 제외할 프로젝트: excluding is by name app-wide, so it is chosen there. */
+  onExcludes?: () => void;
 }
 
 const GAP = 8;
@@ -27,9 +26,10 @@ const EDGE = 8;
 
 /**
  * A project's own panel beside its zone sign (#540): zoom, hide everyone or show them again,
- * its desk looks, zone rules and excluding it. A small dialog outside the scaled room, so it
- * keeps its size at any zoom. Opening focuses the first item; arrows move; Esc, a click
- * outside or leaving it with Tab closes it and gives the keys back to the sign.
+ * its desk looks, zone rules and the way to excluded projects. A small dialog outside the scaled
+ * room, so it keeps its size at any zoom, always inside the window (it closes once its sign has
+ * left the screen). Opening focuses the first item; arrows move; Esc, a click outside or leaving
+ * it with Tab closes it and gives the keys back to the sign.
  */
 export function ProjectPanel({
   anchor,
@@ -43,7 +43,7 @@ export function ProjectPanel({
 }: {
   anchor: HTMLElement;
   name: string;
-  /** Screen sharing: the folders behind the zone stay unnamed too. */
+  /** Screen sharing: nothing here leads to project names (excluded projects stay closed). */
   privacy?: boolean;
   facts: ProjectPanelFacts;
   focused: boolean;
@@ -55,31 +55,27 @@ export function ProjectPanel({
   const p = t.office.projectPanel;
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  // The folders the question names, kept as asked: "제외" excludes exactly these.
-  const [asking, setAsking] = useState<Pick<ProjectPanelFacts, 'projects' | 'reach'> | null>(null);
-  const confirming = !!asking;
   const actions = projectPanelActions(facts, {
     desks: !!tools.onDesks,
     zones: !!tools.onZones,
-    exclude: !!tools.onExclude,
+    excludes: !!tools.onExcludes,
     privacy,
   });
-  // The zone changed under the question (other folders now, or excluding no longer offered:
-  // the screen is shared, a custom zone): the question goes, never answered for something else.
-  useEffect(() => {
-    if (asking && !excludeStillAsked(asking, facts, actions)) setAsking(null);
-  });
-  // Beside the sign, inside the window: to its right, else to its left; never past the bottom.
+  // Beside the sign, inside the window: to its right, else to its left, never past either side
+  // or the bottom. A sign scrolled or moved wholly off the screen takes the panel with it.
   useLayoutEffect(() => {
     const place = () => {
       const sign = anchor.getBoundingClientRect();
+      const [w, h] = [window.innerWidth, window.innerHeight];
+      if (sign.right <= 0 || sign.left >= w || sign.bottom <= 0 || sign.top >= h)
+        return onClose(false);
       const own = box.current?.getBoundingClientRect();
       const width = own?.width ?? 240;
       const height = own?.height ?? 200;
       const right = sign.right + GAP;
-      const left =
-        right + width <= window.innerWidth - EDGE ? right : Math.max(EDGE, sign.left - GAP - width);
-      const top = Math.max(EDGE, Math.min(sign.top, window.innerHeight - EDGE - height));
+      const side = right + width <= w - EDGE ? right : sign.left - GAP - width;
+      const left = Math.max(EDGE, Math.min(side, w - EDGE - width));
+      const top = Math.max(EDGE, Math.min(sign.top, h - EDGE - height));
       setAt((was) => (was?.left === left && was?.top === top ? was : { left, top }));
     };
     place();
@@ -89,21 +85,14 @@ export function ProjectPanel({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [anchor, confirming, actions.length]);
+  }, [anchor, actions.length, onClose]);
   const buttons = () => [...(box.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
-  // Opening focuses the first item; backing out of the question returns to "exclude".
-  const asked = useRef(false);
+  // Opening focuses the first item.
   const placed = !!at;
   useEffect(() => {
     // Hidden until placed beside the sign, and a hidden button takes no focus.
-    if (!placed) return;
-    const back = asked.current && !confirming;
-    asked.current = confirming;
-    (
-      (back && box.current?.querySelector<HTMLButtonElement>('[data-action="exclude"]')) ||
-      buttons()[0]
-    )?.focus({ preventScroll: true });
-  }, [confirming, placed]);
+    if (placed) buttons()[0]?.focus({ preventScroll: true });
+  }, [placed]);
   useEffect(() => {
     const away = (e: PointerEvent) => {
       const target = e.target as Node;
@@ -115,8 +104,7 @@ export function ProjectPanel({
       // Esc closes this layer only: never also the zoom or an open card.
       e.preventDefault();
       e.stopPropagation();
-      if (confirming) setAsking(null);
-      else onClose();
+      onClose();
     };
     document.addEventListener('pointerdown', away);
     window.addEventListener('keydown', key, true);
@@ -124,7 +112,7 @@ export function ProjectPanel({
       document.removeEventListener('pointerdown', away);
       window.removeEventListener('keydown', key, true);
     };
-  }, [anchor, confirming, onClose]);
+  }, [anchor, onClose]);
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const list = buttons();
     const i = list.indexOf(document.activeElement as HTMLButtonElement);
@@ -150,12 +138,12 @@ export function ProjectPanel({
     list[to].focus();
   };
   const run = (action: ProjectPanelAction) => {
-    if (action === 'exclude') return setAsking({ projects: facts.projects, reach: facts.reach });
     if (action === 'focus') onFocus();
     if (action === 'veil') tools.onVeil(facts.veilIds, true);
     if (action === 'show') tools.onVeil(facts.showIds, false);
     if (action === 'desks') tools.onDesks?.({ key: facts.key, name });
     if (action === 'zones') tools.onZones?.();
+    if (action === 'excludes') tools.onExcludes?.();
     onClose(action === 'show' || action === 'focus');
   };
   const item = (action: ProjectPanelAction) => {
@@ -170,7 +158,7 @@ export function ProjectPanel({
               ? [Paintbrush, p.desks, p.desksHint]
               : action === 'zones'
                 ? [LayoutGrid, p.zones, p.zonesHint]
-                : [Ban, p.exclude, p.excludeHint];
+                : [Ban, p.excludes, p.excludesHint];
     return (
       <button
         key={action}
@@ -187,7 +175,6 @@ export function ProjectPanel({
       </button>
     );
   };
-  const folders = privacy ? name : (asking ?? facts).projects.join(', ');
   return createPortal(
     <div
       ref={box}
@@ -206,45 +193,7 @@ export function ProjectPanel({
         <b title={name}>{name}</b>
         <small>{t.desk.headcount(facts.count, false)}</small>
       </header>
-      {asking ? (
-        <div className="project-panel-confirm" role="group" aria-label={p.confirmTitle(name)}>
-          <b>{p.confirmTitle(name === folders ? name : `${name} (${folders})`)}</b>
-          {asking.reach.folders.length > 1 && (
-            <p className="project-panel-reach">
-              {p.confirmReach(
-                asking.projects.join(', '),
-                asking.reach.folders.length,
-                asking.reach.folders.join(', '),
-              )}
-            </p>
-          )}
-          {asking.reach.others.length > 0 && (
-            <p className="project-panel-others" role="alert">
-              {p.confirmOthers(asking.reach.others.join(', '))}
-            </p>
-          )}
-          <p>{p.confirmBody}</p>
-          <div>
-            <button
-              type="button"
-              className="project-panel-danger"
-              onClick={() => {
-                // Only what was asked, and only while it still stands.
-                if (excludeStillAsked(asking, facts, actions))
-                  tools.onExclude?.(asking.projects, name);
-                onClose();
-              }}
-            >
-              {p.confirm}
-            </button>
-            <button type="button" onClick={() => setAsking(null)}>
-              <X size={12} aria-hidden="true" /> {p.cancel}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="project-panel-list">{actions.map(item)}</div>
-      )}
+      <div className="project-panel-list">{actions.map(item)}</div>
     </div>,
     document.body,
   );

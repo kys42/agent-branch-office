@@ -122,7 +122,7 @@ test("The panel shows the project's hidden colleagues again", async ({ page }) =
   await expect(zone.locator('.desk-station')).toHaveCount(2);
 });
 
-test("The panel decorates the zone's desks and excludes the project after asking", async ({
+test("The panel decorates the zone's desks and leads to excluded projects in Settings", async ({
   page,
 }) => {
   const { prefs } = await serve(page);
@@ -138,19 +138,15 @@ test("The panel decorates the zone's desks and excludes the project after asking
   await expect(modal.locator('.desk-zone-pick')).toHaveValue(/api-server/);
   await page.keyboard.press('Escape');
   await expect(modal).toHaveCount(0);
-  // Excluding asks first and says how to undo it; cancel changes nothing.
+  // Excluding goes by name app-wide: the panel opens its place in Settings and changes nothing.
   await sign(page, 'api-server').click();
   const panel = panelOf(page, 'api-server');
-  await panel.getByRole('button', { name: /프로젝트 제외/ }).click();
-  await expect(panel).toContainText('api-server 제외할까요?');
-  await expect(panel).toContainText('설정 › 기록에서 제외할 프로젝트에서 언제든 되돌릴 수 있어요');
-  await panel.getByRole('button', { name: '취소' }).click();
-  await expect(panel.getByRole('button', { name: /프로젝트 제외/ })).toBeFocused();
+  await panel.getByRole('button', { name: /설정에서 제외 관리/ }).click();
+  await expect(panel).toHaveCount(0);
+  const section = page.locator('[data-guide-section="exclude"]');
+  await expect(section).toBeInViewport();
+  await expect(section).toBeFocused();
   expect(prefs).toEqual([]);
-  await panel.getByRole('button', { name: /프로젝트 제외/ }).click();
-  await panel.getByRole('button', { name: '제외', exact: true }).click();
-  await expect.poll(() => prefs.at(-1)).toEqual({ excludedProjects: ['api-server'] });
-  await expect(page.locator('.toast')).toContainText('api-server 제외했어요');
 });
 
 test('Hiding from the panel by keys hands focus to the next zone sign (#540)', async ({ page }) => {
@@ -186,7 +182,9 @@ test('A short window: the panel scrolls inside instead of leaving the screen', a
   expect(await panel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
 });
 
-test('While the screen is shared the panel does not offer excluding', async ({ page }) => {
+test('While the screen is shared the panel does not lead to excluded projects', async ({
+  page,
+}) => {
   await serve(page, {}, { privacy: true });
   await page.goto('/');
   const area = page.locator('.project-area').first();
@@ -194,7 +192,7 @@ test('While the screen is shared the panel does not offer excluding', async ({ p
   const panel = page.locator('.project-panel');
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('button', { name: /모두 가리기/ })).toHaveCount(1);
-  await expect(panel.getByRole('button', { name: /프로젝트 제외/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /제외/ })).toHaveCount(0);
 });
 
 test('The dock row eye says a waiting colleague goes too (#540)', async ({ page }) => {
@@ -213,22 +211,6 @@ test('The dock row eye says a waiting colleague goes too (#540)', async ({ page 
   await other.hover();
   await expect(other.locator('.veil-tip')).toBeVisible();
   await expect(other.locator('.veil-tip-waiting')).toHaveCount(0);
-});
-
-test('Sharing the screen while the exclude question is open closes it without excluding', async ({
-  page,
-}) => {
-  const { prefs, set } = await serve(page);
-  await page.goto('/');
-  await sign(page, 'api-server').click();
-  const panel = panelOf(page, 'api-server');
-  await panel.getByRole('button', { name: /프로젝트 제외/ }).click();
-  await expect(panel).toContainText('api-server 제외할까요?');
-  // The screen is shared now (another window, the shortcut): folders may no longer be named.
-  set((s) => ({ ...s, preferences: { ...s.preferences, privacy: true } }));
-  await expect(page.locator('.project-panel-confirm')).toHaveCount(0, { timeout: 12_000 });
-  await expect(page.locator('.project-panel [data-action="exclude"]')).toHaveCount(0);
-  expect(prefs).toEqual([]);
 });
 
 test('Tab past the last item, or Shift+Tab before the first, closes the panel onto its sign', async ({
@@ -257,23 +239,34 @@ test('Tab past the last item, or Shift+Tab before the first, closes the panel on
   await expect(button).toBeFocused();
 });
 
-test('Excluding a name used by another folder says every folder it takes (#540)', async ({
+test('The panel stays inside the window, and closes once its sign leaves the screen', async ({
   page,
 }) => {
-  // Another client's folder of the same name sits in its own zone.
-  const { prefs } = await serve(page, {
-    'demo:5': { project: 'api-server', cwd: '~/Clients/acme/api-server' },
-  });
+  await serve(page);
   await page.goto('/');
-  await sign(page, 'api-server').first().click();
-  const panel = page.locator('.project-panel');
-  await panel.getByRole('button', { name: /프로젝트 제외/ }).click();
-  await expect(panel).toContainText('api-server 이름을 쓰는 폴더 2곳이 모두 빠져요');
-  await expect(panel).toContainText('acme/api-server');
-  await expect(panel).toContainText('Projects/api-server');
-  const others = panel.locator('.project-panel-others');
-  await expect(others).toContainText('사무실의 다른 구역도 함께 빠져요');
-  await expect(others).toHaveAttribute('role', 'alert');
-  await panel.getByRole('button', { name: '제외', exact: true }).click();
-  await expect.poll(() => prefs.at(-1)).toEqual({ excludedProjects: ['api-server'] });
+  const button = sign(page, 'api-server');
+  await button.click();
+  const panel = panelOf(page, 'api-server');
+  await expect(panel).toBeVisible();
+  // The sign at the very left edge, half outside: the panel stays inside both edges.
+  const width = page.viewportSize()!.width;
+  // Where the sign measures (the room scrolled or zoomed under it), then the window re-lays out.
+  const at = async (left: number) => {
+    await button.evaluate((el, x) => {
+      el.getBoundingClientRect = () => new DOMRect(x, 40, 80, 22);
+      window.dispatchEvent(new Event('resize'));
+    }, left);
+  };
+  await at(-30);
+  await expect.poll(async () => (await panel.boundingBox())!.x).toBeGreaterThanOrEqual(0);
+  await at(width - 20);
+  await expect
+    .poll(async () => {
+      const box = (await panel.boundingBox())!;
+      return box.x >= 0 && box.x + box.width <= width;
+    })
+    .toBe(true);
+  // Gone past the edge: nothing left to stand beside, so the panel goes.
+  await at(width + 400);
+  await expect(panel).toHaveCount(0);
 });

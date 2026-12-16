@@ -86,17 +86,8 @@ export const office = {
     desksHint: 'Desks, monitors and chairs in this zone',
     zones: 'Zone settings',
     zonesHint: 'Rename it or change who sits here',
-    exclude: 'Exclude project…',
-    excludeHint: 'Leave its records out of the office',
-    confirmTitle: (names: string) => `Exclude ${names}?`,
-    confirmBody:
-      'Its sessions leave the office, search, hand-offs and MCP. Undo any time in Settings › Projects to exclude.',
-    confirmReach: (name: string, n: number, folders: string) =>
-      `All ${n} folders named ${name} leave: ${folders}`,
-    confirmOthers: (folders: string) => `Other zones in the office leave too: ${folders}`,
-    confirm: 'Exclude',
-    cancel: 'Cancel',
-    excluded: (names: string) => `Excluded ${names} · undo in Settings`,
+    excludes: 'Manage exclusions in Settings',
+    excludesHint: 'Choose projects to leave out',
   },
   veiled: {
     summary: 'Hidden teammates',
