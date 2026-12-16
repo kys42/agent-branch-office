@@ -263,9 +263,9 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
       label: veiled ? t.desk.veil.showTitle : t.desk.veil.title,
       on: veiled,
       keywords: k.veil,
+      // Hiding is the viewer's own (a remote office's colleague too, as its desk and row do).
       off:
-        personal ??
-        (!ids.length && (veiled ? off.helperDesks : f.needsPerson ? off.needsPerson : off.nothing)),
+        !ids.length && (veiled ? off.helperDesks : f.needsPerson ? off.needsPerson : off.nothing),
     });
     if (!veiled && f.projectVeil?.length)
       add({
@@ -273,7 +273,6 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
         group: 'tidy',
         label: t.desk.veil.zoneTitle,
         keywords: k.veil,
-        off: personal,
       });
   }
   add({
@@ -350,7 +349,14 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
       keywords: k.copy,
       off: f.demo ? off.demo : s.remote && off.remote,
     });
-  if (s.cwd) add({ id: 'copy-path', group: 'copy', label: a.copyPath, keywords: k.copy });
+  if (s.cwd)
+    add({
+      id: 'copy-path',
+      group: 'copy',
+      label: a.copyPath,
+      keywords: k.copy,
+      off: f.privacy && off.privacy,
+    });
 
   // This card's window.
   const card = f.offers.card;
@@ -406,13 +412,17 @@ export function veilFacts(
   model: OfficeModel,
   sessionId: string,
 ): Pick<SessionActionFacts, 'veil' | 'needsPerson' | 'projectVeil'> {
-  const owner = model.ownerOf(sessionId);
-  const veil = owner && veilToggle(model, owner.id);
-  if (!owner || !veil) return {};
+  const owner = model.view(sessionId);
+  if (!owner) return {};
+  // Only a colleague at a desk of the office (a helper by its colleague's desk).
+  const host = owner.session.attachedTo ? model.view(owner.session.attachedTo) : undefined;
+  if ((host ?? owner).zone !== 'office') return {};
+  const veil = veilToggle(model, owner.session.id);
+  if (!veil) return {};
   return {
     veil,
-    needsPerson: !!model.view(owner.id)?.needsPerson,
-    projectVeil: projectVeilIds(model).get(projectKey(owner)),
+    needsPerson: !!owner.needsPerson,
+    projectVeil: projectVeilIds(model).get(projectKey(owner.session)),
   };
 }
 

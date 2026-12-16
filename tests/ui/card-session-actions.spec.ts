@@ -175,9 +175,14 @@ test('The menu works from the keyboard and Esc gives the keys back to the chat b
   await page.keyboard.press('ArrowUp');
   await expect(search).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await page.keyboard.type('고정');
+  await page.keyboard.press('p');
   await expect(search).toBeFocused();
-  await expect(search).toHaveValue('고정');
+  await page.keyboard.press('i');
+  await page.keyboard.press('n');
+  await expect(search).toHaveValue('pin');
+  await expect(menu.getByRole('menuitem', { name: '사무실에 고정' })).toBeVisible();
+  // Korean words filter from the search box itself.
+  await search.fill('고정');
   await expect(menu.getByRole('menuitem', { name: '사무실에 고정' })).toBeVisible();
   await search.fill('없는 항목');
   await expect(menu.getByRole('status')).toHaveText('맞는 항목이 없어요');
@@ -281,6 +286,14 @@ test("The big office's card menu hides the colleague and its project the same wa
   await aside.getByRole('button', { name: '카드 메뉴', exact: true }).click();
   const menu = aside.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: '이 프로젝트 모두 가리기' })).toBeVisible();
+  // Typing on an item searches the menu; the office's own keys (j/k: next colleague) stay out.
+  const name = await aside.locator('.card-head h2').textContent();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('j');
+  await expect(menu.getByRole('searchbox')).toHaveValue('j');
+  await expect(aside.locator('.card-head h2')).toHaveText(name!);
+  await menu.getByRole('searchbox').fill('');
   await menu.getByRole('menuitem', { name: '가리기', exact: true }).click();
   await expect.poll(() => veils.at(-1)).toEqual([['demo:1'], true]);
 });

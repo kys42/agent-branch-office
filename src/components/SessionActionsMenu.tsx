@@ -115,9 +115,12 @@ export function SessionActionsMenu({
       search.current?.focus();
       return;
     }
-    // Typing on an item searches: the keys go on to the search box.
-    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && e.key !== ' ')
+    // Typing on an item searches: the keys go on to the search box, never to the office's own
+    // shortcuts (j/k, /) the item's keydown would otherwise reach.
+    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && e.key !== ' ') {
+      e.stopPropagation();
       search.current?.focus();
+    }
   };
   return (
     <>

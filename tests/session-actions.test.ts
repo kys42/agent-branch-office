@@ -136,8 +136,11 @@ test('hiding follows the desk: shown again when hidden, kept when the colleague 
 test("a remote office's colleague lists its actions, the personal ones off with the reason", () => {
   const f = facts({ session: make('r1', { remote: { label: '집', send: true } as never }) });
   const list = sessionActions(ko, f);
-  for (const id of ['pin', 'archive', 'veil', 'rename', 'pet', 'zone', 'handoff', 'resume'])
+  for (const id of ['pin', 'archive', 'rename', 'pet', 'zone', 'handoff', 'resume'])
     assert.equal(list.find((a) => a.id === id)?.off, ko.sessionActions.off.remote, id);
+  // Hiding is the viewer's own: a remote colleague hides here as its desk and roster row do.
+  for (const id of ['veil', 'veil-project'])
+    assert.equal(list.find((a) => a.id === id)?.off, undefined, id);
   // Looking stays: tabs, the brief, the big office.
   for (const id of ['tab-history', 'expand', 'brief'])
     assert.equal(list.find((a) => a.id === id)?.off, undefined, id);
@@ -159,7 +162,7 @@ test('an Antigravity app conversation is read only: nothing typed or resumed fro
 
 test('the screen hidden, the demo and the browser turn off what would show or run', () => {
   const hidden = sessionActions(ko, facts({ privacy: true }));
-  for (const id of ['fork', 'reveal', 'handoff', 'zone'])
+  for (const id of ['fork', 'reveal', 'handoff', 'zone', 'copy-path'])
     assert.equal(hidden.find((a) => a.id === id)?.off, ko.sessionActions.off.privacy, id);
   const demo = sessionActions(ko, facts({ demo: true }));
   assert.equal(demo.find((a) => a.id === 'resume')?.off, ko.sessionActions.off.demo);
@@ -244,6 +247,12 @@ test('hiding a run hides its colleague, and its project as the office list does'
   assert.equal(f.needsPerson, false);
   assert.deepEqual([...(f.projectVeil ?? [])].sort(), ['a', 'b']);
   assert.deepEqual(veilFacts(model, 'missing'), {});
+  // Not at a desk of the office (the archive, the lounge): no hiding from its card, not even its
+  // project's, which would hide colleagues it does not sit with.
+  const archived = make('d', { project: 'app', cwd: '/work/app', zone: 'archive', archived: true });
+  const withArchive = buildOfficeModel({ ...snap, sessions: [a, b, archived] }, now);
+  assert.ok(withArchive.view('d'));
+  assert.deepEqual(veilFacts(withArchive, 'd'), {});
 });
 
 test('English labels come from the same list', () => {
