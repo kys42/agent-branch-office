@@ -56,12 +56,6 @@ export interface ProcessEnv {
 export const TERM_SESSION_ENV = 'AGENT_OFFICE_TERM_SESSION';
 
 /**
- * The file a built-in terminal session's agent may append its signals to (#513): the agent's own
- * hooks, given in its launch (desktop/prompts/claude-signals.ts). Agents without them ignore it.
- */
-export const SIGNALS_ENV = 'AGENT_OFFICE_SIGNALS';
-
-/**
  * `ps -E` prints the arguments followed by the environment. The caller passes the arguments
  * separately so text inside them can never pose as an environment variable.
  */

@@ -85,7 +85,6 @@ export const prompts = {
       "Some questions or options can't be told apart on screen (or the pane is too small). Answer in the terminal.",
     unverifiable: "This request can't be checked against the screen, so nothing was sent.",
     busy: 'Already answering this one. Wait for the result.',
-    alreadyAnswered: 'This request already has its answer, so nothing was sent again.',
     stillOpen: 'Sent, but the prompt is still open. Check the terminal.',
     badChoice: "That choice isn't a one-time choice on the prompt.",
     otherTooLong: (max: string) => `Keep your own answer to ${max} characters.`,

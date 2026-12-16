@@ -159,12 +159,11 @@ function rowBlock(lines: string[]): Block | null {
 function parseRows(
   lines: string[],
   block: Block,
-  span: (row: number) => number = (row) => lines[row]?.length ?? 0,
 ): { rows: DialogRow[]; submit?: { cursor: boolean } } {
   const rows: DialogRow[] = [];
   let submit: { cursor: boolean } | undefined;
   let aside = false;
-  const width = Math.max(...lines.map((_, row) => span(row)));
+  const width = Math.max(...lines.map((line) => line.length));
   for (let i = block.start; i <= block.end; i++) {
     const line = lines[i];
     if (!line.trim()) continue;
@@ -195,7 +194,7 @@ function parseRows(
     if (row) {
       row.description = row.description ? `${row.description}\n${line.trim()}` : line.trim();
       // A label cut at the pane's edge goes on without a space (a long path breaks mid-word).
-      const cut = span(i - 1) >= width - 1;
+      const cut = (lines[i - 1] ?? '').length >= width - 1;
       row.wrapped = `${row.wrapped ?? row.label}${cut ? '' : ' '}${line.trim()}`;
     }
   }
@@ -212,19 +211,16 @@ const FENCE = /^\s*╌{8,}\s*$/;
  * The first fenced block's text. A long line wraps at the fence's width behind a faint `│ `
  * border, mid-word when it must: a line that fills the width goes on without a break.
  */
-function fenced(
-  head: string[],
-  span: (i: number) => number = (i) => head[i].length,
-): { before: string[]; text: string | null } {
+function fenced(head: string[]): { before: string[]; text: string | null } {
   const open = head.findIndex((line) => FENCE.test(line));
   const close = open < 0 ? -1 : head.findIndex((line, i) => i > open && FENCE.test(line));
   if (open < 0 || close < 0) return { before: head, text: null };
-  const width = span(open);
+  const width = head[open].length;
   let text = '';
   for (let i = open + 1; i < close; i++) {
     const content = head[i].replace(/^\s*(?:│\s?)?/, '');
     text += content;
-    if (i < close - 1) text += span(i) >= width - 1 ? '' : '\n';
+    if (i < close - 1) text += head[i].length >= width - 1 ? '' : '\n';
   }
   return { before: head.slice(0, open), text };
 }
@@ -343,26 +339,15 @@ export function parseDialog(screen: Screen | null): DialogState {
   // Under its tab bar it is a question form, even one whose question ends "Do you want …?".
   const form = readForm(lines, screen.height) ?? readForm(raw, screen.height);
   if (form?.tabs) return { kind: form.review ? 'review' : 'question', ...form };
-  // The cells a line spans: exact where the host knows them and the line is uncut (the built-in
-  // terminal, #513), else counted per character (a wide character two cells).
-  const span = (row: number) => {
-    const line = lines[row] ?? '';
-    return screen.spans?.[row] !== undefined && line === raw[row]
-      ? screen.spans[row]
-      : [...line].reduce((sum, char) => sum + cells(char), 0);
-  };
   const block = rowBlock(lines);
   if (block) {
     const top = lines.findLastIndex((line, i) => i < block.start && RULE.test(line));
-    const headAt = lines
-      .map((_, i) => i)
-      .filter((i) => i > top && i < block.start && lines[i].trim());
-    const head = headAt.map((i) => lines[i]);
+    const head = lines.slice(top + 1, block.start).filter((line) => line.trim());
     const foot = lines.slice(block.end + 1).filter((line) => line.trim());
     const above = lines.slice(Math.max(0, top - 80), Math.max(0, top));
     const headText = head.join('\n');
     const footText = foot.join(' ');
-    const { rows } = parseRows(lines, block, span);
+    const { rows } = parseRows(lines, block);
     if (
       rows.length &&
       /ready\s+to\s+execute|Would\s+you\s+like\s+to\s+proceed\?/i.test(headText) &&
@@ -384,7 +369,7 @@ export function parseDialog(screen: Screen | null): DialogState {
       };
     }
     if (rows.length && head.length >= 2 && /^\s*Do you want\b/.test(head.at(-1)!)) {
-      const { before, text } = fenced(head.slice(0, -1), (i) => span(headAt[i]));
+      const { before, text } = fenced(head.slice(0, -1));
       return {
         kind: 'permission',
         title: head[0].trim(),

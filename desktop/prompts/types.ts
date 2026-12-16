@@ -85,12 +85,6 @@ export interface PromptTarget {
    * `recorded`); null when unreadable or not there.
    */
   resultOf?(callId: string): Promise<unknown>;
-  /**
-   * The kind of signal the session gives beyond its screen and record (#513): `hooks` when the
-   * agent itself tells which dialog is open and which call got its answer (sessions the app
-   * started, built-in terminal). Left out: screen and transcript only (tmux, Orca).
-   */
-  signals?: 'hooks';
 }
 
 /** One numbered row of a dialog, as drawn. */
