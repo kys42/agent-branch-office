@@ -164,8 +164,10 @@ export function buildOfficeModel(
     host.helpers.push(v);
     host.helperUnread.push(...v.unread);
   }
+  // Hidden on its own (its stale question too): not the host's call, nor one more waiting.
+  const ownVeil = new Map(views.map((v) => [v, v.veiled]));
   for (const host of views) {
-    const calling = host.helpers.filter((h) => h.group === 'attention');
+    const calling = host.helpers.filter((h) => h.group === 'attention' && !ownVeil.get(h));
     if (calling.length) {
       host.needsPerson = true;
       // A helper's question brings its hidden colleague back only when asked after the hiding.

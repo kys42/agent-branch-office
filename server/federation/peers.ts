@@ -147,6 +147,7 @@ export function importSession(
       stale,
       conversation,
       send: !!peer.sendToken,
+      ...(s.waitingSince ? { waitingSince: s.waitingSince } : {}),
     },
   };
 }
@@ -161,6 +162,12 @@ export class PeerManager extends EventEmitter {
   configError: string | null = null;
   private activeSends = new Set<string>();
   private hidden: Record<string, number> = {};
+  /**
+   * Remote colleagues seen waiting, and since when on the peer's clock: the answer that first
+   * showed the switch to waiting. A peer that does not send `waitingSince` (older versions) is
+   * still judged by when the wait began; one already waiting when first seen stays unknown.
+   */
+  private waits = new Map<string, { calling: boolean; since?: number }>();
   private hiddenError = false;
   private visibilityError: string | null = null;
   constructor(
@@ -323,6 +330,7 @@ export class PeerManager extends EventEmitter {
           if (new Set(response.sessions.map((s) => s.id)).size !== response.sessions.length)
             throw new PeerError(400, 'Duplicate session identities');
           h.snapshot = response;
+          this.noteWaits(peer.officeId, response);
         }
         h.state = 'connected';
         h.receivedAt = Date.now();
@@ -371,7 +379,14 @@ export class PeerManager extends EventEmitter {
         h.state !== 'connected' || h.snapshot.paused || Date.now() - h.receivedAt > 15000;
       return h.snapshot.sessions.map((s) => {
         const session = importSession(s, p, h.receivedAt!, stale, h.snapshot!.conversation);
-        return { ...session, hiddenAt: this.hidden[session.id] ?? null };
+        const seen = this.waits.get(session.id)?.since;
+        return {
+          ...session,
+          ...(!session.remote!.waitingSince && seen
+            ? { remote: { ...session.remote!, waitingSince: seen } }
+            : {}),
+          hiddenAt: this.hidden[session.id] ?? null,
+        };
       });
     });
   }
@@ -399,6 +414,25 @@ export class PeerManager extends EventEmitter {
    * peer's own event times, so a skewed clock must neither undo a hide on an already-seen reply
    * nor swallow a new conversation.
    */
+  private noteWaits(officeId: string, snapshot: WireSnapshot) {
+    const present = new Set<string>();
+    for (const s of snapshot.sessions) {
+      const id = remoteId(officeId, s.id);
+      present.add(id);
+      const calling = s.status === 'call' || s.status === 'error';
+      const before = this.waits.get(id);
+      const since = !calling
+        ? undefined
+        : before?.calling
+          ? before.since
+          : before
+            ? snapshot.sampledAt
+            : undefined;
+      this.waits.set(id, { calling, since });
+    }
+    for (const id of this.waits.keys())
+      if (parseRemoteId(id).officeId === officeId && !present.has(id)) this.waits.delete(id);
+  }
   private hideTime(s: Session, now: number) {
     const h = this.held.get(parseRemoteId(s.id).officeId);
     const clock = h?.snapshot && h.receivedAt ? h.snapshot.sampledAt + (now - h.receivedAt) : now;
@@ -793,8 +827,13 @@ export class PeerManager extends EventEmitter {
       )
         throw new Error('Remote session changed');
       // Recent bounded conversation only. Older paging is deliberately not advertised.
+      const imported = importSession(result.session, peer, Date.now(), !!held.snapshot?.paused);
+      const seen = this.waits.get(imported.id)?.since;
       return {
-        ...importSession(result.session, peer, Date.now(), !!held.snapshot?.paused),
+        ...imported,
+        ...(!imported.remote!.waitingSince && seen
+          ? { remote: { ...imported.remote!, waitingSince: seen } }
+          : {}),
         olderEvents: false,
         notices: [],
       };

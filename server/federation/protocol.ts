@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Session } from '../../src/shared/types.js';
 import { parentSession } from '../../src/shared/office.js';
+import { needsAttention } from '../../src/shared/residents.js';
+import { waitingSince } from '../../src/shared/veil.js';
 
 export const MAX_BYTES = 16 * 1024 * 1024;
 // Older v1 readers validate the provider enum strictly. Only opted-in peers receive AGY.
@@ -71,6 +73,9 @@ export const sessionSchema = z
     revision: idSchema,
     zone: z.enum(['office', 'waiting', 'archive']),
     officeSeat: time.optional(),
+    // When a waiting session's wait began (live observation included). Only to a reader that
+    // asked for it (`X-Agent-Office-Waiting`): older readers are strict.
+    waitingSince: time.optional(),
   })
   .strict();
 export type WireSession = z.infer<typeof sessionSchema>;
@@ -167,8 +172,9 @@ export function exportSession(
   s: Session,
   peers: Session[],
   detail = false,
-  options: { commands?: boolean } = {},
+  options: { commands?: boolean; waiting?: boolean } = {},
 ): WireSession {
+  const waiting = options.waiting && needsAttention(s) ? waitingSince(s) : 0;
   const parent = parentSession(s, peers);
   const limit = detail ? 180 : 4;
   const eventLimit = detail ? 64000 : 2000;
@@ -230,5 +236,6 @@ export function exportSession(
     revision: wireId(s.revision),
     zone: s.zone ?? 'office',
     officeSeat: s.officeSeat,
+    ...(waiting ? { waitingSince: waiting } : {}),
   });
 }

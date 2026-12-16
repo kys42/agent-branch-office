@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Ban, Eye, EyeOff, LayoutGrid, Maximize2, Minimize2, Paintbrush, X } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import {
+  excludeStillAsked,
   projectPanelActions,
   type ProjectPanelAction,
   type ProjectPanelFacts,
@@ -54,12 +55,19 @@ export function ProjectPanel({
   const p = t.office.projectPanel;
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  // The folders the question names, kept as asked: "제외" excludes exactly these.
+  const [asking, setAsking] = useState<string[] | null>(null);
+  const confirming = !!asking;
   const actions = projectPanelActions(facts, {
     desks: !!tools.onDesks,
     zones: !!tools.onZones,
     exclude: !!tools.onExclude,
     privacy,
+  });
+  // The zone changed under the question (other folders now, or excluding no longer offered:
+  // the screen is shared, a custom zone): the question goes, never answered for something else.
+  useEffect(() => {
+    if (asking && !excludeStillAsked(asking, facts, actions)) setAsking(null);
   });
   // Beside the sign, inside the window: to its right, else to its left; never past the bottom.
   useLayoutEffect(() => {
@@ -91,9 +99,9 @@ export function ProjectPanel({
     if (!placed) return;
     const back = asked.current && !confirming;
     asked.current = confirming;
-    (back
-      ? box.current?.querySelector<HTMLButtonElement>('[data-action="exclude"]')
-      : buttons()[0]
+    (
+      (back && box.current?.querySelector<HTMLButtonElement>('[data-action="exclude"]')) ||
+      buttons()[0]
     )?.focus({ preventScroll: true });
   }, [confirming, placed]);
   useEffect(() => {
@@ -107,7 +115,7 @@ export function ProjectPanel({
       // Esc closes this layer only: never also the zoom or an open card.
       e.preventDefault();
       e.stopPropagation();
-      if (confirming) setConfirming(false);
+      if (confirming) setAsking(null);
       else onClose();
     };
     document.addEventListener('pointerdown', away);
@@ -135,7 +143,7 @@ export function ProjectPanel({
     list[to].focus();
   };
   const run = (action: ProjectPanelAction) => {
-    if (action === 'exclude') return setConfirming(true);
+    if (action === 'exclude') return setAsking([...facts.projects]);
     if (action === 'focus') onFocus();
     if (action === 'veil') tools.onVeil(facts.veilIds, true);
     if (action === 'show') tools.onVeil(facts.showIds, false);
@@ -172,7 +180,7 @@ export function ProjectPanel({
       </button>
     );
   };
-  const folders = privacy ? name : facts.projects.join(', ');
+  const folders = privacy ? name : (asking ?? facts.projects).join(', ');
   return createPortal(
     <div
       ref={box}
@@ -191,7 +199,7 @@ export function ProjectPanel({
         <b title={name}>{name}</b>
         <small>{t.desk.headcount(facts.count, false)}</small>
       </header>
-      {confirming ? (
+      {asking ? (
         <div className="project-panel-confirm" role="group" aria-label={p.confirmTitle(name)}>
           <b>{p.confirmTitle(name === folders ? name : `${name} (${folders})`)}</b>
           <p>{p.confirmBody}</p>
@@ -200,13 +208,14 @@ export function ProjectPanel({
               type="button"
               className="project-panel-danger"
               onClick={() => {
-                tools.onExclude?.(facts.projects, name);
+                // Only what was asked, and only while it still stands.
+                if (excludeStillAsked(asking, facts, actions)) tools.onExclude?.(asking, name);
                 onClose();
               }}
             >
               {p.confirm}
             </button>
-            <button type="button" onClick={() => setConfirming(false)}>
+            <button type="button" onClick={() => setAsking(null)}>
               <X size={12} aria-hidden="true" /> {p.cancel}
             </button>
           </div>

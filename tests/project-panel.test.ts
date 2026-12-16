@@ -7,6 +7,7 @@ import {
   projectPanelActions,
   projectPanelFacts,
 } from '../src/shared/project-panel.js';
+import { excludeStillAsked } from '../src/shared/project-panel.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
 
 const now = Date.now();
@@ -182,4 +183,11 @@ test("showing a project's hidden colleagues again never touches another project'
   assert.deepEqual(facts.showIds, ['b']);
   assert.equal(facts.hidden, 1);
   assert.deepEqual(projectPanelFacts(model, 'alpha', []).showIds, ['h']);
+});
+
+test('an open exclude question closes when the zone changes under it (#540)', () => {
+  const asked = ['w3'];
+  assert.equal(excludeStillAsked(asked, { projects: ['w3'] }, ['veil', 'exclude']), true);
+  assert.equal(excludeStillAsked(asked, { projects: ['w3', 'w3-api'] }, ['exclude']), false);
+  assert.equal(excludeStillAsked(asked, { projects: ['w3'] }, ['veil', 'zones']), false);
 });

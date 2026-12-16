@@ -14,12 +14,14 @@ export const hiddenSince = (members: Pick<Session, 'hiddenAt'>[]) =>
 /**
  * When a waiting session's wait began, as far as anyone saw: its record, or the live
  * observation (a permission prompt seen in the running process, `applyLiveWait`) when later.
- * 0 when neither says.
+ * 0 when nothing says.
  */
-export const waitingSince = (m: Pick<Session, 'updatedAt' | 'runtime'>) =>
+export const waitingSince = (m: Pick<Session, 'updatedAt' | 'runtime' | 'remote'>) =>
   Math.max(
     Number.isFinite(m.updatedAt) ? m.updatedAt : 0,
     Number.isFinite(m.runtime?.at) ? m.runtime!.at : 0,
+    // A remote colleague: the peer's own live observation, or when this viewer saw it start.
+    Number.isFinite(m.remote?.waitingSince) ? m.remote!.waitingSince! : 0,
   );
 
 /**

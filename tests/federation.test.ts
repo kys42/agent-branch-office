@@ -556,6 +556,96 @@ test('a remote colleague waiting before the hide stays hidden; a wait seen after
   }
 });
 
+test('a remote permission prompt seen live after the hide brings the colleague back (#540)', async () => {
+  const dir = temp(),
+    p = peer();
+  writeFileSync(path.join(dir, 'peers.json'), JSON.stringify({ enabled: true, peers: [p] }));
+  const old = Date.now() - 60_000;
+  const local: Session = {
+    ...fixture(),
+    status: 'call',
+    updatedAt: old,
+    runtime: { phase: 'needs-input', at: old, evidence: 'observed', reason: 'permission' },
+  };
+  // An older reader validates strictly: it never gets the field.
+  assert.equal('waitingSince' in exportSession(local, [local]), false);
+  const wire = exportSession(local, [local], false, { waiting: true });
+  assert.equal(wire.waitingSince, old);
+  const source = { ...packet(p), sessions: [wire] };
+  let manager = new PeerManager(dir, async () => source);
+  try {
+    await changed(manager, () => manager.start());
+    const id = manager.sessions()[0].id;
+    manager.veil([id], true);
+    const hiddenAt = manager.sessions()[0].hiddenAt!;
+    manager.close();
+    // The same prompt on the next answer: the hide stands.
+    manager = new PeerManager(dir, async () => ({ ...source, sampledAt: hiddenAt + 500 }));
+    await changed(manager, () => manager.start());
+    assert.equal(manager.sessions()[0].hiddenAt, hiddenAt, 'the old prompt stays hidden');
+    manager.close();
+    // A new prompt seen live in the running process after the hide; the record is unchanged.
+    const later = { ...local, runtime: { ...local.runtime!, at: hiddenAt + 1000 } };
+    const again = exportSession(later, [later], false, { waiting: true });
+    assert.equal(again.updatedAt, old);
+    manager = new PeerManager(dir, async () => ({
+      ...source,
+      sessions: [again],
+      sampledAt: hiddenAt + 2000,
+    }));
+    await changed(manager, () => manager.start());
+    assert.equal(manager.sessions()[0].remote?.waitingSince, hiddenAt + 1000);
+    assert.equal(manager.sessions()[0].hiddenAt, null, 'a prompt seen after the hide shows it');
+  } finally {
+    manager.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an older peer sends no wait start: a switch to waiting seen after the hide brings them back (#540)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dir = temp(),
+    p = peer();
+  writeFileSync(path.join(dir, 'peers.json'), JSON.stringify({ enabled: true, peers: [p] }));
+  const old = Date.now() - 60_000;
+  const base = fixture();
+  const events = base.events.map((e) => ({ ...e, at: old }));
+  const one = (id: string, status: Session['status']) =>
+    exportSession({ ...base, events, id, nativeId: id, status, updatedAt: old }, []);
+  // Already waiting when first seen, and a colleague doing nothing.
+  const first = { ...packet(p), sessions: [one('waiting', 'call'), one('quiet', 'done')] };
+  assert.ok(
+    first.sessions.every((s) => s.waitingSince === undefined),
+    'an older peer',
+  );
+  let current: WireSnapshot = first;
+  const manager = new PeerManager(dir, async () => current);
+  try {
+    await changed(manager, () => manager.start());
+    const ids = manager.sessions().map((s) => s.id);
+    manager.veil(ids, true);
+    const hiddenAt = Math.max(...manager.sessions().map((s) => s.hiddenAt!));
+    // The quiet one starts waiting after the hide; its record time stays old (a live prompt).
+    current = {
+      ...first,
+      version: 2,
+      sampledAt: hiddenAt + 1000,
+      sessions: [one('waiting', 'call'), one('quiet', 'call')],
+    };
+    await changed(manager, () => t.mock.timers.tick(5000));
+    const after = new Map(manager.sessions().map((s) => [s.remote!.sessionId, s]));
+    const quiet = after.get(wireId('quiet'))!,
+      waiting = after.get(wireId('waiting'))!;
+    assert.equal(quiet.remote?.waitingSince, hiddenAt + 1000, 'seen switching at that answer');
+    assert.equal(quiet.hiddenAt, null, 'a new wait shows it');
+    assert.equal(waiting.remote?.waitingSince, undefined, 'waiting since before it was seen');
+    assert.ok(waiting.hiddenAt, 'a wait from before the hide keeps it hidden');
+  } finally {
+    manager.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a new interactive persona run restores every hidden member, while scheduled and helper runs do not', async () => {
   const dir = temp(),
     p = peer();

@@ -72,6 +72,10 @@ export function peerRequest(
           ...(route === '/office/v1/commands/targets' ? { 'X-Agent-Office-Builtin': '1' } : {}),
           // A conversation's requests may carry their slash command (`OfficeEvent.command`).
           ...(route.startsWith('/office/v1/detail') ? { 'X-Agent-Office-Commands': '1' } : {}),
+          // A waiting colleague's wait start (`WireSession.waitingSince`), live observation too.
+          ...(route.startsWith('/office/v1/detail') || route.startsWith('/office/v1/snapshot')
+            ? { 'X-Agent-Office-Waiting': '1' }
+            : {}),
           ...(options.codexIdentities ? { 'X-Agent-Office-Codex-Identities': '1' } : {}),
           ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },

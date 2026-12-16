@@ -114,13 +114,21 @@ export async function startExportServer(
                 { ...detail, partial: detail.partial || !!detail.olderEvents },
                 sessions,
                 true,
-                { commands: req.headers['x-agent-office-commands'] === '1' },
+                {
+                  commands: req.headers['x-agent-office-commands'] === '1',
+                  waiting: req.headers['x-agent-office-waiting'] === '1',
+                },
               ),
             });
             return;
           }
-          const exported = sessions.map((s) => exportSession(s, sessions));
-          const next = wireId(JSON.stringify([exported, prefs.paused]));
+          // One version for every reader: an older one gets the same sessions without the field.
+          const full = sessions.map((s) => exportSession(s, sessions, false, { waiting: true }));
+          const exported =
+            req.headers['x-agent-office-waiting'] === '1'
+              ? full
+              : full.map(({ waitingSince: _waiting, ...s }) => s);
+          const next = wireId(JSON.stringify([full, prefs.paused]));
           if (next !== state.signature) {
             state.signature = next;
             state.version++;

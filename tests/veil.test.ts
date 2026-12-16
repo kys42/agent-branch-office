@@ -8,6 +8,7 @@ import {
   PET_FRESH_MS,
   projectVeilIds,
   veilToggle,
+  waitingAmong,
   zoneVeilIds,
 } from '../src/shared/office-model.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
@@ -274,6 +275,24 @@ test('a helper hidden on its own leaves its host and siblings in place (#35)', (
   );
   // Bring-everyone-back includes helpers hidden on their own.
   assert.deepEqual(model.hiddenSessionIds, ['x']);
+  // Hidden on its own with a question from before the hiding: the host is not waiting for it,
+  // and hiding the project counts nobody waiting (#540).
+  const stale = buildOfficeModel(
+    snap([host, helper('x', { hiddenAt, status: 'call', updatedAt: hiddenAt - 1_000 })]),
+    now,
+  );
+  assert.equal(stale.view('x')?.veiled, true);
+  assert.equal(stale.view('h')?.needsPerson, false, 'no call from a helper hidden on its own');
+  assert.equal(stale.counts.attention, 0);
+  assert.equal(waitingAmong(stale, ['h', 'x']), 0);
+  assert.deepEqual(zoneVeilIds(stale, ['h']), ['h']);
+  // The same helper asking after the hiding is back, and its host waits through it.
+  const fresh = buildOfficeModel(
+    snap([host, helper('x', { hiddenAt, status: 'call', updatedAt: hiddenAt + 1_000 })]),
+    now,
+  );
+  assert.equal(fresh.view('h')?.needsPerson, true);
+  assert.ok(waitingAmong(fresh, ['h']) >= 1);
 });
 
 test('a just-arrived result turns the collapsed pet into its colleague', () => {

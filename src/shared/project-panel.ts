@@ -96,3 +96,20 @@ export const excludeProjects = (
 ): Pick<Preferences, 'excludedProjects'> => ({
   excludedProjects: unique([...prefs.excludedProjects, ...projects]),
 });
+
+/**
+ * Whether an open "exclude these folders?" question still stands: the zone holds the same
+ * folders and excluding is still offered (not a custom zone, the screen not shared). Otherwise
+ * it closes rather than be answered for something the person was not asked about.
+ */
+export function excludeStillAsked(
+  asked: readonly string[],
+  f: Pick<ProjectPanelFacts, 'projects'>,
+  actions: readonly ProjectPanelAction[],
+): boolean {
+  return (
+    actions.includes('exclude') &&
+    asked.length === f.projects.length &&
+    asked.every((p, i) => p === f.projects[i])
+  );
+}
