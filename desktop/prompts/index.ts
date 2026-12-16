@@ -18,10 +18,16 @@ export {
   type ClaudeTargetDeps,
 } from './claude-target.js';
 export {
+  answeredTabs,
+  chatOffered,
+  chatRow,
   formShows,
+  OTHER_MAX,
   readForm,
   recordedAnswers,
+  reviewEntries,
   reviewShows,
+  sendableText,
   shownQuestion,
   squash,
 } from './claude-question.js';

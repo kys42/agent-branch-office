@@ -8,7 +8,7 @@ import { drawnMarkdown } from './claude-markdown.js';
 import {
   answerChat,
   answerForm,
-  chatRow,
+  chatOffered,
   formShows,
   previewLayout,
   readForm,
@@ -334,6 +334,11 @@ export function parseDialog(screen: Screen | null): DialogState {
     return { kind: 'closed' };
   while (lines.length && !lines.at(-1)!.trim()) lines.pop();
   while (raw.length && !raw.at(-1)!.trim()) raw.pop();
+  // A question form (claude-question.ts): read coarsely, from the left edge of each line, so a
+  // side pane the cut above missed (or cut wrongly) never decides; the raw screen as a fallback.
+  // Under its tab bar it is a question form, even one whose question ends "Do you want …?".
+  const form = readForm(lines, screen.height) ?? readForm(raw, screen.height);
+  if (form?.tabs) return { kind: form.review ? 'review' : 'question', ...form };
   const block = rowBlock(lines);
   if (block) {
     const top = lines.findLastIndex((line, i) => i < block.start && RULE.test(line));
@@ -380,9 +385,6 @@ export function parseDialog(screen: Screen | null): DialogState {
       };
     }
   }
-  // A question form (claude-question.ts): read coarsely, from the left edge of each line, so a
-  // side pane the cut above missed (or cut wrongly) never decides; the raw screen as a fallback.
-  const form = readForm(lines, screen.height) ?? readForm(raw, screen.height);
   if (form) return { kind: form.review ? 'review' : 'question', ...form };
   return block ? { kind: 'unknown' } : { kind: 'closed' };
 }
@@ -700,7 +702,10 @@ export const claudeCodeDialogs = {
   takesText: (d: Dialog, request: InputRequest): boolean[] =>
     noText(d, request).map((why) => why === null),
   noText,
-  chats: (d: Dialog) => (d.kind === 'question' || d.kind === 'review') && !!chatRow(d),
+  chats: (d: Dialog, request: InputRequest) =>
+    (d.kind === 'question' || d.kind === 'review') &&
+    request.kind === 'question' &&
+    chatOffered(d, request),
   /** The tool result Claude Code recorded holds exactly the answers sent (questions only). */
   recorded: (asked: Asked, choice: PromptChoice, result: unknown): boolean | null =>
     asked.request.kind === 'question' && choice.kind === 'question'

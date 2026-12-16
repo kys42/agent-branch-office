@@ -255,16 +255,14 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
   assert.equal(oneOf(dialog('b1-open'), [call('q2', 'AskUserQuestion', FRUITS_INPUT)]), 'q2');
   assert.equal(oneOf(dialog('c1-open'), [call('q3', 'AskUserQuestion', TWO_INPUT)]), 'q3');
   assert.equal(oneOf(dialog('c5-review'), [call('q3', 'AskUserQuestion', TWO_INPUT)]), 'q3');
-  // Other words: none. Options, kinds and headers are never read off the screen (#513: keys
-  // follow the call's own order), so the question's text alone tells the call.
+  // Other words: none. The tab bar (headers) and the whole question tell the call; options and
+  // kinds are never read off the screen to identify it (#513: keys follow the call's own order,
+  // the rows' shape is checked before each key).
   const variant = (q: Record<string, unknown>) =>
     call('v', 'AskUserQuestion', { questions: [{ ...COLOR_INPUT.questions[0], ...q }] });
-  assert.equal(oneOf(dialog('a2-q-open'), [variant({ question: 'Pick a colour' })]), 'none');
-  for (const q of [
-    { options: [{ label: 'Red' }, { label: 'Green' }] },
-    { multiSelect: true },
-    { header: 'Colour' },
-  ])
+  for (const q of [{ question: 'Pick a colour' }, { header: 'Colour' }, { question: 'Pick a' }])
+    assert.equal(oneOf(dialog('a2-q-open'), [variant(q)]), 'none', JSON.stringify(q));
+  for (const q of [{ options: [{ label: 'Red' }, { label: 'Green' }] }, { multiSelect: true }])
     assert.equal(oneOf(dialog('a2-q-open'), [variant(q)]), 'v', JSON.stringify(q));
   assert.equal(oneOf(dialog('a2-q-open'), [color, { ...color, id: 'q9' }]), 'many');
   // A question cut at rest (too long) is never compared.

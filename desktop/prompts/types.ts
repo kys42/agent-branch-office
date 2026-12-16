@@ -122,6 +122,8 @@ export interface FormRow {
   checked?: boolean;
   /** What follows the number: the label as drawn (a side pane's text may follow it). */
   text: string;
+  /** The lines under it up to the next row (a description, or typed words wrapping on). */
+  below: string[];
 }
 
 /**
@@ -134,9 +136,15 @@ export interface QuestionForm {
   lines: string[];
   /** Everything above the rows (tab bar, question), whitespace, gutters and markdown marks out. */
   head: string;
+  /** The same with only whitespace and gutters out: answers compared character for character. */
+  bare: string;
   rows: FormRow[];
-  /** The review step: a `Submit answers` row. */
+  /** The review step: exactly two rows, `Submit answers` (or `Submit answer`) and `Cancel`. */
   review: boolean;
+  /** Its first line is a tab bar (`Ask …`, `← ☐ …`, `☐ …`): a question form, whatever it asks. */
+  tabs: boolean;
+  /** Its top rule is not on screen (a pane shorter than the form): the top is cut off. */
+  cutTop: boolean;
   /** A multi-select's unnumbered `Submit`/`Next` row has the marker. */
   submitFocus: boolean;
   /** The keyboard hints under the form, lowercased. */
@@ -233,7 +241,9 @@ export type AnswerOutcome =
         | 'bad-choice'
         | 'unreadable'
         | 'unsupported'
-        | 'notes';
+        | 'notes'
+        /** Typed words the screen cannot show back exactly (a break, a control, too long). */
+        | 'text';
       /** Some keys were already pressed (the dialog may show a partial answer). */
       pressed: boolean;
     };
@@ -257,7 +267,7 @@ export interface PromptAdapter {
   /** Questions: per question, why typed words cannot be sent (null: they can). */
   noText?(dialog: Dialog, request: InputRequest): (NoText | null)[];
   /** Questions: the dialog offers to leave the questions and talk instead (`chat`). */
-  chats?(dialog: Dialog): boolean;
+  chats?(dialog: Dialog, request: InputRequest): boolean;
   /**
    * After the answer went in and its result is recorded: the record (`PromptTarget.resultOf`)
    * holds exactly this choice (true), something else (false), or does not say (null).

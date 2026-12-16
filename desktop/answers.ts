@@ -54,6 +54,15 @@ const unavailable = (agent: string, reason: PromptUnavailable): PromptView => {
   };
 };
 
+/** Calls this app pressed keys for and then stopped on (event id + call id), most recent last. */
+const stoppedAfterKeys = new Set<string>();
+function stopAfterKeys(attempt: string) {
+  stoppedAfterKeys.delete(attempt);
+  stoppedAfterKeys.add(attempt);
+  while (stoppedAfterKeys.size > 64)
+    stoppedAfterKeys.delete(stoppedAfterKeys.values().next().value!);
+}
+
 /** The screen, read again while it cannot be read (a host busy redrawing). */
 async function look(adapter: PromptAdapter, host: PromptHost): Promise<DialogState> {
   let state = await adapter.inspect(host);
@@ -135,7 +144,7 @@ export async function inspectPrompt(
       ? {
           other: adapter.takesText(state, asked.request),
           ...(adapter.noText ? { noText: adapter.noText(state, asked.request) } : {}),
-          ...(adapter.chats?.(state) ? { chat: true as const } : {}),
+          ...(adapter.chats?.(state, asked.request) ? { chat: true as const } : {}),
         }
       : {}),
     ...(asked.request.kind === 'permission' ? { tool: asked.request.tool } : {}),
@@ -171,8 +180,10 @@ export function readChoice(asking: AskingEvent, value: unknown): PromptChoice {
     const answers = c.answers.map((a, i) => {
       if (a && typeof a === 'object' && 'other' in a) {
         if (typeof a.other !== 'string') throw new TerminalInputError(t.badChoice);
-        const text = a.other.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+        // Sent as written (edges trimmed): never rewritten, so what is checked is what was typed.
+        const text = a.other.trim();
         if (!text) throw new TerminalInputError(t.otherEmpty);
+        if (/[\u0000-\u001f\u007f-\u009f]/.test(text)) throw new TerminalInputError(t.otherOneLine);
         if (text.length > MAX_OTHER_LENGTH)
           throw new TerminalInputError(
             t.otherTooLong(MAX_OTHER_LENGTH.toLocaleString(intlLocale())),
@@ -233,11 +244,30 @@ export async function answerRequest(
       ? sameCall(adapter.identify(state, calls), asking, (value as AnswerChoice).callId)
       : null;
   if (!asked) throw new TerminalInputError(t.changed);
-  const outcome = await adapter.answer(target.host, asked, choice, () => target.stillThere());
+  const attempt = `${asking.id}\n${asked.call.id}`;
+  // Before every key: Claude still at its terminal, and this very call still open (no result).
+  let callClosed = false;
+  const proceed = async () => {
+    if (!(await target.stillThere())) return false;
+    const open = await target.openCalls();
+    callClosed = !open?.some((call) => call.id === asked.call.id);
+    return !callClosed;
+  };
+  const outcome = await adapter.answer(target.host, asked, choice, proceed);
   if (outcome.status === 'refused') {
+    // Keys this app pressed for this very call before it stopped: what the form shows now is
+    // that, not the person's doing.
+    const resumed = stoppedAfterKeys.has(attempt);
+    if (outcome.pressed) stopAfterKeys(attempt);
+    if (
+      resumed &&
+      !outcome.pressed &&
+      (outcome.reason === 'partial' || outcome.reason === 'changed')
+    )
+      throw new TerminalInputError(t.stoppedBefore);
     const reasons: Record<typeof outcome.reason, string> = {
       changed: outcome.pressed ? t.stateChanged : t.changed,
-      lost: t.notOwner,
+      lost: callClosed ? t.notWaiting : t.notOwner,
       partial: t.partial,
       ambiguous: t.ambiguous,
       'bad-choice': t.badChoice,
@@ -245,6 +275,7 @@ export async function answerRequest(
       unverified: t.notVerified,
       unsupported: t.unsupported(adapter.agent),
       notes: t.notes,
+      text: t.otherUnsendable,
     };
     const message = reasons[outcome.reason];
     throw new TerminalInputError(
@@ -263,6 +294,7 @@ export async function answerRequest(
   }
   if (!seen) return { status: 'answered', message: t.unconfirmedScreen(where) };
   if (open) throw new TerminalInputError(t.stillOpen);
+  stoppedAfterKeys.delete(attempt);
   const chatted = choice.kind === 'chat';
   // And the transcript must hold that call's result. An allowed command writes it when it ends.
   let recorded: boolean | null = false;
@@ -273,10 +305,13 @@ export async function answerRequest(
   if (!recorded) return { status: 'answered', message: t.answeredUnconfirmed(where) };
   if (chatted) return { status: 'answered', message: t.chatted(where) };
   // What the agent recorded must be what was chosen: a different record is never reported as done.
-  const holds =
-    adapter.recorded && target.resultOf
-      ? adapter.recorded(asked, choice, await target.resultOf(asked.call.id))
-      : null;
+  const checks = !!adapter.recorded && !!target.resultOf;
+  const holds = checks
+    ? adapter.recorded!(asked, choice, await target.resultOf!(asked.call.id))
+    : null;
   if (holds === false) throw new TerminalInputError(t.answeredOther(where));
+  // A result without the answers (a rejection, another shape): sent, but not shown to hold.
+  if (holds === null && checks && choice.kind === 'question')
+    return { status: 'answered', message: t.answeredUnconfirmed(where) };
   return { status: 'answered', message: t.answered(where) };
 }

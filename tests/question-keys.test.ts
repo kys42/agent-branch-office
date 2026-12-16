@@ -9,6 +9,8 @@ import {
   claudeCodePrompts,
   claudeTarget,
   parseDialog,
+  chatOffered,
+  formShows,
   recordIn,
   recordedAnswers,
   reviewShows,
@@ -283,7 +285,7 @@ test('The recorded answers must be exactly the choice (multi-select in any order
   const choice = [
     { options: [1] },
     { options: [2, 0] },
-    { other: '운영 채널과  담당자 둘 다' },
+    { other: '운영 채널과 담당자 둘 다' },
     { options: [0] },
   ];
   assert.equal(recordedAnswers(r, choice, record), true);
@@ -313,9 +315,12 @@ test('The recorded answers must be exactly the choice (multi-select in any order
 
 // ── A simulated Claude Code 2.1.348 form (measured drawing and keys) ─────────────────────────
 
-/** Terminal columns: Hangul, CJK and full-width forms take two. */
+/** Terminal columns: Hangul, CJK and full-width forms take two (`\0`: the tab bar's 3-space gap). */
 const cols = (text: string) =>
-  [...text].reduce((n, c) => n + (/[ᄀ-ᅟ⺀-꓏가-힣豈-﫿＀-｠]/.test(c) ? 2 : 1), 0);
+  [...text].reduce(
+    (n, c) => n + (c === '\u0000' ? 3 : /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿＀-｠]/.test(c) ? 2 : 1),
+    0,
+  );
 const padCols = (text: string, width: number) => text + ' '.repeat(Math.max(0, width - cols(text)));
 function wrapCols(text: string, width: number): string[] {
   const out: string[] = [];
@@ -345,6 +350,15 @@ class Form348 {
   onKey?: (form: Form348) => void;
   /** A screen drawn instead of the form (another dialog, garbage). */
   replaced: string | null = null;
+  /** The next this many reads show a frame without the form (a redraw caught midway). */
+  blank = 0;
+  /** Called on every read, with the reads since the last key. */
+  onRead?: (form: Form348, reads: number) => void;
+  /** Multi-select text rows drawn ticked (`[✔] Type something else`). */
+  textTicked: boolean[] = [];
+  /** Typed words drawn without their last character (a paste the row took only in part). */
+  dropLast = false;
+  private reads = 0;
   private q = 0;
   private review = false;
   private cursor: number[];
@@ -397,6 +411,7 @@ class Form348 {
   /** One key as a terminal sends it (tmux key names; bytes are mapped by the harness). */
   key(name: string) {
     this.keys.push(name);
+    this.reads = 0;
     const before = this.render(true);
     this.press(name);
     if (this.lag) {
@@ -468,6 +483,11 @@ class Form348 {
   }
   /** What a read shows now. */
   render(fresh = false): string {
+    if (!fresh) this.onRead?.(this, ++this.reads);
+    if (!fresh && this.blank > 0) {
+      this.blank--;
+      return ['⏺ …', '─'.repeat(this.width)].join('\n');
+    }
     if (!fresh && this.stale !== null && this.staleReads > 0) {
       this.staleReads--;
       return this.stale;
@@ -531,9 +551,13 @@ class Form348 {
     });
     const n = q.options.length + 1;
     const textRow = c === q.options.length;
-    const text = this.typed[this.q] || 'Type something else';
+    const typed = this.dropLast ? this.typed[this.q].slice(0, -1) : this.typed[this.q];
+    const text = typed || 'Type something else';
+    // Typed words wrap under the row, as Ink draws them.
+    const [first, ...more] = wrapCols(text, this.width - 7);
     rows.push(
-      `  ${textRow ? '❯' : ' '} ${n}. ${q.multiSelect ? '[ ] ' : ''}${text}`,
+      `  ${textRow ? '❯' : ' '} ${n}. ${q.multiSelect ? `[${this.textTicked[this.q] ? '✔' : ' '}] ` : ''}${first}`,
+      ...more.map((l) => `     ${l}`),
       ...(q.multiSelect
         ? [`  ${this.submitFocus ? '❯' : ' '}    ${this.lone() ? 'Submit' : 'Next'}`]
         : []),
@@ -597,6 +621,10 @@ interface Options {
   unreadable?: (form: Form348) => boolean;
   /** The transcript never shows the result (a lagging record). */
   noResult?: boolean;
+  /** The pane's height in rows (tmux and the built-in terminal report it). */
+  height?: number;
+  /** The call's result written after this many keys (closed elsewhere meanwhile). */
+  closeAfter?: number;
 }
 
 const BYTES: Record<string, string> = {
@@ -654,7 +682,10 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
       jsonl([
         promptRecord('please'),
         usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input }]),
-        ...(form.closed && !options.noResult ? [resultRecord('toolu_q', recorded())] : []),
+        ...((form.closed && !options.noResult) ||
+        (options.closeAfter !== undefined && form.keys.length >= options.closeAfter)
+          ? [resultRecord('toolu_q', recorded())]
+          : []),
       ]),
     builtin: {
       sessions: async () => null,
@@ -664,7 +695,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
           lines,
           faint: lines.map(() => []),
           cols: form.width,
-          rows: 50,
+          rows: options.height ?? 50,
           cursor: { x: 0, y: 0 },
           alternate: false,
         } as never;
@@ -683,7 +714,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
         if (args.includes('stat=,pgid=,tpgid=')) return 'S+ 4242 4242\n';
       }
       if (file === '/bin/tmux') {
-        if (args.some((a) => a.startsWith('#{pane_in_mode}'))) return '0 50\n';
+        if (args.some((a) => a.startsWith('#{pane_in_mode}'))) return `0 ${options.height ?? 50}\n`;
         if (args.includes('capture-pane')) return screen();
         if (args.includes('load-buffer')) loaded = run?.input ?? '';
         if (args.includes('paste-buffer')) form.type(loaded);
@@ -732,8 +763,9 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
   return { target, calls, done: () => rm(dir, { recursive: true, force: true }) };
 }
 
+let asked = 0;
 const asking = (r: InputRequest): AskingEvent => ({
-  id: 'toolu_q:tool0',
+  id: `toolu_q:tool${asked++}`,
   at: 1,
   kind: 'tool',
   text: 'tool',
@@ -748,14 +780,15 @@ async function answer(
   input: { questions: Question[] },
   answers: unknown[],
   setup: (form: Form348) => void = () => {},
-  options: Options = {},
+  options: Options & { drawn?: Question[]; eventId?: string } = {},
 ) {
-  const form = new Form348(input.questions);
+  // `drawn`: the form on screen asks other questions than the call (same text, other rows).
+  const form = new Form348(options.drawn ?? input.questions);
   setup(form);
   const h = await harness(form, input, options);
   try {
     const r = request(input);
-    const event = asking(r);
+    const event = { ...asking(r), ...(options.eventId ? { id: options.eventId } : {}) };
     const view = await inspectPrompt(claudeCodePrompts, event, h.target, 'on');
     const result = await answerRequest(claudeCodePrompts, event, h.target, {
       eventId: event.id,
@@ -834,13 +867,20 @@ test('A lone question: its digit sends it; a lone multi-select: toggles, → ont
   assert.deepEqual(typedKeys(typed.form), ['3', 'type', 'Enter']);
 });
 
-test('Multi-select rows already ticked: only the rows that differ are pressed', async () => {
-  const { result, form } = await answer(ONE_MULTI, [{ options: [0] }], (f) => {
+test('Multi-select rows already ticked: picks ticked are kept, any other tick is left to the terminal', async () => {
+  // A pick already ticked: only the missing pick is pressed.
+  const kept = await answer(ONE_MULTI, [{ options: [0, 1] }], (f) => {
+    f.checked[0][0] = true;
+  });
+  assert.match(message(kept.result), /에서 답했어요/);
+  assert.deepEqual(typedKeys(kept.form), ['2', 'Right', 'Enter']);
+  // A row outside the picks ticked (someone is choosing in the terminal): nothing pressed.
+  const other = await answer(ONE_MULTI, [{ options: [0] }], (f) => {
     f.checked[0][0] = true;
     f.checked[0][2] = true;
   });
-  assert.match(message(result), /에서 답했어요/);
-  assert.deepEqual(typedKeys(form), ['3', 'Right', 'Enter']);
+  assert.match(message(other.result), /이미 고르던 답이 있어요/);
+  assert.deepEqual(other.form.keys, []);
 });
 
 test('Not from the first question, or into a text row that holds words: left to the terminal', async () => {
@@ -922,9 +962,9 @@ test('The record decides: a different recorded answer is never reported as done'
     record: () => ({ answers: { [ONE.questions[0].question]: '단계적 배포 (Recommended)' } }),
   });
   assert.match(message(result), /기록된 답이 고른 답과 달라요/);
-  // No answers in the record: the result is there, the answer is reported.
+  // No answers in the record (a rejection, another shape): sent, but not shown to hold.
   const other = await answer(ONE, [{ options: [1] }], () => {}, { record: () => ({}) });
-  assert.match(message(other.result), /에서 답했어요/);
+  assert.match(message(other.result), /기록에 아직 답이 보이지 않아요/);
 });
 
 test('Claude leaving its terminal mid-way stops the keys', async () => {
@@ -951,16 +991,23 @@ test('Choices the keys cannot express are refused before any key', async () => {
   // Never identified (or refused as ambiguous): nothing pressed either way.
   assert.match(message(r.result), /구분되지 않는|확실하지 않아서 보내지 않았어요/);
   assert.deepEqual(r.form.keys, []);
-  // A question that starts another cannot be told apart on screen.
+  // A question that starts another is told apart: the whole question is compared, never a start.
   const prefix = {
     questions: [
       { ...OWNER, question: '누가 먼저 대응할까요?' },
       { ...OWNER, header: '두 번째', question: '누가 먼저 대응할까요? 주말에는요?' },
     ],
   };
-  const p = await answer(prefix, [{ options: [0] }, { options: [0] }]);
-  assert.match(message(p.result), /구분되지 않는|확실하지 않아서 보내지 않았어요/);
-  assert.deepEqual(p.form.keys, []);
+  const p = await answer(prefix, [{ options: [0] }, { options: [1] }]);
+  assert.match(message(p.result), /에서 답했어요/);
+  assert.deepEqual(p.form.keys, ['1', '2', '1']);
+  // The same text twice (or the same header twice) cannot be told apart: nothing pressed.
+  const twice = {
+    questions: [OWNER, { ...OWNER, header: '두 번째' }],
+  };
+  const t2 = await answer(twice, [{ options: [0] }, { options: [0] }]);
+  assert.match(message(t2.result), /구분되지 않는|확실하지 않아서 보내지 않았어요/);
+  assert.deepEqual(t2.form.keys, []);
 });
 
 test('Digits are pressed in question forms only: plans and permission prompts keep their arrows', () => {
@@ -1002,4 +1049,331 @@ test('After the last key: an unreadable screen or a lagging record is said hones
     status: 'answered',
     message: 'tmux work:1.0에 보냈지만 기록에 아직 답이 보이지 않아요. 터미널을 확인해 주세요.',
   });
+});
+
+// ── PR #531 review: whole text, never a start; every step read before its key ─────────────────
+
+/** A captured screen with some of its lines changed (the rest exactly as measured). */
+const variant = (name: string, edits: [string | RegExp, string][]) => {
+  let text = plainScreen(name).text;
+  for (const [was, now] of edits) {
+    const next = text.replace(was, now);
+    assert.notEqual(next, text, String(was));
+    text = next;
+  }
+  return { text };
+};
+/** The lines of a capture from the first one matching `first` (its top cut off). */
+const cutFrom = (name: string, first: RegExp) => {
+  const lines = plainScreen(name).text.split('\n');
+  return { text: lines.slice(lines.findIndex((l) => first.test(l))).join('\n') };
+};
+
+test('Questions: the whole text decides; a start is matched only where the pane cut the top', () => {
+  const r = request(ONE);
+  const open = asForm(parseDialog(plainScreen('q348-n1-q1-open-80')));
+  assert.equal(open.cutTop, false);
+  assert.equal(shownQuestion(open, r), 0);
+  // Same first 10+ characters, other words ("restart?" vs "deploy to?"): not this call.
+  for (const question of [
+    '이번 변경을 운영 서비스에 반영할 때 어떤 방식으로 진행하는 것이 좋을까요?',
+    DEPLOY.question.replace('골라 주세요.', '골라 줘요.'),
+    `${DEPLOY.question} 오늘 안에요.`,
+  ])
+    assert.equal(
+      shownQuestion(open, request({ questions: [{ ...ONE.questions[0], question }] })),
+      -1,
+      question,
+    );
+  // The top cut off (no rule above): the end that shows must be the question's end, exactly.
+  const cut = asForm(parseDialog(cutFrom('q348-n1-q1-open-80', /^ {2}│ 사용자 영향이/)));
+  assert.equal(cut.cutTop, true);
+  assert.equal(shownQuestion(cut, r), 0);
+  const other = request({
+    questions: [{ ...ONE.questions[0], question: DEPLOY.question.replace('한 번에', '두 번에') }],
+  });
+  assert.equal(shownQuestion(cut, other), -1);
+  assert.equal(formShows(cut, r), true);
+});
+
+test('A question ending "Do you want …?" under the Ask tab bar is a question form, not a permission', () => {
+  const screen = variant('q348-n1-q1-open-80', [
+    [
+      / {2}│ 이번 변경을[^\n]*\n {2}│ 사용자[^\n]*\n {2}│ 반영하는[^\n]*\n/,
+      '  Do you want to deploy now?\n',
+    ],
+  ]);
+  const d = asForm(parseDialog(screen));
+  assert.equal(d.kind, 'question');
+  const r = request({
+    questions: [{ ...ONE.questions[0], question: 'Do you want to deploy now?' }],
+  });
+  assert.equal(shownQuestion(d, r), 0);
+  // The permission prompts measured are still permission prompts.
+  assert.equal(parseDialog(styled('e2-open')).kind, 'permission');
+});
+
+test('The review: told by its Submit/Cancel rows, read whole, never from a cut top', () => {
+  const r = request(FOUR_B);
+  const review = asForm(parseDialog(plainScreen('q348-s6-review')));
+  assert.equal(review.kind, 'review');
+  assert.equal(reviewShows(review, r), true);
+  // Its top cut off (rule and tab bar gone): not this request's review as far as anyone can see.
+  const cut = asForm(parseDialog(cutFrom('q348-s6-review', /^ {2}배포 방식: /)));
+  assert.equal(cut.kind, 'review');
+  assert.equal(reviewShows(cut, r), false);
+  // An option merely named like the review's row is a question's row.
+  const named = asForm(
+    parseDialog(
+      variant('q348-n1-q1-open-80', [
+        ['1. 단계적 배포 (Recommended)', '1. Submit answers later'],
+        ['2. 한 번에 배포', '2. Cancel'],
+      ]),
+    ),
+  );
+  assert.equal(named.kind, 'question');
+  assert.equal(named.review, false);
+});
+
+test('Chat about this: its own row after the text row only, and only when no notes can hide', () => {
+  const color = {
+    question: 'Pick a color',
+    header: 'Color',
+    multiSelect: false,
+    options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
+  };
+  const size = {
+    question: 'Pick a size',
+    header: 'Size',
+    multiSelect: false,
+    options: [{ label: 'Small' }, { label: 'Medium' }, { label: 'Large' }],
+  };
+  const a2 = asForm(parseDialog(styled('a2-q-open')));
+  assert.equal(chatOffered(a2, request({ questions: [color] })), true);
+  const c1 = asForm(parseDialog(styled('c1-open')));
+  assert.equal(chatOffered(c1, request({ questions: [color, size] })), true);
+  // Another tab has previews: notes typed there would go along unseen.
+  const previews = request({
+    questions: [
+      color,
+      { ...size, options: size.options.map((o) => ({ ...o, preview: `${o.label} box` })) },
+    ],
+  });
+  assert.equal(chatOffered(c1, previews), false);
+  // 2.1.348 draws no chat row.
+  assert.equal(
+    chatOffered(asForm(parseDialog(plainScreen('q348-n1-q1-open-80'))), request(ONE)),
+    false,
+  );
+  // An option labelled "Chat about this" is an option, not the chat row.
+  const named = asForm(
+    parseDialog(variant('q348-n1-q1-open-80', [['2. 한 번에 배포', '2. Chat about this']])),
+  );
+  const asOption = request({
+    questions: [
+      {
+        ...ONE.questions[0],
+        options: [
+          ONE.questions[0].options[0],
+          { ...ONE.questions[0].options[1], label: 'Chat about this' },
+        ],
+      },
+    ],
+  });
+  assert.equal(shownQuestion(named, asOption), 0);
+  assert.equal(chatOffered(named, asOption), false);
+});
+
+const ALL = [{ options: [1] }, { options: [0] }, { options: [0] }, { options: [0] }];
+
+test('After the last pick: a frame without the form is waited out; the review never seen stops', async () => {
+  // A redraw caught midway right after the last pick: not taken as sent, the review still comes.
+  const blink = await answer(FOUR, ALL, (f) => {
+    let once = true;
+    f.onKey = (x) => {
+      if (x.current === -1 && once) {
+        once = false;
+        x.blank = 2;
+      }
+    };
+  });
+  assert.match(message(blink.result), /에서 답했어요/);
+  assert.deepEqual(typedKeys(blink.form), ['2', '1', 'Right', '1', '1', '1']);
+  assert.ok(blink.form.closed);
+  // Unreadable for a moment there: the same.
+  let misses = 0;
+  const unread = await answer(FOUR, ALL, () => {}, {
+    unreadable: (f) => f.current === -1 && misses++ < 2,
+  });
+  assert.match(message(unread.result), /에서 답했어요/);
+  // The review never shows (something else is drawn): stopped, unverified, nothing submitted.
+  const never = await answer(FOUR, ALL, (f) => {
+    f.onKey = (x) => {
+      if (x.current === -1) x.replaced = ['⏺ …', '─'.repeat(140), '  ⎿  Running…'].join('\n');
+    };
+  });
+  assert.match(message(never.result), /제대로 반영되지 않아/);
+  assert.match(message(never.result), /이미 일부 키를 눌렀으니/);
+  assert.equal(never.form.closed, false);
+  assert.deepEqual(typedKeys(never.form), ['2', '1', 'Right', '1', '1']);
+});
+
+test('A pane too low for the review of all questions: nothing pressed', async () => {
+  for (const host of ['tmux', 'builtin'] as const) {
+    const low = await answer(FOUR, ALL, () => {}, { host, height: 18 });
+    assert.match(message(low.result), /창이 너무 작아요/, host);
+    assert.deepEqual(low.form.keys, [], host);
+  }
+  // One question has no review: the same height answers it.
+  const one = await answer(ONE, [{ options: [1] }], () => {}, { height: 18 });
+  assert.match(message(one.result), /에서 답했어요/);
+});
+
+test('The review must list each whole answer under its own question, multi-select as the exact set', async () => {
+  const target = {
+    header: '대상',
+    multiSelect: false,
+    question: '어디에 배포할까요?',
+    options: [{ label: 'Deploy to staging' }, { label: 'Deploy to production' }],
+  };
+  // The same start, another answer ("Deploy to staging" chosen, "Deploy to production" shown).
+  const swapped = await answer(
+    { questions: [target, OWNER] },
+    [{ options: [0] }, { options: [0] }],
+    (f) => {
+      f.onKey = (x) => {
+        if (x.current === -1) x.picked[0] = 1;
+      };
+    },
+  );
+  assert.match(message(swapped.result), /제대로 반영되지 않아/);
+  assert.equal(swapped.form.closed, false);
+  assert.deepEqual(swapped.form.keys, ['1', '1']);
+  // One more box ticked than chosen: not the chosen set.
+  const extra = await answer(
+    FOUR_B,
+    [{ options: [0] }, { options: [1] }, { options: [1] }, { options: [0] }],
+    (f) => {
+      f.onKey = (x) => {
+        if (x.current === -1) x.checked[3][1] = true;
+      };
+    },
+  );
+  assert.match(message(extra.result), /제대로 반영되지 않아/);
+  assert.equal(extra.form.closed, false);
+  // The chosen set in the review, in the form's own order: submitted.
+  const set = await answer(FOUR_B, [
+    { options: [0] },
+    { options: [1] },
+    { options: [1] },
+    { options: [2, 0] },
+  ]);
+  assert.match(message(set.result), /에서 답했어요/);
+  assert.equal(set.form.recorded?.[CHECKS.question], '단위 테스트, 보안 점검 (Recommended)');
+});
+
+test('Multi-select: a ticked text row is a tick outside the picks', async () => {
+  const r = await answer(ONE_MULTI, [{ options: [0] }], (f) => {
+    f.textTicked[0] = true;
+  });
+  assert.match(message(r.result), /이미 고르던 답이 있어요/);
+  assert.deepEqual(r.form.keys, []);
+});
+
+test('Typed answers: sent as written, the row read back whole (wrapped too), never normalised', async () => {
+  // Words that are only marks once markdown is set aside still go in.
+  const hash = await answer(ONE, [{ other: '#' }]);
+  assert.match(message(hash.result), /에서 답했어요/);
+  assert.equal(hash.form.recorded?.[ONE.questions[0].question], '#');
+  // Long words wrap under the row at 50 columns: read whole across the lines.
+  const long =
+    '카나리 없이 절반씩 두 번에 나눠서 배포하고, 각 단계마다 지표를 30분씩 지켜본 뒤 넘어가요. '
+      .repeat(3)
+      .trim();
+  const wrapped = await answer(
+    FOUR,
+    [{ options: [1] }, { options: [0] }, { other: long }, { options: [0] }],
+    (f) => {
+      f.width = 50;
+    },
+  );
+  assert.match(message(wrapped.result), /에서 답했어요/);
+  assert.equal(wrapped.form.recorded?.[CHANNEL.question], long);
+  // The row shows less than was typed: no Enter.
+  const short = await answer(ONE, [{ other: '절반씩 나눠서' }], (f) => {
+    f.dropLast = true;
+  });
+  assert.match(message(short.result), /제대로 반영되지 않아/);
+  assert.deepEqual(typedKeys(short.form), ['3', 'type']);
+  // Too long to read back whole on screen (over 300 characters): nothing pressed.
+  const tooLong = await answer(ONE, [{ other: '가'.repeat(301) }]);
+  assert.match(message(tooLong.result), /300자/);
+  assert.deepEqual(tooLong.form.keys, []);
+  // A line break is not rewritten into a space: refused before anything.
+  const broken = await answer(ONE, [{ other: '첫 줄\n둘째 줄' }]);
+  assert.match(message(broken.result), /한 줄로/);
+  assert.deepEqual(broken.form.keys, []);
+});
+
+test('Right before each key the screen is read again: a dialog drawn meanwhile stops it', async () => {
+  const permission = [
+    '─'.repeat(140),
+    ' Bash command',
+    ' ls build',
+    ' Do you want to proceed?',
+    ' ❯ 1. Yes',
+    '   2. No',
+    '',
+    ' Esc to cancel · Tab to amend',
+  ].join('\n');
+  const r = await answer(FOUR, ALL, (f) => {
+    // After the first pick: the step is seen (read 1), the next question read (2), then a
+    // permission prompt is drawn just before the next key (read 3).
+    f.onRead = (x, reads) => {
+      if (x.keys.length === 1 && reads === 3) x.replaced = permission;
+    };
+  });
+  assert.match(message(r.result), /화면이 바뀌어 멈췄어요/);
+  assert.deepEqual(r.form.keys, ['2']);
+});
+
+test('The rows must have the call’s shape, and the call must still be open, before every key', async () => {
+  // Same question and header, a row more than the call has: nothing pressed.
+  const rows = await answer(ONE, [{ options: [1] }], () => {}, { drawn: [DEPLOY] });
+  assert.ok(rows.result instanceof Error);
+  assert.deepEqual(rows.form.keys, []);
+  // Boxes missing for a multi-select call: nothing pressed.
+  const boxed = await answer(ONE_MULTI, [{ options: [1] }], () => {}, {
+    drawn: [{ ...CHECKS, multiSelect: false }],
+  });
+  assert.ok(boxed.result instanceof Error);
+  assert.deepEqual(boxed.form.keys, []);
+  // The call answered elsewhere after the first key: no further key.
+  const closed = await answer(FOUR, ALL, () => {}, { closeAfter: 1 });
+  assert.match(message(closed.result), /기다리고 있지 않아요/);
+  assert.deepEqual(closed.form.keys, ['2']);
+});
+
+test('After this app stopped midway, a retry says so instead of blaming the person', async () => {
+  const first = await answer(
+    FOUR,
+    ALL,
+    (f) => {
+      const press = f.key.bind(f);
+      f.key = (name) => {
+        // The digit lands, but the screen never shows the step.
+        press(name);
+        f.blank = 99;
+      };
+    },
+    { eventId: 'retry-1' },
+  );
+  assert.match(message(first.result), /이미 일부 키를 눌렀으니/);
+  // The form as that left it (question 2 open): the retry is told what happened.
+  const again = await answer(FOUR, ALL, (f) => f.key('2'), { eventId: 'retry-1' });
+  assert.match(message(again.result), /앞서 이 앱이 이 요청에 키를 일부 누르다 멈췄어요/);
+  assert.deepEqual(again.form.keys, ['2']);
+  // Another request in the same state: still the plain wording.
+  const fresh = await answer(FOUR, ALL, (f) => f.key('2'), { eventId: 'retry-2' });
+  assert.match(message(fresh.result), /이미 고르던 답이 있어요/);
 });

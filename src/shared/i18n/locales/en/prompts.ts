@@ -88,6 +88,11 @@ export const prompts = {
     stillOpen: 'Sent, but the prompt is still open. Check the terminal.',
     badChoice: "That choice isn't a one-time choice on the prompt.",
     otherTooLong: (max: string) => `Keep your own answer to ${max} characters.`,
+    otherOneLine: 'Write your own answer on one line, without line breaks or control characters.',
+    otherUnsendable:
+      'Your own answer is too long (over 300 characters) to check that the terminal shows it as written. Shorten it or answer in the terminal.',
+    stoppedBefore:
+      'This app pressed some keys for this request earlier and stopped. It will not continue from there: finish answering in the terminal.',
     otherEmpty: 'Type your own answer first.',
     notes:
       "Notes were typed (or are being typed) in the terminal. They can't be sent from here: finish answering there.",
