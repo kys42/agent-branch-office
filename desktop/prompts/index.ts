@@ -22,6 +22,8 @@ export {
   chatOffered,
   chatRow,
   formShows,
+  labelShown,
+  notesEmpty,
   OTHER_MAX,
   readForm,
   recordedAnswers,

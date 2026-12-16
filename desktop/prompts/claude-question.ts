@@ -87,6 +87,21 @@ function withinCells(line: string, width: number): string {
   return out;
 }
 
+/** The character drawn starting at cell `col` (wide characters take two cells). */
+function atCell(line: string, col: number): string | undefined {
+  let used = 0;
+  for (const char of line) {
+    if (used === col) return char;
+    used += cells(char);
+    if (used > col) return undefined;
+  }
+  return undefined;
+}
+
+/** The notes field shows nothing typed: empty, or exactly its hint (wrapped or not). */
+export const notesEmpty = (notes: string | undefined) =>
+  notes !== undefined && (notes === '' || bare(notes) === NOTES_HINT);
+
 /**
  * The preview layout's notes field (2.1.322): a `Notes:` line starting in the column of the
  * preview box's bottom edge (`└`) right above it, with the lines that wrap on in that column.
@@ -98,7 +113,8 @@ function notesField(region: string[]): string | undefined {
     if (!m) continue;
     const col = m[1].length;
     const box = region.slice(0, i).findLast((line) => line.trim());
-    if (col <= EDGE || box === undefined || box.slice(col, col + 1) !== '└') continue;
+    // `col` counts cells too: the notes line starts with spaces only.
+    if (col <= EDGE || box === undefined || atCell(box, col) !== '└') continue;
     const parts = [m[2]];
     for (let j = i + 1; j < region.length; j++) {
       const line = region[j];
@@ -107,7 +123,11 @@ function notesField(region: string[]): string | undefined {
       if (indent !== col) break;
       parts.push(line.trim());
     }
-    return squash(parts.join(' ').split(/\s{3,}|│/)[0]);
+    // As drawn (the wrapped lines joined by a space): the person's words are never normalised.
+    return parts
+      .join(' ')
+      .split(/\s{3,}|│/)[0]
+      .trim();
   }
   return undefined;
 }
@@ -201,7 +221,7 @@ export function readForm(lines: string[], height?: number): QuestionForm | null 
       .slice(footAt, (filled.at(-1) ?? footAt) + 1)
       .join(' ')
       .toLowerCase(),
-    ...(notes !== undefined ? { notes: notes === NOTES_HINT ? '' : notes } : {}),
+    ...(notes !== undefined ? { notes } : {}),
     ...(height ? { height } : {}),
   };
 }
@@ -526,6 +546,13 @@ class Steps {
     throw new Stop('unverified');
   }
 
+  /** The screen right now, as `ok` must find it; else it changed under us (`changed`). */
+  async now<T>(ok: (seen: Seen) => T | null | undefined): Promise<T> {
+    const got = ok(await this.look());
+    if (got === null || got === undefined) throw new Stop('changed');
+    return got;
+  }
+
   /** Right before a key: still allowed, and the screen still shows what `still` expects. */
   private async ready(still: Check) {
     if (!(await this.proceed())) throw new Stop('lost');
@@ -544,6 +571,21 @@ class Steps {
     await this.host.type(text);
   }
 
+  /**
+   * The one guard every key of a question passes, on the screen read right before it (after
+   * `proceed`: Claude at its terminal, this call still open): the form shows question `qi` with
+   * the call's labels in order (`shaped`), its notes field clear, its text row as `text` says,
+   * and whatever `also` asks of this very screen (a box still off, the marker on a row, …).
+   */
+  preKey(qi: number, text: TextRow, also: (form: QuestionForm) => boolean = () => true) {
+    const q = this.r.questions[qi];
+    const here = this.question(qi);
+    return (seen: Seen) => {
+      const f = here(seen);
+      return f && notesClear(f, q) && textRowIs(f, q, text) && also(f) ? f : null;
+    };
+  }
+
   /** The form showing question `qi` (not the review), drawn the way that question is. */
   question(qi: number) {
     const q = this.r.questions[qi];
@@ -559,31 +601,74 @@ class Steps {
 
 const rowOf = (form: QuestionForm, n: number) => form.rows.find((row) => row.number === n);
 const cursorOn = (form: QuestionForm, n: number) => !!rowOf(form, n)?.cursor;
-/** Notes typed beside a preview go to Claude with the answer: never sent unseen from here. */
-/** Notes typed beside previews go to Claude with the answer: read only in that layout. */
-const notesFree = (form: QuestionForm, q: RequestQuestion) => !previewLayout(q) || !form.notes;
 /**
- * Nobody is writing in the question's text row: the marker is not on it, and it shows only its
- * hint. A digit there would be typed into the person's words.
+ * Notes typed beside previews go to Claude with the answer, so a preview question is answered
+ * only once its notes field is seen empty (or showing exactly its hint). No field: refused.
  */
-function textRowIdle(form: QuestionForm, q: RequestQuestion): boolean {
-  if (previewLayout(q)) return true;
-  const row = rowOf(form, q.options.length + 1);
-  return !!row && !row.cursor && typeHint(row.text) && !row.below.length;
-}
+const notesClear = (form: QuestionForm, q: RequestQuestion) =>
+  !previewLayout(q) || notesEmpty(form.notes);
 const isChat = (row?: FormRow) => !!row && squash(row.text) === 'Chataboutthis';
 
+/** What a row shows of itself: a preview box drawn to its right (2.1.322) is not its text. */
+const ownText = (line: string) => line.replace(/\s{2,}[┌│└┐┘─].*$/, '');
+
 /**
- * The rows are this question's: one per option, then the text row (none beside previews), then
- * at most 2.1.296's "Chat about this"; a box on every option row exactly when it is multi-select.
+ * The row shows exactly this label: its first line and the lines that wrap on (a description
+ * may follow), or, where it is drawn cut (`…`), exactly the part before the cut.
+ */
+export function labelShown(row: FormRow, label: string): boolean {
+  const want = bare(label);
+  let shown = bare(ownText(row.text));
+  for (let k = 0; ; k++) {
+    if (shown === want) return true;
+    if (shown.length > 1 && shown.endsWith('…') && want.startsWith(shown.slice(0, -1))) return true;
+    if (k >= row.below.length || !want.startsWith(shown)) return false;
+    shown += bare(ownText(row.below[k]));
+  }
+}
+
+/**
+ * The rows are this question's: one per option showing that option's label in the call's
+ * order, then the text row (none beside previews), then at most 2.1.296's "Chat about this"; a
+ * box on every option row exactly when it is multi-select.
  */
 function shaped(form: QuestionForm, q: RequestQuestion): boolean {
   const n = q.options.length;
   const own = previewLayout(q) ? n : n + 1;
   const rows = form.rows;
   if (rows.length !== own && !(rows.length === own + 1 && isChat(rows[own]))) return false;
-  return rows.slice(0, n).every((row) => (row.checked !== undefined) === q.multiSelect);
+  return rows
+    .slice(0, n)
+    .every(
+      (row, i) =>
+        (row.checked !== undefined) === q.multiSelect && labelShown(row, q.options[i].label),
+    );
 }
+
+/** What the question's text row must show at a key. */
+type TextRow =
+  /** Nobody writing in it: the marker elsewhere, only its hint (any digit, →, Enter elsewhere). */
+  | 'idle'
+  /** The marker on it, only its hint, nothing wrapping on (right before the words go in). */
+  | 'placeholder'
+  /** The marker on it, showing exactly these words (right before Enter takes them). */
+  | { words: string };
+
+function textRowIs(form: QuestionForm, q: RequestQuestion, want: TextRow): boolean {
+  if (previewLayout(q)) return want === 'idle';
+  const row = rowOf(form, q.options.length + 1);
+  if (!row) return false;
+  if (want === 'idle') return !row.cursor && typeHint(row.text) && !row.below.length;
+  if (want === 'placeholder') return row.cursor && typeHint(row.text) && !row.below.length;
+  return row.cursor && bare([row.text, ...row.below].join('')) === bare(want.words);
+}
+
+/** Exactly the picked rows ticked: none missing, none other (the text row included). */
+const exactlyTicked = (form: QuestionForm, picks: number[]) =>
+  form.rows.every((row, i) => !!row.checked === picks.includes(i));
+/** Nothing ticked outside the picks (the text row included). */
+const ticksWithin = (form: QuestionForm, picks: number[]) =>
+  form.rows.every((row, i) => !row.checked || picks.includes(i));
 
 /** Validates the choice against the request before any key. */
 function checkChoice(r: QRequest, answers: QuestionAnswer[]) {
@@ -661,18 +746,11 @@ async function moveOn(s: Steps, r: QRequest, answers: QuestionAnswer[], qi: numb
     // (the person may have changed a box meanwhile).
     const a = answers[qi];
     const picks = 'options' in a ? [...new Set(a.options)] : [];
-    const onSubmit = (seen: Seen) => {
-      const f = s.question(qi)(seen);
-      return f && f.submitFocus && exactlyTicked(f, picks) ? f : null;
-    };
+    const onSubmit = s.preKey(qi, 'idle', (f) => f.submitFocus && exactlyTicked(f, picks));
     await s.until(onSubmit);
     await s.press('Enter', onSubmit);
   }
 }
-
-/** Exactly the picked rows ticked: none missing, none other (the text row included). */
-const exactlyTicked = (form: QuestionForm, picks: number[]) =>
-  form.rows.every((row, i) => !!row.checked === picks.includes(i));
 
 /**
  * Answers the form the way a person at the keyboard would, in the call's order: question by
@@ -705,35 +783,25 @@ export async function answerForm(
       throw new Stop('ambiguous');
     if (start.form.review || shownQuestion(start.form, r) !== 0) throw new Stop('partial');
     if (answeredTabs(start.form, r)?.some(Boolean)) throw new Stop('partial');
+    // Preflight, before any key: notes on every preview tab must be seen clear. Only the open
+    // tab's show; another tab's cannot be seen without leaving this one, so such a form is left
+    // to the terminal rather than answered halfway.
+    if (r.questions.some((q, qi) => qi > 0 && previewLayout(q))) throw new Stop('notes');
+    if (!notesClear(start.form, r.questions[0])) throw new Stop('notes');
     for (let qi = 0; qi < r.questions.length; qi++) {
       const q = r.questions[qi];
       const a = answers[qi];
-      const here = s.question(qi);
-      // Every digit: nobody writing in the text row right then (the digit would go into it).
-      const pick = (seen: Seen) => {
-        const f = here(seen);
-        return f && textRowIdle(f, q) ? f : null;
-      };
-      const form = await s.until(here);
-      if (!notesFree(form, q)) throw new Stop('notes');
-      if (!textRowIdle(form, q)) throw new Stop('partial');
+      const form = await s.until(s.question(qi));
+      if (!notesClear(form, q)) throw new Stop('notes');
+      if (!textRowIs(form, q, 'idle')) throw new Stop('partial');
       if ('other' in a) {
         const n = q.options.length + 1;
-        await s.press(digit(n), pick);
-        // The marker on the text row, and nothing typed there yet (else it would be added to).
-        const onText = (seen: Seen) => {
-          const f = here(seen);
-          return f && cursorOn(f, n) ? rowOf(f, n)! : null;
-        };
-        const row = await s.until(onText);
-        if (!typeHint(row.text) || row.below.length) throw new Stop('partial');
-        await s.type(a.other, onText);
-        // The row shows exactly the words (wrapping on below it), nothing more, nothing less.
-        const typed = (seen: Seen) => {
-          const f = here(seen);
-          const t = f && cursorOn(f, n) ? rowOf(f, n)! : null;
-          return t && bare([t.text, ...t.below].join('')) === bare(a.other) ? f : null;
-        };
+        await s.press(digit(n), s.preKey(qi, 'idle'));
+        // The marker on the text row, its hint only: then the words, then Enter once the row
+        // shows exactly them.
+        await s.until(s.preKey(qi, 'placeholder'));
+        await s.type(a.other, s.preKey(qi, 'placeholder'));
+        const typed = s.preKey(qi, { words: a.other });
         await s.until(typed);
         await s.press('Enter', typed);
         await moveOn(s, r, answers, qi);
@@ -744,36 +812,31 @@ export async function answerForm(
         const n = picks[0] + 1;
         if (previewLayout(q)) {
           // Beside previews a digit only moves: Enter picks the row it moved to.
-          await s.press(digit(n), pick);
-          const moved = (seen: Seen) => {
-            const f = here(seen);
-            return f && cursorOn(f, n) && notesFree(f, q) ? f : null;
-          };
+          await s.press(digit(n), s.preKey(qi, 'idle'));
+          const moved = s.preKey(qi, 'idle', (f) => cursorOn(f, n));
           await s.until(moved);
           await s.press('Enter', moved);
-        } else await s.press(digit(n), pick);
+        } else await s.press(digit(n), s.preKey(qi, 'idle'));
         await moveOn(s, r, answers, qi);
         continue;
       }
-      // Multi-select: nothing ticked beyond the picks (the text row included), or the person is
-      // choosing in the terminal; then a digit for each pick not ticked yet.
-      if (form.rows.some((row, i) => row.checked && !picks.includes(i))) throw new Stop('partial');
+      // Multi-select: each pick decided on the screen read right then — ticked already, nothing
+      // pressed; still off, its digit, and only while that box is still off and nothing outside
+      // the picks is ticked (someone choosing in the terminal).
+      if (!ticksWithin(form, picks)) throw new Stop('partial');
       for (const oi of picks) {
         const n = oi + 1;
-        if (rowOf(form, n)?.checked) continue;
-        await s.press(digit(n), pick);
-        await s.until((seen) => {
-          const f = here(seen);
-          return f && rowOf(f, n)?.checked ? true : null;
-        });
+        const now = await s.now(s.preKey(qi, 'idle', (f) => ticksWithin(f, picks)));
+        if (rowOf(now, n)?.checked) continue;
+        await s.press(
+          digit(n),
+          s.preKey(qi, 'idle', (f) => ticksWithin(f, picks) && rowOf(f, n)?.checked === false),
+        );
+        await s.until(s.preKey(qi, 'idle', (f) => !!rowOf(f, n)?.checked));
       }
       // Exactly the picked rows ticked, then on.
-      const exact = (seen: Seen) => {
-        const f = here(seen);
-        return f && exactlyTicked(f, picks) ? f : null;
-      };
-      const ticked = here(await s.look());
-      if (!ticked || !exact({ kind: 'form', form: ticked })) throw new Stop('unverified');
+      const exact = s.preKey(qi, 'idle', (f) => exactlyTicked(f, picks));
+      if (!exact(await s.look())) throw new Stop('unverified');
       await s.press('Right', exact);
       await moveOn(s, r, answers, qi);
     }
@@ -808,6 +871,7 @@ export const chatOffered = (form: QuestionForm, r: QRequest) =>
   !r.questions.some(previewLayout) &&
   !answeredTabs(form, r)?.some(Boolean) &&
   !form.rows.some((row) => row.checked) &&
+  textRowIs(form, r.questions[0], 'idle') &&
   !!chatRow(form, r);
 
 /** "Chat about this": only from a form nothing was chosen on, by the row's own digit. */
@@ -822,11 +886,13 @@ export async function answerChat(
     const start = await s.look();
     if (start.kind === 'unreadable') throw new Stop('unreadable');
     if (start.kind !== 'form' || start.form.review) throw new Stop('changed');
-    if (start.form.notes) throw new Stop('notes');
     if (r.questions.some(previewLayout) || !chatRow(start.form, r)) throw new Stop('bad-choice');
     if (!chatOffered(start.form, r)) throw new Stop('partial');
     const row = chatRow(start.form, r)!;
-    await s.press(digit(row.number), (seen) => seen.kind === 'form' && chatOffered(seen.form, r));
+    await s.press(
+      digit(row.number),
+      s.preKey(0, 'idle', (f) => chatOffered(f, r) && chatRow(f, r)?.number === row.number),
+    );
     return { status: 'submitted' };
   } catch (e) {
     if (e instanceof Stop) return { status: 'refused', reason: e.reason, pressed: s.pressed };

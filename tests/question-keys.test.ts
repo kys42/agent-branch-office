@@ -11,6 +11,8 @@ import {
   parseDialog,
   chatOffered,
   formShows,
+  labelShown,
+  notesEmpty,
   recordIn,
   recordedAnswers,
   reviewShows,
@@ -1447,8 +1449,9 @@ test('A lone single-select question: a review that comes is checked and submitte
 test('Preview notes: only the notes field under the preview box, read whole across its lines', () => {
   // The hint wrapped onto two lines in a narrow pane: no notes.
   const narrow = asForm(parseDialog(plainScreen('q322-preview-narrow')));
-  assert.equal(narrow.notes, '');
-  assert.equal(asForm(parseDialog(plainScreen('q322-preview-single'))).notes, '');
+  assert.equal(narrow.notes, 'press n to add notes');
+  assert.ok(notesEmpty(narrow.notes));
+  assert.ok(notesEmpty(asForm(parseDialog(plainScreen('q322-preview-single'))).notes));
   // Notes typed: all of them, the wrapped line too.
   const typed = asForm(
     parseDialog(
@@ -1457,7 +1460,8 @@ test('Preview notes: only the notes field under the preview box, read whole acro
       ]),
     ),
   );
-  assert.equal(typed.notes, '제목은굵게,본문은보통으로');
+  assert.equal(typed.notes, '제목은 굵게, 본문은 보통으로');
+  assert.ok(!notesEmpty(typed.notes));
   // An option's description saying "Notes:" is no notes field.
   const described = asForm(
     parseDialog(
@@ -1467,6 +1471,7 @@ test('Preview notes: only the notes field under the preview box, read whole acro
     ),
   );
   assert.equal(described.notes, undefined);
+  assert.ok(!notesEmpty(described.notes));
 });
 
 test('The review is split where its entries start their lines, never where a header’s words recur', async () => {
@@ -1514,4 +1519,120 @@ test('The record is compared with the call’s own words, not the request as sho
   // End to end: identified on screen, sent, and the record holds the label as written.
   const sent = await answer(input, [{ options: [0] }]);
   assert.match(message(sent.result), /에서 답했어요/);
+});
+
+// ── PR #531 review, round 3: one guard before every key ──────────────────────────────────────
+
+test('An old screen with the options in another order: no key, not even with the same rows', async () => {
+  const swapped = { ...ONE.questions[0], options: [...ONE.questions[0].options].reverse() };
+  const stale = await answer(ONE, [{ options: [1] }], () => {}, { drawn: [swapped] });
+  assert.ok(stale.result instanceof Error || /멈췄어요|반영되지/.test(message(stale.result)));
+  assert.deepEqual(stale.form.keys, []);
+  // Question 2 drawn in another order after question 1: stopped there.
+  const later = await answer(FOUR, ALL, () => {}, {
+    drawn: [DEPLOY, { ...CHECKS, options: [...CHECKS.options].reverse() }, CHANNEL, OWNER],
+  });
+  assert.deepEqual(later.form.keys, ['2']);
+  assert.equal(later.form.closed, false);
+});
+
+test('A label is shown exactly: whole, wrapped on, or exactly the part before its cut', () => {
+  const row = (text: string, below: string[] = []) => ({ number: 1, cursor: false, text, below });
+  assert.ok(labelShown(row('1. 한 번에 배포'.slice(3)), '한 번에 배포'));
+  assert.ok(labelShown(row('한 번에', ['배포', '모든 서버에 동시에']), '한 번에 배포'));
+  assert.ok(labelShown(row('단계적 배…'), '단계적 배포 (Recommended)'));
+  assert.ok(!labelShown(row('단계적 배포'), '한 번에 배포'));
+  assert.ok(!labelShown(row('단계적 배포 (Recommended)'), '단계적 배포'));
+  assert.ok(!labelShown(row('한 번…'), '단계적 배포'));
+  // A preview box drawn to the right is not the label's.
+  assert.ok(labelShown(row('왼쪽 정렬      ┌──────────┐'), '왼쪽 정렬'));
+});
+
+test('The text row: placeholder right before the paste, idle before every other key', async () => {
+  // Words appear on the text row right after its digit (someone typing): nothing pasted.
+  for (const edit of [
+    (x: Form348) => {
+      x.typed[0] = 'm';
+    },
+  ]) {
+    const r = await answer(ONE, [{ other: '직접 쓴 답' }], (f) => {
+      f.onKey = (x) => {
+        if (x.keys.length === 1) edit(x);
+      };
+    });
+    assert.deepEqual(typedKeys(r.form), ['3']);
+    assert.equal(r.form.closed, false);
+    assert.equal(r.form.typed[0], 'm');
+  }
+});
+
+test('Boxes are decided on the screen read right then: one ticked meanwhile is never pressed', async () => {
+  // The person ticks a box we are about to tick, at every read before our digit for it: that
+  // digit is never pressed (it would untick the box); we stop or carry on, never toggle it off.
+  for (const [box, after] of [
+    [1, 0],
+    [2, 1],
+  ] as const) {
+    let hit = 0;
+    for (let at = 1; at <= 12; at++) {
+      let ticked = false;
+      const r = await answer(ONE_MULTI, [{ options: [1, 2] }], (f) => {
+        f.onRead = (x, reads) => {
+          if (x.keys.length === after && reads === at) {
+            x.checked[0][box] = true;
+            ticked = true;
+          }
+        };
+      });
+      if (!ticked) continue;
+      hit++;
+      const ours = typedKeys(r.form).slice(after);
+      assert.ok(!ours.includes(String(box + 1)), `box ${box + 1}, read ${at}: ${ours}`);
+      assert.equal(r.form.checked[0][box], true);
+    }
+    assert.ok(hit >= 2, `box ${box + 1}: ${hit} reads`);
+  }
+});
+
+test('Chat is offered, and its digit pressed, only while nobody writes in the text row', () => {
+  const color = {
+    question: 'Pick a color',
+    header: 'Color',
+    multiSelect: false,
+    options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
+  };
+  const r = request({ questions: [color] });
+  assert.equal(chatOffered(asForm(parseDialog(styled('a2-q-open'))), r), true);
+  // The marker on the empty text row (about to type): not offered.
+  const focused = parseDialog(
+    variant('a2-q-open', [
+      ['❯ 1. Red', '  1. Red'],
+      ['  4. Type something.', '❯ 4. Type something.'],
+    ]),
+  );
+  assert.equal(chatOffered(asForm(focused), r), false);
+  // Words on it: not offered either.
+  assert.equal(chatOffered(asForm(parseDialog(plainScreen('a3-q-typed'))), r), false);
+});
+
+test('Notes: only an empty field or its exact hint is no notes; a "#" or no field at all is', () => {
+  const field = (text: string) =>
+    asForm(
+      parseDialog(
+        text === 'press n to add notes'
+          ? plainScreen('q322-preview-single')
+          : variant('q322-preview-single', [[/Notes: press n to add notes/, `Notes: ${text}`]]),
+      ),
+    ).notes;
+  assert.equal(field('#'), '#');
+  assert.ok(!notesEmpty(field('#')));
+  assert.ok(!notesEmpty(field('**')));
+  assert.ok(!notesEmpty(field('press n to add notes!')));
+  assert.ok(notesEmpty(field('press n to add notes')));
+  // No field drawn: not known to be empty.
+  const none = asForm(
+    parseDialog(variant('q322-preview-single', [[/ *Notes: press n to add notes\n/, '\n']])),
+  );
+  assert.equal(none.notes, undefined);
+  assert.ok(!notesEmpty(none.notes));
 });
