@@ -682,6 +682,66 @@ test('Signal files: a private folder, the file’s end read, old ones of ended s
   }
 });
 
+test('#542: a signal file that cannot be read now is not "nothing told": the confirmed dialog is kept a while', async () => {
+  const data = await mkdtemp(path.join(os.tmpdir(), 'office-signals-fail-'));
+  const A = '11111111-1111-4111-8111-111111111111';
+  try {
+    const builtin = new TermBuiltin({ dataDir: data, platform: 'darwin' });
+    // No file at all: nothing told (null). Not readable (EACCES here; EMFILE, EIO alike): throws.
+    assert.equal(await builtin.signals('ao-none'), null);
+    const file = builtin.signalsFile('ao-1');
+    await writeFile(
+      file,
+      `v2 "session_id":"${A}" "hook_event_name":"PreToolUse" "tool_name":"Bash" "tool_use_id":"ta"\n` +
+        `v2 "session_id":"${A}" "hook_event_name":"PermissionRequest" "tool_name":"Bash"\n`,
+    );
+    chmodSync(file, 0o000);
+    await assert.rejects(builtin.signals('ao-1'), { code: 'EACCES' });
+    chmodSync(file, 0o600);
+    // The watcher reading it: confirmed, then one look where the file cannot be opened.
+    let now = 0;
+    const reports: string[][] = [];
+    const dialogs = new LiveDialogs({
+      sessions: async () => ['ao-1'],
+      signals: (id) => builtin.signals(id),
+      adapters: () => [
+        {
+          provider: 'claude',
+          adapter: {
+            ...claudeCodePrompts,
+            target: async () =>
+              ({
+                confirmed: async () => ({ kind: 'open', call: { callId: 'ta', tool: 'Bash' } }),
+              }) as never,
+          },
+        },
+      ],
+      conversation: async (provider, nativeId) => ({
+        id: 'claude:a',
+        provider,
+        nativeId,
+        sourcePath: '/a.jsonl',
+      }),
+      report: async (list) => reports.push(list.map((r) => r.callId)),
+      now: () => now,
+    });
+    assert.equal((await dialogs.look()).length, 1);
+    chmodSync(file, 0o000);
+    now += 1000;
+    assert.equal((await dialogs.look()).length, 1, 'kept: the file was not read');
+    chmodSync(file, 0o600);
+    now += 1000;
+    assert.equal((await dialogs.look()).length, 1);
+    assert.deepEqual(reports, [['ta']], 'the card never went away');
+    // Gone (ENOENT): nothing told, dropped at once.
+    await rm(file);
+    now += 1;
+    assert.deepEqual(await dialogs.look(), []);
+  } finally {
+    await rm(data, { recursive: true, force: true });
+  }
+});
+
 const parsed = (screen: HeadlessScreen) => new Promise<void>((r) => screen.whenParsed(r));
 
 test('The daemon’s screen read gives each row’s exact width in cells', async () => {

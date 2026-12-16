@@ -66,6 +66,7 @@ import {
   localizeNotice,
   noticeCandidates,
   noticeContentVersion,
+  confirmedRequest,
   requestClosedAt,
   unreadNoticeCount,
 } from '../src/shared/notices.js';
@@ -923,9 +924,11 @@ export class OfficeStore {
           e.lifecycle === 'aborted',
       )
       .at(-1)?.at;
+    // The call whose dialog is open for sure (#537) is resolved by its own result alone.
+    const confirmed = confirmedRequest(s)?.id;
     if (resumed)
       for (const n of io.before(resumed))
-        if (!n.resolvedAt && ['attention', 'error'].includes(n.kind))
+        if (!n.resolvedAt && ['attention', 'error'].includes(n.kind) && n.eventId !== confirmed)
           io.put({ ...n, resolvedAt: resumed });
     // A request that is no longer open resolves its own cue: answered (its result), moved past,
     // or no longer waiting live (a permission prompt that was approved). Requests outside the
@@ -936,6 +939,13 @@ export class OfficeStore {
       if (!request || open.has(n.eventId)) continue;
       const resolvedAt = requestClosedAt(s.events, request) ?? now;
       io.put({ ...n, resolvedAt });
+    }
+    // Confirmed open (#537): a cue resolved meanwhile (by words written after the call, before the
+    // dialog was confirmed) calls again. Its content did not change, so nothing above rewrote it.
+    if (confirmed) {
+      const cue = all.find((n) => n.kind === 'attention' && n.eventId === confirmed);
+      const old = cue && io.get(cue.id);
+      if (old && old.resolvedAt != null) io.put({ ...old, resolvedAt: null });
     }
     io.setCursor(Math.max(cursor ?? 0, s.updatedAt));
   }

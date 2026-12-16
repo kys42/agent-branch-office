@@ -1,5 +1,5 @@
 import type { InputRequest, OfficeEvent, Session } from './types';
-import { isOpenRequest } from './notices';
+import { confirmedRequest, isOpenRequest } from './notices';
 import { m } from './i18n';
 
 /** An open request for input that says what it asks. */
@@ -16,8 +16,8 @@ export type AskingEvent = OfficeEvent & { request: InputRequest };
 const ASKING_TOOL = /AskUserQuestion|request_user_input|ExitPlanMode/;
 
 /** The request an open request-input call asks (none: it says nothing answerable). */
-function asking(events: OfficeEvent[], e: OfficeEvent): AskingEvent | undefined {
-  if (e.kind !== 'tool' || e.intent !== 'request-input' || !isOpenRequest(events, e)) return;
+function asking(s: Pick<Session, 'events' | 'openCall'>, e: OfficeEvent): AskingEvent | undefined {
+  if (!isOpenRequest(s, e)) return;
   if (e.request) return e as AskingEvent;
   if (e.tool && !ASKING_TOOL.test(e.tool))
     return { ...e, request: { kind: 'permission', tool: e.tool } };
@@ -32,11 +32,11 @@ function asking(events: OfficeEvent[], e: OfficeEvent): AskingEvent | undefined 
  */
 export function openRequest(s: Pick<Session, 'events' | 'openCall'>): AskingEvent | undefined {
   if (s.openCall) {
-    const call = s.events.findLast((e) => e.kind === 'tool' && e.callId === s.openCall);
-    return call && asking(s.events, call);
+    const call = confirmedRequest(s);
+    return call && asking(s, call);
   }
   for (let i = s.events.length - 1; i >= 0; i--) {
-    const found = asking(s.events, s.events[i]);
+    const found = asking(s, s.events[i]);
     if (found) return found;
   }
   return undefined;

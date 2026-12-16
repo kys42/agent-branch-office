@@ -41,9 +41,23 @@ export function requestClosedAt(events: OfficeEvent[], request: OfficeEvent): nu
       closed = Math.min(closed ?? e.at, e.at);
   return closed;
 }
-/** A request for input that nobody has answered yet: the only kind that calls for attention. */
-export const isOpenRequest = (events: OfficeEvent[], e: OfficeEvent) =>
-  e.kind === 'tool' && e.intent === 'request-input' && requestClosedAt(events, e) === undefined;
+/**
+ * A request for input that nobody has answered yet: the only kind that calls for attention. The
+ * call whose dialog is open for sure (`openCall`, #537) waits until its own result, whatever
+ * follows it (an explanation written after the call, other calls); any other request until
+ * `requestClosedAt` (its result, or a later message or turn boundary).
+ */
+export function isOpenRequest(s: Pick<Session, 'events' | 'openCall'>, e: OfficeEvent): boolean {
+  if (e.kind !== 'tool' || e.intent !== 'request-input') return false;
+  if (s.openCall && e.callId === s.openCall) return !s.events.some((r) => isResultOf(r, e));
+  return requestClosedAt(s.events, e) === undefined;
+}
+/** The call whose dialog is open for sure (`openCall`), while it waits; undefined otherwise. */
+export const confirmedRequest = (s: Pick<Session, 'events' | 'openCall'>) => {
+  if (!s.openCall) return undefined;
+  const call = s.events.findLast((e) => e.kind === 'tool' && e.callId === s.openCall);
+  return call && isOpenRequest(s, call) ? call : undefined;
+};
 /**
  * Notice candidates in canonical wording; readers show them through `localizeNotice`. A request
  * for input is a candidate only while it is open: an answered one (e.g. every past plan approval
@@ -65,7 +79,7 @@ export function noticeCandidates(s: Session, now = Date.now(), bootstrap = false
   for (const e of events.sort((a, b) => a.at - b.at)) {
     const category = conversationKind(e);
     const kind: NoticeKind | null =
-      category !== 'work' ? category : isOpenRequest(s.events, e) ? 'attention' : null;
+      category !== 'work' ? category : isOpenRequest(s, e) ? 'attention' : null;
     if (!kind) continue;
     const text =
       kind === 'attention' ? canonical().shared.notice.attention : messageExcerpt(e.text, 800);
