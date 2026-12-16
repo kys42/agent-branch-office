@@ -21,6 +21,7 @@ import {
   type ProcessTree,
   type SleepFile,
   type SleptSession,
+  type WakeOptions,
 } from '../desktop/term-sleep.js';
 import {
   builtinSleepMinutes,
@@ -387,6 +388,7 @@ function sleeper(
   let now = NOW;
   const killed: string[] = [];
   const resumed: SleptSession[] = [];
+  const wakeOptions: (WakeOptions | undefined)[] = [];
   let sessions = over.sessions ?? [stats({ id: 'ao-1', createdAt: NOW - 90 * MIN })];
   let shown = new Set<string>();
   const store = new SleepStore(memoryFile());
@@ -436,12 +438,13 @@ function sleeper(
       );
       return true;
     },
-    resume: async (r) => (resumed.push(r), 'ao-new'),
+    resume: async (r, options) => (resumed.push(r), wakeOptions.push(options), 'ao-new'),
     store,
     now: () => now,
   });
   return {
     s,
+    wakeOptions,
     freshLooks,
     killed,
     resumed,
@@ -495,10 +498,12 @@ test('지금 재우기 and 깨우기: asleep now, then resumed once and forgotte
     t.s.sleep('nope'),
     (e: unknown) => e instanceof SleepError && e.code === 'gone',
   );
-  assert.equal(await t.s.wake('ao-1'), 'ao-new');
+  assert.equal(await t.s.wake('ao-1', { unattended: true }), 'ao-new');
   assert.equal(t.resumed.length, 1);
   assert.equal(t.resumed[0].provider, 'claude');
   assert.equal(t.s.has('ao-1'), false);
+  // Its options reach the resume (#528: unattended, nothing asked).
+  assert.deepEqual(t.wakeOptions, [{ unattended: true }]);
   await assert.rejects(
     t.s.wake('ao-1'),
     (e: unknown) => e instanceof SleepError && e.code === 'gone',

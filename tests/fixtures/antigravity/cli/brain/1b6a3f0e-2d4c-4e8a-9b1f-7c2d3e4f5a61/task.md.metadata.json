@@ -1,1 +1,5 @@
-{"artifactType":"ARTIFACT_TYPE_TASK","summary":"Checklist for the health check endpoint","updatedAt":"2026-11-30T10:00:59.123456789Z"}
+{
+  "artifactType": "ARTIFACT_TYPE_TASK",
+  "summary": "Checklist for the health check endpoint",
+  "updatedAt": "2026-11-30T10:00:59.123456789Z"
+}

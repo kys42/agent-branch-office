@@ -1333,6 +1333,8 @@
   position: relative;
 }
 .brief-drawer {
+  /* Beside the card element (not inside it), over the card window. */
+  position: fixed;
   top: 0;
   bottom: 0;
   left: 0;
@@ -1348,6 +1350,49 @@
     transform: translateX(-10px);
   }
 }
+/* A desktop card (#500): the window grew beside the card, so the brief is a panel of its own next
+   to it, the card untouched. The pointer widens it from its outer edge. */
+.brief-drawer.brief-at-left,
+.brief-drawer.brief-at-right {
+  position: fixed;
+  max-width: none;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  box-shadow: none;
+}
+.brief-drawer.brief-at-left {
+  left: 0;
+}
+.brief-drawer.brief-at-right {
+  right: 0;
+  left: auto;
+  animation-name: brief-in;
+}
+/* A dialog of the card (its pet, its desk) comes above the brief panel beside or over it, and
+   the brief waits until it closes. */
+.dock-card:has(.modal-backdrop) {
+  z-index: 60;
+}
+body:has(.dock-card .modal-backdrop) .brief-side {
+  pointer-events: none;
+  opacity: 0.55;
+}
+/* The card's toast, over the card and the brief alike. */
+.dock-card-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  pointer-events: none;
+}
+.brief-over-note {
+  margin: 0 0 10px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
 .brief-resize {
   position: absolute;
   top: 0;
@@ -1362,6 +1407,13 @@
 }
 .brief-drawer .brief-resize {
   right: -3px;
+}
+.brief-drawer.brief-at-left .brief-resize {
+  left: 6px;
+  right: auto;
+}
+.brief-drawer.brief-at-right .brief-resize {
+  right: 6px;
 }
 .brief-resize:hover,
 .brief-resize:focus-visible {

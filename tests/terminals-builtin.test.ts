@@ -12,6 +12,7 @@ import {
   parseProcessEnv,
   promptHost,
   sendToTerminal,
+  submitTerminalDraft,
   terminalTarget,
   type LiveTerminal,
   type RunOptions,
@@ -358,6 +359,54 @@ test('a suspended Claude or a draft in the box gets nothing typed', async () => 
     assert.deepEqual(drafted.writes, []);
     const inspected = await inspectTerminalDraft(liveD, undefined, d.deps);
     assert.equal(inspected?.draft, 'my draft');
+  });
+});
+
+test('Send as is in the built-in terminal: a box that lets go late is waited for (#508)', async () => {
+  const draft = 'ㅇㅇ 그걸로 문서 다시 써줘';
+  /** The draft sits in the box; after Enter it stays drawn for `late` reads (never: Infinity). */
+  const boxed = (late: number) => {
+    let held = draft;
+    let since = -1;
+    const fake = fakeBuiltin({
+      screen: () => {
+        if (since >= 0 && since++ >= late) held = '';
+        return claudeScreen(held);
+      },
+    });
+    const write = fake.builtin.write.bind(fake.builtin);
+    fake.builtin.write = async (id, data) => {
+      await write(id, data);
+      if (data === '\r') since = 0;
+    };
+    return fake;
+  };
+  const clocked = (deps: TerminalDeps) => {
+    let clock = 0;
+    deps.wait = async (ms) => void (clock += ms);
+    deps.now = () => clock;
+    return deps;
+  };
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    // The reported case: still drawn for well past the old three reads, then taken. Sent.
+    const fake = boxed(10);
+    const { deps } = fakeDeps(dir, fake.builtin);
+    const live = (await locateTerminal(SESSION, { deps, fresh: true }))!;
+    const result = await submitTerminalDraft(live, draft, clocked(deps));
+    assert.equal(result.status, 'sent');
+    assert.equal(result.status === 'sent' && result.message, '내장 터미널 proj에 보냈어요');
+    assert.deepEqual(fake.writes, ['\r'], 'Enter only, once: nothing typed or deleted');
+  });
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    // Never taken: one Enter, then the old message.
+    const fake = boxed(Infinity);
+    const { deps } = fakeDeps(dir, fake.builtin);
+    const live = (await locateTerminal(SESSION, { deps, fresh: true }))!;
+    await assert.rejects(
+      submitTerminalDraft(live, draft, clocked(deps)),
+      /내장 터미널 proj에 Enter를 눌렀지만 입력창에 같은 글이 그대로예요/,
+    );
+    assert.deepEqual(fake.writes, ['\r']);
   });
 });
 

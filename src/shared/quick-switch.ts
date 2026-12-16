@@ -1,4 +1,36 @@
-import type { Preferences } from './types';
+import type { Preferences, Session } from './types';
+import { isHelper } from './residents';
+
+/**
+ * Whether the quick switch lists a session for an already normalized query. Before typing it is
+ * the person's way back to what they were working in: the main sessions only — a helper another
+ * session started (a Claude Code subagent or agent-team member, a Codex sub-agent, any child
+ * run: `isHelper`) is reached through its parent and would crowd the recent list while it works.
+ * Once a search is typed, a helper it matches is listed like anyone else. `helpers`: the ids
+ * counted as helpers (`quickSwitchHelpers`); without it, the session's own relation decides.
+ */
+export function quickSwitchLists(session: Session, q: string, helpers?: ReadonlySet<string>) {
+  if (q) return true;
+  return helpers ? !helpers.has(session.id) : !isHelper(session);
+}
+
+/**
+ * The quick switch's colleagues (one per actor, as the dock draws them) that are helpers only.
+ * A colleague grouped from several runs is drawn by whichever is busiest, a working child run
+ * too: it stays a main session as long as any run it stands for is one, else its main
+ * conversation would leave the recent list with it.
+ */
+export function quickSwitchHelpers(residents: readonly Session[], sessions: readonly Session[]) {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const helpers = new Set<string>();
+  for (const r of residents) {
+    if (!isHelper(r)) continue;
+    const runs = r.resident?.sessionIds ?? [];
+    if (runs.some((id) => id !== r.id && byId.has(id) && !isHelper(byId.get(id)!))) continue;
+    helpers.add(r.id);
+  }
+  return helpers;
+}
 
 /**
  * The quick switch's global shortcut (#466), as an Electron accelerator. ⌥⌘K on macOS

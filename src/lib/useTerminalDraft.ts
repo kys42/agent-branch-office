@@ -30,6 +30,12 @@ export function useTerminalDraft(
   const refreshRef = useRef<() => void>(() => {});
   /** The view on screen, as the poll last compared it (a submit's own answer counts too). */
   const last = useRef<ComposerDraftView | null>(null);
+  /**
+   * The next read keeps the notice even if the box no longer shows the draft: a failed [Send as
+   * is] says why (e.g. not confirmed, the screen unreadable), and the refresh right after it must
+   * not take that away (#508). Later changes clear it as usual.
+   */
+  const keepNotice = useRef(false);
   const latest = useRef(options);
   latest.current = options;
   const on = active && !!id && !!api.composerDraft;
@@ -66,10 +72,12 @@ export function useTerminalDraft(
       if (!valid) return;
       const changed = !sameDraftView(last.current, next);
       last.current = next;
+      const keep = keepNotice.current;
+      keepNotice.current = false;
       if (changed) {
         setView(next);
-        // The text a refusal was about is gone: so is the note.
-        if (next.kind !== 'draft') setNotice('');
+        // The text a refusal was about is gone: so is the note (not a failure's, at once).
+        if (next.kind !== 'draft' && !keep) setNotice('');
       }
       delay = nextDraftDelay(delay, changed, next);
       if (again) {
@@ -125,6 +133,7 @@ export function useTerminalDraft(
       }
     } catch (e) {
       setNotice((e as Error).message);
+      keepNotice.current = true;
     } finally {
       setSubmitting(false);
       refresh();

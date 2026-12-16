@@ -1,9 +1,19 @@
 import { app, BrowserWindow, globalShortcut, screen, type WebContents } from 'electron';
-import type { QuickSwitchStatus } from '../src/shared/types.js';
+import type { QuickSwitchContext, QuickSwitchStatus } from '../src/shared/types.js';
 import { cardActivatesApp } from '../src/shared/card-windows.js';
+import { cardFocusLine, cardReadOutcome } from '../src/shared/card-focus.js';
+import type { SwitchCommand } from '../src/shared/palette-commands.js';
 import { floatLayer } from '../src/shared/popup-window.js';
 import { quickSwitchBounds, quickSwitchWanted } from '../src/shared/quick-switch.js';
-import { otherWindows } from './card-windows.js';
+import { otherWindows, type KeyboardAsk } from './card-windows.js';
+import { writeCardFocusLog } from './card-focus-log.js';
+import {
+  foregroundChanges,
+  lastSpacesReading,
+  readSpaces,
+  recentSpaces,
+  spaceGeneration,
+} from './spaces.js';
 import { quiet } from './quiet.js';
 import { dropAppMenu } from './window-style.js';
 
@@ -13,7 +23,12 @@ import { dropAppMenu } from './window-style.js';
  * card. It opens on the display under the pointer, in the middle, on the Space on screen (it is on
  * every Space, so showing it never moves the screen), and takes the keys at once: the app is
  * activated as a card panel is (`cardActivatesApp`), only when that cannot switch the Space to the
- * big office's. Losing the focus puts it away; it is kept hidden for the next time.
+ * big office's — read from the window server when only an old guess holds it back, as a card
+ * does. Losing the focus puts it away; it is kept hidden for the next time.
+ *
+ * A choice hands the keys to the card before this window goes (`select`): the app stays active
+ * all the way, so the first letters typed land in the card's message box, never in the app
+ * behind.
  */
 export class QuickSwitchWindow {
   private window: BrowserWindow | null = null;
@@ -23,6 +38,16 @@ export class QuickSwitchWindow {
   private hideTimer?: ReturnType<typeof setTimeout>;
   private ready = false;
   private showWhenReady = false;
+  /** Times the window lost the focus: a reading that comes back after one is moot. */
+  private blurs = 0;
+  private handoffTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * Counts choices, opens, closes and lost focus: a choice stands (its card may take the keys, its
+   * handoff may put this window away) only while nothing of these came after it.
+   */
+  private selection = 0;
+  /** The last choice handed over to its card (not put away by the person). */
+  private handed = 0;
 
   constructor(
     private options: {
@@ -30,8 +55,18 @@ export class QuickSwitchWindow {
       preload: string;
       secure: (window: BrowserWindow) => void;
       watch: (window: BrowserWindow) => void;
-      /** The person chose a session: open it as the dock would. */
-      choose: (id: string) => void;
+      /**
+       * The person chose a session: open it as the dock would, telling `ask.handoff` once its card
+       * is the key window (at once when nothing is left to wait for).
+       */
+      choose: (id: string, ask: KeyboardAsk) => void;
+      /**
+       * The person chose a command (`SWITCH_COMMANDS`; `value`: what a toggle is set to): run it;
+       * rejects when it failed.
+       */
+      command: (id: SwitchCommand, value?: boolean) => Promise<void>;
+      /** What the switch window's commands depend on, sent with each open. */
+      context: () => QuickSwitchContext;
       dismissed: () => void;
       /** Whether the shortcut is held changed (Settings shows a refused binding). */
       changed?: (status: QuickSwitchStatus) => void;
@@ -119,6 +154,8 @@ export class QuickSwitchWindow {
 
   open() {
     if (quiet) return;
+    this.selection++;
+    clearTimeout(this.handoffTimer);
     clearTimeout(this.hideTimer);
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const bounds = quickSwitchBounds(display.workArea);
@@ -166,6 +203,10 @@ export class QuickSwitchWindow {
     });
     // The person went to another window or app: put away (not at once, a show can blur on its way).
     w.on('blur', () => {
+      this.blurs++;
+      // A card still loading for the last choice no longer takes the keys: the person went to
+      // another window (the chosen card becoming key asked before this).
+      this.selection++;
       clearTimeout(this.hideTimer);
       this.hideTimer = setTimeout(() => {
         if (!w.isDestroyed() && !w.isFocused()) w.hide();
@@ -193,28 +234,111 @@ export class QuickSwitchWindow {
     if (w.isDestroyed()) return;
     // Keys reach a panel only while its app is active; activating never moves the screen to
     // another Space here (the same test as a card's).
-    if (process.platform === 'darwin' && cardActivatesApp('off', otherWindows(w)))
-      app.focus({ steal: true });
-    w.webContents.send('office:quick-switch');
+    // A reading of the window server taken a moment ago counts (`recentSpaces`); held back by an
+    // old guess alone, it reads now and activates once nothing is on another Space — warming the
+    // reading the chosen card goes by as well.
+    if (process.platform === 'darwin') {
+      if (cardActivatesApp('off', otherWindows(w, recentSpaces()))) app.focus({ steal: true });
+      else if (!app.isActive()) this.activateOnceRead(w);
+    }
+    w.webContents.send('office:quick-switch', this.options.context());
     w.show();
     w.focus();
     w.webContents.focus();
   }
+  context() {
+    return this.options.context();
+  }
+  /** macOS: as a card does (`CardWindows.activateOnceRead`), for the switch window. */
+  private activateOnceRead(w: BrowserWindow) {
+    const mark = { space: spaceGeneration(), foreground: foregroundChanges(), blurs: this.blurs };
+    void readSpaces().then((listed) => {
+      if (w.isDestroyed()) return;
+      // Moot as a card's ask is (`cardMoot`): the person left (a Space change, another app, the
+      // window lost the focus it had), or another of the app's windows is key. A first focus that
+      // never took (the app not active) is what this reading is for: not moot.
+      const left =
+        spaceGeneration() !== mark.space ||
+        foregroundChanges() !== mark.foreground ||
+        this.blurs !== mark.blurs;
+      const key = BrowserWindow.getFocusedWindow();
+      const outcome = cardReadOutcome({
+        listed: !!listed,
+        moot: left ? 'left' : key && key !== w ? 'other-key' : null,
+        appActive: app.isActive(),
+        visible: w.isVisible(),
+        activates: !!listed && cardActivatesApp('off', otherWindows(w, listed)),
+      });
+      const reading = lastSpacesReading();
+      writeCardFocusLog(
+        cardFocusLine('read', Date.now(), null, {
+          window: w.id,
+          via: 'switch',
+          switchWindow: true,
+          read: {
+            outcome,
+            status: reading?.status ?? 'none',
+            ms: reading?.ms ?? 0,
+            windows: reading?.ids?.length ?? null,
+          },
+        }),
+      );
+      if (outcome !== 'activated') return;
+      app.focus({ steal: true });
+      w.focus();
+      w.webContents.focus();
+    });
+  }
 
   close() {
+    this.selection++;
+    clearTimeout(this.handoffTimer);
     clearTimeout(this.hideTimer);
     this.showWhenReady = false;
     const w = this.window;
     if (w && !w.isDestroyed() && w.isVisible()) w.hide();
   }
 
+  /**
+   * The card first, then this window goes: the card becomes key while the app is still active
+   * from this window, so no moment passes with no window of the app holding the keys (when the
+   * app could stop being the one the keys go to).
+   */
   select(id: string) {
-    this.close();
-    this.options.choose(id);
+    this.showWhenReady = false;
+    clearTimeout(this.handoffTimer);
+    const mine = ++this.selection;
+    const wanted = () => this.selection === mine;
+    // Only this choice's own handoff puts the window away: not one for an earlier choice, nor
+    // once the window was opened again or closed since.
+    const handoff = () => {
+      if (!wanted()) return;
+      this.handed = mine;
+      this.close();
+    };
+    // A card that never comes (its window failed to load) does not keep this window up.
+    this.handoffTimer = setTimeout(handoff, 10_000);
+    this.options.choose(id, {
+      handoff,
+      wanted,
+      cancelled: () => !wanted() && this.handed !== mine,
+      owns: (window) => !!this.window && window === this.window,
+    });
+  }
+  /**
+   * A command from the list (settings, the dock's looks…): run, then this window goes. One that
+   * failed (a setting not saved) rejects with this window still up to say so.
+   */
+  async command(id: SwitchCommand, value?: boolean) {
+    const mine = ++this.selection;
+    await this.options.command(id, value);
+    // Not when the window was closed and opened again meanwhile (a slow save).
+    if (this.selection === mine) this.close();
   }
 
   dispose() {
     this.unregister();
+    clearTimeout(this.handoffTimer);
     clearTimeout(this.hideTimer);
     if (this.window && !this.window.isDestroyed()) this.window.destroy();
     this.window = null;

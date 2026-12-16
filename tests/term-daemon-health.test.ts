@@ -10,6 +10,7 @@ import {
   type HandoverDeps,
 } from '../desktop/term-handover.js';
 import { TermHealth } from '../desktop/term-health.js';
+import { LaunchAttentionError } from '../desktop/launch/attention.js';
 import {
   DaemonControl,
   daemonPids,
@@ -632,6 +633,33 @@ test('on ask, a launch into a protected folder asks: cancel leaves the launch', 
   await c.control.preflight(
     { kind: 'new', provider: 'claude', cwd: `${HOME}/Desktop/x` } as never,
     c.ask,
+  );
+  assert.deepEqual(c.calls, []);
+});
+
+test('a launch nobody watches (#528) into a protected folder asks nothing and hands nothing over', async () => {
+  for (const mode of ['auto', 'ask'] as const) {
+    const c = control({ mode });
+    await assert.rejects(
+      c.control.preflight(
+        {
+          kind: 'resume',
+          provider: 'claude',
+          cwd: `${HOME}/Documents/app`,
+          unattended: true,
+        } as never,
+        null,
+      ),
+      (error) => error instanceof LaunchAttentionError,
+    );
+    assert.deepEqual(c.asked, []);
+    assert.deepEqual(c.calls, []);
+  }
+  // Elsewhere it goes ahead as usual.
+  const c = control();
+  await c.control.preflight(
+    { kind: 'resume', provider: 'claude', cwd: `${HOME}/work/app`, unattended: true } as never,
+    null,
   );
   assert.deepEqual(c.calls, []);
 });

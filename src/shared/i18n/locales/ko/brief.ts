@@ -7,6 +7,9 @@ export const brief: Messages['brief'] = {
     expand: '세션 브리핑 열기',
     collapse: '세션 브리핑 닫기',
     resize: '세션 브리핑 너비 조절',
+    overNote:
+      '화면 양옆에 자리가 없어 카드 위에 띄웠어요. 카드 한쪽에 자리를 두고 브리핑을 다시 열면 옆에 나란히 열려요.',
+    overNoteFixed: '이 화면 환경에서는 카드 창을 옆으로 넓힐 수 없어 카드 위에 띄웠어요.',
     refresh: '지금 갱신',
     refreshing: '갱신 중…',
     updated: (ago) => `${ago} 갱신`,

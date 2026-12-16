@@ -30,6 +30,7 @@ import { api } from '../lib/api';
 import { useOutputs } from '../lib/useOutputs';
 import { useSessionBrief } from '../lib/useSessionBrief';
 import { BRIEF_WIDTH, useBriefPanel, type BriefPlacement } from '../lib/useBriefPanel';
+import { CARD_BRIEF_GAP } from '../shared/card-brief';
 import { OutputChips } from './Outputs';
 import { WebLink } from './WebLink';
 
@@ -92,16 +93,25 @@ export function BriefSide({
   });
   const { t } = useI18n();
   const b = t.brief;
-  const drag = useRef<{ x: number; width: number } | null>(null);
+  // The drag keeps the way it measured from its start, even if the panel moves side meanwhile.
+  const drag = useRef<{ x: number; width: number; screen: boolean; grows: number } | null>(null);
   if (!open) return null;
   const running = !!view?.running;
   const brief = view?.brief ?? null;
+  // A desktop card (#500): beside the card (the window grew to that side) or, with no room on
+  // either side of the screen, over its left side as a drawer.
+  const side = panel.side;
+  const outer = side === 'left' || side === 'right';
+  // Which way of the pointer widens the panel: away from the card it sits beside. In the card
+  // window the pointer is followed on the screen, since the window itself moves as it grows.
+  const grows = placement === 'beside' || side === 'left' ? -1 : 1;
   return (
     <aside
-      className={`brief-side brief-${placement}`}
-      style={{ width: panel.width }}
+      className={`brief-side brief-${placement}${outer ? ` brief-at-${side}` : ''}`}
+      style={{ width: outer ? panel.width - CARD_BRIEF_GAP : panel.width }}
       aria-label={b.panel.title}
       data-session-brief={session.id}
+      data-brief-side={side ?? undefined}
     >
       <div
         className="brief-resize"
@@ -110,20 +120,24 @@ export function BriefSide({
         aria-label={b.panel.resize}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { x: e.clientX, width: panel.width };
+          // A desktop card's whole gesture is on the screen: the window may move as the brief
+          // grows, or move beside the card partway through.
+          const screen = side !== null;
+          drag.current = { x: screen ? e.screenX : e.clientX, width: panel.width, screen, grows };
         }}
         onPointerMove={(e) => {
-          if (!drag.current) return;
-          const dx = e.clientX - drag.current.x;
-          panel.setWidth(drag.current.width + (placement === 'beside' ? -dx : dx));
+          const d = drag.current;
+          if (!d) return;
+          const dx = (d.screen ? e.screenX : e.clientX) - d.x;
+          panel.setWidth(d.width + d.grows * dx);
         }}
         onPointerUp={() => (drag.current = null)}
         onPointerCancel={() => (drag.current = null)}
         onKeyDown={(e) => {
-          const step = e.key === 'ArrowLeft' ? 16 : e.key === 'ArrowRight' ? -16 : 0;
+          const step = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
           if (!step) return;
           e.preventDefault();
-          panel.setWidth(panel.width + (placement === 'beside' ? step : -step));
+          panel.setWidth(panel.width + grows * step);
         }}
         tabIndex={0}
         aria-valuemin={BRIEF_WIDTH.min}
@@ -153,6 +167,11 @@ export function BriefSide({
         </button>
       </header>
       <div className="brief-side-body">
+        {side === 'over' && (
+          <p className="brief-over-note" role="note">
+            {panel.beside ? b.panel.overNote : b.panel.overNoteFixed}
+          </p>
+        )}
         {running && (
           <p className="brief-running" role="status">
             <RefreshCw size={12} className="spin" /> {b.panel.refreshing}

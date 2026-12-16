@@ -1,8 +1,8 @@
 # macOS DMG 배포
 
-개발용 **preview**와 **Developer ID 서명·Apple 공증** 경로를 분리한다. `package:dmg`는 서명·공증 경로이며, preview는 `package:preview` / `package:dmg:preview`로만 명시해서 실행한다. 내부 `package` 명령은 서명 모드가 없으면 실패한다. 서명/공증 실패 시 preview로 대체하지 않는다. 빌드는 사용자 세션이나 인증 파일을 포함하지 않는다. 자동 업데이트와 공개 게시는 별도 작업이다.
+개발용 **preview**와 **Developer ID 서명·Apple 공증** 경로를 분리한다. `package:dmg`는 서명·공증 경로이며, preview는 `package:preview` / `package:dmg:preview`로만 명시해서 실행한다. 내부 `package` 명령은 서명 모드가 없으면 실패한다. 서명/공증 실패 시 preview로 대체하지 않는다. 빌드는 사용자 세션이나 인증 파일을 포함하지 않는다. GitHub Release 공개 게시는 서명 workflow의 `publish` job이 맡고([업데이트 채널과 Release 게시](#업데이트-채널과-release-게시)), 설치된 앱을 자동으로 교체하지는 않는다.
 
-설치 앱은 사무실을 열 때 프로세스당 한 번 GitHub의 최신 정식 릴리스를 조회한다. `package.json` 버전을 올려 빌드하고 해당 설치 파일을 붙인 GitHub Release(태그 예: `v0.2.0`)를 정식으로 게시해야 이전 버전에 안내가 뜬다. 커밋·CI 산출물·초안·프리릴리스는 알림 대상이 아니다. 알림은 공식 릴리스 페이지를 열며 앱을 다운로드하거나 교체하지 않는다. ‘이 버전 건너뛰기’는 해당 기기의 프로필에 버전별로 기억한다. 이 기능이 없는 기존 설치본은 한 차례 수동 업데이트해야 한다. 설정 › 일반 › 업데이트의 ‘시작할 때 새 버전 확인’(기본 켬)을 끄면 조회 요청 자체를 보내지 않는다. 메인 프로세스가 수집기 환경설정을 먼저 읽고(아직 모르면 끈 것으로 취급) 그 뒤에만 요청한다.
+설치 앱은 사무실을 열 때 채널마다 프로세스당 한 번 GitHub에 새 버전을 묻는다(#525). 기본(정식 채널)은 `releases/latest`, 곧 정식 Release(`vX.Y.Z`)만 본다. 설정 › 일반 › 업데이트의 ‘미리보기 업데이트도 받기’(기본 끔)를 켜면 `releases?per_page=30`에서 초안을 빼고 pre-release(`vX.Y.Z-preview.N`)까지 포함해 현재 버전보다 높은 가장 큰 semver를 고른다(`0.2.0` > `0.2.0-preview.3` > `0.2.0-preview.2`). 두 채널 모두 이 Mac 아키텍처(`process.arch`)의 DMG가 올라간 Release만 대상으로 삼는다. 정식 채널에서 최신 정식에 이 아키텍처 DMG가 없으면 목록에서 그 DMG가 있는 가장 새 정식을 찾는다. 목록은 30개씩 최대 3쪽까지 읽고, 맞는 빌드를 찾거나 현재보다 새 버전이 없는 쪽에서 멈춘다. 3쪽을 다 읽어도 새 버전만 있고 맞는 빌드가 없으면 ‘지금 확인’은 ‘최신’이 아니라 찾지 못했다고 알린다. 형식이 맞지 않는 응답은 ‘확인 실패’다(시작할 때 확인은 조용히 넘어간다). 채널을 바꾸면 다시 묻는다. 커밋·CI 산출물·초안은 알림 대상이 아니다. 같은 화면의 ‘지금 확인’은 시작할 때 확인을 꺼 둬도 그 자리에서 한 번 묻고 ‘최신 버전이에요’ 또는 ‘X 버전이 나왔어요’를 보여 준다. 개발 실행·테스트 실행·설치 파일이 게시되지 않는 플랫폼처럼 비교할 수 없는 빌드는 ‘최신’이라 하지 않고 확인할 수 없다고 알린다. 요청은 모두 익명(`credentials: 'omit'`), 8초 제한이며 사무실 정보는 보내지 않는다. 알림은 공식 릴리스 페이지를 열며 앱을 다운로드하거나 교체하지 않는다. ‘이 버전 건너뛰기’는 해당 기기의 프로필에 버전별로 기억한다. 이 기능이 없는 기존 설치본은 한 차례 수동 업데이트해야 한다. 설정 › 일반 › 업데이트의 ‘시작할 때 새 버전 확인’(기본 켬)을 끄면 조회 요청 자체를 보내지 않는다. 메인 프로세스가 수집기 환경설정을 먼저 읽고(아직 모르면 끈 것으로 취급) 그 뒤에만 요청한다.
 
 
 ## 로컬 생성과 설치
@@ -97,7 +97,7 @@ CI timeout은 hosted runner가 사라지므로 로컬 재개와 다르다. 실�
 
 ### 다른 서버와 GitHub Actions
 
-[macOS Signed Release](../../.github/workflows/macos-signed.yml)는 **소유자 `kys42`가 `main`에서 수동 요청**한다. 최초 실행자의 계정 ID `25008566`과 재실행자 `kys42`를 두 job에서 확인한다. 다른 사람, fork, feature ref, 태그에서는 서명 job을 실행하지 않는다. 요청 SHA가 검증 시작 시점의 최신 main인지 확인하고 두 job 모두 그 SHA를 checkout한다. 검증 중 main이 갱신되더라도 승인 대상은 처음 요청한 SHA다. action은 전체 commit SHA로 고정하고 checkout에 GitHub 토큰을 남기지 않는다.
+[macOS Signed Release](../../.github/workflows/macos-signed.yml)는 **소유자 `kys42`가 `main`에서 수동 요청**한다. 최초 실행자의 계정 ID `25008566`과 재실행자 `kys42`를 모든 job(`verify`·`version`·`package`·`publish`)에서 확인한다. 다른 사람, fork, feature ref, 태그에서는 서명 job을 실행하지 않는다. 요청 SHA가 검증 시작 시점의 최신 main인지 확인하고 두 job 모두 그 SHA를 checkout한다. 검증 중 main이 갱신되더라도 승인 대상은 처음 요청한 SHA다. action은 전체 commit SHA로 고정하고 checkout에 GitHub 토큰을 남기지 않는다.
 
 서명 요청은 같은 저장소의 정확히 같은 SHA에 대한 main push `Verify`(`ci.yml`) 실행에서 성공한 `core` job(배포 의존성 감사·형식·단위·빌드·MCP, 약 2분)을 확인한다. 같은 실행의 `ui` job(Playwright, 약 12분)은 PR과 main push에서 그대로 돌고 실패를 보고하지만 서명은 기다리지 않는다. 그래서 main에 최신으로 맞추지 않고 병합된 PR이 만든 조합은 UI 검사를 거치지 않은 채 서명될 수 있다. 이 위험은 받아들이고, main의 `ui` 실패는 다음 서명 전에 확인한다. `core`가 진행 중이면 기다리고, 실패하거나 시간 안에 검증 기록을 찾지 못하면 중단한다. 이때 해당 main CI를 먼저 재실행한다. 서명 시점에 잠금 파일로 배포 의존성 경고를 다시 검사한 뒤, **소유자의 environment 승인**을 기다린다. 승인 후 일회용 macOS arm64/x64 runner에서 최종 서명·공증·실행을 검사한다. Linux/Windows 서버도 GitHub에 빌드를 요청하고 결과를 내려받을 수 있다. 개발 기기에 Apple 개인키나 Xcode를 설치할 필요는 없다. 직접 로컬에서 서명하는 경우에는 해당 macOS 빌더에 개인키가 필요하다. 기존 앱의 서명을 새 빌드에 복사할 수는 없다.
 
@@ -134,7 +134,7 @@ GitHub의 **`macos-release` environment를 먼저 생성**하고 다음 보호�
 워크플로 변경이 main에 반영되고 다섯 secret이 준비된 뒤, `kys42`로 로그인한 GitHub CLI에서:
 
 ```bash
-gh workflow run macos-signed.yml --repo kys42/agent-branch-office --ref main -f architecture=arm64
+gh workflow run macos-signed.yml --repo kys42/agent-branch-office --ref main -f architecture=arm64 -f channel=preview
 gh run list --repo kys42/agent-branch-office --workflow macos-signed.yml --limit 5
 gh run view RUN_ID --repo kys42/agent-branch-office --web
 # Linux 검증 후 Review deployments에서 본인이 macos-release 승인
@@ -142,7 +142,33 @@ gh run watch RUN_ID --repo kys42/agent-branch-office --exit-status
 gh run download RUN_ID --repo kys42/agent-branch-office --pattern 'agent-office-signed-*' --dir ./agent-office-release
 ```
 
-Intel Mac은 `architecture=x64`, 양쪽은 `both`를 선택한다. 실행 페이지에서 source SHA를 확인하고 성공한 run의 DMG·manifest·SHA256SUMS를 함께 받는다. `notary-recovery` artifact는 실패 복구 전용이며 설치본으로 전달하지 않는다. 다운로드한 아키텍처 폴더에서 `shasum -a 256 -c SHA256SUMS-arm64.txt`(Intel은 x64)로 확인한다. 공개 GitHub Release 게시와 설치 앱 교체는 이 workflow가 수행하지 않는다. 버전 알림을 배포하려면 별도 승인된 Release 절차로 넘어간다.
+Intel Mac은 `architecture=x64`, 양쪽은 `both`를 선택한다. 실행 페이지에서 source SHA를 확인하고 성공한 run의 DMG·manifest·SHA256SUMS를 함께 받는다. `notary-recovery` artifact는 실패 복구 전용이며 설치본으로 전달하지 않는다. 다운로드한 아키텍처 폴더에서 `shasum -a 256 -c SHA256SUMS-arm64.txt`(Intel은 x64)로 확인한다. 모든 아키텍처가 통과하면 `publish` job이 같은 파일로 GitHub Release를 게시한다(아래). 설치 앱 교체는 하지 않는다.
+
+### 업데이트 채널과 Release 게시
+
+| 채널 | `channel` 입력 | 태그 | 알림 대상 |
+| --- | --- | --- | --- |
+| 미리보기(기본) | `preview` | `v<package.json>-preview.N`, GitHub pre-release | ‘미리보기 업데이트도 받기’를 켠 앱 |
+| 정식 | `stable` | `v<package.json>`, latest release | 모든 설치 앱 |
+
+`package.json`의 `version`은 **다음 정식 버전**이다. `version` job이 `scripts/release-version.mjs`로 기존 태그(`git/matching-refs/tags/v`)를 읽어 버전을 정하고 실행 요약에 적는다. 승인 전에 이 버전을 확인한다.
+
+- 미리보기: N은 기존 `v<pkg>-preview.<숫자>` 태그 중 가장 큰 번호 + 1(없으면 1).
+- 정식: `<pkg>` 그대로. `v<pkg>` 태그가 이미 있으면 실패한다. 정식이 나간 뒤에는 미리보기도 실패한다(정식보다 낮은 번호가 되므로).
+- `package` job은 `AGENT_OFFICE_RELEASE_VERSION`으로 이 버전을 패키징에 넣는다. 작업 트리는 바꾸지 않으므로 서명 빌드의 깨끗한 소스 검사가 그대로 유지된다. 앱 `package.json`(`app.getVersion()`)·`release.json`·DMG/JSON 파일 이름은 전체 semver를 쓴다. 숫자만 받는 번들 필드는 따로 둔다. 빌드 번호 N은 미리보기 번호, 정식 9999, dev 0이다(dev < preview.1 < preview.2 < 정식). macOS는 세 자리까지만 읽으므로 `CFBundleShortVersionString`=`X.Y.Z`, `CFBundleVersion`=`X.Y.(Z×10000+N)`(예: `0.2.0-preview.1` → `0.2.1`, `0.2.0` → `0.2.9999`)이다. 패키저가 앱 `package.json`과 plist에 같은 `appVersion`을 쓰므로, 전체 semver로 패키징한 뒤 서명 전에 앱과 helper의 plist를 숫자로 고친다. Windows는 FileVersion=`X.Y.Z.N`, ProductVersion 문자열은 전체 semver다. 패키징 직후 `app.asar`의 `package.json` 버전을 확인하고, `test:package`가 설치본에서 이 값들을 다시 확인한다. 변수가 있지만 비어 있으면 실패한다.
+- 이 변수 없이 만든 빌드(ad-hoc DMG `package:dmg:preview`, `macos-dmg.yml`, Windows ZIP, 로컬 서명 빌드)는 `<pkg>-dev`(예: `0.2.0-dev`)다. semver에서 `dev`는 `preview`보다 앞이라 이런 설치본도 다음 미리보기와 정식을 안내받는다. `release.json`의 `channel`은 이 빌드의 업데이트 채널(`stable`·`preview`·`dev`)이고, 서명 여부는 `signing`에 있다.
+- `publish` job만 `contents: write`를 가진다(최상위는 읽기 전용). 먼저 이 버전보다 높은 릴리스 태그가 이미 있으면 실패한다(오래된 실행의 재실행 방지). 승인을 기다리는 사이 main이 앞서 나간 것은 정상이라 경고만 남기고 승인한 SHA를 게시한다. 다른 릴리스가 나간 뒤 같은 코드를 다시 게시하려면 이전 실행을 재실행하지 말고 새로 요청한다. 서명 비밀값은 받지 않고 `macos-release` 승인도 `package` job에 그대로 남는다. 요청한 아키텍처 artifact를 모두 받아 체크섬과 파일 이름의 버전을 확인한 뒤, 태그가 아직 없을 때만 `gh release create v<버전> --target <요청 SHA> --generate-notes`로 DMG·JSON·`SHA256SUMS-*.txt`를 붙여 게시한다. 미리보기는 `--prerelease --latest=false`, 정식은 `--latest`다. `both`는 한 Release에 두 아키텍처를 모두 담고, 한쪽이라도 실패하면 게시하지 않는다. 릴리스 노트는 이전 Release 이후 커밋으로 자동 생성되며 필요하면 게시 후 `update_note.md`를 참고해 손본다. Windows 파일이 없으면 노트 맨 앞에 ‘macOS 전용(Windows 미포함)’을 적는다. 이 기능 전의 Windows 0.1.x 설치본은 설치 파일을 거르지 않고 `releases/latest`만 보므로, macOS 전용 정식 0.2.0이 나오면 Windows에서도 새 버전 안내가 뜨고 Release 페이지에는 Windows 파일이 없다. 노트의 안내로 이를 알린다.
+
+```bash
+# 미리보기 (기본값)
+gh workflow run macos-signed.yml --repo kys42/agent-branch-office --ref main -f architecture=both -f channel=preview
+# 정식
+gh workflow run macos-signed.yml --repo kys42/agent-branch-office --ref main -f architecture=both -f channel=stable
+```
+
+**정식 게시 후에는 바로 `package.json`(과 `package-lock.json`)의 버전을 다음 정식 버전으로 올린다**(예: `npm version --no-git-tag-version 0.3.0` 후 PR). 올리기 전까지는 미리보기·정식 모두 이미 있는 태그 때문에 `version` job에서 멈춘다.
+
+이 기능이 없는 0.1.x 설치본은 pre-release를 보지 않으므로, 이 기능이 들어간 첫 미리보기는 한 번 직접 설치한다.
 
 공증 API가 계약 403을 반환하면 서명 키를 바꾸거나 preview로 우회하지 않는다. 계정 소유자의 계약 확인 후 같은 요청 경로를 재실행한다. 서명 키 등록, CI 빌드 성공, 공증 성공, 설치·OS 권한 검증은 각각 따로 확인한다.
 
@@ -160,7 +186,7 @@ Intel Mac은 `architecture=x64`, 양쪽은 `both`를 선택한다. 실행 페이
 - API 키 만료·폐기·역할 변경 시 공증 프로필과 CI secrets를 갱신한다. 서명은 성공했으나 공증이 안 된 앱을 정식 배포 완료로 표시하지 않는다.
 - 최종 DMG와 manifest, checksums, source SHA, 공증 제출 ID를 함께 보존한다. artifact 보관은 30일이며 장기 배포 저장소는 별도 결정한다.
 - macOS 권한은 OS·사용자별로 관리된다. 서명은 신원 안정화이며 권한 자동 승인이나 기기 간 권한 복사를 뜻하지 않는다. 임시 서명에서 최초 전환할 때 사용자의 재승인이 필요할 수 있다.
-- 자동 서명과 앱 자동 업데이트(OTA)는 별개다. 이 workflow는 artifact까지만 만들며 GitHub Release 공개 게시나 설치된 앱의 자동 교체를 수행하지 않는다. Windows Authenticode도 별도 인증서·파이프라인이 필요하다.
+- 자동 서명과 앱 자동 업데이트(OTA)는 별개다. 이 workflow는 artifact와 GitHub Release까지 만들고, 설치된 앱의 자동 교체는 수행하지 않는다(앱은 Release 페이지를 열어 줄 뿐이다). Windows Authenticode도 별도 인증서·파이프라인이 필요하다.
 
 ## 업데이트마다 권한을 묻는 경우
 

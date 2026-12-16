@@ -6,6 +6,7 @@ import { PROVIDERS } from '../shared/types';
 import { api } from '../lib/api';
 import { sessionName } from '../shared/office';
 import { paletteNorm, paletteSessions, paletteStep } from '../shared/palette';
+import { paletteCommandMatches, paletteListsCommands } from '../shared/palette-commands';
 import { messageExcerpt } from '../shared/activity';
 import { triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
 import { ago } from '../lib/format';
@@ -31,8 +32,11 @@ const norm = paletteNorm;
 
 /**
  * Jump anywhere without leaving the office: colleagues, recorded text and app actions.
- * `switch`: the dock's quick switch window (#466) — colleagues by their last activity (everyone,
- * before typing too), the records search below them; no app actions or Memory drawer there.
+ * `switch`: the dock's quick switch window (#466) — colleagues by their last activity (before
+ * typing, the main sessions only: helpers show once a search matches them), the commands that
+ * make sense from the dock once something is typed (the same list as here,
+ * src/shared/palette-commands.ts), the records search below; no Memory drawer there. Its window
+ * closes itself after acting on a choice: the chosen card takes the keys before it goes.
  */
 export function CommandPalette({
   sessions,
@@ -44,6 +48,7 @@ export function CommandPalette({
   onSelect,
   onDeepSearch,
   variant = 'office',
+  helpers,
 }: {
   sessions: Session[];
   notices: OfficeNotice[];
@@ -51,9 +56,12 @@ export function CommandPalette({
   demo: boolean;
   privacy: boolean;
   onClose: () => void;
-  onSelect: (id: string) => void;
+  /** The quick switch: a rejected choice lets the list be used again. */
+  onSelect: (id: string) => void | Promise<unknown>;
   onDeepSearch?: (query: string) => void;
   variant?: 'office' | 'switch';
+  /** `switch`: the colleagues left out before typing (`quickSwitchHelpers`). */
+  helpers?: ReadonlySet<string>;
 }) {
   const switching = variant === 'switch';
   const { t } = useI18n();
@@ -61,6 +69,9 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
+  // The quick switch chose a session whose card is on its way: the window keeps the keys until
+  // the card has them, but no longer searches or runs anything (a second Enter, a new match).
+  const [handing, setHanding] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -99,7 +110,14 @@ export function CommandPalette({
     };
   }, [q, demo, privacy]);
   const sections = useMemo(() => {
-    const people = paletteSessions(sessions, notices, q, privacy, switching ? 'recent' : 'office');
+    const people = paletteSessions(
+      sessions,
+      notices,
+      q,
+      privacy,
+      switching ? 'recent' : 'office',
+      helpers,
+    );
     const shownIds = new Set(people.map((s) => s.id));
     const out: { title: string; items: Item[] }[] = [];
     if (people.length)
@@ -115,9 +133,9 @@ export function CommandPalette({
           group: triageGroup(session, notices),
         })),
       });
-    const acts = actions.filter(
-      (a) => !q || norm(`${a.label} ${a.keywords ?? ''} ${a.hint ?? ''}`).includes(q),
-    );
+    const acts = paletteListsCommands(switching ? 'switch' : 'office', q)
+      ? actions.filter((a) => paletteCommandMatches(a, q))
+      : [];
     // A matching command beats a full-text search; record search stays reachable below.
     if (acts.length)
       out.push({
@@ -134,7 +152,7 @@ export function CommandPalette({
         ],
       });
     return out;
-  }, [sessions, notices, hits, actions, q, privacy, query, t, switching, onDeepSearch]);
+  }, [sessions, notices, hits, actions, q, privacy, query, t, switching, onDeepSearch, helpers]);
   const flat = sections.flatMap((s) => s.items);
   useEffect(() => setActive(0), [q, hits.length]);
   useEffect(() => {
@@ -143,12 +161,19 @@ export function CommandPalette({
       ?.scrollIntoView({ block: 'nearest' });
   }, [active]);
   const run = (item: Item | undefined) => {
-    if (!item) return;
-    onClose();
-    if (item.kind === 'session') onSelect(item.session.id);
-    else if (item.kind === 'hit') onSelect(item.hit.session.id);
-    else if (item.kind === 'deep') onDeepSearch?.(item.query);
-    else item.action.run();
+    if (!item || handing) return;
+    // The quick switch window closes itself once the chosen card has the keys.
+    if (!switching) onClose();
+    else if (item.kind === 'session' || item.kind === 'hit') setHanding(true);
+    const chosen =
+      item.kind === 'session'
+        ? onSelect(item.session.id)
+        : item.kind === 'hit'
+          ? onSelect(item.hit.session.id)
+          : undefined;
+    if (chosen instanceof Promise) chosen.catch(() => setHanding(false));
+    if (item.kind === 'deep') onDeepSearch?.(item.query);
+    else if (item.kind === 'action') item.action.run();
   };
   let index = -1;
   return (
@@ -164,6 +189,11 @@ export function CommandPalette({
         aria-modal="true"
         aria-label={switching ? t.palette.quickSwitch.dialog : t.palette.dialog}
         onKeyDown={(e) => {
+          // Handing over to the chosen card: only Esc still counts.
+          if (handing && e.key !== 'Escape') {
+            e.preventDefault();
+            return;
+          }
           if (e.key === 'Escape') {
             e.stopPropagation();
             e.preventDefault();
@@ -191,6 +221,8 @@ export function CommandPalette({
             aria-label={switching ? t.palette.quickSwitch.search : t.palette.search}
             placeholder={switching ? t.palette.quickSwitch.placeholder : t.palette.placeholder}
             value={query}
+            readOnly={handing}
+            aria-busy={handing || undefined}
             onChange={(e) => setQuery(e.target.value)}
           />
           <kbd>esc</kbd>

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demoSnapshot } from '../src/lib/demo.js';
 import {
+  paletteNorm,
   paletteSessions,
   paletteStep,
   residentsByActivity,
@@ -15,10 +16,19 @@ import {
   parseAccelerator,
   QUICK_SWITCH_DEFAULT,
   quickSwitchBounds,
+  quickSwitchHelpers,
+  quickSwitchLists,
   quickSwitchSetting,
   quickSwitchWanted,
 } from '../src/shared/quick-switch.js';
 import type { Session } from '../src/shared/types.js';
+import {
+  isSwitchCommand,
+  paletteCommandMatches,
+  paletteCommands,
+  paletteListsCommands,
+} from '../src/shared/palette-commands.js';
+import { messagesFor } from '../src/shared/i18n/index.js';
 
 const press = (
   code: string,
@@ -178,4 +188,204 @@ test('a colleague is dated by the latest of the runs it stands for', () => {
     paletteSessions(dated, [], '', false, 'recent').map((s) => s.id),
     ['lead', 'solo'],
   );
+});
+
+// Helpers (#466 follow-up): before typing only the main sessions; a search still finds helpers.
+const helperOf = (s: Session, kind: 'subagent' | 'child' | 'fork', i: number): Session => ({
+  ...s,
+  id: `${s.id}-${kind}-${i}`,
+  title: `helper-${kind}-${i}`,
+  updatedAt: 10_000 + i,
+  relation: { kind, parentNativeId: s.nativeId, source: 'test' },
+});
+
+test('quick switch leaves subagents and child runs out of the recent list', () => {
+  const s = demoSnapshot();
+  const main = s.sessions.slice(0, 3).map((x, i) => ({ ...x, updatedAt: 1000 + i }));
+  const helpers = [
+    helperOf(main[0], 'subagent', 1),
+    helperOf(main[1], 'child', 2),
+    // A Claude Code agent-team member whose lead was found is a subagent too.
+    {
+      ...helperOf(main[2], 'subagent', 3),
+      relation: { kind: 'subagent' as const, parentNativeId: 'x', source: 't', team: 'crew' },
+    },
+  ];
+  const fork = helperOf(main[2], 'fork', 4);
+  const all = [...main, ...helpers, fork];
+  const recent = paletteSessions(all, [], '', false, 'recent').map((x) => x.id);
+  for (const h of helpers) assert.ok(!recent.includes(h.id), `${h.title} not listed before typing`);
+  // A fork is a conversation of its own, not a helper.
+  assert.equal(recent[0], fork.id);
+  assert.equal(recent.length, main.length + 1);
+  for (const h of helpers) assert.equal(quickSwitchLists(h, ''), false);
+  assert.equal(quickSwitchLists(main[0], ''), true);
+});
+
+test('quick switch finds a subagent once the search matches it', () => {
+  const s = demoSnapshot();
+  const main = s.sessions.slice(0, 2);
+  const helper = helperOf(main[0], 'subagent', 7);
+  const found = paletteSessions([...main, helper], [], 'helper-subagent-7', false, 'recent');
+  assert.deepEqual(
+    found.map((x) => x.id),
+    [helper.id],
+  );
+  assert.equal(quickSwitchLists(helper, 'helper'), true);
+  // The big office's palette is unchanged by this rule.
+  const office = paletteSessions([...main, helper], [], 'helper-subagent-7', false, 'office');
+  assert.deepEqual(
+    office.map((x) => x.id),
+    [helper.id],
+  );
+});
+
+const ko = messagesFor('ko');
+const ids = (list: { id: string }[]) => list.map((c) => c.id);
+
+test('the big office keeps its ⌘K commands, in order, from the shared list', () => {
+  const office = paletteCommands(ko, 'office', {
+    privacy: false,
+    reducedMotion: false,
+    settingsWindow: true,
+    termManager: true,
+  });
+  assert.deepEqual(ids(office), [
+    'guide',
+    'office',
+    'waiting',
+    'archive',
+    'sidebar',
+    'memory',
+    'outputs',
+    'activity',
+    'settings',
+    'settings-window',
+    'term-manager',
+    'privacy',
+    'motion',
+    'refresh',
+    'mini',
+    'keys',
+  ]);
+  const plain = paletteCommands(ko, 'office', { privacy: true, reducedMotion: true });
+  assert.ok(!ids(plain).includes('settings-window'));
+  assert.ok(!ids(plain).includes('term-manager'));
+  assert.equal(plain.find((c) => c.id === 'privacy')?.label, ko.palette.actions.showContent);
+  assert.equal(plain.find((c) => c.id === 'motion')?.label, ko.palette.actions.motionOn);
+});
+
+test('the quick switch offers only commands that work from the dock', () => {
+  const row = paletteCommands(ko, 'switch', {
+    privacy: false,
+    reducedMotion: false,
+    termManager: true,
+    dock: { mode: 'row', tiny: false },
+  });
+  assert.deepEqual(ids(row), [
+    'main',
+    'dock-pet',
+    'dock-floor',
+    'dock-tiny',
+    'settings-window',
+    'term-manager',
+    'privacy',
+    'motion',
+  ]);
+  for (const c of row) assert.ok(isSwitchCommand(c.id), `${c.id} is runnable by main`);
+  assert.equal(row.find((c) => c.id === 'dock-tiny')?.label, ko.palette.actions.tinyOn);
+  // The pet: no tiny (it keeps its size); tiny on: offered off; privacy hides the terminals.
+  const pet = paletteCommands(ko, 'switch', {
+    privacy: true,
+    reducedMotion: false,
+    termManager: true,
+    dock: { mode: 'pet', tiny: true },
+  });
+  assert.ok(!ids(pet).includes('dock-pet') && !ids(pet).includes('dock-tiny'));
+  assert.ok(!ids(pet).includes('term-manager'));
+  const tiny = paletteCommands(ko, 'switch', {
+    privacy: false,
+    reducedMotion: false,
+    dock: { mode: 'floor', tiny: true },
+  });
+  assert.equal(tiny.find((c) => c.id === 'dock-tiny')?.label, ko.palette.actions.tinyOff);
+  assert.ok(!ids(tiny).includes('term-manager'));
+  assert.equal(isSwitchCommand('guide'), false);
+  assert.equal(isSwitchCommand('constructor'), false);
+});
+
+test('quick switch commands show for a search only; "설정" finds the settings window', () => {
+  assert.equal(paletteListsCommands('switch', ''), false);
+  assert.equal(paletteListsCommands('switch', '설정'), true);
+  assert.equal(paletteListsCommands('office', ''), true);
+  const list = paletteCommands(ko, 'switch', {
+    privacy: false,
+    reducedMotion: false,
+    dock: { mode: 'pet', tiny: false },
+  });
+  const match = (q: string) => ids(list.filter((c) => paletteCommandMatches(c, paletteNorm(q))));
+  assert.ok(match('설정').includes('settings-window'));
+  assert.ok(match('바닥').includes('dock-floor'));
+  assert.ok(match('큰 사무실').includes('main'));
+  assert.ok(match('숨기기').includes('privacy'));
+});
+
+test('a colleague drawn by a working child run stays listed when it stands for a main run too', () => {
+  const s = demoSnapshot();
+  const main = { ...s.sessions[0], id: 'main-run' };
+  const child = helperOf(main, 'child', 9);
+  // officeResidents picks the busy child to draw the actor that groups both runs.
+  const grouped: Session = {
+    ...child,
+    resident: {
+      key: 'actor:a',
+      name: 'a',
+      sessionIds: [child.id, main.id],
+      activeCount: 1,
+      backgroundCount: 0,
+    },
+  };
+  const lone = helperOf(s.sessions[1], 'subagent', 10);
+  const helpers = quickSwitchHelpers([grouped, lone], [main, child, lone]);
+  assert.deepEqual([...helpers], [lone.id]);
+  const recent = paletteSessions([grouped, lone], [], '', false, 'recent', helpers);
+  assert.deepEqual(
+    recent.map((x) => x.id),
+    [grouped.id],
+  );
+});
+
+test('searching a dock look lists that look first', () => {
+  const row = paletteCommands(ko, 'switch', {
+    privacy: false,
+    reducedMotion: false,
+    dock: { mode: 'row', tiny: false },
+  });
+  const first = (q: string) => row.find((c) => paletteCommandMatches(c, paletteNorm(q)))?.id;
+  assert.equal(first('바닥'), 'dock-floor');
+  assert.equal(first('floor'), 'dock-floor');
+  assert.equal(first('펫'), 'dock-pet');
+  assert.equal(first('pet'), 'dock-pet');
+  assert.equal(first('쪼꼬미'), 'dock-tiny');
+  const en = paletteCommands(messagesFor('en'), 'switch', {
+    privacy: false,
+    reducedMotion: false,
+    dock: { mode: 'row', tiny: false },
+  });
+  assert.equal(en.find((c) => paletteCommandMatches(c, 'floor'))?.id, 'dock-floor');
+});
+
+test('a hidden dock offers every look and no resize; toggles carry what they set', () => {
+  const hidden = paletteCommands(ko, 'switch', {
+    privacy: true,
+    reducedMotion: false,
+    dock: { mode: 'row', tiny: false, shown: false },
+  });
+  assert.deepEqual(
+    ids(hidden).filter((id) => id.startsWith('dock-')),
+    ['dock-pet', 'dock-row', 'dock-floor'],
+  );
+  assert.equal(hidden.find((c) => c.id === 'privacy')?.value, false);
+  assert.equal(hidden.find((c) => c.id === 'motion')?.value, true);
+  assert.equal(hidden.find((c) => c.id === 'main')?.value, undefined);
 });

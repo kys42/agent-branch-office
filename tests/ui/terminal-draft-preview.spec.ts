@@ -39,19 +39,21 @@ async function card(
       w.cardCalls = [];
       w.replies = [];
       const view = () =>
-        !w.box && w.suggestion
-          ? { kind: 'suggestion', text: w.suggestion, agent: 'Claude', submittable: true }
-          : w.box
-            ? {
-                kind: 'draft',
-                text: w.box,
-                agent: 'Claude',
-                submittable: !w.box.includes('[Pasted'),
-                // As typed, unless the box wrapped it where that cannot be told (main's rule).
-                ...(!w.wrapped && { logical: w.box }),
-                ...(w.maybe && { maybeSuggestion: true, acceptsSuggestion: true }),
-              }
-            : { kind: 'empty' };
+        w.unreadable
+          ? { kind: 'unknown', reason: 'unreadable' }
+          : !w.box && w.suggestion
+            ? { kind: 'suggestion', text: w.suggestion, agent: 'Claude', submittable: true }
+            : w.box
+              ? {
+                  kind: 'draft',
+                  text: w.box,
+                  agent: 'Claude',
+                  submittable: !w.box.includes('[Pasted'),
+                  // As typed, unless the box wrapped it where that cannot be told (main's rule).
+                  ...(!w.wrapped && { logical: w.box }),
+                  ...(w.maybe && { maybeSuggestion: true, acceptsSuggestion: true }),
+                }
+              : { kind: 'empty' };
       w.office = {
         snapshot: async () => structuredClone(w.fixture),
         detail: async (id: string) =>
@@ -97,6 +99,12 @@ async function card(
             w.submits.push([id, text, 'suggestion']);
             w.suggestion = '';
             return { status: 'sent', message: 'tmux work:1.0에 보냈어요', logical: text };
+          }
+          // Enter went in, then no look at the screen could be read (#508): main throws.
+          if (w.failUnconfirmed) {
+            w.submits.push([id, text]);
+            w.unreadable = true;
+            throw new Error(w.failUnconfirmed);
           }
           if (w.box !== text)
             return {
@@ -225,6 +233,23 @@ test('Only an indent changed in the terminal: nothing is sent, the reason and ne
   await expect(preview.getByRole('alert')).toContainText('바뀌어 보내지 않았어요');
   await expect(preview.locator('.draft-preview-text')).toHaveText('steps:\n  - build\n  - test');
   expect(await w(page, 'submits')).toEqual([]);
+});
+
+test('A send not confirmed keeps saying so after the card reads the box again (#508)', async ({
+  page,
+}) => {
+  const aside = await card(page, { box: 'ㅇㅇ 그걸로 문서 다시 써줘' });
+  const preview = aside.getByRole('region', { name: '터미널 입력창에 쓰다 만 글' });
+  await expect(preview.locator('.draft-preview-text')).toHaveText('ㅇㅇ 그걸로 문서 다시 써줘');
+  const message =
+    'tmux work:1.0에 Enter를 눌렀지만 화면을 읽지 못해 보내졌는지 확인하지 못했어요. 터미널을 확인해 주세요.';
+  await page.evaluate((m) => ((window as any).failUnconfirmed = m), message);
+  const reads = await w(page, 'reads');
+  await preview.getByRole('button', { name: '그대로 보내기' }).click();
+  // The refresh right after reads the box as unreadable: the notice stays all the same.
+  await expect.poll(() => w(page, 'reads')).toBeGreaterThan(reads);
+  await expect(aside.getByRole('alert')).toHaveText(message);
+  await expect(aside.locator('.message-pending')).toHaveCount(0);
 });
 
 test('Edit in card takes the text into the chat box; sending then replaces it in the terminal', async ({

@@ -567,6 +567,11 @@ export interface Preferences {
    */
   startupUpdateCheck?: boolean;
   /**
+   * Desktop: the update check also offers preview pre-releases (`vX.Y.Z-preview.N`), not only
+   * stable releases (#525). Missing: off.
+   */
+  updatePreviewChannel?: boolean;
+  /**
    * Desktop: where the person last started a session (#318): the launch sheet offers it first
    * while it is available, else Orca, else tmux. Missing: never chosen.
    */
@@ -608,6 +613,18 @@ export interface Preferences {
    * as open before the restart; nothing starts them by itself. Missing: on.
    */
   builtinTerminalRestoreAfterRestart?: boolean;
+  /**
+   * Desktop (#528): when sessions open before a restart come back listed as asleep, `ask` asks
+   * once (per restart) whether to resume them all, `always` resumes them without asking, `never`
+   * leaves them asleep. Missing: ask.
+   */
+  builtinTerminalRestoreResume?: import('./term-list').RestoreResumeMode;
+  /**
+   * Desktop (#523): the terminal manager and a session's own terminal window float (above other
+   * windows, on every Space) when the window they were opened from floats, like other popups.
+   * Missing or off: they open as ordinary windows, whatever opened them.
+   */
+  builtinTerminalOnTop?: boolean;
   /**
    * Desktop (#458): when the built-in terminal's daemon is of an earlier install, `auto` hands
    * its sessions over to a new one by itself once every one is quiet and can be resumed (and
@@ -1042,6 +1059,17 @@ export interface ScreenRect {
 }
 /** What the dock card shows: a colleague, opened from its bubble (news first) or its desk. */
 /** The quick switch's global shortcut as the desktop app holds it (#466). */
+/**
+ * What the quick switch window's commands depend on (#466), from the main process with each
+ * open: the dock's look now, and whether the terminal manager window is on.
+ */
+export interface QuickSwitchContext {
+  mode: DockMode;
+  tiny: boolean;
+  /** The dock is on screen (⌘K in a pinned card can open the switch with the dock hidden). */
+  shown: boolean;
+  termManager: boolean;
+}
 export interface QuickSwitchStatus {
   enabled: boolean;
   keys: string;
@@ -1072,6 +1100,16 @@ export interface CardWindowState {
    */
   pin?: import('./card-windows').CardPin;
   positionRemembered: boolean;
+  /**
+   * The session brief opened from this card (#500): beside it (the window grew to that side) or
+   * over it when the screen had no room beside it. Absent or null while closed.
+   */
+  brief?: import('./card-brief').CardBrief | null;
+  /**
+   * Whether the brief can open beside this card at all (false on native Wayland, where the app
+   * cannot place its windows): the card says why it lies over it.
+   */
+  briefBeside?: boolean;
   /** Initial state handshake also recovers a target sent before the renderer subscribed. */
   target?: CardTarget | null;
 }
@@ -1091,6 +1129,11 @@ export type DockAction =
   | 'room-off';
 export interface OfficeAPI {
   startupRelease?: () => Promise<{ version: string; url: string } | null>;
+  /**
+   * Settings' "Check now" (#525): asks GitHub right away, even with the startup check off.
+   * Rejects when GitHub could not be asked.
+   */
+  checkRelease?: () => Promise<import('./release-check').ReleaseCheck>;
   appHealth?: () => Promise<import('./app-health').AppHealth>;
   openPrivacy?: (pane: import('./app-health').PrivacyPane) => Promise<void>;
   mobile?: (
@@ -1456,6 +1499,11 @@ export interface OfficeAPI {
    * ready to take the keys at once (#486).
    */
   cardWarm?: () => Promise<void>;
+  /**
+   * Desktop card window: open (at `width`) or close the session brief (#500). The window grows
+   * beside the card so the card stays where it is; the outcome comes back as `CardWindowState`.
+   */
+  cardBrief?: (request: { open: boolean; width: number }) => Promise<void>;
   /** The dock card window: which colleague to show. */
   onCard?: (callback: (target: CardTarget | null) => void) => () => void;
   cardState?: () => Promise<CardWindowState>;
@@ -1479,8 +1527,15 @@ export interface OfficeAPI {
     open: () => Promise<void>;
     close: () => Promise<void>;
     select: (id: string) => Promise<void>;
+    /**
+     * The switch window: run one of its commands (`SWITCH_COMMANDS`); `value`: what a toggle
+     * (privacy, motion) is set to, as its label said.
+     */
+    command: (id: string, value?: boolean) => Promise<void>;
+    /** The switch window: what its commands depend on now. */
+    context: () => Promise<QuickSwitchContext>;
     status: () => Promise<QuickSwitchStatus>;
-    onOpen: (callback: () => void) => () => void;
+    onOpen: (callback: (context?: QuickSwitchContext) => void) => () => void;
     /** The big office and the settings window: each change of the shortcut's registration. */
     onStatus: (callback: (status: QuickSwitchStatus) => void) => () => void;
   };

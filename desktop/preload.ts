@@ -28,6 +28,7 @@ const api: OfficeAPI = {
   openFile: (path) => action('office:open-file', path),
   copyText: (text) => action('office:copy', text),
   startupRelease: () => ipcRenderer.invoke('office:startup-release'),
+  checkRelease: () => ipcRenderer.invoke('office:check-release'),
   refresh: () => call('refresh'),
   patch: (id, p) => call('patch', id, p),
   veil: (ids, on) => call('veil', ids, on),
@@ -204,6 +205,7 @@ const api: OfficeAPI = {
   },
   card: (what, target, anchor) => ipcRenderer.invoke('office:card', what, target, anchor),
   cardWarm: () => ipcRenderer.invoke('office:card-warm'),
+  cardBrief: (request) => ipcRenderer.invoke('office:card-brief', request),
   onCard: (cb) => {
     const f = (_: unknown, target: CardTarget | null) => cb(target);
     ipcRenderer.on('office:card', f);
@@ -236,9 +238,12 @@ const api: OfficeAPI = {
     open: () => action('office:quick-switch', 'open'),
     close: () => action('office:quick-switch', 'close'),
     select: (id) => action('office:quick-switch', 'select', id),
+    command: (id, value) => action('office:quick-switch', 'command', id, value),
+    context: () => action('office:quick-switch', 'context'),
     status: () => action('office:quick-switch', 'status'),
     onOpen: (cb) => {
-      const f = () => cb();
+      const f = (_: unknown, context?: import('../src/shared/types.js').QuickSwitchContext) =>
+        cb(context);
       ipcRenderer.on('office:quick-switch', f);
       return () => ipcRenderer.removeListener('office:quick-switch', f);
     },

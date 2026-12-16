@@ -297,3 +297,137 @@ test('settings: turning the beta on asks once (engine first); updates follow eve
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
 });
+
+/**
+ * The desktop card popup (#500): opening the brief asks the desktop app, which grows the window
+ * beside the card and says where the brief went. A fake bridge plays the desktop app: it records
+ * the ask, widens the page as the window would grow, and answers with the side it chose.
+ */
+async function popup(page: Page, side: 'left' | 'right' | 'over') {
+  const card = { width: 420, height: 700 };
+  await page.setViewportSize(card);
+  const s = on();
+  const id = s.sessions.find(
+    (x) => !x.parentId && !x.remote && !x.archived && x.zone !== 'archive',
+  )!.id;
+  await bridge(page, s);
+  await page.addInitScript(
+    ({ id, side }) => {
+      const w = window as any;
+      w.briefAsks = [];
+      w.state = { pinned: true, pin: 'pinned', positionRemembered: false, target: { id } };
+      w.stateListeners = [];
+      Object.assign(w.office, {
+        card: async () => {},
+        onCard: () => () => {},
+        cardState: async () => structuredClone(w.state),
+        onCardState: (cb: any) => {
+          w.stateListeners.push(cb);
+          return () => {};
+        },
+        cardBrief: async (ask: { open: boolean; width: number }) => {
+          w.briefAsks.push(ask);
+          w.state = { ...w.state, brief: ask.open ? { side, width: ask.width } : null };
+          // The window grows (or shrinks back) before the page hears where the brief went.
+          w.grow?.(ask.open && side !== 'over' ? ask.width : 0);
+          for (const cb of w.stateListeners) cb(structuredClone(w.state));
+        },
+      });
+    },
+    { id, side },
+  );
+  await page.exposeFunction('grow', (by: number) =>
+    page.setViewportSize({ width: card.width + by, height: card.height }),
+  );
+  await page.goto('/?lang=ko#card');
+  const chat = page.locator('.dock-card');
+  await expect(chat.locator('.inspector')).toBeVisible();
+  return { chat, card };
+}
+const asks = (page: Page) => page.evaluate(() => (window as any).briefAsks as unknown[]);
+
+for (const side of ['left', 'right'] as const) {
+  test(`card popup: the brief opens ${side} of the card, which keeps its size and spot`, async ({
+    page,
+  }) => {
+    const { chat, card } = await popup(page, side);
+    const before = (await chat.boundingBox())!;
+    expect(before).toMatchObject({ x: 0, width: card.width });
+    const panel = page.getByRole('complementary', { name: '세션 브리핑' });
+    await expect(panel).toHaveCount(0);
+    await chat.getByRole('button', { name: '세션 브리핑 열기' }).click();
+    await expect(panel).toBeVisible();
+    expect(await asks(page)).toEqual([{ open: true, width: 300 }]);
+    await expect(panel).toHaveAttribute('data-brief-side', side);
+    // The window is 300 wider; the card is the same 420 on the far side, the panel beside it.
+    await expect
+      .poll(async () => {
+        const [c, p] = [(await chat.boundingBox())!, (await panel.boundingBox())!];
+        return [c.x, c.width, Math.round(p.x), Math.round(p.width)];
+      })
+      .toEqual(side === 'left' ? [300, 420, 0, 294] : [0, 420, 426, 294]);
+    // Nothing of the card is under the panel.
+    const covered = await page.evaluate(() => {
+      const c = document.querySelector('.dock-card')!.getBoundingClientRect();
+      const hit = document.elementFromPoint(c.x + 20, c.y + c.height / 2);
+      return !!hit?.closest('.brief-side');
+    });
+    expect(covered).toBe(false);
+    await expect(panel.locator('.brief-goal h3')).toBeVisible();
+    await expect(panel.locator('.brief-over-note')).toHaveCount(0);
+    // Still the narrow card's look though the window is wider: the switch keeps only its knob.
+    await expect(page.locator('body')).toHaveClass(/card-narrow/);
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: path.join(SHOTS, `card-brief-${side}-${scheme}.png`),
+        animations: 'disabled',
+      });
+    }
+    // Widened from its outer edge (keys here): the desktop app is asked for the new width.
+    const handle = panel.getByRole('separator', { name: '세션 브리핑 너비 조절' });
+    await handle.focus();
+    await page.keyboard.press(side === 'left' ? 'ArrowLeft' : 'ArrowRight');
+    await expect(handle).toHaveAttribute('aria-valuenow', '316');
+    expect((await asks(page)).at(-1)).toEqual({ open: true, width: 316 });
+    await expect.poll(async () => (await chat.boundingBox())!.width).toBe(420);
+    // ⌘⇧B closes it: the window shrinks back to exactly the card.
+    await page.keyboard.press('ControlOrMeta+Shift+B');
+    await expect(panel).toHaveCount(0);
+    expect((await asks(page)).at(-1)).toEqual({ open: false, width: 316 });
+    await expect.poll(async () => await chat.boundingBox()).toMatchObject({ x: 0, width: 420 });
+  });
+}
+
+test('card popup: with no room beside the card the brief lies over it, saying why', async ({
+  page,
+}) => {
+  const { chat } = await popup(page, 'over');
+  await chat.getByRole('button', { name: '세션 브리핑 열기' }).click();
+  const panel = page.getByRole('complementary', { name: '세션 브리핑' });
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveAttribute('data-brief-side', 'over');
+  await expect(panel.locator('.brief-over-note')).toContainText('자리가 없어');
+  await expect.poll(async () => await chat.boundingBox()).toMatchObject({ x: 0, width: 420 });
+  await page.screenshot({
+    path: path.join(SHOTS, 'card-brief-over-light.png'),
+    animations: 'disabled',
+  });
+});
+
+test('card popup: a brief left open for a card without one is closed again', async ({ page }) => {
+  const { chat } = await popup(page, 'left');
+  await chat.getByRole('button', { name: '세션 브리핑 열기' }).click();
+  await expect(page.getByRole('complementary', { name: '세션 브리핑' })).toBeVisible();
+  // The beta turned off elsewhere: the window shrinks back to the card.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.fixture.preferences = {
+      ...w.fixture.preferences,
+      sessionBrief: { ...w.fixture.preferences.sessionBrief, enabled: false },
+    };
+    w.publish();
+  });
+  await expect.poll(async () => (await asks(page)).at(-1)).toEqual({ open: false, width: 300 });
+  await expect.poll(async () => await chat.boundingBox()).toMatchObject({ x: 0, width: 420 });
+});
