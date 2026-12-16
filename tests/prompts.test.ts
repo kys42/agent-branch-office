@@ -107,75 +107,14 @@ test('Every captured dialog reads the same from plain and styled captures', () =
     assert.deepEqual(parseDialog(styled(name)), parseDialog(plainScreen(name)), name);
 });
 
-test('Questions: rows, descriptions, the text row, the aside, tabs and the cursor', () => {
-  const d = dialog('a2-q-open');
-  assert.equal(d.kind, 'question');
-  if (d.kind !== 'question') return;
-  assert.equal(d.question, 'Pick a color');
-  assert.deepEqual(d.tabs, [{ label: 'Color', done: false }]);
-  assert.equal(d.multi, false);
-  assert.deepEqual(
-    d.rows.map((r) => [r.number, r.label, r.description, r.cursor, !!r.input, !!r.aside]),
-    [
-      [1, 'Red', '따뜻하고 강렬한 색', true, false, false],
-      [2, 'Green', '자연스럽고 차분한 색', false, false, false],
-      [3, 'Blue', '시원하고 안정적인 색', false, false, false],
-      [4, 'Type something.', '', false, true, false],
-      [5, 'Chat about this', '', false, false, true],
-    ],
-  );
-  // Typed words replace the text row's hint; the cursor sits there.
-  const typed = dialog('a3-q-typed');
-  assert.equal(typed.rows.find((r) => r.input)?.label, 'teal please');
-  assert.equal(typed.rows.find((r) => r.cursor)?.number, 4);
-  // Multi-select: boxes, and the unnumbered Submit row.
-  const multi = dialog('b5-on-submit');
-  assert.ok(multi.kind === 'question' && multi.multi);
-  if (multi.kind !== 'question') return;
-  assert.deepEqual(
-    multi.rows.filter((r) => !r.aside && !r.input).map((r) => r.checked),
-    [true, false, true],
-  );
-  assert.deepEqual(multi.submit, { cursor: true });
-  // Typed words: per question, never for multi-select.
-  const mixed = {
-    kind: 'question',
-    questions: [...TWO_INPUT.questions, ...FRUITS_INPUT.questions],
-  } as InputRequest;
-  assert.deepEqual(claudeCodePrompts.takesText(d, mixed), [true, true, false]);
-  // Two questions: the second shown after the first was answered.
-  const second = dialog('c2-digit2');
-  assert.ok(second.kind === 'question');
-  if (second.kind !== 'question') return;
-  assert.equal(second.question, 'Pick a size');
-  assert.deepEqual(second.tabs, [
-    { label: 'Color', done: true },
-    { label: 'Size', done: false },
-  ]);
-  // A long question drawn with a left border.
-  const long = dialog('g2-wide-longq');
-  assert.ok(long.kind === 'question');
-  if (long.kind === 'question')
-    assert.equal(
-      long.question,
-      'Which deployment strategy should we use for the staging environment rollout this week?',
-    );
-});
-
 test('Reviews and plans; only one-shot choices are offered', () => {
-  assert.deepEqual(dialog('c5-review'), {
-    kind: 'review',
-    complete: true,
-    answers: [
-      { question: 'Pick a color', answer: 'Green' },
-      { question: 'Pick a size', answer: 'Medium' },
-    ],
-    rows: [
-      { number: 1, label: 'Submit answers', description: '', cursor: true },
-      { number: 2, label: 'Cancel', description: '', cursor: false },
-    ],
-  });
-  assert.equal((dialog('c7-review-partial') as { complete: boolean }).complete, false);
+  // Reviews are question forms (claude-question.ts): no one-shot choices offered.
+  for (const name of ['c5-review', 'c7-review-partial']) {
+    const review = dialog(name);
+    assert.equal(review.kind, 'review', name);
+    assert.deepEqual(claudeCodePrompts.choices(review), []);
+    assert.equal(claudeCodePrompts.hasMore(review), false);
+  }
   const plan = dialog('d1-open');
   assert.equal(plan.kind, 'plan');
   if (plan.kind !== 'plan') return;
@@ -316,16 +255,21 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
   assert.equal(oneOf(dialog('b1-open'), [call('q2', 'AskUserQuestion', FRUITS_INPUT)]), 'q2');
   assert.equal(oneOf(dialog('c1-open'), [call('q3', 'AskUserQuestion', TWO_INPUT)]), 'q3');
   assert.equal(oneOf(dialog('c5-review'), [call('q3', 'AskUserQuestion', TWO_INPUT)]), 'q3');
-  // Other words, options, kinds, headers: none.
+  // Other words: none. The tab bar (headers), the whole question and the option rows (labels in
+  // order, exactly; boxes exactly for multi-select) tell the call (#513).
   const variant = (q: Record<string, unknown>) =>
     call('v', 'AskUserQuestion', { questions: [{ ...COLOR_INPUT.questions[0], ...q }] });
+  for (const q of [{ question: 'Pick a colour' }, { header: 'Colour' }, { question: 'Pick a' }])
+    assert.equal(oneOf(dialog('a2-q-open'), [variant(q)]), 'none', JSON.stringify(q));
+  const reordered = { options: [...COLOR_INPUT.questions[0].options].reverse() };
   for (const q of [
-    { question: 'Pick a colour' },
     { options: [{ label: 'Red' }, { label: 'Green' }] },
     { multiSelect: true },
-    { header: 'Colour' },
+    reordered,
   ])
     assert.equal(oneOf(dialog('a2-q-open'), [variant(q)]), 'none', JSON.stringify(q));
+  // The same question in two open calls, told apart by their options.
+  assert.equal(oneOf(dialog('a2-q-open'), [variant(reordered), color]), 'q1');
   assert.equal(oneOf(dialog('a2-q-open'), [color, { ...color, id: 'q9' }]), 'many');
   // A question cut at rest (too long) is never compared.
   const long = call('l', 'AskUserQuestion', {
@@ -357,7 +301,7 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
     oneOf(dialog('d1-open'), [call('p', 'ExitPlanMode', { ...PLAN_INPUT, plan: edited })]),
     'none',
   );
-  // A long label wrapped in a narrow pane no longer equals the recorded option: none.
+  // A long label wrapped in a narrow pane: read whole across its lines.
   assert.equal(
     oneOf(dialog('g1-narrow'), [
       call('n', 'AskUserQuestion', {
@@ -379,7 +323,7 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
         ],
       }),
     ]),
-    'none',
+    'n',
   );
 });
 
@@ -1017,181 +961,6 @@ const planCall: Use = { id: 'toolu_q', name: 'ExitPlanMode', input: PLAN_INPUT }
 const failed = (r: unknown) =>
   r instanceof Error ? r.message : `not refused: ${JSON.stringify(r)}`;
 
-test('A single question: one arrow at a time, verified, then Enter alone', async () => {
-  const {
-    result: r,
-    sim,
-    calls,
-  } = await answer(QUESTION(COLOR_INPUT), shownQuestions(COLOR_INPUT), [ask(COLOR_INPUT)], {
-    answers: [{ options: [2] }],
-  });
-  assert.deepEqual(r, { status: 'answered', message: 'tmux work:1.0에서 답했어요' });
-  assert.deepEqual(sim.answer, { 'Pick a color': 'Blue' });
-  // Never a digit, Tab or Esc: Down, Down, then Enter alone.
-  assert.deepEqual(keysOf(calls), ['Down', 'Down', 'Enter']);
-});
-
-test('Typed words go into the text row, verified before Enter', async () => {
-  const {
-    result: r,
-    sim,
-    calls,
-  } = await answer(QUESTION(COLOR_INPUT), shownQuestions(COLOR_INPUT), [ask(COLOR_INPUT)], {
-    answers: [{ other: 'teal\nplease' }],
-  });
-  assert.equal((r as { status: string }).status, 'answered');
-  assert.deepEqual(sim.answer, { 'Pick a color': 'teal please' });
-  assert.ok(calls.some((c) => c.includes('paste-buffer') && c.includes('-p')));
-  assert.deepEqual(keysOf(calls), ['Down', 'Down', 'Down', 'Enter']);
-});
-
-test('A single question with a review step submits the verified choice or typed answer on both hosts', async () => {
-  for (const host of ['tmux', 'orca'] as const) {
-    for (const typed of [false, true]) {
-      for (const singular of [false, true]) {
-        const { result: r, sim } = await answer(
-          QUESTION(COLOR_INPUT),
-          shownQuestions(COLOR_INPUT),
-          [ask(COLOR_INPUT)],
-          { answers: [typed ? { other: 'teal please' } : { options: [2] }] },
-          (sim) => {
-            sim.reviewSingle = true;
-            sim.singularReview = singular;
-          },
-          { host },
-        );
-        assert.deepEqual(sim.answer, { 'Pick a color': typed ? 'teal please' : 'Blue' }, host);
-        assert.equal((r as { status: string }).status, 'answered');
-        assert.equal(
-          sim.keys.filter((k) => k === 'Enter').length,
-          2,
-          'choice then final submission',
-        );
-      }
-    }
-  }
-});
-
-test('A single-question review may appear after stale or blank redraws, and the cursor may start on Cancel', async () => {
-  for (const blank of [false, true]) {
-    const { result: r, sim } = await answer(
-      QUESTION(COLOR_INPUT),
-      shownQuestions(COLOR_INPUT),
-      [ask(COLOR_INPUT)],
-      { answers: [{ options: [2] }] },
-      (sim) => {
-        sim.reviewSingle = true;
-        const render = sim.render.bind(sim);
-        const initial = render();
-        let redraws = 0;
-        sim.onKey = (s) => {
-          if (s.keys.at(-1) === 'Enter' && !s.closed) {
-            redraws = 2;
-            s.key('Down'); // The review initially selects Cancel.
-          }
-        };
-        sim.render = () => (redraws-- > 0 ? (blank ? '' : initial) : render());
-      },
-      { host: 'orca' },
-    );
-    assert.equal((r as { status: string }).status, 'answered');
-    assert.deepEqual(sim.answer, { 'Pick a color': 'Blue' });
-    assert.equal(sim.keys.filter((k) => k === 'Enter').length, 2);
-    assert.ok(sim.keys.includes('Up'));
-  }
-});
-
-test('An altered, incomplete or unrelated review never receives the final Enter', async () => {
-  for (const change of ['answer', 'question', 'incomplete', 'unknown'] as const) {
-    const { result: r, sim } = await answer(
-      QUESTION(COLOR_INPUT),
-      shownQuestions(COLOR_INPUT),
-      [ask(COLOR_INPUT)],
-      { answers: [{ options: [2] }] },
-      (sim) => {
-        sim.reviewSingle = true;
-        const render = sim.render.bind(sim);
-        sim.render = () => {
-          const text = render();
-          if (!text.includes('Ready to submit')) return text;
-          if (change === 'answer') return text.replace('→ Blue', '→ Red');
-          if (change === 'question') return text.replace('● Pick a color', '● Another question');
-          if (change === 'incomplete')
-            return text.replace('Review your answers', 'You have not answered all questions');
-          return text.replace('Ready to submit your answers?', 'Unrecognized confirmation');
-        };
-      },
-      { host: 'orca' },
-    );
-    assert.ok(r instanceof Error, change);
-    assert.equal(sim.answer, null);
-    assert.equal(sim.keys.filter((k) => k === 'Enter').length, 1, change);
-  }
-});
-
-test('Multi-select: Space on each row that differs, then → and the review', async () => {
-  const {
-    result: r,
-    sim,
-    calls,
-  } = await answer(QUESTION(FRUITS_INPUT), shownQuestions(FRUITS_INPUT), [ask(FRUITS_INPUT)], {
-    answers: [{ options: [0, 2] }],
-  });
-  assert.equal((r as { status: string }).status, 'answered');
-  assert.deepEqual(sim.answer, { 'Pick fruits': 'Apple, Cherry' });
-  assert.deepEqual(keysOf(calls), ['Space', 'Down', 'Down', 'Space', 'Right', 'Enter']);
-});
-
-test('Two questions: each answered in turn, the review checked, then submitted', async () => {
-  const {
-    result: r,
-    sim,
-    calls,
-  } = await answer(QUESTION(TWO_INPUT), shownQuestions(TWO_INPUT), [ask(TWO_INPUT)], {
-    answers: [{ options: [1] }, { options: [0] }],
-  });
-  assert.equal((r as { status: string }).status, 'answered');
-  assert.deepEqual(sim.answer, { 'Pick a color': 'Green', 'Pick a size': 'Small' });
-  assert.deepEqual(keysOf(calls), ['Down', 'Enter', 'Enter', 'Enter']);
-});
-
-test('Multi-question review accepts the singular submit label on Orca', async () => {
-  const { result: r, sim } = await answer(
-    QUESTION(TWO_INPUT),
-    shownQuestions(TWO_INPUT),
-    [ask(TWO_INPUT)],
-    { answers: [{ options: [1] }, { options: [0] }] },
-    (sim) => {
-      sim.singularReview = true;
-    },
-    { host: 'orca' },
-  );
-  assert.equal((r as { status: string }).status, 'answered');
-  assert.deepEqual(sim.answer, { 'Pick a color': 'Green', 'Pick a size': 'Small' });
-  assert.equal(sim.keys.filter((k) => k === 'Enter').length, 3);
-});
-
-test('Ambiguous questions and a pane too small for the review are left to the terminal', async () => {
-  const same = {
-    questions: [TWO_INPUT.questions[0], { ...TWO_INPUT.questions[1], question: 'Pick a color' }],
-  };
-  const dup = await answer(QUESTION(same), shownQuestions(same), [ask(same)], {
-    answers: [{ options: [0] }, { options: [0] }],
-  });
-  assert.ok(dup.result instanceof Error);
-  assert.equal(dup.sim.keys.length, 0);
-  const small = await answer(
-    QUESTION(TWO_INPUT),
-    shownQuestions(TWO_INPUT),
-    [ask(TWO_INPUT)],
-    { answers: [{ options: [0] }, { options: [0] }] },
-    () => {},
-    { height: 14 },
-  );
-  assert.match(failed(small.result), /구분되지 않는/);
-  assert.equal(small.sim.keys.length, 0);
-});
-
 test('Plan approval and permission: only the one-shot row the person saw, by its words', async () => {
   const plan = await answer(PLAN, { kind: 'plan', plan: PLAN_INPUT.plan }, [planCall], {
     number: 2,
@@ -1684,111 +1453,6 @@ test('Orca: the same keys as bytes, one at a time, Enter as its own submit', asy
   );
 });
 
-test('Refused mid-way: the dialog changes, or Claude loses the terminal', async () => {
-  const color = shownQuestions(COLOR_INPUT);
-  const pick = { answers: [{ options: [2] }] };
-  // The dialog turns into another one after the first key: Enter never goes in.
-  const changed = await answer(QUESTION(COLOR_INPUT), color, [ask(COLOR_INPUT)], pick, (sim) => {
-    sim.onKey = (s) => {
-      s.shown = { kind: 'bash', command: 'rm -rf build' };
-    };
-  });
-  assert.match(failed(changed.result), /화면이 바뀌어 멈췄어요/);
-  assert.deepEqual(changed.sim.keys, ['Down']);
-  // Claude stops being in front (ctrl+z) after the first key: stops before the next one.
-  let presses = 0;
-  const lost = await answer(
-    QUESTION(COLOR_INPUT),
-    color,
-    [ask(COLOR_INPUT)],
-    pick,
-    (sim) => {
-      sim.onKey = () => presses++;
-    },
-    { fg: () => (presses ? 'T 4242 4000' : 'S+ 4242 4242') },
-  );
-  assert.match(failed(lost.result), /터미널 앞에 있지 않아요/);
-  assert.deepEqual(lost.sim.keys, ['Down']);
-  // Not waiting any more (the record moved on): nothing is pressed.
-  const moved = await answer(QUESTION(COLOR_INPUT), color, [ask(COLOR_INPUT)], pick, () => {}, {
-    status: () => 'busy',
-  });
-  assert.ok(moved.result instanceof Error);
-  assert.equal(moved.sim.keys.length, 0);
-  // Already partly answered in the terminal: left to the terminal.
-  const partial = await answer(
-    QUESTION(FRUITS_INPUT),
-    shownQuestions(FRUITS_INPUT),
-    [ask(FRUITS_INPUT)],
-    { answers: [{ options: [1] }] },
-    (sim) => {
-      sim.key('Space');
-      sim.keys = [];
-    },
-  );
-  assert.match(failed(partial.result), /이미 고르던 답/);
-  assert.equal(partial.sim.keys.length, 0);
-  // Options that do not exist.
-  const stale = await answer(QUESTION(COLOR_INPUT), color, [ask(COLOR_INPUT)], {
-    answers: [{ options: [5] }],
-  });
-  assert.match(failed(stale.result), /한 번짜리 선택지가 아니에요/);
-});
-
-test('After the keys: an unreadable screen is not a closed dialog, and the record must show the id', async () => {
-  const color = shownQuestions(COLOR_INPUT);
-  // The screen cannot be read after Enter: sent, and said honestly that it is not confirmed.
-  let entered = false;
-  const blind = await answer(
-    QUESTION(COLOR_INPUT),
-    color,
-    [ask(COLOR_INPUT)],
-    { answers: [{ options: [0] }] },
-    (sim) => {
-      sim.onKey = (s) => {
-        if (s.keys.at(-1) === 'Enter') entered = true;
-      };
-    },
-    { unreadable: () => entered },
-  );
-  assert.deepEqual(blind.result, {
-    status: 'answered',
-    message:
-      'tmux work:1.0에 보냈지만 그 뒤 화면을 읽지 못해 확인하지 못했어요. 터미널을 확인해 주세요.',
-  });
-  // The dialog closed but the transcript has no result for that id (yet): said so.
-  const lag = await answer(
-    QUESTION(COLOR_INPUT),
-    color,
-    [ask(COLOR_INPUT)],
-    { answers: [{ options: [0] }] },
-    () => {},
-    { noResult: true },
-  );
-  assert.deepEqual(lag.result, {
-    status: 'answered',
-    message: 'tmux work:1.0에 보냈지만 기록에 아직 답이 보이지 않아요. 터미널을 확인해 주세요.',
-  });
-});
-
-test('An unknown screen after final review is reported as unconfirmed, not as verified closure', async () => {
-  const { result: r, sim } = await answer(
-    QUESTION(TWO_INPUT),
-    shownQuestions(TWO_INPUT),
-    [ask(TWO_INPUT)],
-    { answers: [{ options: [1] }, { options: [0] }] },
-    (sim) => {
-      const render = sim.render.bind(sim);
-      sim.render = () =>
-        sim.closed ? `${RULE}\nUnrecognized dialog\n❯ 1. Continue\n  2. Cancel` : render();
-    },
-    { host: 'orca' },
-  );
-  assert.ok(sim.closed);
-  assert.match((r as { message: string }).message, /그 뒤 화면을 읽지 못해 확인하지 못했어요/);
-  assert.equal(sim.keys.filter((k) => k === 'Enter').length, 3);
-});
-
 test('The card is offered only one-shot choices, only for the exact call', async () => {
   const sim = new Claude({ kind: 'bash', command: 'echo hi > hello.txt' });
   const h = await harness(sim, { calls: [bashCall('echo hi > hello.txt')] });
@@ -1854,8 +1518,8 @@ test('The shared service (also the web preview RPC) can neither inspect nor answ
   }
 });
 
-test('Adapter keys never include digits, Tab, Esc or control keys', () => {
-  const allowed: PromptKey[] = ['Up', 'Down', 'Left', 'Right', 'Enter', 'Space'];
+test('Plan and permission keys: arrows and Enter only, one at a time (no digits, Tab, Esc)', () => {
+  const allowed: PromptKey[] = ['Up', 'Down', 'Enter'];
   const source = readFileSync(
     path.join(import.meta.dirname, '..', 'desktop', 'prompts', 'claude-code.ts'),
     'utf8',
@@ -1865,85 +1529,6 @@ test('Adapter keys never include digits, Tab, Esc or control keys', () => {
       assert.ok(allowed.includes(name.slice(1, -1) as PromptKey), name);
   // Arrows go one at a time.
   assert.ok(!/press\(\[[^\]]*,/.test(source));
-  // ← only switches a form's tabs, in the notes check.
-  const lefts = [...source.matchAll(/press\(\[[^\]]*'Left'/g)];
-  assert.equal(lefts.length, 1);
-  assert.match(source, /press\(\[to < at \? 'Left' : 'Right'\]\)/);
-});
-
-test('A long question wrapping in the review is still read, checked and submitted', async () => {
-  const long = {
-    questions: [
-      {
-        ...TWO_INPUT.questions[0],
-        question:
-          '작업 브랜치 base 는 어디로 할까요? (#886 ReAct 캐시 유지 변경이 들어 있어야 해서 dev-aix 는 그보다 뒤에 있습니다)',
-      },
-      TWO_INPUT.questions[1],
-    ],
-  };
-  const { result: r, sim } = await answer(
-    QUESTION(long),
-    shownQuestions(long),
-    [ask(long)],
-    { answers: [{ options: [1] }, { options: [0] }] },
-    (sim) => (sim.reviewWidth = 60),
-  );
-  assert.equal((r as { status: string }).status, 'answered', failed(r));
-  assert.deepEqual(sim.answer, { [long.questions[0].question]: 'Green', 'Pick a size': 'Small' });
-  const review = parseDialog({
-    text: [
-      RULE,
-      '←  ☒ Color  ☒ Size  ✔ Submit  →',
-      '',
-      'Review your answers',
-      '',
-      ' ● 작업 브랜치 base 는 어디로 할까요? (#886 ReAct 캐시 유지 변경이 들어 있어야',
-      '   해서 dev-aix 는 그보다 뒤에 있습니다)',
-      '   → feat/agent-playground',
-      '   (Recommended)',
-      ' ● Pick a size',
-      '   → Small',
-      '',
-      'Ready to submit your answers?',
-      '',
-      '❯ 1. Submit answers',
-      '  2. Cancel',
-    ].join('\n'),
-  });
-  assert.ok(review.kind === 'review');
-  if (review.kind === 'review')
-    assert.deepEqual(review.answers, [
-      {
-        question:
-          '작업 브랜치 base 는 어디로 할까요? (#886 ReAct 캐시 유지 변경이 들어 있어야 해서 dev-aix 는 그보다 뒤에 있습니다)',
-        answer: 'feat/agent-playground (Recommended)',
-      },
-      { question: 'Pick a size', answer: 'Small' },
-    ]);
-});
-
-test('A review is read only below its own title (a taller review never reads what is above)', () => {
-  const screen = (title: boolean) =>
-    parseDialog({
-      text: [
-        RULE,
-        '←  ☒ Color  ☒ Size  ✔ Submit  →',
-        ...(title ? ['', 'Review your answers'] : []),
-        '',
-        ' ● Pick a color',
-        '   → Green',
-        '',
-        'Ready to submit your answers?',
-        '',
-        '❯ 1. Submit answers',
-        '  2. Cancel',
-      ].join('\n'),
-    });
-  const seen = screen(true);
-  assert.ok(seen.kind === 'review' && seen.answers.length === 1);
-  const cut = screen(false);
-  assert.ok(cut.kind === 'review' && cut.answers.length === 0, 'nothing to check: refused');
 });
 
 // Claude Code 2.1.304 draws a question wider than 80 columns (about 40 Korean characters) or on
@@ -1972,77 +1557,6 @@ const LONG_INPUT = {
     },
   ],
 };
-
-test('Long or multi-line questions in a gutter: the review is read and submitted on both hosts', async () => {
-  assert.ok(LONG_INPUT.questions.every((q) => needsGutter(q.question)));
-  for (const host of ['tmux', 'orca'] as const) {
-    for (const width of [undefined, 60]) {
-      const { result: r, sim } = await answer(
-        QUESTION(LONG_INPUT),
-        shownQuestions(LONG_INPUT),
-        [ask(LONG_INPUT)],
-        { answers: [{ options: [1] }, { options: [0, 1] }, { other: '스테이징 DB 백업 확인' }] },
-        (sim) => (sim.reviewWidth = width),
-        { host },
-      );
-      assert.equal((r as { status: string }).status, 'answered', `${host} ${width}: ${failed(r)}`);
-      assert.deepEqual(sim.answer, {
-        [LONG_INPUT.questions[0].question]: 'dev',
-        [LONG_INPUT.questions[1].question]: '"lint, format", "unit \\"fast\\""',
-        [LONG_INPUT.questions[2].question]: '스테이징 DB 백업 확인',
-      });
-      assert.equal(sim.keys.at(-1), 'Enter', 'the final Enter on Submit answers');
-    }
-  }
-});
-
-test('A review drawn with gutters, as tmux and Orca (blank lines dropped) read it', () => {
-  const lines = [
-    RULE,
-    '←  ☒ 브랜치  ☒ 검사  ☒ 메모  ✔ Submit  →',
-    '',
-    'Review your answers',
-    '',
-    ' │ ● 작업 브랜치 base 는 어디로 할까요? 캐시 유지 변경이 들어 있어야 해서 dev',
-    ' │   브랜치는 그보다 뒤에 있습니다',
-    '   → dev',
-    ' │ ● 어떤 검사를 함께 돌릴까요?',
-    ' │',
-    ' │   고른 것만 CI 에서 실행합니다.',
-    '   → "lint, format", "unit \\"fast\\""',
-    ' ● Pick a size',
-    '   → Small',
-    '',
-    'Ready to submit your answers?',
-    '',
-    '❯ 1. Submit answers',
-    '  2. Cancel',
-  ];
-  for (const text of [lines.join('\n'), lines.filter((l) => l.trim()).join('\n')]) {
-    const review = parseDialog({ text });
-    assert.ok(review.kind === 'review');
-    if (review.kind !== 'review') continue;
-    assert.deepEqual(review.answers, [
-      {
-        question:
-          '작업 브랜치 base 는 어디로 할까요? 캐시 유지 변경이 들어 있어야 해서 dev 브랜치는 그보다 뒤에 있습니다',
-        answer: 'dev',
-      },
-      {
-        question: '어떤 검사를 함께 돌릴까요? 고른 것만 CI 에서 실행합니다.',
-        answer: '"lint, format", "unit \\"fast\\""',
-      },
-      { question: 'Pick a size', answer: 'Small' },
-    ]);
-    assert.deepEqual(
-      review.rows.map((r) => [r.number, r.label, r.cursor]),
-      [
-        [1, 'Submit answers', true],
-        [2, 'Cancel', false],
-      ],
-    );
-  }
-});
 
 // ── 2.1.322: questions with previews (#191) ──────────────────────────────────────────────────
 // Fixtures q322-*: drawn as the 2.1.322 bundle lays the dialog out (AskUserQuestion `uZ`), the
@@ -2106,112 +1620,10 @@ const withoutPreviews = (input: typeof PREVIEW_INPUT) => ({
 const edited = (name: string, edit: (text: string) => string) =>
   parseDialog({ text: edit(plainScreen(name).text) });
 
-test('2.1.322 previews: the left column only, wrapped labels joined, notes and an unnumbered chat row', () => {
-  const d = asQuestion(q322('q322-preview-multi'));
-  assert.equal(d.kind, 'question');
-  assert.equal(d.layout, 'preview');
-  assert.equal(d.notes, '');
-  assert.deepEqual(d.tabs, [
-    { label: '구역', done: false },
-    { label: '작업 순서', done: false },
-    { label: '저장소', done: false },
-  ]);
-  // The label wrapped in its 30-cell column reads whole; nothing of the box comes along.
-  assert.deepEqual(
-    d.rows.map((r) => [r.number, r.label, r.cursor, !!r.aside]),
-    [
-      [1, '샘플 목록에 화면 추가 (추천)', true, false],
-      [2, '별도 폴더에 단독 예시', false, false],
-      [3, 'Chat about this', false, true],
-    ],
-  );
-  assert.ok(!d.rows.some((r) => r.input), 'no text row beside previews');
-  assert.equal(oneOf(d, askCall(PREVIEW_INPUT)), 'toolu_q');
-  // Claude Code's plugin pane at the right (a real Orca read's shape) is cut off first.
-  const pane = asQuestion(q322('q322-preview-pane'));
-  assert.deepEqual(pane.rows, d.rows);
-  assert.deepEqual(pane.tabs, d.tabs);
-  assert.equal(pane.question.replace(/\s+/g, ' '), d.question.replace(/\s+/g, ' '));
-  assert.equal(oneOf(pane, askCall(PREVIEW_INPUT)), 'toolu_q');
-  // A narrow pane: the box cut to fit, the question and footer wrapped; the options the same.
-  const narrow = asQuestion(q322('q322-preview-narrow'));
-  assert.deepEqual(narrow.rows, d.rows);
-  assert.equal(oneOf(narrow, askCall(PREVIEW_INPUT)), 'toolu_q');
-  // One question alone: a single chip, no arrows, no Submit tab.
-  const lone = asQuestion(q322('q322-preview-single'));
-  assert.deepEqual(lone.tabs, [{ label: '정렬', done: false }]);
-  assert.deepEqual(
-    lone.rows.map((r) => r.label),
-    ['왼쪽 정렬', '가운데 정렬', '오른쪽 정렬', 'Chat about this'],
-  );
-  assert.equal(oneOf(lone, askCall(LONE_INPUT)), 'toolu_q');
-  // The form's multi-select question keeps the list layout; the first tab shows it answered.
-  const multi = asQuestion(q322('q322-multiselect-next'));
-  assert.equal(multi.layout, undefined);
-  assert.equal(multi.multi, true);
-  assert.deepEqual(
-    multi.tabs.map((t) => t.done),
-    [true, false, false],
-  );
-  assert.equal(oneOf(multi, askCall(PREVIEW_INPUT)), 'toolu_q');
-});
-
-test('2.1.322 previews: identified against the recorded call exactly as before', () => {
-  const d = q322('q322-preview-multi');
-  // The record says no previews: the layout does not fit the question.
-  assert.equal(oneOf(d, askCall(withoutPreviews(PREVIEW_INPUT))), 'none');
-  // Another label, another question, another header: not this call.
-  const relabeled = structuredClone(PREVIEW_INPUT);
-  relabeled.questions[0].options[1].label = '별도 폴더에 단독 데모';
-  assert.equal(oneOf(d, askCall(relabeled)), 'none');
-  const reheaded = structuredClone(PREVIEW_INPUT);
-  reheaded.questions[2].header = '브랜치';
-  assert.equal(oneOf(d, askCall(reheaded)), 'none');
-  // A header the bar had to cut (`…`) still names its question; a wrong start does not.
-  const cut = edited('q322-preview-multi', (t) => t.replace('☐ 작업 순서', '☐ 작업…'));
-  assert.equal(oneOf(cut as Dialog, askCall(PREVIEW_INPUT)), 'toolu_q');
-  const wrong = edited('q322-preview-multi', (t) => t.replace('☐ 작업 순서', '☐ 저장…'));
-  assert.equal(oneOf(wrong as Dialog, askCall(PREVIEW_INPUT)), 'none');
-});
-
-test('2.1.322 previews: notes, the marker on chat, a tick, and anything else beside the options', () => {
-  const notes = asQuestion(
-    edited('q322-preview-multi', (t) => t.replace('press n to add notes', '색은 파랑으로')),
-  );
-  assert.equal(notes.notes, '색은 파랑으로');
-  // The notes being typed (the input's placeholder) is not "no notes".
-  const typing = asQuestion(
-    edited('q322-preview-multi', (t) =>
-      t.replace('press n to add notes', 'Add notes on this design…'),
-    ),
-  );
-  assert.equal(typing.notes, 'Add notes on this design…');
-  // On "Chat about this" the option keeps its marker too: both are read.
-  const chat = asQuestion(
-    edited('q322-preview-multi', (t) => t.replace('  Chat about this', '❯ Chat about this')),
-  );
-  assert.deepEqual(
-    chat.rows.map((r) => r.cursor),
-    [true, false, true],
-  );
-  // An option answered before shows a tick after its label.
-  const ticked = asQuestion(
-    edited('q322-preview-multi', (t) =>
-      t.replace('  2. 별도 폴더에 단독 예시  ', '  2. 별도 폴더에 단독 예시 ✔'),
-    ),
-  );
-  assert.equal(ticked.rows[1].label, '별도 폴더에 단독 예시');
-  assert.equal(ticked.rows[1].picked, true);
-  // Words beside the options where the box should be: not read as this layout.
-  const odd = edited('q322-preview-multi', (t) =>
-    t.replace(/(\n {2}2\. 별도 폴더에 단독 예시 {8})│/, '$1x'),
-  );
-  assert.equal(odd.kind, 'unknown');
-});
-
 test('The plugin-pane cut leaves every earlier capture as it was', () => {
   for (const file of readdirSync(FIXTURES).filter((f) => f.endsWith('.plain.txt'))) {
-    if (file.startsWith('q322-preview-pane')) continue;
+    // Screens with a side pane (synthetic, #513) are cut on purpose.
+    if (file.startsWith('q322-preview-pane') || file.startsWith('q513-pane')) continue;
     const lines = readFileSync(path.join(FIXTURES, file), 'utf8')
       .split('\n')
       .map((l) => l.trimEnd());
@@ -2221,170 +1633,7 @@ test('The plugin-pane cut leaves every earlier capture as it was', () => {
 
 const PREVIEW_SHOWN = shownQuestions(PREVIEW_INPUT as { questions: Question[] });
 
-test('2.1.322 previews: one question answered with one arrow and Enter', async () => {
-  const {
-    result: r,
-    sim,
-    calls,
-  } = await answer(
-    QUESTION(LONE_INPUT),
-    shownQuestions(LONE_INPUT as { questions: Question[] }),
-    [ask(LONE_INPUT)],
-    { answers: [{ options: [1] }] },
-  );
-  assert.deepEqual(r, { status: 'answered', message: 'tmux work:1.0에서 답했어요' });
-  assert.deepEqual(sim.answer, { '제목을 어떻게 놓을까요?': '가운데 정렬' });
-  assert.deepEqual(keysOf(calls), ['Down', 'Enter']);
-});
-
-test('2.1.322 previews: a form of three, each question verified on its tab, then Submit', async () => {
-  for (const host of ['tmux', 'orca'] as const) {
-    const { result: r, sim } = await answer(
-      QUESTION(PREVIEW_INPUT),
-      PREVIEW_SHOWN,
-      [ask(PREVIEW_INPUT)],
-      { answers: [{ options: [1] }, { options: [0, 1] }, { options: [0] }] },
-      (s) => {
-        // Orca reads Claude Code's plugin pane with the dialog (as measured).
-        s.pane = host === 'orca';
-        // Its review wraps inside the narrower main area too (the simulator counts characters).
-        if (s.pane) s.reviewWidth = 55;
-      },
-      { host },
-    );
-    assert.equal((r as { status: string }).status, 'answered', host);
-    assert.deepEqual(sim.answer, {
-      [PREVIEW_INPUT.questions[0].question]: '별도 폴더에 단독 예시',
-      '어떤 순서로 진행할까요? (여러 개)': '먼저 뼈대, 다음 연결',
-      '어느 저장소에 둘까요?': '지금 저장소',
-    });
-    // Down + Enter (preview), Space ↓ Space → (multi), Enter (list), Enter on Submit answers.
-    assert.deepEqual(sim.keys, [
-      'Down',
-      'Enter',
-      'Space',
-      'Down',
-      'Space',
-      'Right',
-      'Enter',
-      'Enter',
-    ]);
-  }
-});
-
-test('2.1.322 previews: a step that does not show on screen stops the form mid-way', async () => {
-  const pick = { answers: [{ options: [1] }, { options: [0] }, { options: [0] }] };
-  // The first question's tab never turns `☒`: nothing after its Enter.
-  const unmarked = await answer(
-    QUESTION(PREVIEW_INPUT),
-    PREVIEW_SHOWN,
-    [ask(PREVIEW_INPUT)],
-    pick,
-    (s) => {
-      s.unmarked = true;
-    },
-  );
-  assert.match(failed(unmarked.result), /제대로 반영되지 않아.*일부 키를 눌렀으니/);
-  assert.deepEqual(unmarked.sim.keys, ['Down', 'Enter']);
-  assert.equal(unmarked.sim.answer, null);
-  // The next question turns into another one: stopped, said that it changed.
-  const changed = await answer(
-    QUESTION(PREVIEW_INPUT),
-    PREVIEW_SHOWN,
-    [ask(PREVIEW_INPUT)],
-    pick,
-    (s) => {
-      s.onKey = (sim) => {
-        if (sim.keys.length === 2 && sim.shown.kind === 'question')
-          sim.shown.questions[1] = { ...sim.shown.questions[1], question: '다른 질문?' };
-      };
-    },
-  );
-  assert.match(failed(changed.result), /화면이 바뀌어 멈췄어요/);
-  assert.deepEqual(changed.sim.keys, ['Down', 'Enter']);
-  // Notes typed in the terminal go with the answer: left to the terminal, no key pressed.
-  const noted = await answer(
-    QUESTION(PREVIEW_INPUT),
-    PREVIEW_SHOWN,
-    [ask(PREVIEW_INPUT)],
-    pick,
-    (s) => {
-      s.notes[0] = '파랑으로';
-    },
-  );
-  assert.match(failed(noted.result), /노트를 썼거나 쓰는 중이에요/);
-  assert.equal(noted.sim.keys.length, 0);
-  // No typed answer beside previews: there is no text row.
-  const typed = await answer(
-    QUESTION(LONE_INPUT),
-    shownQuestions(LONE_INPUT as { questions: Question[] }),
-    [ask(LONE_INPUT)],
-    {
-      answers: [{ other: '직접 쓴 답' }],
-    },
-  );
-  assert.match(failed(typed.result), /한 번짜리 선택지가 아니에요/);
-  assert.equal(typed.sim.keys.length, 0);
-});
-
-test('Chat about this: onto the row one arrow at a time, then Enter; nothing typed there', async () => {
-  // Beside previews: ↓ past the last option reaches it.
-  const preview = await answer(QUESTION(PREVIEW_INPUT), PREVIEW_SHOWN, [ask(PREVIEW_INPUT)], {
-    chat: true,
-  });
-  assert.deepEqual(preview.result, {
-    status: 'answered',
-    message:
-      'tmux work:1.0에서 질문 창을 닫고 채팅으로 넘겼어요. Claude가 무엇을 이야기할지 물으면 채팅으로 답해 주세요.',
-  });
-  assert.equal(preview.sim.answer, 'chat');
-  assert.deepEqual(keysOf(preview.calls), ['Down', 'Down', 'Enter']);
-  assert.ok(!preview.calls.some((c) => c.includes('paste-buffer')));
-  // The list layout: past the text row, below the rule.
-  const list = await answer(
-    QUESTION(COLOR_INPUT),
-    shownQuestions(COLOR_INPUT),
-    [ask(COLOR_INPUT)],
-    {
-      chat: true,
-    },
-  );
-  assert.equal(list.sim.answer, 'chat');
-  assert.deepEqual(keysOf(list.calls), ['Down', 'Down', 'Down', 'Down', 'Enter']);
-  // Already partly answered in the terminal: those picks would go along, so it is left there.
-  const partial = await answer(
-    QUESTION(FRUITS_INPUT),
-    shownQuestions(FRUITS_INPUT),
-    [ask(FRUITS_INPUT)],
-    { chat: true },
-    (sim) => {
-      sim.key('Space');
-      sim.keys = [];
-    },
-  );
-  assert.match(failed(partial.result), /이미 고르던 답/);
-  assert.equal(partial.sim.keys.length, 0);
-  // A chat choice carries nothing else, and only questions have it.
-  const mixed = await answer(
-    QUESTION(COLOR_INPUT),
-    shownQuestions(COLOR_INPUT),
-    [ask(COLOR_INPUT)],
-    {
-      chat: true,
-      answers: [{ options: [0] }],
-    },
-  );
-  assert.match(failed(mixed.result), /한 번짜리 선택지가 아니에요/);
-  assert.equal(mixed.sim.keys.length, 0);
-  const plan = await answer(PLAN, { kind: 'plan', plan: PLAN_INPUT.plan }, [planCall], {
-    kind: 'question',
-    chat: true,
-  });
-  assert.ok(plan.result instanceof Error);
-  assert.equal(plan.sim.keys.length, 0);
-});
-
-test('The card hears why a question takes no typed answer, and that it can chat instead', async () => {
+test('A question with previews: the card is told before any choice, and nothing is read or pressed', async () => {
   const sim = new Claude(PREVIEW_SHOWN);
   const h = await harness(sim, { calls: [ask(PREVIEW_INPUT)] });
   try {
@@ -2394,32 +1643,12 @@ test('The card hears why a question takes no typed answer, and that it can chat 
       h.target,
       'on',
     );
-    assert.equal(view.status, 'ready');
-    if (view.status === 'ready') {
-      assert.deepEqual(view.other, [false, false, true]);
-      assert.deepEqual(view.noText, ['preview', 'multi', null]);
-      assert.equal(view.chat, true);
-    }
-    // A dialog-like screen it cannot read is said to be one, never "no prompt open".
-    sim.notes[0] = 'x';
-    const odd = new Claude(PREVIEW_SHOWN);
-    odd.render = () =>
-      plainScreen('q322-preview-multi').text.replace(
-        /(\n {2}2\. 별도 폴더에 단독 예시 {8})│/,
-        '$1x',
-      );
-    const h2 = await harness(odd, { calls: [ask(PREVIEW_INPUT)] });
-    try {
-      const unknown = await inspectPrompt(
-        claudeCodePrompts,
-        asking(QUESTION(PREVIEW_INPUT)),
-        h2.target,
-        'on',
-      );
-      assert.equal(unknown.status === 'unavailable' && unknown.reason, 'unknown');
-    } finally {
-      await h2.done();
-    }
+    assert.equal(view.status, 'unavailable');
+    assert.equal(view.status === 'unavailable' && view.reason, 'preview');
+    assert.equal(
+      view.status === 'unavailable' && view.message,
+      '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.',
+    );
     assert.equal(sim.keys.length, 0);
   } finally {
     await h.done();
@@ -2456,94 +1685,20 @@ const TWO_PREVIEWS = {
 };
 const TWO_SHOWN = shownQuestions(TWO_PREVIEWS as { questions: Question[] });
 
-test('Notes on another preview tab: visited with ← → only, then back, before chat or answers', async () => {
-  // All empty: → → to the last preview, ← ← back, then on to "Chat about this".
-  const clean = await answer(QUESTION(TWO_PREVIEWS), TWO_SHOWN, [ask(TWO_PREVIEWS)], {
-    chat: true,
-  });
-  assert.equal(clean.sim.answer, 'chat');
-  assert.deepEqual(clean.sim.keys, ['Right', 'Right', 'Left', 'Left', 'Down', 'Down', 'Enter']);
-  // Notes typed on the third question, then the person came back: refused, form back on the first.
-  const noted = await answer(
-    QUESTION(TWO_PREVIEWS),
-    TWO_SHOWN,
-    [ask(TWO_PREVIEWS)],
-    { chat: true },
-    (s) => {
-      s.notes[2] = '새 저장소는 비공개로';
-    },
-  );
-  assert.match(failed(noted.result), /노트를 썼거나 쓰는 중이에요/);
-  assert.equal(noted.sim.answer, null);
-  assert.deepEqual(noted.sim.keys, ['Right', 'Right', 'Left', 'Left']);
-  assert.equal(noted.sim.current, 0);
-  // Answers too (they carry every preview question's notes): refused before any pick.
-  const answers = { answers: [{ options: [1] }, { options: [0] }, { options: [0] }] };
-  const before = await answer(
-    QUESTION(TWO_PREVIEWS),
-    TWO_SHOWN,
-    [ask(TWO_PREVIEWS)],
-    answers,
-    (s) => {
-      s.notes[2] = '비공개';
-    },
-  );
-  assert.match(failed(before.result), /노트를 썼거나 쓰는 중이에요/);
-  assert.deepEqual(before.sim.keys, ['Right', 'Right', 'Left', 'Left']);
-  assert.equal(before.sim.current, 0);
-  assert.equal(before.sim.answer, null);
-  const ok = await answer(QUESTION(TWO_PREVIEWS), TWO_SHOWN, [ask(TWO_PREVIEWS)], answers);
-  assert.equal((ok.result as { status: string }).status, 'answered');
-  assert.deepEqual(ok.sim.answer, {
-    [TWO_PREVIEWS.questions[0].question]: '별도 폴더에 단독 예시',
-    '어떤 순서로 진행할까요? (여러 개)': '먼저 뼈대',
-    '어느 저장소에 둘까요?': '지금 저장소',
-  });
-  assert.deepEqual(ok.sim.keys.slice(0, 4), ['Right', 'Right', 'Left', 'Left']);
-});
+// ── PR #531 review, round 4: questions with previews are left to the terminal ──────────────
 
-test('The notes check returns to the tab it started on, and stops when a tab is not as expected', async () => {
-  // Chat from the second question (the person moved there in the terminal): ← to the first,
-  // → → to the last, ← back to the second; the chat row is chosen there.
-  const middle = await answer(
-    QUESTION(TWO_PREVIEWS),
-    TWO_SHOWN,
-    [ask(TWO_PREVIEWS)],
-    { chat: true },
-    (s) => {
-      s.key('Right');
-      s.keys = [];
-    },
-  );
-  assert.equal(middle.sim.answer, 'chat');
-  assert.deepEqual(middle.sim.keys.slice(0, 4), ['Left', 'Right', 'Right', 'Left']);
-  // Notes on the first question, seen on the way: back on the second, then refused.
-  const first = await answer(
-    QUESTION(TWO_PREVIEWS),
-    TWO_SHOWN,
-    [ask(TWO_PREVIEWS)],
-    { chat: true },
-    (s) => {
-      s.key('Right');
-      s.keys = [];
-      s.notes[0] = '목록 안';
-    },
-  );
-  assert.match(failed(first.result), /노트를 썼거나 쓰는 중이에요/);
-  assert.deepEqual(first.sim.keys, ['Left', 'Right']);
-  assert.equal(first.sim.current, 1);
-  // A tab key that does not switch (the dialog ignores it): stopped, nothing chosen.
-  const stuck = await answer(
-    QUESTION(TWO_PREVIEWS),
-    TWO_SHOWN,
-    [ask(TWO_PREVIEWS)],
-    { chat: true },
-    (s) => {
-      const key = s.key.bind(s);
-      s.key = (name: string) => (name === 'Right' ? void s.keys.push(name) : key(name));
-    },
-  );
-  assert.match(failed(stuck.result), /제대로 반영되지 않아/);
-  assert.equal(stuck.sim.answer, null);
-  assert.deepEqual(stuck.sim.keys, ['Right']);
+const LONE_SHOWN = shownQuestions(LONE_INPUT as { questions: Question[] });
+const notice = (r: unknown) =>
+  r instanceof Error ? r.message : String((r as { message?: unknown }).message ?? '');
+
+test('Answering a question with previews: refused before any key, the notes field empty or not', async () => {
+  for (const [input, shown, answers] of [
+    [LONE_INPUT, LONE_SHOWN, [{ options: [1] }]],
+    [TWO_PREVIEWS, TWO_SHOWN, [{ options: [0] }, { options: [0] }, { options: [1] }]],
+  ] as const) {
+    const r = await answer(QUESTION(input), shown, [ask(input)], { answers });
+    assert.equal(notice(r.result), '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.');
+    assert.deepEqual(keysOf(r.calls), []);
+    assert.equal(r.sim.closed, false);
+  }
 });

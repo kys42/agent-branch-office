@@ -18,6 +18,7 @@ export const prompts: Messages['prompts'] = {
     other: '직접 입력',
     otherLabel: (n) => `질문 ${n}에 직접 쓴 답`,
     otherPlaceholder: '직접 답을 써 주세요',
+    otherCount: (n, max) => (n >= max ? `${max}자까지 쓸 수 있어요` : `${n}/${max}자`),
     submit: '답 보내기',
     sending: '보내는 중…',
     sent: '보냈어요 · 기록에서 확인하는 중',
@@ -54,9 +55,12 @@ export const prompts: Messages['prompts'] = {
     unverifiable: '이 요청은 화면과 맞춰 볼 수 없어요. 터미널에서 답해 주세요.',
     unknown:
       '터미널에 열린 창을 여기서 읽지 못했어요(처음 보는 모양이에요). 터미널에서 답해 주세요.',
+    preview: '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.',
   },
   result: {
     answered: (host) => `${host}에서 답했어요`,
+    answeredOther: (host) =>
+      `${host}에 보냈지만 기록된 답이 고른 답과 달라요. 터미널을 확인해 주세요.`,
     answeredUnconfirmed: (host) =>
       `${host}에 보냈지만 기록에 아직 답이 보이지 않아요. 터미널을 확인해 주세요.`,
     unconfirmedScreen: (host) =>
@@ -75,9 +79,13 @@ export const prompts: Messages['prompts'] = {
     stillOpen: '보냈지만 질문 창이 아직 열려 있어요. 터미널을 확인해 주세요.',
     badChoice: '화면에 있는 한 번짜리 선택지가 아니에요.',
     otherTooLong: (max) => `직접 쓴 답은 ${max}자 이하로 써 주세요.`,
+    otherOneLine: '직접 쓴 답은 줄바꿈이나 제어 문자 없이 한 줄로 써 주세요.',
+    otherUnsendable:
+      '직접 쓴 답이 길어서 터미널에 그대로 들어갔는지 확인할 수 없어요. 짧게 쓰거나 터미널에서 답해 주세요.',
+    stoppedBefore:
+      '앞서 이 앱이 이 요청에 키를 일부 누르다 멈췄어요. 그 상태에서는 이어서 보내지 않으니 터미널에서 마저 답해 주세요.',
     otherEmpty: '직접 쓸 답을 먼저 입력해 주세요.',
-    notes:
-      '터미널에서 노트를 썼거나 쓰는 중이에요. 노트는 여기서 보낼 수 없으니 터미널에서 마저 답해 주세요.',
+    preview: '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.',
     chatted: (host) =>
       `${host}에서 질문 창을 닫고 채팅으로 넘겼어요. Claude가 무엇을 이야기할지 물으면 채팅으로 답해 주세요.`,
     unsupported: (agent) => `${agent}의 질문에는 여기서 답할 수 없어요.`,

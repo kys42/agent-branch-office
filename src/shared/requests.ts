@@ -3,6 +3,13 @@ import { isOpenRequest } from './notices';
 import { m } from './i18n';
 
 /** An open request for input that says what it asks. */
+/**
+ * The longest answer typed on a question card (UTF-16 units, like a textarea's `maxLength`). The
+ * card, the app's check and Claude Code's adapter share it: longer words could not be read back
+ * whole from a narrow terminal before they are sent (desktop/prompts/claude-question.ts).
+ */
+export const OTHER_ANSWER_MAX = 300;
+
 export type AskingEvent = OfficeEvent & { request: InputRequest };
 
 /** Tools that ask by their own input (questions, plans): never a permission prompt. */

@@ -99,6 +99,17 @@ export function openCallsIn(text: string): OpenCall[] {
 export const resultIn = (text: string, callId: string) =>
   records(text).some((r) => blocks(r).some((b) => isResult(b) && b.tool_use_id === callId));
 
+/**
+ * What Claude Code recorded beside that result (`toolUseResult`: for AskUserQuestion its
+ * `questions` and `answers`, measured on 2.1.348); null when there is none.
+ */
+export function recordIn(text: string, callId: string): unknown {
+  const r = records(text).findLast((x) =>
+    blocks(x).some((b) => isResult(b) && b.tool_use_id === callId),
+  );
+  return r?.toolUseResult ?? null;
+}
+
 export function claudeTarget(
   live: LiveTerminal,
   transcript: string | undefined,
@@ -121,6 +132,10 @@ export function claudeTarget(
     async hasResult(callId) {
       const text = await read();
       return text === null ? null : resultIn(text, callId);
+    },
+    async resultOf(callId) {
+      const text = await read();
+      return text === null ? null : recordIn(text, callId);
     },
   };
 }

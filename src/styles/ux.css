@@ -898,6 +898,11 @@
 button.request-option:hover:not(:disabled) {
   border-color: var(--accent-line);
 }
+/* Shown only: it cannot be answered from here, and pressing it says why (the card's status). */
+.request-option.blocked {
+  cursor: help;
+  border-style: dashed;
+}
 .request-option.on {
   background: var(--accent-soft);
   border-color: var(--accent-line);
@@ -921,6 +926,16 @@ button.request-option:hover:not(:disabled) {
   color: var(--text);
   background: var(--field, var(--bg-2));
   border: 1px solid var(--accent-line);
+}
+.request-other-count {
+  display: block;
+  margin-top: 2px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-3, var(--text-2));
+}
+.request-other-count.full {
+  color: var(--warn, var(--accent));
 }
 .request-submit,
 .request-choices {

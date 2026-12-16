@@ -19,6 +19,8 @@ export const prompts = {
     other: 'Something else',
     otherLabel: (n: number) => `Your own answer to question ${n}`,
     otherPlaceholder: 'Type your own answer',
+    otherCount: (n: number, max: number) =>
+      n >= max ? `Up to ${max} characters` : `${n}/${max} characters`,
     submit: 'Send answers',
     sending: 'Sending…',
     sent: 'Sent · waiting for the record to confirm',
@@ -61,10 +63,14 @@ export const prompts = {
     unverifiable: "This request can't be checked against the screen. Answer in the terminal.",
     unknown:
       "The prompt open on its terminal is drawn in a way the app can't read yet. Answer in the terminal.",
+    preview: 'This question has previews: answer it in the terminal.',
   },
   /** Desktop: results and refusals of an answer. */
   result: {
     answered: (host: string) => `Answered in ${host}`,
+    /** The record shows a different answer from the one chosen (questions). */
+    answeredOther: (host: string) =>
+      `Sent to ${host}, but the answer it recorded differs from the one chosen. Check the terminal.`,
     answeredUnconfirmed: (host: string) =>
       `Sent to ${host}, but the record has not shown the answer yet. Check the terminal.`,
     unconfirmedScreen: (host: string) =>
@@ -85,9 +91,13 @@ export const prompts = {
     stillOpen: 'Sent, but the prompt is still open. Check the terminal.',
     badChoice: "That choice isn't a one-time choice on the prompt.",
     otherTooLong: (max: string) => `Keep your own answer to ${max} characters.`,
+    otherOneLine: 'Write your own answer on one line, without line breaks or control characters.',
+    otherUnsendable:
+      'Your own answer is too long to check that the terminal shows it as written. Shorten it or answer in the terminal.',
+    stoppedBefore:
+      'This app pressed some keys for this request earlier and stopped. It will not continue from there: finish answering in the terminal.',
     otherEmpty: 'Type your own answer first.',
-    notes:
-      "Notes were typed (or are being typed) in the terminal. They can't be sent from here: finish answering there.",
+    preview: 'This question has previews: answer it in the terminal.',
     chatted: (host: string) =>
       `Closed the questions in ${host} to chat instead. When Claude asks what, reply in the chat.`,
     unsupported: (agent: string) => `${agent} prompts can't be answered from here.`,

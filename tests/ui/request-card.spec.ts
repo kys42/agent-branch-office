@@ -219,7 +219,19 @@ test('Typed words and several questions are collected, then sent together', asyn
   await expect(send).toBeDisabled();
   // The second question (single choice) takes typed words instead.
   await card.getByRole('button', { name: '직접 입력' }).last().click();
-  await card.getByRole('textbox', { name: '질문 2에 직접 쓴 답' }).fill('중간 크기');
+  const own = card.getByRole('textbox', { name: '질문 2에 직접 쓴 답' });
+  // The limit the terminal can read back (shared with the app's check): told while typing, and
+  // never passed; a line break stays out (the terminal's text row is one line).
+  await expect(own).toHaveAttribute('maxlength', '300');
+  await own.fill('가'.repeat(310));
+  await expect(own).toHaveValue('가'.repeat(300));
+  await expect(card.locator('.request-other-count')).toHaveText('300자까지 쓸 수 있어요');
+  await own.fill('');
+  await own.pressSequentially('중간');
+  await own.press('Enter');
+  await own.pressSequentially(' 크기');
+  await expect(own).toHaveValue('중간 크기');
+  await expect(card.locator('.request-other-count')).toHaveText('5/300자');
   await send.click();
   expect((await answers(page))[0].choice).toEqual({
     kind: 'question',
@@ -315,6 +327,54 @@ test('When the screen differs (or it is hidden), it says why and offers no butto
   await expect(
     page.locator('.card-actions').getByRole('button', { name: 'tmux로 이동' }),
   ).toBeVisible();
+});
+
+test('An option that cannot be answered from here says why when pressed, and sends nothing', async ({
+  page,
+}) => {
+  await desktop(page, TWO, {
+    view: {
+      status: 'unavailable',
+      agent: 'Claude',
+      reason: 'mismatch',
+      message: '화면의 질문이 이 요청인지 확실하지 않아요. 터미널에서 답해 주세요.',
+    },
+  });
+  await openCoco(page);
+  const card = page.locator('.request-card');
+  await expect(card).toContainText('Pick a size');
+  // Shown, not offered: no checkbox or radio, yet a press is never silent.
+  await expect(card.getByRole('radio')).toHaveCount(0);
+  await expect(card.getByRole('checkbox')).toHaveCount(0);
+  // A disabled control, reachable by keyboard: Enter says why as a click does, read out too.
+  const large = card.getByRole('button', { name: 'Large' });
+  await expect(large).toHaveAttribute('aria-disabled', 'true');
+  await expect(large).toHaveClass(/blocked/);
+  // Playwright waits for an aria-disabled control to enable: the press is forced, as a person can.
+  await large.click({ force: true });
+  await expect(page.locator('.toast')).toContainText('이 요청인지 확실하지 않아요');
+  await page.locator('.toast .icon-btn').click();
+  // One Tab stop per question (its first option); the toast, a status region, reads it out.
+  const small = card.getByRole('button', { name: 'Small' });
+  await expect(small).toHaveAttribute('tabindex', '0');
+  await expect(large).toHaveAttribute('tabindex', '-1');
+  await small.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toContainText('이 요청인지 확실하지 않아요');
+  await expect(card.locator('[aria-live]')).toHaveCount(0);
+  expect(await answers(page)).toEqual([]);
+});
+
+test('While the screen is still being read, the options are shown plainly, not as unanswerable', async ({
+  page,
+}) => {
+  // No view yet: the card is checking, so nothing looks blocked and nothing claims to be a button.
+  await desktop(page, TWO, { view: null as unknown as PromptView });
+  await openCoco(page);
+  const card = page.locator('.request-card');
+  await expect(card).toContainText('Pick a size');
+  await expect(card.locator('.request-option.blocked')).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Large' })).toHaveCount(0);
 });
 
 const planView = (extra: Partial<Extract<PromptView, { status: 'ready' }>> = {}) =>
@@ -519,39 +579,33 @@ const formView = {
   chat: true,
 } as PromptView;
 
-test('A form with previews: one choice per question, previews fold open, then sent together', async ({
+test('A form with previews: readable here, answered in the terminal (no choices, no chat)', async ({
   page,
 }) => {
-  await desktop(page, FORM, { view: formView });
+  await desktop(page, FORM, {
+    view: {
+      status: 'unavailable',
+      agent: 'Claude',
+      reason: 'preview',
+      message: '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.',
+    },
+  });
   await openCoco(page);
   const card = page.locator('.request-card');
-  await expect(card).toContainText('1/3');
+  await expect(card).toContainText('이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.');
   // The preview is folded under its option until asked for, drawn as written.
   const toggles = card.getByRole('button', { name: '미리보기 펼치기' });
   await expect(toggles).toHaveCount(2);
   await expect(card.locator('.request-preview-body')).toHaveCount(0);
   await toggles.first().click();
   await expect(card.locator('.request-preview-body')).toHaveText('┌ 목록 ┐\n│ 항목 │\n└──────┘');
-  await card.getByRole('button', { name: '미리보기 접기' }).click();
-  await expect(card.locator('.request-preview-body')).toHaveCount(0);
-  // What stays in the terminal is said where it applies.
-  await expect(card).toContainText('노트(n)는 터미널에서 입력해 주세요');
-  await expect(card).toContainText('여러 개 고르는 질문의 직접 입력은 터미널에서 해 주세요');
-  await expect(card.getByRole('button', { name: '직접 입력' })).toHaveCount(1);
-  const send = card.getByRole('button', { name: '답 보내기' });
-  await card.getByRole('radio', { name: /별도 폴더에 단독 예시/ }).click();
-  await card.getByRole('checkbox', { name: /먼저 뼈대/ }).click();
-  await card.getByRole('checkbox', { name: /다음 연결/ }).click();
-  await expect(send).toBeDisabled();
-  await card.getByRole('radio', { name: /지금 저장소/ }).click();
+  // Nothing to choose or send from here.
+  await expect(card.getByRole('radio')).toHaveCount(0);
+  await expect(card.getByRole('checkbox')).toHaveCount(0);
+  await expect(card.getByRole('button', { name: '답 보내기' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: '질문 대신 채팅으로 답하기' })).toHaveCount(0);
   await page.screenshot({ path: '.local/request-preview-form.png' });
-  await send.click();
-  expect((await answers(page))[0].choice).toEqual({
-    kind: 'question',
-    eventId: 'toolu_q:tool0',
-    callId: 'toolu_q',
-    answers: [{ options: [1] }, { options: [0, 1] }, { options: [0] }],
-  });
+  expect(await answers(page)).toHaveLength(0);
 });
 
 test('Answering by chatting instead leaves the questions through the dialog’s own row', async ({
