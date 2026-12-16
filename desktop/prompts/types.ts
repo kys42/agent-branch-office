@@ -88,11 +88,14 @@ export interface PromptTarget {
    */
   resultOf?(callId: string): Promise<unknown>;
   /**
-   * The open call whose dialog the session's own signals name and its screen shows now (#537),
-   * null when they do not both say so. The office takes it as calling about that call, whatever
-   * the agent's record says (desktop/live-dialogs.ts). Absent: a host without signals.
+   * Whether a dialog is open for sure now (#537): `open`, the call the session's own signals name
+   * while its screen shows that very call's dialog; `closed`, told for sure (its answer or a new
+   * prompt told, nothing left open, the screen showing no dialog or another call's); `unknown`,
+   * something could not be read or placed. The office takes an open one as calling about that
+   * call, whatever the agent's record says (desktop/live-dialogs.ts). Absent: a host without
+   * signals.
    */
-  confirmed?(): Promise<ConfirmedCall | null>;
+  confirmed?(): Promise<DialogCheck>;
 }
 
 /** A call whose dialog is open for sure (`PromptTarget.confirmed`). */
@@ -100,6 +103,10 @@ export interface ConfirmedCall {
   callId: string;
   tool: string;
 }
+
+/** What `PromptTarget.confirmed` found. */
+export type DialogCheck =
+  { kind: 'open'; call: ConfirmedCall } | { kind: 'closed' } | { kind: 'unknown' };
 
 /** One numbered row of a dialog, as drawn. */
 export interface DialogRow {

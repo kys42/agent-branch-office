@@ -13,7 +13,7 @@ import {
 import { hostWhere } from '../terminal-host.js';
 import { claudeCodeDialogs, parseDialog } from './claude-code.js';
 import { parseClaudeSignals, type ClaudeSignals } from './claude-signals.js';
-import type { Dialog, DialogState, OpenCall, PromptTarget } from './types.js';
+import type { Dialog, DialogCheck, DialogState, OpenCall, PromptTarget } from './types.js';
 
 /*
  * A live Claude Code session as the prompt flow sees it: the terminal it owns (Orca or tmux,
@@ -131,6 +131,9 @@ export interface Told {
   /** Calls that got their answer (`PostToolUse`). */
   done: ReadonlySet<string>;
 }
+
+const CLOSED: DialogCheck = { kind: 'closed' };
+const UNKNOWN: DialogCheck = { kind: 'unknown' };
 
 /** The transcript as read and parsed at most once for one look (shared by what reads it). */
 type ReadRecord = () => Promise<RecordState | null>;
@@ -253,20 +256,30 @@ export function claudeTarget(
       return text === null ? undefined : recordIn(text, callId);
     },
     ...(hooked && {
-      async confirmed() {
+      async confirmed(): Promise<DialogCheck> {
+        // Read here only once the hooks said a dialog is open: no text now is a failed read.
+        const text = await hostSignals(live.host, deps).catch(() => null);
+        if (text === null) return UNKNOWN;
+        const told = parseClaudeSignals(text, live.process.sessionId);
+        if (!told?.open) return CLOSED;
         const record = once();
-        const callId = (await signals(record))?.open?.callId;
-        if (!callId) return null;
-        const call = (await record())?.open.find((c) => c.id === callId);
-        if (!call) return null;
-        const dialog = parseDialog(
-          await promptHost(live.host, deps)
-            .read()
-            .catch(() => null),
-        );
-        return isDialog(dialog) && claudeCodeDialogs.identify(dialog, [call]).status === 'one'
-          ? { callId, tool: call.tool }
-          : null;
+        const now = await settle(live, deps, told, record);
+        const state = await record();
+        if (state === null) return UNKNOWN;
+        if (!now.open) return CLOSED;
+        const call = state.open.find((c) => c.id === now.open?.callId);
+        if (!call) return UNKNOWN;
+        const screen = await promptHost(live.host, deps)
+          .read()
+          .catch(() => null);
+        if (screen === null) return UNKNOWN;
+        const dialog = parseDialog(screen);
+        if (dialog.kind === 'closed') return CLOSED;
+        if (!isDialog(dialog)) return UNKNOWN;
+        // Another call's dialog: this one is not on screen.
+        return claudeCodeDialogs.identify(dialog, [call]).status === 'one'
+          ? { kind: 'open', call: { callId: call.id, tool: call.tool } }
+          : CLOSED;
       },
     }),
   };

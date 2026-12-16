@@ -15,18 +15,29 @@ export type AskingEvent = OfficeEvent & { request: InputRequest };
 /** Tools that ask by their own input (questions, plans): never a permission prompt. */
 const ASKING_TOOL = /AskUserQuestion|request_user_input|ExitPlanMode/;
 
+/** The request an open request-input call asks (none: it says nothing answerable). */
+function asking(events: OfficeEvent[], e: OfficeEvent): AskingEvent | undefined {
+  if (e.kind !== 'tool' || e.intent !== 'request-input' || !isOpenRequest(events, e)) return;
+  if (e.request) return e as AskingEvent;
+  if (e.tool && !ASKING_TOOL.test(e.tool))
+    return { ...e, request: { kind: 'permission', tool: e.tool } };
+}
+
 /**
- * What the colleague is asking right now: the newest request for input that is still open —
- * a question or plan with its recorded content, or any other call the live record says waits
- * for permission (only its tool's name: what it would run is read from the screen, never stored).
+ * What the colleague is asking right now: the call whose dialog is open for sure (`openCall`,
+ * #537), and only it while it is set (a later request of the same reply waits behind it); else
+ * the newest request for input that is still open — a question or plan with its recorded
+ * content, or any other call the live record says waits for permission (only its tool's name:
+ * what it would run is read from the screen, never stored).
  */
-export function openRequest(s: Pick<Session, 'events'>): AskingEvent | undefined {
+export function openRequest(s: Pick<Session, 'events' | 'openCall'>): AskingEvent | undefined {
+  if (s.openCall) {
+    const call = s.events.findLast((e) => e.kind === 'tool' && e.callId === s.openCall);
+    return call && asking(s.events, call);
+  }
   for (let i = s.events.length - 1; i >= 0; i--) {
-    const e = s.events[i];
-    if (e.kind !== 'tool' || e.intent !== 'request-input' || !isOpenRequest(s.events, e)) continue;
-    if (e.request) return e as AskingEvent;
-    if (e.tool && !ASKING_TOOL.test(e.tool))
-      return { ...e, request: { kind: 'permission', tool: e.tool } };
+    const found = asking(s.events, s.events[i]);
+    if (found) return found;
   }
   return undefined;
 }

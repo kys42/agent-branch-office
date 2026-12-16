@@ -1928,6 +1928,98 @@ test('#537: a busy session whose hooks and screen agree on a permission or a pla
   }
 });
 
+test('#537: the confirmed call is the request even when a question comes after it in the same reply', async () => {
+  // A command, then a question, in one reply; the screen shows the command's permission dialog.
+  const bash = bashCall('echo hi > hello.txt');
+  const question = { ...ask(COLOR_INPUT), id: 'toolu_ask' };
+  const hooks = () => [
+    hookLine('UserPromptSubmit'),
+    hookLine('PreToolUse', 'Bash', 'toolu_q'),
+    hookLine('PreToolUse', 'AskUserQuestion', 'toolu_ask'),
+    hookLine('PermissionRequest', 'Bash'),
+  ];
+  const sim = new Claude({ kind: 'bash', command: 'echo hi > hello.txt' });
+  const h = await harness(sim, {
+    host: 'builtin',
+    status: () => 'busy',
+    calls: [bash, question],
+    hooks,
+  });
+  try {
+    const records = [prompt('please'), uses([bash, question])];
+    const o = await throughOffice(h.target, records, hooks().join('\n') + '\n');
+    // The transcript alone: the newest open request, the question (not what the screen asks).
+    assert.equal(o.asked.before?.callId, 'toolu_ask');
+    assert.deepEqual(
+      o.list.map((x) => [x.callId, x.tool]),
+      [['toolu_q', 'Bash']],
+    );
+    // Confirmed: the command's dialog alone is the request while it is open.
+    const asked = o.asked.after!;
+    assert.equal(asked.callId, 'toolu_q');
+    assert.deepEqual(asked.request, BASH);
+    const view = await inspectPrompt(claudeCodePrompts, asked, h.target, 'on');
+    assert.equal(view.status === 'ready' && view.callId, 'toolu_q');
+    const result = await answerRequest(claudeCodePrompts, asked, h.target, {
+      eventId: asked.id,
+      kind: 'permission',
+      callId: 'toolu_q',
+      number: 1,
+      label: 'Yes',
+    } as never);
+    assert.equal((result as { status: string }).status, 'answered', failed(result));
+    assert.deepEqual(sim.answer, { choice: '1' });
+  } finally {
+    await h.done();
+  }
+});
+
+test('#537: confirmed() tells open, closed for sure, and unknown apart', async () => {
+  const bash = bashCall('echo hi > hello.txt');
+  const read = { id: 'toolu_read', name: 'Read', input: { file_path: '/p/big.log' } };
+  const told =
+    (tool: string, id: string, done = false) =>
+    () => [
+      hookLine('PreToolUse', tool, id),
+      hookLine('PermissionRequest', tool),
+      ...(done ? [hookLine('PostToolUse', tool, id)] : []),
+    ];
+  const check = async (options: Harness, setup: (sim: Claude) => void = () => {}) => {
+    const sim = new Claude({ kind: 'bash', command: 'echo hi > hello.txt' });
+    setup(sim);
+    const h = await harness(sim, { host: 'builtin', status: () => 'busy', ...options });
+    try {
+      return await h.target.confirmed!();
+    } finally {
+      await h.done();
+    }
+  };
+  const calls = [bash];
+  assert.deepEqual(await check({ calls, hooks: told('Bash', 'toolu_q') }), {
+    kind: 'open',
+    call: { callId: 'toolu_q', tool: 'Bash' },
+  });
+  // Closed for sure: its answer told; the screen shows no dialog; it shows another call's.
+  assert.deepEqual(await check({ calls, hooks: told('Bash', 'toolu_q', true) }), {
+    kind: 'closed',
+  });
+  assert.deepEqual(
+    await check({ calls, hooks: told('Bash', 'toolu_q'), noResult: true }, (sim) =>
+      sim.key('Enter'),
+    ),
+    {
+      kind: 'closed',
+    },
+  );
+  assert.deepEqual(await check({ calls: [read, bash], hooks: told('Read', 'toolu_read') }), {
+    kind: 'closed',
+  });
+  // Not known: the screen cannot be read.
+  assert.deepEqual(await check({ calls, hooks: told('Bash', 'toolu_q'), unreadable: () => true }), {
+    kind: 'unknown',
+  });
+});
+
 test('Hooks: the call they name is offered alone only when the dialog on screen is its own', async () => {
   // A Read the person allowed still runs (its PermissionRequest the last the hooks heard); the
   // Bash dialog's lines were lost. The hooks name the Read, but the screen shows the Bash dialog:

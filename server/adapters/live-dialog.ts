@@ -78,5 +78,8 @@ export function applyConfirmedDialog(
     : REQUEST_INPUT_TOOL.test(tool)
       ? t.liveWaiting
       : t.permissionPrompt;
-  return callingAbout(s, target, reason, c.at, `confirmed-dialog:${c.callId}`, now);
+  return {
+    ...callingAbout(s, target, reason, c.at, `confirmed-dialog:${c.callId}`, now),
+    openCall: c.callId,
+  };
 }

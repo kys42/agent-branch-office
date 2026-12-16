@@ -3815,8 +3815,8 @@ function setupIPC() {
   // Dialogs the sessions' own signals and screens agree are open (#537): the office shows them as
   // calling even while the agent's record says busy. Only terminals that give signals are read.
   const liveDialogs = new LiveDialogs({
-    sessions: async () =>
-      (await builtinTerminals.sessions().catch(() => null))?.sessions.map((s) => s.id) ?? [],
+    // No daemon: no session (null); a failed read throws (what was confirmed is kept a while).
+    sessions: async () => (await builtinTerminals.sessions())?.sessions.map((s) => s.id) ?? [],
     signals: (session) => builtinTerminals.signals(session),
     adapters: () => PROVIDER_IDS.map((provider) => ({ provider, adapter: promptsFor(provider) })),
     conversation: async (provider, nativeId) => {

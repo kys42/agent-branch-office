@@ -20,7 +20,7 @@ import {
   builtinShellPlan,
 } from '../desktop/launch/destinations.js';
 import { TermBuiltin } from '../desktop/term-builtin.js';
-import { LiveDialogs } from '../desktop/live-dialogs.js';
+import { HOLD_MS, LiveDialogs } from '../desktop/live-dialogs.js';
 import { signalledConversations } from '../desktop/prompts/claude-signals.js';
 import { claudeCodePrompts } from '../desktop/prompts/index.js';
 import { HeadlessScreen } from '../desktop/term-host/screen.js';
@@ -434,7 +434,9 @@ test('The desktop reports confirmed dialogs once per change, by office session, 
     ({
       confirmed: async () => {
         looked.push(nativeId);
-        return screen ? { callId: screen, tool: 'Bash' } : null;
+        return screen
+          ? { kind: 'open', call: { callId: screen, tool: 'Bash' } }
+          : { kind: 'closed' };
       },
     }) as never;
   const reports: unknown[][] = [];
@@ -511,6 +513,113 @@ test('The desktop reports confirmed dialogs once per change, by office session, 
   await slow.look();
   await slow.look();
   assert.equal(reports.length, 5, 'sent again after the forget, then quiet');
+});
+
+test('A look that fails keeps a confirmed dialog a while; only a close told for sure or an ended session drops it at once', async () => {
+  const A = '11111111-1111-4111-8111-111111111111';
+  const open = `v2 "session_id":"${A}" "hook_event_name":"PreToolUse" "tool_name":"Bash" "tool_use_id":"ta"\nv2 "session_id":"${A}" "hook_event_name":"PermissionRequest" "tool_name":"Bash"\n`;
+  const answered = `${open}v2 "session_id":"${A}" "hook_event_name":"PostToolUse" "tool_name":"Bash" "tool_use_id":"ta"\n`;
+  type Check = 'open' | 'closed' | 'unknown' | 'throw';
+  const world = {
+    sessions: ['ao-1'] as string[] | 'throw',
+    file: open as string | 'throw',
+    conversation: 'known' as 'known' | 'throw',
+    target: 'found' as 'found' | 'none' | 'throw',
+    check: 'open' as Check,
+  };
+  const reports: string[][] = [];
+  let now = 0;
+  const dialogs = new LiveDialogs({
+    sessions: async () => {
+      if (world.sessions === 'throw') throw new Error('daemon busy');
+      return world.sessions;
+    },
+    signals: async () => {
+      if (world.file === 'throw') throw new Error('EIO');
+      return world.file;
+    },
+    adapters: () => [
+      {
+        provider: 'claude',
+        adapter: {
+          ...claudeCodePrompts,
+          target: async () => {
+            if (world.target === 'throw') throw new Error('ps failed');
+            if (world.target === 'none') return null;
+            return {
+              confirmed: async () => {
+                if (world.check === 'throw') throw new Error('screen');
+                return world.check === 'open'
+                  ? { kind: 'open', call: { callId: 'ta', tool: 'Bash' } }
+                  : { kind: world.check };
+              },
+            } as never;
+          },
+        },
+      },
+    ],
+    conversation: async (provider, nativeId) => {
+      if (world.conversation === 'throw') throw new Error('collector');
+      return { id: 'claude:a', provider, nativeId, sourcePath: '/a.jsonl' };
+    },
+    report: async (list) => reports.push(list.map((r) => `${r.callId}@${r.at}`)),
+    now: () => now,
+  });
+  const fresh = () =>
+    Object.assign(world, {
+      sessions: ['ao-1'],
+      file: open,
+      conversation: 'known',
+      target: 'found',
+      check: 'open',
+    });
+  const shown = [['ta@0']];
+  assert.deepEqual(
+    (await dialogs.look()).map((r) => r.callId),
+    ['ta'],
+  );
+  // Every way one look can fail, each followed by a good look: the card never goes away.
+  for (const fail of [
+    { sessions: 'throw' },
+    { file: 'throw' },
+    { conversation: 'throw' },
+    { target: 'throw' },
+    { target: 'none' },
+    { check: 'throw' },
+    { check: 'unknown' },
+  ] as const) {
+    now += 1000;
+    Object.assign(world, fail);
+    assert.deepEqual(
+      (await dialogs.look()).map((r) => r.callId),
+      ['ta'],
+      JSON.stringify(fail),
+    );
+    fresh();
+    now += 1000;
+    assert.deepEqual(
+      (await dialogs.look()).map((r) => r.callId),
+      ['ta'],
+      JSON.stringify(fail),
+    );
+  }
+  assert.deepEqual(reports, shown, 'nothing sent: the office kept calling throughout');
+  // Failing on and on: kept up to HOLD_MS after the last confirmation, then dropped.
+  world.check = 'unknown';
+  now += HOLD_MS;
+  assert.equal((await dialogs.look()).length, 1);
+  now += 1;
+  assert.equal((await dialogs.look()).length, 0);
+  assert.deepEqual(reports, [...shown, []]);
+  // Dropped at once: the screen shows it closed, the answer told, the session ended.
+  for (const close of [{ check: 'closed' }, { file: answered }, { sessions: [] }] as const) {
+    fresh();
+    now += 1000;
+    assert.equal((await dialogs.look()).length, 1);
+    Object.assign(world, close);
+    now += 1;
+    assert.deepEqual(await dialogs.look(), [], JSON.stringify(close));
+  }
 });
 
 test('The end-session dialog and the tooltips show the hooks by name, from any argv', () => {
