@@ -30,7 +30,8 @@ export const mobile = {
   connectionFailed: '연결 실패',
   olderFailed: '이전 대화를 읽지 못했습니다. 다시 시도해주세요.',
   sent: '전송이 접수됐습니다. 답변은 대화에 표시됩니다.',
-  draftOccupied: '터미널에 작성 중인 글이 있습니다. 컴퓨터에서 확인한 후 보내주세요.',
+  draftOccupied:
+    '보내지 않았습니다. 터미널에 작성 중인 글이 있거나 잠든 세션을 깨우지 못했습니다. 컴퓨터에서 확인한 후 보내주세요.',
   uncertain: '접수 여부를 확인하지 못했습니다. 원래 대화를 확인해주세요.',
   sending: '보내는 중…',
   checkBelow: '접수 여부를 확인하지 못했습니다. 아래에서 확인해주세요.',
@@ -41,6 +42,7 @@ export const mobile = {
   checkingTarget: '전송 대상을 확인하는 중…',
   sendDesktop: 'Codex Desktop으로 보내기',
   sendQueue: 'Codex 대기열로 보내기',
+  sendAsleep: '잠든 세션 · 보내면 깨워서 전달',
   sendTerminal: '열린 터미널로 보내기',
   back: '목록으로',
   loading: '불러오는 중…',

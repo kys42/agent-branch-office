@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   cleanInput,
+  terminalText,
   claudeAbsent,
   claudeAttachCommand,
   claudeNoTerminalReason,
@@ -39,6 +40,8 @@ import { OfficeService } from '../server/service.js';
 import { forget, liveClaudeProcesses, titleKey } from '../server/adapters/claude-live.js';
 import type { SendResult } from '../src/shared/types.js';
 import { claudeCodeComposer, codexQueueComposer, composerFor } from '../desktop/composer/index.js';
+import { antigravityComposer } from '../desktop/composer/antigravity.js';
+import { afterLooking } from '../desktop/wake-send.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 // These tests assert the original Korean copy: pin the language so results never depend on the
 // machine (services resolve `auto` through AGENT_OFFICE_LOCALE first).
@@ -1731,6 +1734,65 @@ test('Optional mobile authority is checked before paste and again before Enter',
       assert.ok(typedAny(second.calls) && !sent(second.calls));
     });
   }
+});
+
+test('terminalText: the one check of what a terminal send types, shared with a wake before it (#536 review 8)', () => {
+  assert.equal(terminalText('  hi  ', claudeCodeComposer), 'hi');
+  // Claude: a leading `!` would run as a shell command.
+  assert.throws(() => terminalText('!rm -rf x', claudeCodeComposer), /셸 명령/);
+  // Antigravity: one line only.
+  assert.equal(terminalText('one line', antigravityComposer), 'one line');
+  assert.throws(
+    () => terminalText('two\nlines', antigravityComposer),
+    (e: unknown) => e instanceof TerminalInputError,
+  );
+  assert.equal(terminalText('two\nlines', claudeCodeComposer), 'two\nlines');
+  // Length and empty text; images alone pass.
+  assert.throws(() => terminalText('x'.repeat(4001), claudeCodeComposer), /4,000|4000/);
+  assert.throws(() => terminalText('   ', claudeCodeComposer), TerminalInputError);
+  assert.equal(terminalText('   ', claudeCodeComposer, ['/tmp/a.png']), '');
+});
+
+test('Sending turned off before the send types: its last word looks again and nothing goes (#536 review 10)', async () => {
+  for (const live of [orcaLive(), tmuxLive()])
+    await withSessions({ '4242.json': record(4242) }, async (dir) => {
+      const { deps, calls } = fakeDeps(dir);
+      let on = true;
+      const lastLook = afterLooking(
+        async () => on,
+        () => Object.assign(new TerminalInputError('enable first'), { nothingSent: true }),
+        async () => {},
+      );
+      // Turned off in Settings after the send began.
+      on = false;
+      await assert.rejects(
+        sendToTerminal(live, 'hi', deps, { beforeSend: lastLook }),
+        (e: unknown) =>
+          e instanceof TerminalInputError && (e as { nothingSent?: boolean }).nothingSent === true,
+      );
+      assert.ok(!typedAny(calls) && !sent(calls));
+    });
+});
+
+test('The last word before the clearing: refused, not a key goes to the box (#536 review 4)', async () => {
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    const draft = 'half-written idea';
+    const { deps, calls } = fakeDeps(dir, { screen: (typed) => claudeScreen(typed || draft) });
+    const backups: string[] = [];
+    await assert.rejects(
+      sendToTerminal(tmuxLive(), 'hi', deps, {
+        backup: async (saved) => void backups.push(saved),
+        replaceDraft: draft,
+        beforeSend: () => {
+          throw Object.assign(new TerminalInputError('cancelled'), { nothingSent: true });
+        },
+      }),
+      (e: unknown) => (e as { nothingSent?: boolean }).nothingSent === true,
+    );
+    assert.ok(!calls.some((c) => clears(c.args)), 'nothing deleted');
+    assert.ok(!typedAny(calls) && !sent(calls));
+    assert.deepEqual(backups, []);
+  });
 });
 
 test('Partial replacement needs its own opt-in, then verifies empty and sends with a partial backup notice', async () => {

@@ -112,6 +112,8 @@ function Chat({
     canPrepare?: boolean;
     desktop: boolean;
     queues: boolean;
+    /** Asleep in the built-in terminal (#535): a send wakes it there first. */
+    asleep?: boolean;
   } | null>(null);
   const [targetState, setTargetState] = useState<'loading' | 'ready' | 'error'>('loading');
   const canSend = !!(target?.canSend || target?.canPrepare);
@@ -376,11 +378,13 @@ function Chat({
             ? m().mobile.noTarget
             : target?.canPrepare
               ? m().federation.codexConnectHint
-              : target?.desktop
-                ? m().mobile.sendDesktop
-                : target?.queues
-                  ? m().mobile.sendQueue
-                  : m().mobile.sendTerminal;
+              : target?.asleep
+                ? m().mobile.sendAsleep
+                : target?.desktop
+                  ? m().mobile.sendDesktop
+                  : target?.queues
+                    ? m().mobile.sendQueue
+                    : m().mobile.sendTerminal;
   return (
     <section className="chat">
       <header className="chat-header">

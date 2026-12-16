@@ -629,7 +629,8 @@ export interface Preferences {
    * Desktop: a built-in session left idle for `builtinTerminalSleepMinutes` (no output or
    * input, no window or manager view on it, its conversation neither working nor waiting) is put
    * to sleep: its agent ends to free memory and the session stays listed as asleep, resumed
-   * when opened. Only conversations that can be resumed sleep. Missing: off.
+   * when opened. Only conversations that can be resumed sleep. Missing: on (#535; an explicit
+   * false stays off). Read through `builtinSleepOn`/`builtinSleepChosen` (shared/term-list).
    */
   builtinTerminalSleep?: boolean;
   /** Minutes of quiet before a built-in session sleeps (`BUILTIN_SLEEP_MINUTES`). Missing: 30. */
@@ -825,6 +826,11 @@ export interface TerminalTarget {
    * never to type into (it may hold a bare shell).
    */
   tabOnly?: boolean;
+  /**
+   * #535: no live terminal or queue, but its conversation sleeps in the built-in terminal
+   * (잠듦): a send wakes it there first, then sends once its agent takes input. Never focused.
+   */
+  asleep?: boolean;
   /**
    * How images reach it, when they can: attached as images (Claude Code's own paste, Codex
    * Desktop) or as file paths in the text (Codex CLI queue). Absent: no images (see attachments).
@@ -1425,6 +1431,10 @@ export interface OfficeAPI {
     list: () => Promise<import('./term-list').BuiltinListing>;
     /** The session main has chosen for it (a jump opened it there), or null. */
     selected: () => Promise<string | null>;
+    /** A one-time word to show (#535: sleeping is on by default now), or null. */
+    notice?: () => Promise<string | null>;
+    /** The shared preferences changed (#535: its ⚙ panel reads them again). */
+    onPrefs?: (cb: () => void) => () => void;
     select: (session: string) => Promise<import('./term-view').TermTarget>;
     preview: (sessions: string[]) => Promise<Record<string, import('./term-list').TermPreview>>;
     /** true/false: done or not; a string: a note to show (a wake that may have started unseen). */

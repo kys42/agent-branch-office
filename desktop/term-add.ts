@@ -1,5 +1,6 @@
 import { m } from '../src/shared/i18n/index.js';
 import { parseShellFolder, TERM_ADD_FOLDERS, type TermAddOptions } from '../src/shared/term-add.js';
+import { builtinOptionsPatch } from '../src/shared/builtin-options.js';
 import { builtinShellPlan } from './launch/destinations.js';
 import type { BuiltinTerminals } from './term-builtin.js';
 import { TermHostError } from './term-host/client.js';
@@ -68,9 +69,17 @@ export const MANAGER_CALLS: ReadonlySet<string> = new Set([
   // A successful "go there" from the sheet reads that colleague's results, as in the office.
   'readReplies',
 ]);
-/** Whether the manager window may make this service call. */
-export const managerMayCall = (method: unknown) =>
-  typeof method === 'string' && MANAGER_CALLS.has(method);
+/**
+ * Whether the manager window may make this service call. Besides its "+" calls, its ⚙ panel
+ * (#535) saves the built-in terminal's own options, and only those (`builtinOptionsPatch`).
+ */
+export const managerMayCall = (method: unknown, args?: unknown) =>
+  typeof method === 'string' &&
+  (MANAGER_CALLS.has(method) ||
+    (method === 'preferences' &&
+      Array.isArray(args) &&
+      args.length === 1 &&
+      builtinOptionsPatch(args[0])));
 /**
  * Whether an IPC request comes from the terminal manager's own top frame: its own requests
  * (`office:term-manager`, the "+" shell included) trust nothing else.

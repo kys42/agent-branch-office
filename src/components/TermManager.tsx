@@ -6,6 +6,7 @@ import {
   Plus,
   Power,
   RotateCcw,
+  Settings2,
   SquareTerminal,
   Sunrise,
   Trash2,
@@ -19,6 +20,7 @@ import { OnTopButton, usePopupOnTop } from './WindowPin';
 import { TermDaemonStatus } from './TermDaemonStatus';
 import { TermAddMenu } from './TermAddMenu';
 import { LaunchSheet } from './LaunchSheet';
+import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
 import {
   BUILTIN_LIST_REFRESH_MS,
@@ -72,6 +74,8 @@ export function TermManagerWindow() {
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [acting, setActing] = useState('');
   const [note, setNote] = useState('');
+  /** The header's ⚙ panel (#535): the built-in terminal's options, changed here. */
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const onTop = usePopupOnTop(term?.window);
   /** The session asked for last: a slower answer for an earlier one is dropped. */
   const wanted = useRef<string | null>(null);
@@ -109,6 +113,16 @@ export function TermManagerWindow() {
     }
   }, [service]);
 
+  // Said once (#535): sleeping is on by default now, and where to turn it off (⚙). Its own line,
+  // kept until the person closes it: the passing notes (a selection, a refusal) never clear it.
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    void service
+      ?.notice?.()
+      .then((said) => said && setNotice(said))
+      .catch(() => undefined);
+  }, [service]);
+
   const choose = useCallback(
     async (session: string | null) => {
       if (!service || !session || session === wanted.current) return;
@@ -138,9 +152,10 @@ export function TermManagerWindow() {
       void choose(id);
     },
   });
-  /** The "+" menu or the launch sheet is up: the window's own keys wait (they act behind it). */
-  const overlayRef = useRef(add.overlay);
-  overlayRef.current = add.overlay;
+  /** The "+" menu, the launch sheet or ⚙ is up: the window's own keys wait (they act behind it). */
+  const overlay = add.overlay || settingsOpen;
+  const overlayRef = useRef(overlay);
+  overlayRef.current = overlay;
 
   // The list, now and every few seconds while the window is seen.
   useEffect(() => {
@@ -398,6 +413,18 @@ export function TermManagerWindow() {
         </span>
         <b>{s.title}</b>
         <span className="mini-shell-path">{s.keys}</span>
+        <button
+          type="button"
+          className="mini-shell-btn icon"
+          data-term-settings-toggle
+          aria-label={s.settings}
+          title={s.settingsTitle}
+          aria-haspopup="dialog"
+          aria-expanded={settingsOpen}
+          onClick={() => setSettingsOpen((open) => !open)}
+        >
+          <Settings2 size={13} />
+        </button>
         <OnTopButton
           className="mini-shell-btn icon"
           size={13}
@@ -683,7 +710,7 @@ export function TermManagerWindow() {
                     : undefined;
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
-                holdFocus={add.overlay}
+                holdFocus={overlay}
                 ended={(() => {
                   const row = rows.find((r) => r.id === target.session);
                   return row?.exit
@@ -722,6 +749,23 @@ export function TermManagerWindow() {
           onClose={add.closeSheet}
           onReturn={add.onReturn}
         />
+      )}
+      {settingsOpen && (
+        <TermManagerSettings onClose={() => setSettingsOpen(false)} notify={setNote} />
+      )}
+      {notice && (
+        <footer className="mini-shell-note term-manager-notice" role="note">
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="term-manager-notice-close"
+            aria-label={t.app.close}
+            title={t.app.close}
+            onClick={() => setNotice('')}
+          >
+            <X size={12} />
+          </button>
+        </footer>
       )}
       {note && (
         <footer className="mini-shell-note" role="status">

@@ -57,6 +57,11 @@ export const shell: Messages['shell'] = {
     forget: '목록에서 지우기',
     sleepUnknown: '사무실이 이어서 열 수 있는 대화 하나가 돌고 있는 세션만 재울 수 있어요.',
     sleepBusy: '일하는 중이거나 답을 기다리는 세션은 재우지 않아요.',
+    sleepNoticeTitle: '쉬는 내장 세션 재우기',
+    sleepNotice: (minutes) =>
+      `쉬는 내장 세션을 ${minutes}분 뒤 재워요 · 터미널 관리 창 ⚙에서 끌 수 있어요. 보내면 다시 깨워서 전달해요.`,
+    sleepScheduled:
+      '예약된 일(/loop·예약 깨우기·cron·백그라운드 작업)이 남은 세션은 재우지 않아요. 재우면 그 일이 사라져요.',
     sleepGone: '그 세션이 더 이상 없어요.',
     waking: '이미 깨우는 중이에요…',
     sleepActive: '방금 활동이 있어 재우지 않았어요.',
@@ -89,6 +94,11 @@ export const shell: Messages['shell'] = {
     group: (name, count) => `${name}: 세션 ${count}개`,
     keys: '⌘1–9 선택 · ⌘⇧[ ] 이동 · ⌘W 닫기',
     close: '닫기 (세션은 계속 실행돼요)',
+    settings: '터미널 설정',
+    settingsTitle: '내장 터미널 설정을 여기서 바로 바꿔요',
+    settingsLoading: '설정을 읽는 중…',
+    settingsOff: '내장 터미널이 꺼져 있어요. 설정 › 터미널에서 켤 수 있어요.',
+    settingsAll: '설정에서 모두 보기',
   },
   managerAdd: {
     add: '새 세션',

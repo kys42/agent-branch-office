@@ -117,7 +117,7 @@ export function renameBlock(options: {
   if (!command) return 'unsupported';
   if (!options.sendOn) return 'off';
   if (options.privacy) return 'privacy';
-  if (!target || target.tabOnly) return 'noTerminal';
+  if (!target || target.tabOnly || target.asleep) return 'noTerminal';
   if (target.kind === 'codex' || target.queues || target.desktop) return 'notTyped';
   return renameWhen(command, target.status, target.canSend);
 }

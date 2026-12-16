@@ -54,8 +54,14 @@ async function fixture(t: test.TestContext) {
   });
   const url = `http://127.0.0.1:${port}`;
   let cookie = '';
-  const post = (route: string, value: unknown = {}, headers: Record<string, string> = {}) =>
+  const post = (
+    route: string,
+    value: unknown = {},
+    headers: Record<string, string> = {},
+    signal?: AbortSignal,
+  ) =>
     fetch(url + '/mobile/api/' + route, {
+      signal,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -223,6 +229,18 @@ test('DTOs omit native paths and handles, respect privacy and project exclusions
   const targets = await (await f.post('targets', { ids: [agent.id] })).json();
   assert.equal(targets[agent.id].canSend, true);
   assert.ok(!JSON.stringify(targets).includes('private handle'));
+  assert.equal(targets[agent.id].asleep, false);
+  // Asleep in the built-in terminal (#536 review 7): the page is told, nothing more of it.
+  const live = f.backend.targets;
+  f.backend.targets = async (ids) =>
+    Object.fromEntries(
+      Object.entries(await live(ids)).map(([k, v]) => [k, v && { ...v, asleep: true }]),
+    );
+  assert.equal(
+    (await (await f.post('targets', { ids: [agent.id] })).json())[agent.id].asleep,
+    true,
+  );
+  f.backend.targets = live;
   const detail = await (await f.post('detail', { id: agent.id })).json();
   assert.equal(detail.older, true);
   assert.ok(!JSON.stringify(detail).includes('sourceRef'));
@@ -305,6 +323,98 @@ test('revoking access during target resolution prevents dispatch and occupied dr
   const receipt = await (await f.post('send', { ...input, requestId: randomUUID() })).json();
   assert.equal(receipt.status, 'blocked');
   assert.ok(!JSON.stringify(receipt).includes('private terminal'));
+});
+test('a send refused before anything was typed (an asleep session not woken or not ready) is blocked, not uncertain (#535)', async (t) => {
+  const f = await fixture(t);
+  await f.on();
+  await f.login();
+  f.backend.send = async () => {
+    throw Object.assign(new Error('깨웠지만 입력을 받을 준비가 제때 되지 않아 보내지 않았어요.'), {
+      nothingSent: true,
+    });
+  };
+  const input = { id: f.s.sessions[0].id, text: 'wake up', requestId: randomUUID() };
+  const receipt = await (await f.post('send', input)).json();
+  assert.equal(receipt.status, 'blocked');
+  assert.ok(!JSON.stringify(receipt).includes('준비'));
+  assert.equal(
+    (await (await f.post('receipt', { requestId: input.requestId })).json()).status,
+    'blocked',
+  );
+  // Its one-at-a-time hold on that colleague is released: the next send goes (#536 review 7).
+  f.backend.send = async () => ({ status: 'sent', message: 'ok' });
+  const next = { id: f.s.sessions[0].id, text: 'again', requestId: randomUUID() };
+  assert.equal((await (await f.post('send', next)).json()).status, 'sent');
+});
+test('a request the page gave up on tells the send to stop: a wake under way types nothing after it (#535)', async (t) => {
+  const f = await fixture(t);
+  await f.on();
+  await f.login();
+  let signal: AbortSignal | undefined;
+  let started!: () => void;
+  const begun = new Promise<void>((r) => (started = r));
+  let stopped!: () => void;
+  const ended = new Promise<void>((r) => (stopped = r));
+  f.backend.send = async (_id, _text, _authorized, s) => {
+    signal = s;
+    started();
+    await new Promise<void>((r) => s?.addEventListener('abort', () => r(), { once: true }));
+    stopped();
+    throw Object.assign(new Error('cancelled'), { nothingSent: true });
+  };
+  const page = new AbortController();
+  const input = { id: f.s.sessions[0].id, text: 'later', requestId: randomUUID() };
+  const send = f.post('send', input, {}, page.signal).catch(() => null);
+  await begun;
+  assert.equal(signal?.aborted, false, 'still waiting while the page waits');
+  // The page gives up (its own 60 s, or the link dropped): the connection closes unanswered.
+  page.abort();
+  await send;
+  await ended;
+  assert.equal(signal?.aborted, true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(
+    (await (await f.post('receipt', { requestId: input.requestId })).json()).status,
+    'blocked',
+  );
+});
+test('a page that gave up before its send was even looked at: the send hears it at once (#536 review 2)', async (t) => {
+  const f = await fixture(t);
+  await f.on();
+  await f.login();
+  // The first look (the office's list) is held: the page gives up meanwhile.
+  const snapshot = f.backend.snapshot;
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let looking!: () => void;
+  const looked = new Promise<void>((r) => (looking = r));
+  let holding = true;
+  f.backend.snapshot = async () => {
+    if (holding) {
+      looking();
+      await held;
+    }
+    return snapshot();
+  };
+  let seen: boolean | undefined;
+  let called!: () => void;
+  const reached = new Promise<void>((r) => (called = r));
+  f.backend.send = async (_id, _text, _authorized, s) => {
+    seen = s?.aborted;
+    called();
+    throw Object.assign(new Error('cancelled'), { nothingSent: true });
+  };
+  const page = new AbortController();
+  const input = { id: f.s.sessions[0].id, text: 'too late', requestId: randomUUID() };
+  const send = f.post('send', input, {}, page.signal).catch(() => null);
+  await looked;
+  page.abort();
+  await send;
+  await new Promise((r) => setTimeout(r, 30));
+  holding = false;
+  release();
+  await reached;
+  assert.equal(seen, true, 'already given up when the send starts');
 });
 test('login brute force is bounded', async (t) => {
   const f = await fixture(t);

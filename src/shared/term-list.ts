@@ -152,6 +152,20 @@ export const builtinSleepMinutes = (value: unknown): BuiltinSleepMinutes =>
     : BUILTIN_SLEEP_DEFAULT_MINUTES;
 
 /**
+ * Settings › 터미널 › 쉬는 세션 재우기 (#535): on unless the person turned it off (missing: on).
+ * Only the option itself; whether it runs also needs the built-in terminal (`builtinSleepOn`).
+ */
+export const builtinSleepChosen = (prefs: { builtinTerminalSleep?: boolean } | undefined) =>
+  prefs?.builtinTerminalSleep !== false;
+/**
+ * Sleeping idle sessions runs (and 지금 재우기 is offered): the built-in terminal on and the
+ * option not turned off. Every reader of the option goes through here, so its default is one.
+ */
+export const builtinSleepOn = (
+  prefs: { builtinTerminal?: boolean; builtinTerminalSleep?: boolean } | undefined,
+) => prefs?.builtinTerminal === true && builtinSleepChosen(prefs);
+
+/**
  * Settings › 터미널 › 재시작 뒤 이어 열기 (#528): once sessions open before a restart are listed
  * again as asleep (#494), ask whether to resume them all, always resume them, or leave them
  * asleep. Missing or unknown: ask.

@@ -907,6 +907,28 @@ export function cleanInput(text: unknown, options: { allowEmpty?: boolean } = {}
 }
 
 /**
+ * Pure: the text a terminal send would type, or why it never could, before anything is looked at
+ * (#536 review 8): cleaned up (`cleanInput`: its length, nothing left, images alone allowed),
+ * no leading `!` (Claude's prompt would run it as a shell command), and only text its agent
+ * takes (`composer.accepts`: Antigravity one line). The send itself and a wake before a send
+ * check the same way.
+ */
+export function terminalText(
+  input: unknown,
+  composer: Pick<ComposerAdapter, 'agent' | 'accepts'>,
+  images: readonly string[] = [],
+): string {
+  const t = m().desktop.terminal;
+  const text = cleanInput(input, { allowEmpty: images.length > 0 });
+  // A leading `!` turns Claude's prompt into shell mode: the text would run as a command.
+  if (text.startsWith('!')) throw new TerminalInputError(t.shellPrefix);
+  // An agent that takes only some text (Antigravity: one line) refuses the rest before typing.
+  if (composer.accepts && !composer.accepts(text))
+    throw new TerminalInputError(t.textUnsupported(composer.agent));
+  return text;
+}
+
+/**
  * How each terminal host is read and typed into (#401): one entry per kind, so the send flow
  * above (asking, clearing, checking the screen before Enter) is the same for all of them.
  * - tmux reports how each character is drawn (`capture-pane -e`); a pane scrolled back (copy
@@ -1351,12 +1373,11 @@ async function deliver(
   options: TerminalSendOptions,
 ): Promise<SendResult> {
   const images = options.images ?? [];
-  const text = cleanInput(input, { allowEmpty: images.length > 0 });
+  const composer = options.composer ?? claudeCodeComposer;
+  const text = terminalText(input, composer, images);
   const t = m().desktop.terminal;
   /** The same process, still on this session, open to input and in front of its terminal. */
   const current = () => stillLive(live, deps);
-  // A leading `!` turns Claude's prompt into shell mode: the text would run as a command.
-  if (text.startsWith('!')) throw new TerminalInputError(t.shellPrefix);
   // A send that waited its turn looks again: the one before may have ended or replaced the
   // session (`/clear`).
   if (waited && !(await current())) throw new TerminalInputError(t.stateChanged);
@@ -1369,7 +1390,6 @@ async function deliver(
   const memory = backupMemory(deps);
   const typed = typedMemory(deps);
   const where = hostWhere(host);
-  const composer = options.composer ?? claudeCodeComposer;
   /**
    * Placeholder ids on every screen read before the text goes in, up to the read that found the
    * box empty: Claude Code collapses a long paste into `[Pasted text #N +K lines]`, and only an
@@ -1393,9 +1413,6 @@ async function deliver(
   // Typing into a terminal is only for agents whose composer can be read first.
   if (can.delivery !== 'terminal' || !can.canInspect)
     throw new TerminalInputError(t.unsupportedAgent(composer.agent));
-  // An agent that takes only some text (Antigravity: one line) refuses the rest before typing.
-  if (composer.accepts && !composer.accepts(text))
-    throw new TerminalInputError(t.textUnsupported(composer.agent));
   // Images only where the agent attaches a pasted path itself, and only paths it splits right.
   if (images.length && (can.images !== 'attach' || !images.every(pastablePath)))
     throw new TerminalInputError(t.imagesUnsupported);
@@ -1468,6 +1485,9 @@ async function deliver(
       return ask(state.text, false, false, suggestion);
   }
   const backup = options.backup;
+  // The last word before the first key that changes the box (the clearing): nothing deleted or
+  // typed once it refuses.
+  await options.beforeSend?.();
   try {
     const result = await composer.clear(
       io,
@@ -1630,6 +1650,14 @@ async function deliver(
       attached = shown === null ? null : readImages(shown, images);
     }
     if (attached?.rest !== '') throw new TerminalInputError(t.imagesNotShown);
+    // The last word again before the text goes in. The images are in the box already: a refusal
+    // now is a partial send (never "nothing sent"), said as such.
+    try {
+      await options.beforeSend?.();
+    } catch (error) {
+      if (error instanceof TerminalInputError) throw new TerminalInputError(t.imagesNotSent);
+      throw error;
+    }
     // A path Claude left as text would run into the text: a space between (checked on Enter).
     if (text) await typeText(host, attached.lastPath ? ` ${text}` : text, deps);
   }

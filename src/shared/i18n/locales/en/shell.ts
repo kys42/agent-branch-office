@@ -62,6 +62,11 @@ export const shell = {
     sleepUnknown:
       "Only a session running one conversation the office can continue can sleep: this one can't.",
     sleepBusy: "A session that is working or waiting for you doesn't sleep.",
+    sleepNoticeTitle: 'Idle built-in sessions sleep',
+    sleepNotice: (minutes: number) =>
+      `Idle built-in sessions now sleep after ${minutes} min · turn it off under ⚙ in the terminal manager. Sending wakes them again.`,
+    sleepScheduled:
+      "A session with work scheduled (a /loop, a scheduled wakeup, a cron job, background work) doesn't sleep: sleeping would drop it.",
     sleepGone: 'That session is no longer here.',
     waking: 'Waking it already…',
     sleepActive: 'It just did something, so it was left awake.',
@@ -95,6 +100,12 @@ export const shell = {
     group: (name: string, count: number) => `${name}: ${count} session${count === 1 ? '' : 's'}`,
     keys: '⌘1–9 select · ⌘⇧[ ] move · ⌘W close',
     close: 'Close (the sessions keep running)',
+    /** The header's ⚙ (#535): the built-in terminal's options, changed right here. */
+    settings: 'Terminal settings',
+    settingsTitle: "Change the built-in terminal's settings right here",
+    settingsLoading: 'Reading the settings…',
+    settingsOff: 'The built-in terminal is off. Turn it on in Settings › Terminal.',
+    settingsAll: 'All terminal settings…',
   },
   /** The manager's "+" (#496): a new agent session (the launch sheet) or a plain shell. */
   managerAdd: {

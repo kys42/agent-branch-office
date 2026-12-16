@@ -118,6 +118,26 @@ test('older iOS Safari without AbortSignal.any still loads colleagues and conver
   await expect(page.locator('.chat [role="alert"]')).toHaveCount(0);
   await expect(page.getByText('Codex Desktop으로 보내기', { exact: true })).toBeVisible();
 });
+test('an asleep colleague says a send wakes it first (#536 review 7)', async ({ page }) => {
+  await mock(page);
+  // Registered after the mock: this one answers targets first.
+  await page.route('**/mobile/api/targets', (route) =>
+    route.fulfill({
+      json: {
+        [route.request().postDataJSON().ids[0]]: {
+          canSend: true,
+          desktop: false,
+          queues: false,
+          asleep: true,
+        },
+      },
+    }),
+  );
+  await login(page);
+  await page.locator('.agent').filter({ hasText: local.name }).click();
+  await expect(page.getByText('잠든 세션 · 보내면 깨워서 전달', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox')).toBeEnabled();
+});
 test('conversation renders before slow destination discovery and remains readable on lookup failure', async ({
   page,
 }) => {

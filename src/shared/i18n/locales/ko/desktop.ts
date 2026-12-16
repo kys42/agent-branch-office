@@ -58,6 +58,26 @@ export const desktop: Messages['desktop'] = {
     codexUnconfirmed:
       'Codex에 전달됐는지 확인하지 못했어요. 다시 보내기 전에 Codex 화면을 확인해 주세요.',
     noTarget: '지금 보낼 수 있는 Orca·tmux 터미널이나 Codex 세션을 찾지 못했어요.',
+    wokeAndSent: (sent) => `깨워서 보냈어요 · ${sent}`,
+    wakeHidden:
+      '잠든 세션이에요. 화면 내용을 숨기는 동안에는 깨우지 않아 보내지 않았어요. 쓴 글은 그대로 있어요.',
+    wakeOff:
+      '내장 터미널에서 잠든 세션인데 내장 터미널이 꺼져 있어요. 설정 › 터미널에서 켜면 깨울 수 있어요. 보내지 않았고 쓴 글은 그대로 있어요.',
+    wakeNotReady:
+      '깨웠지만 입력을 받을 준비가 제때 되지 않아 보내지 않았어요. 쓴 글은 그대로 있으니 잠시 뒤 다시 보내 주세요.',
+    wakeFailed: (reason) => `깨우지 못해 보내지 않았어요: ${reason} 쓴 글은 그대로 있어요.`,
+    wakeGone:
+      '잠든 세션이 더 이상 없어요(목록에서 지워졌거나 다른 곳의 깨우기가 실패했어요). 보내지 않았어요. 쓴 글은 그대로 있어요.',
+    wakeCancelled: '보내기 요청이 끊겨 보내지 않았어요.',
+    wakeWithdrawn: (why) => `깨우지 않았어요 · ${why} 보내지 않았고 쓴 글은 그대로 있어요.`,
+    withdrawnWhy: {
+      hidden: '화면 내용 숨기기가 켜졌어요.',
+      off: '내장 터미널이 꺼졌어요.',
+      gone: '잠든 기록이 사라졌어요.',
+      cancelled: '보내기 요청이 끊겼어요.',
+      failed: '깨우기가 취소됐어요.',
+      'not-ready': '요청 시간 안에 깨우지 못했어요.',
+    },
     background: (command) =>
       `백그라운드에서 도는 Claude 세션이라 보여 주는 터미널을 확인하지 못했어요. 터미널에서 ${command}로 연 뒤 보내 주세요.`,
     parked: (job) =>
@@ -130,6 +150,8 @@ export const desktop: Messages['desktop'] = {
     codexQueued: 'Codex 세션에 전달했어요',
     imagesNotShown:
       '입력창에 이미지를 붙였지만 첨부된 걸 확인하지 못해 제출하지 않았어요. 터미널을 확인해 주세요.',
+    imagesNotSent:
+      '입력창에 이미지만 붙이고 글은 넣지 않았어요(그사이 보낼 수 없게 됐어요). 터미널을 확인해 주세요.',
     imagesUnsupported: '이 대화에는 여기서 이미지를 보낼 수 없어요.',
     draftMoved: '그사이 입력창 글이 바뀌어 보내지 않았어요. 지금 들어 있는 글을 보여 드려요.',
     draftNotWhole: '입력창 글이 다 보이지 않아 여기서 보내지 않았어요. 터미널을 확인해 주세요.',

@@ -29,7 +29,8 @@ export const mobile = {
   connectionFailed: 'Connection failed',
   olderFailed: 'Could not read earlier messages. Try again.',
   sent: 'Message accepted. Replies will appear in the conversation.',
-  draftOccupied: 'There is a draft in the terminal. Check it on your computer before sending.',
+  draftOccupied:
+    'Not sent: there is a draft in the terminal, or its asleep session could not be woken. Check it on your computer before sending.',
   uncertain: 'Delivery could not be confirmed. Check the original conversation.',
   sending: 'Sending…',
   checkBelow: 'Delivery could not be confirmed. Check below.',
@@ -40,6 +41,7 @@ export const mobile = {
   checkingTarget: 'Checking the send destination…',
   sendDesktop: 'Send to Codex Desktop',
   sendQueue: 'Send to the Codex queue',
+  sendAsleep: 'Asleep · sending wakes it, then delivers',
   sendTerminal: 'Send to the open terminal',
   back: 'Back to agents',
   loading: 'Loading…',

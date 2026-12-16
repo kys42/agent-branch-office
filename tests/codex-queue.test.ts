@@ -13,6 +13,7 @@ import {
   scanCodexOrigin,
 } from '../desktop/codex-queue.js';
 import { TerminalInputError, type RunOptions, type TerminalDeps } from '../desktop/terminals.js';
+import { sendToCodex } from '../desktop/codex-send.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 // These tests assert the original Korean copy: pin the language so results never depend on the
 // machine (services resolve `auto` through AGENT_OFFICE_LOCALE first).
@@ -281,4 +282,39 @@ test('A Codex target queues instead of refusing a working session, and cannot be
     canFocus: false,
     queues: true,
   });
+});
+
+test('the Codex queue command never outlasts the time a send has left; refused before it runs, nothing is sent (#536 review 10)', async () => {
+  const { deps, calls } = fakeDeps('/x');
+  const queue = { threadId: THREAD, transport: 'queue' as const };
+  await sendToCodex(
+    queue,
+    'hi',
+    deps,
+    () => {},
+    [],
+    () => 7_000,
+  );
+  assert.equal(calls.at(-1)?.options?.timeout, 7_000);
+  // More time than its own limit: its own limit.
+  await sendToCodex(
+    queue,
+    'hi',
+    deps,
+    () => {},
+    [],
+    () => Infinity,
+  );
+  assert.equal(calls.at(-1)?.options?.timeout, 20_000);
+  await sendToCodex(queue, 'hi', deps);
+  assert.equal(calls.at(-1)?.options?.timeout, 20_000);
+  // The last word refuses (past its deadline, sending turned off): the command never runs.
+  const before = calls.length;
+  await assert.rejects(
+    sendToCodex(queue, 'hi', deps, () => {
+      throw Object.assign(new TerminalInputError('off'), { nothingSent: true });
+    }),
+    (e: unknown) => (e as { nothingSent?: boolean }).nothingSent === true,
+  );
+  assert.equal(calls.length, before);
 });

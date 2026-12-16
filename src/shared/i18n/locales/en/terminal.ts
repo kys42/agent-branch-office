@@ -6,6 +6,10 @@ export const terminal = {
   jumpHint: (target: string) => `Brings this teammate's ${target} terminal to the front.`,
   /** Target line when messages wait in the Codex CLI queue. */
   queueLine: (host: string) => `${host} · session queue`,
+  /** #535: its conversation sleeps in the built-in terminal; a send wakes it first. */
+  asleepLine: (host: string) => `${host} · asleep`,
+  /** While a send to an asleep session wakes it and waits for its agent. */
+  waking: 'Waking it… sends once it is ready',
   placeholder: {
     desktop: 'Send to this conversation in Codex Desktop',
     queues: "Goes straight to the Codex session · if it's busy, it runs after the current turn",
@@ -15,6 +19,7 @@ export const terminal = {
     prompt: 'A prompt is open in its terminal · answer it there',
     /** The card beside the box answers the request (a local Claude session, desktop). */
     promptCard: 'A prompt is open in its terminal · answer it on the card or in the terminal',
+    asleep: 'Asleep · sending wakes it in the built-in terminal, then sends',
     /** Only its Orca tab was found: jump there, nothing is typed. */
     tabOnly: 'Its Orca tab is still open, but the agent is not running there · nothing can be sent',
     direct: (host: string) => `Typed straight into the ${host} terminal`,

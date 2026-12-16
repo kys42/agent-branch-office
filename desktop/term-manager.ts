@@ -41,6 +41,11 @@ export class TermManagerWindow extends PopupWindows<null> {
     return this.has(KEY) ? this.chosen : null;
   }
 
+  /** The shared preferences changed (#535): its ⚙ panel, if shown, reads them again. */
+  prefsChanged() {
+    if (this.has(KEY)) this.send(KEY, 'office:term-manager-prefs');
+  }
+
   /** The window chose this session (already checked against the daemon's list). */
   select(target: TermTarget) {
     this.chosen = target;

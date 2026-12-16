@@ -47,7 +47,8 @@ export function planHandover(
     const block = sleepBlock(c, options.now, 0, true);
     if (block === 'unknown') plan.lose.push(entry('unknown'));
     else if (!options.canResume) plan.lose.push(entry('off'));
-    else if (block === 'busy') plan.wait.push(entry('busy'));
+    // Its agent's own timer (#535) is lost by a move as by sleeping: it waits like work.
+    else if (block === 'busy' || block === 'scheduled') plan.wait.push(entry('busy'));
     else if (options.now - c.lastActivity < options.quietMs) plan.wait.push(entry('active'));
     else plan.move.push(entry());
   }

@@ -346,8 +346,11 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
     'builtin-terminal-list',
   ])
     await expect(section.locator(`[data-setting="${setting}"]`)).toBeVisible();
-  // Off by default; the minutes show once it is on.
+  // On by default (#535); the minutes show while it is on, and turning it off saves false.
   const toggle = section.getByRole('switch', { name: '쉬는 세션 재우기' });
+  await expect(toggle).toBeChecked();
+  await expect(section.locator('[data-setting="builtin-terminal-sleep-minutes"]')).toBeVisible();
+  await toggle.click();
   await expect(toggle).not.toBeChecked();
   await expect(section.locator('[data-setting="builtin-terminal-sleep-minutes"]')).toHaveCount(0);
   await toggle.click();
@@ -357,6 +360,7 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
   await expect(minutes.locator('option')).toHaveText(['15분', '30분', '1시간', '2시간']);
   await minutes.selectOption('60');
   const saved = await page.evaluate(() => (window as any).saved);
+  expect(saved).toContainEqual({ builtinTerminalSleep: false });
   expect(saved).toContainEqual({ builtinTerminalSleep: true });
   expect(saved).toContainEqual({ builtinTerminalSleepMinutes: 60 });
   // The answers section stays in 일반.

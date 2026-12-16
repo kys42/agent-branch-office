@@ -498,6 +498,15 @@
   height: 28px;
   font-size: 12px;
 }
+/* #535: a send to an asleep built-in session wakes it first; said while it waits. */
+.terminal-send-waking {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-3);
+}
 .terminal-send-error {
   display: block;
   margin-top: 6px;

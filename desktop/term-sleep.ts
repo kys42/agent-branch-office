@@ -72,6 +72,12 @@ export interface SleepCandidate {
   lastActivity: number;
   /** The office conversations found running in it. */
   conversations: SleepConversation[];
+  /**
+   * Its agent waits on a clock of its own (#535: a scheduled wakeup, a loop, a cron job, background
+   * work it was told about), as its adapter reads it (`agentTimers`): true, or null when that
+   * could not be read, holds it awake. Missing: not looked at (no adapter given).
+   */
+  timers?: boolean | null;
 }
 
 export interface SleepPrefs {
@@ -202,7 +208,7 @@ const counters = (s: Pick<SessionStats, 'bytesIn' | 'bytesOut' | 'bytesWritten'>
   `${s.bytesIn}:${s.bytesOut}:${s.bytesWritten}`;
 
 /** Why a session may not sleep now. */
-export type SleepBlock = 'ended' | 'unknown' | 'busy' | 'shown' | 'active';
+export type SleepBlock = 'ended' | 'unknown' | 'busy' | 'scheduled' | 'shown' | 'active';
 
 /** Statuses and phases of a conversation at work or waiting for the person. */
 const BUSY_STATUS = new Set(['work', 'think', 'call']);
@@ -247,6 +253,8 @@ export function sleepBlock(
     c.tree !== 'quiet'
   )
     return 'busy';
+  // Its agent's own timer or background work (not a process of its own): ending it loses that.
+  if (c.timers !== undefined && c.timers !== false) return 'scheduled';
   if (manual) return null;
   if (c.shown || c.attached > 0) return 'shown';
   if (now - c.lastActivity < windowMs || now - conversation.updatedAt < windowMs) return 'active';
@@ -385,6 +393,87 @@ export function sleepFile(dataDir: string, name = 'term-sleep.json'): SleepFile 
       renameSync(tmp, file);
     },
   };
+}
+
+/**
+ * The one-time word that sleeping is on by default now (#535): due while the built-in terminal is
+ * on and the person never chose either way (`builtinTerminalSleep` missing), until said once.
+ */
+export const sleepNoticeDue = (
+  prefs: { builtinTerminal?: boolean; builtinTerminalSleep?: boolean } | null | undefined,
+  told: boolean,
+) => !told && prefs?.builtinTerminal === true && prefs.builtinTerminalSleep === undefined;
+
+/**
+ * Says it once, wherever it is first seen (an app notification, else the terminal manager when
+ * it opens), and remembers that in the app's data folder (`term-sleep-told.json`).
+ */
+export class SleepNotice {
+  private said: boolean | null = null;
+  /** An app notification put up, not yet known to have shown: not put up again meanwhile. */
+  private waiting = false;
+  /** One did not show this run (blocked, failed, never appeared): the manager says it instead. */
+  private missed = false;
+
+  constructor(private readonly file: SleepFile) {}
+
+  private told() {
+    this.said ??= this.file.read() !== null;
+    return this.said;
+  }
+
+  private remember() {
+    if (this.said === true) return;
+    this.said = true;
+    try {
+      this.file.write(JSON.stringify({ at: Date.now() }));
+    } catch {
+      /* said for this run at least */
+    }
+  }
+
+  /**
+   * By an app notification: `show` puts it up (false: could not, e.g. notifications are off) and
+   * hands `seen` on, told later whether it really showed (#536 review 4). Remembered as said only
+   * once it showed; one that did not leaves it to the manager (`say`), never tried again this
+   * run. Answers whether it was put up now.
+   */
+  offer(
+    prefs: Parameters<typeof sleepNoticeDue>[0],
+    show: (seen: (shown: boolean) => void) => boolean,
+  ): boolean {
+    if (this.waiting || this.missed || !sleepNoticeDue(prefs, this.told())) return false;
+    this.waiting = true;
+    let told = false;
+    const seen = (shown: boolean) => {
+      if (told) return;
+      told = true;
+      this.waiting = false;
+      if (shown) this.remember();
+      else this.missed = true;
+    };
+    let up = false;
+    try {
+      up = show(seen);
+    } finally {
+      // Not put up at all (off in Settings): not tried in vain, just not said yet.
+      if (!up && !told) {
+        told = true;
+        this.waiting = false;
+      }
+    }
+    return up;
+  }
+
+  /**
+   * In the manager's own line (it surely shows): said now, if still due. Not while an app
+   * notification of it waits to be seen (#536 review 9): only once that failed or never showed.
+   */
+  say(prefs: Parameters<typeof sleepNoticeDue>[0]): boolean {
+    if (this.waiting || !sleepNoticeDue(prefs, this.told())) return false;
+    this.remember();
+    return true;
+  }
 }
 
 export class SleepStore {
@@ -543,6 +632,11 @@ export interface TermSleeperDeps {
    * it may have started but was not seen yet). Throws with the reason when it was refused.
    */
   resume(record: SleptSession, options?: WakeOptions): Promise<string | null>;
+  /**
+   * Whether its agent waits on a clock of its own (`SleepCandidate.timers`): its adapter's read
+   * of its records; null when not known. Missing: never looked at.
+   */
+  timers?(conversation: SleepConversation): Promise<boolean | null>;
   store: SleepStore;
   now?: () => number;
 }
@@ -554,6 +648,10 @@ export interface TermSleeperDeps {
 export class TermSleeper {
   readonly tracker = new ActivityTracker();
   private waking = new Set<string>();
+  /** Office conversations whose wake started a session, and when (`coming`). */
+  private woken = new Map<string, number>();
+  /** Wakes under way, by office conversation: shared by the sends that come meanwhile. */
+  private wakes = new Map<string, Promise<string | null>>();
   private putting = new Set<string>();
   private running = false;
   private readonly now: () => number;
@@ -569,6 +667,33 @@ export class TermSleeper {
 
   has(id: string) {
     return !!this.deps.store.get(id);
+  }
+
+  /**
+   * A session of this office conversation is on its way (#535): it is asleep (or being woken), or
+   * a wake of it started one less than `withinMs` ago (not seen live yet).
+   */
+  coming(officeId: string, withinMs: number): boolean {
+    if (this.deps.store.list().some((r) => r.officeId === officeId)) return true;
+    return this.wokenWithin(officeId, withinMs);
+  }
+
+  /**
+   * The wake of this office conversation under way now, if any (#536 review 6): sends that come
+   * meanwhile wait on it, and its failure is theirs. Apart from the asleep record, which stays
+   * until the session started.
+   */
+  wakingFor(officeId: string): Promise<string | null> | undefined {
+    return this.wakes.get(officeId);
+  }
+
+  /** A wake of this office conversation started a session less than `withinMs` ago. */
+  wokenWithin(officeId: string, withinMs: number): boolean {
+    const at = this.woken.get(officeId);
+    if (at === undefined) return false;
+    if (this.now() - at < withinMs) return true;
+    this.woken.delete(officeId);
+    return false;
   }
 
   /**
@@ -628,7 +753,7 @@ export class TermSleeper {
       ),
       this.deps.trees(live.map((s) => s.pid)).catch(() => new Map<number, ProcessTree>()),
     ]);
-    return live.map((stats) => ({
+    const out = live.map((stats): { stats: SessionStats; candidate: SleepCandidate } => ({
       stats,
       candidate: {
         id: stats.id,
@@ -642,6 +767,18 @@ export class TermSleeper {
         conversations: found.get(stats.id) ?? [],
       },
     }));
+    // Its agent's own clock (#535), read only for what could sleep otherwise (a conversation at
+    // work is never read: its records change all the time). A failed read is not known.
+    const timers = this.deps.timers;
+    if (timers)
+      await Promise.all(
+        out.map(async ({ candidate }) => {
+          const one = resumableConversation(candidate);
+          if (!one || sleepBlock(candidate, now, 0, true) !== null) return;
+          candidate.timers = await timers(one).catch(() => null);
+        }),
+      );
+    return out;
   }
 
   /**
@@ -797,12 +934,18 @@ export class TermSleeper {
     if (!record) throw new SleepError('gone');
     if (this.waking.has(id)) throw new SleepError('waking');
     this.waking.add(id);
-    try {
+    const run = (async () => {
       const session = await this.deps.resume(record, options);
       this.deps.store.remove(id);
+      this.woken.set(record.officeId, this.now());
       return session;
+    })();
+    this.wakes.set(record.officeId, run);
+    try {
+      return await run;
     } finally {
       this.waking.delete(id);
+      if (this.wakes.get(record.officeId) === run) this.wakes.delete(record.officeId);
     }
   }
 
