@@ -367,6 +367,8 @@ try {
         await app.evaluate(() => {
           globalThis.cardAppFocusCalls = 0;
           globalThis.agentOfficeCardReadProbe = true;
+          // The anchor counts only once the real window server lists it, before the activation.
+          globalThis.agentOfficeOnScreenReal = true;
           delete globalThis.agentOfficeCardAnchor;
         });
         if (hosted) {
@@ -470,6 +472,7 @@ try {
       await app.evaluate(() => {
         delete globalThis.agentOfficeCardAnchor;
         delete globalThis.agentOfficeCardReadProbe;
+        delete globalThis.agentOfficeOnScreenReal;
       });
     } else console.log('anchored card press skipped: pointer off the card');
     // Another app in front (the card only blinks its cursor while the keys go there).

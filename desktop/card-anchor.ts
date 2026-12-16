@@ -159,28 +159,35 @@ export async function activateAnchored(
   const token = ++owner;
   const space = spaceGeneration();
   const number = placed ? mediaSourceWindow(placed.anchor.getMediaSourceId()) : null;
-  const [listed, switches] = await Promise.all([
-    placed ? readSpaces(process.platform, true) : Promise.resolve(null),
-    readActivationSwitchesSpaces(),
-  ]);
+  const listed = placed ? await readSpaces(process.platform, true) : null;
+  const holds = () =>
+    owner === token &&
+    !window.isDestroyed() &&
+    window.isVisible() &&
+    (!placed || !placed.anchor.isDestroyed()) &&
+    spaceGeneration() === space &&
+    stands();
+  const decide = (stays: boolean) =>
+    cardAnchorOutcome({
+      stands: holds(),
+      listed: !!listed,
+      onScreen:
+        !!placed &&
+        number !== null &&
+        !!listed?.has(number) &&
+        screen.getDisplayMatching(placed.anchor.getBounds()).id === placed.display &&
+        // The card itself still mostly on that display (it may have been moved meanwhile).
+        !window.isDestroyed() &&
+        screen.getDisplayMatching(window.getBounds()).id === placed.display,
+      clear: !!listed && clear(listed),
+      stays,
+    });
+  let outcome = decide(false);
+  // macOS's own setting is read only when nothing else lets the app activate, then decided again
+  // (the ask may have gone meanwhile).
+  if (outcome === 'elsewhere' || outcome === 'unread')
+    outcome = decide(!(await readActivationSwitchesSpaces()));
   const mine = owner === token;
-  const outcome = cardAnchorOutcome({
-    stands:
-      mine &&
-      !window.isDestroyed() &&
-      window.isVisible() &&
-      (!placed || !placed.anchor.isDestroyed()) &&
-      spaceGeneration() === space &&
-      stands(),
-    listed: !!listed,
-    onScreen:
-      !!placed &&
-      number !== null &&
-      !!listed?.has(number) &&
-      screen.getDisplayMatching(placed.anchor.getBounds()).id === placed.display,
-    clear: !!listed && clear(listed),
-    stays: !switches,
-  });
   if (outcome !== 'anchored') {
     // A later placement owns the anchor now: left to it.
     if (mine) dropCardAnchor();

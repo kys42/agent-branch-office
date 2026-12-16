@@ -175,18 +175,10 @@ function noteReading(reading: SpacesReading) {
   (globalThis as { agentOfficeSpacesReading?: SpacesReading }).agentOfficeSpacesReading = reading;
 }
 
-const readOnScreen: OnScreenReader = () =>
+/** The window server's answer itself (`ON_SCREEN`), noted for the log and the card smoke. */
+const readWindowServer: OnScreenReader = () =>
   new Promise((resolve) => {
     const started = Date.now();
-    // The card focus smoke stands in for the window server (it cannot move windows across Spaces).
-    const stub = (globalThis as { agentOfficeOnScreen?: () => number[] | null })
-      .agentOfficeOnScreen;
-    if (stub) {
-      const ids = stub();
-      noteReading({ source: 'stand-in', status: ids ? 'ok' : 'null', ms: 0, ids });
-      resolve(ids ? new Set(ids) : null);
-      return;
-    }
     execFile(
       '/usr/bin/osascript',
       ['-l', 'JavaScript', '-e', ON_SCREEN, String(process.pid)],
@@ -208,6 +200,27 @@ const readOnScreen: OnScreenReader = () =>
       },
     );
   });
+
+const readOnScreen: OnScreenReader = () => {
+  // The card focus smoke stands in for the window server (it cannot move windows across Spaces).
+  const stand = globalThis as {
+    agentOfficeOnScreen?: () => number[] | null;
+    agentOfficeOnScreenReal?: boolean;
+  };
+  const stub = stand.agentOfficeOnScreen;
+  if (!stub) return readWindowServer();
+  const ids = stub();
+  // `agentOfficeOnScreenReal`: only what the real window server lists too, so a window the
+  // stand-in names (the card anchor, #510) counts only once it is truly on screen.
+  if (ids && stand.agentOfficeOnScreenReal)
+    return readWindowServer().then((real) => {
+      const both = real ? ids.filter((id) => real.has(id)) : null;
+      noteReading({ source: 'stand-in', status: both ? 'ok' : 'null', ms: 0, ids: both });
+      return both ? new Set(both) : null;
+    });
+  noteReading({ source: 'stand-in', status: ids ? 'ok' : 'null', ms: 0, ids });
+  return Promise.resolve(ids ? new Set(ids) : null);
+};
 
 /**
  * macOS: asks the window server which of the app's windows are on the Space on screen right now,
