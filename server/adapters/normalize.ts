@@ -218,6 +218,8 @@ export const emptyUsage = (): Usage => ({
   source: canonical().server.session.usageNotCollected,
 });
 export interface ParseOptions {
+  /** Optional persistence sink for normalized events preceding the live tail. */
+  onEarlier?: (events: Session['events']) => void;
   provider: Provider;
   sourcePath: string;
   now?: number;
@@ -748,6 +750,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
   updatedAt = updatedAt || opt.mtime;
   const state = deriveState(status, updatedAt, now, false, undefined, undefined, CANONICAL);
   const project = cwd ? path.basename(cwd) : (opt.agentName ?? t.session.unknownWorkspace);
+  if (events.length > 180) opt.onEarlier?.(events.slice(0, -180));
   const activity = summarizeActivity(events, status, updatedAt, CANONICAL);
   const action = activity.text;
   const artifacts = lastMentions(

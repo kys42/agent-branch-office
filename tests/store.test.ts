@@ -84,13 +84,13 @@ test('Stale handoff revisions are rejected and output states evidence limitation
     assert.ok(packet.markdown.includes('자동 검증 또는 AI 요약이 아닙니다'));
     assert.ok(packet.markdown.includes('로그인'));
   }));
-test('Source disappearance removes search content without changing other providers', () =>
+test('Empty discovery keeps searchable history', () =>
   fixture((s) => {
     const a = session();
     s.upsert([a], 'codex');
     s.upsert([], 'codex');
-    assert.equal(s.list().length, 0);
-    assert.equal(s.search('로그인').length, 0);
+    assert.equal(s.list().length, 1);
+    assert.equal(s.search('로그인').length, 1);
   }));
 test('Archiving preserves history; explicit completion is independent from mood', () =>
   fixture((s) => {

@@ -1,3 +1,4 @@
+import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
@@ -158,6 +159,8 @@ interface Staged {
 }
 export class OfficeStore {
   db: DatabaseSync;
+  readonly archive: Archive;
+  private hasArchive = false;
   private indexedNotices = false;
   private latestNotices: NoticeLatestCache = new Map();
   /**
@@ -187,6 +190,7 @@ export class OfficeStore {
     const file = path.join(dir, 'office.sqlite');
     this.db = new DatabaseSync(file, { readOnly });
     this.db.exec('PRAGMA busy_timeout=3000');
+    this.archive = new Archive(this.db, path.join(dir, 'backups'));
     if (!readOnly) {
       // Another Agent Office on the same data (a second window, a dev server) can hold the write
       // lock for a while. Wait it out at startup instead of leaving the collector dead.
@@ -219,6 +223,10 @@ export class OfficeStore {
       this.cached = new Map();
     } else this.db.exec('PRAGMA query_only=ON');
     this.indexedNotices = prepareNoticeIndex(this.db, readOnly);
+    if (!readOnly) this.archive.init();
+    this.hasArchive = !!this.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name='archive_events'")
+      .get();
     this.outputLog = new OutputLog(this.db);
   }
   /** Reprice retained ledgers even when their source files are archived or no longer present. */
@@ -302,13 +310,15 @@ export class OfficeStore {
     return prefs;
   }
   /**
-   * Stores one provider's collected sessions. A full pass (`partial` false) is the provider's
-   * whole list: stored sessions missing from it are deleted. A `partial` pass writes only the
-   * sessions it carries and leaves every other one as it is. Either way, what the hot path staged
-   * in memory for these sessions (all of the provider's, on a full pass) is written first, exactly
-   * as it was shown, then the sessions are taken in as always.
+   * A full pass also persists all staged updates for the provider. A partial pass
+   * flushes just the supplied sessions. Neither pass expires previously stored records.
    */
-  upsert(sessions: Session[], provider: Provider, partial = false) {
+  upsert(
+    sessions: Session[],
+    provider: Provider,
+    partial = false,
+    earlier?: Map<string, Session['events']>,
+  ) {
     const put = this.db.prepare('INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?)');
     const get = this.db.prepare('SELECT data FROM sessions WHERE id=?');
     const standbyHours = this.preferences().standbyHours ?? DEFAULT_PREFS.standbyHours!;
@@ -316,6 +326,7 @@ export class OfficeStore {
     const staged = [...this.staged].filter(([id, x]) =>
       partial ? ids.has(id) : x.provider === provider,
     );
+    sessions = [...sessions, ...staged.filter(([id]) => !ids.has(id)).map(([, x]) => x.row)];
     this.db.exec('BEGIN');
     try {
       // Mentioned files that were not there yet are asked about again (rate-limited), whether
@@ -323,6 +334,8 @@ export class OfficeStore {
       this.outputLog.retry();
       for (const [id, x] of staged) this.flushStaged(id, x);
       for (const s of sessions) {
+        const overflow = earlier?.get(s.id);
+        if (overflow?.length) this.archive.retain({ ...s, events: overflow }, s);
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
         // What the stored form builds on: the staged row if the hot path showed one.
@@ -350,20 +363,10 @@ export class OfficeStore {
         if (previous?.revision === s.revision && !legacyPlace) continue;
         this.cached?.delete(s.id);
         const row = this.storedForm(s, base, this.ledgerOnDisk(s.id));
+        if (previous) this.archive.retain(previous, row);
         put.run(s.id, provider, row.project, s.updatedAt, JSON.stringify(row));
       }
-      const present = new Set(sessions.map((s) => s.id));
-      for (const row of (partial
-        ? []
-        : this.db.prepare('SELECT id FROM sessions WHERE provider=?').all(provider)) as {
-        id: string;
-      }[]) {
-        if (!present.has(row.id)) {
-          this.db.prepare('DELETE FROM sessions WHERE id=?').run(row.id);
-          this.cached?.delete(row.id);
-          this.ingested.delete(row.id);
-        }
-      }
+      // Discovery is a working set. Absence never expires an imported session.
       this.db.exec('COMMIT');
       for (const [id] of staged) this.staged.delete(id);
     } catch (e) {
@@ -863,9 +866,11 @@ export class OfficeStore {
     // newer collector recognizes for the first time. It is remembered below, never notified.
     const news = all.filter((n) => n.kind !== 'attention' || now - n.at < standbyHours * 3600_000);
     const recent =
-      cursor !== undefined || born
-        ? news.filter((n) => versions.get(n.eventId) !== n.version)
-        : news.filter((n) => now - n.at <= 3 * 3600_000).slice(-1);
+      now - s.updatedAt > 3 * 3600000
+        ? []
+        : cursor !== undefined || born
+          ? news.filter((n) => versions.get(n.eventId) !== n.version)
+          : news.filter((n) => now - n.at <= 3 * 3600_000).slice(-1);
     for (const n of all) observe(n.eventId, n.version);
     for (const n of recent) {
       const old = io.get(n.id);
@@ -1198,6 +1203,14 @@ export class OfficeStore {
         this.db.prepare('SELECT id, data FROM personal').all() as { id: string; data: string }[]
       ).map((r) => [r.id, r.data]),
     );
+    if (this.hasArchive)
+      for (const row of this.db.prepare('SELECT id FROM source_state WHERE missing=1').iterate()) {
+        const id = String(row.id);
+        personal.set(
+          id,
+          JSON.stringify({ ...JSON.parse(personal.get(id) ?? '{}'), sourceMissing: true }),
+        );
+      }
     const rows = this.rows(full).filter((s) => this.visible(s, prefs));
     this.workspacePeers = workspaceProof(rows);
     return rows
@@ -1356,7 +1369,13 @@ export class OfficeStore {
       stored.workspace?.evidence === 'record-path'
         ? recoverWorkspaces([stored, ...this.rows().filter((s) => this.visible(s, prefs))])[0]
         : stored;
-    return localizeSession(this.decorate(s, prefs), locale);
+    const current = this.decorate(s, prefs);
+    if (
+      this.hasArchive &&
+      this.db.prepare('SELECT missing FROM source_state WHERE id=?').get(id)?.missing
+    )
+      current.sourceMissing = true;
+    return localizeSession(current, locale);
   }
   /**
    * One page of the conversation (the newest without `before`), with the same visibility as
@@ -1364,6 +1383,18 @@ export class OfficeStore {
    */
   detail(id: string, page: DetailPage = {}, locale: Locale = getLocale()): SessionDetail {
     const s = this.get(id, locale);
+    if (this.hasArchive) {
+      const older = this.archive.history(
+        id,
+        page.reach || page.reachAt ? undefined : (page.limit ?? 40) + 2,
+        page.beforeAt,
+        page.before,
+      );
+      if (older.length)
+        s.events = [...new Map([...older, ...s.events].map((e) => [e.id, e])).values()].sort(
+          (a, b) => a.at - b.at,
+        );
+    }
     if (this.indexedNotices) {
       const query = this.noticeIndex([s]);
       const native = page.before ? s.events.findIndex((e) => e.id === page.before) : -1;
@@ -1488,19 +1519,69 @@ export class OfficeStore {
     }
   }
   /** Matches what the reader sees: sessions are searched in `locale`. */
-  search(query: string, provider?: Provider, locale: Locale = getLocale()): SearchHit[] {
+  search(
+    query: string,
+    provider?: Provider,
+    locale: Locale = getLocale(),
+    options: { offset?: number; notesOnly?: boolean; lookahead?: boolean } = {},
+  ): SearchHit[] {
+    const size = options.lookahead ? 51 : 50;
+    let offset = options.offset ?? 0;
     const q = query.trim().slice(0, 200);
     if (!q)
       return this.list(false, locale)
-        .filter((s) => !provider || s.provider === provider)
-        .slice(0, 40)
+        .filter((s) => (!options.notesOnly || s.notes) && (!provider || s.provider === provider))
+        .slice(offset, offset + size)
         .map((session) => ({ session, snippet: session.action, eventId: null }));
-    // Literal substring matching also supports Korean partial words and punctuation. Bounded local corpus.
+    // Trigrams prune cold rows. Short words and punctuation still use literal matching.
     const terms = q.toLocaleLowerCase().split(/\s+/);
     const hits: SearchHit[] = [];
-    for (const s of this.list(true, locale)) {
-      if (provider && s.provider !== provider) continue;
-      const base = [s.title, s.alias, s.project, s.notes, s.cwd ?? '', s.model ?? '']
+    const long = terms.filter((t) => [...t].length >= 3);
+    const candidates =
+      this.hasArchive && long.length === terms.length
+        ? new Set(
+            this.db
+              .prepare(
+                'SELECT DISTINCT session_id FROM archive_events WHERE rowid IN (SELECT rowid FROM archive_fts WHERE archive_fts MATCH ?)',
+              )
+              .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+              .map((r) => r.session_id),
+          )
+        : null;
+    const skip = candidates
+      ? new Set(
+          this.db
+            .prepare(
+              'SELECT id FROM indexed_sessions WHERE rowid NOT IN (SELECT rowid FROM transcript_fts WHERE transcript_fts MATCH ?)',
+            )
+            .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+            .map((r) => r.id),
+        )
+      : null;
+    const read = this.db.prepare('SELECT data FROM sessions WHERE id=?');
+    for (const summary of this.list(false, locale)) {
+      if ((provider && summary.provider !== provider) || (options.notesOnly && !summary.notes))
+        continue;
+      const staged = this.staged.get(summary.id)?.row;
+      const disk = staged || skip?.has(summary.id) ? undefined : read.get(summary.id);
+      const stored = staged ?? (disk ? (JSON.parse(String(disk.data)) as Session) : summary);
+      const current = localizeSession(stored, locale);
+      const older =
+        this.hasArchive && (!candidates || candidates.has(summary.id))
+          ? this.archive.history(summary.id)
+          : [];
+      const s = { ...summary, events: [...current.events, ...older] };
+
+      const base = [
+        s.title,
+        s.alias,
+        s.project,
+        s.notes,
+        s.cwd ?? '',
+        s.model ?? '',
+        s.sourcePath,
+        ...s.artifacts,
+      ]
         .join(' ')
         .toLowerCase();
       const combined =
@@ -1511,15 +1592,24 @@ export class OfficeStore {
           .join(' ')
           .toLowerCase();
       if (!terms.every((t) => combined.includes(t))) continue;
+      if (offset > 0) {
+        offset--;
+        continue;
+      }
       const event = s.events.find((e) => terms.some((t) => e.text.toLowerCase().includes(t)));
-      const text = event?.text ?? s.notes ?? s.title;
+      const text =
+        event?.text ??
+        ([s.notes, s.sourcePath, s.title].find(
+          (x) => x && terms.some((t) => x.toLowerCase().includes(t)),
+        ) ||
+          s.title);
       const at = Math.max(0, text.toLowerCase().indexOf(terms[0]) - 70);
       hits.push({
-        session: { ...s, events: s.events.slice(-4) },
+        session: summary,
         snippet: text.slice(at, at + 280),
         eventId: event?.id ?? null,
       });
-      if (hits.length >= 50) break;
+      if (hits.length >= size) break;
     }
     return hits;
   }

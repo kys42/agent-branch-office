@@ -211,7 +211,7 @@ test('Store: bookmark once per message, note kept, copy outlives the session rec
     assert.throws(() => store.bookmark('codex:nobody', 'f1'));
     assert.deepEqual(store.bookmarkMarks([s.id]), { [s.id]: ['f1'] });
     // The record leaves the store: the copy stays.
-    store.upsert([], 'codex');
+    store.db.prepare('DELETE FROM sessions WHERE provider=?').run('codex');
     assert.throws(() => store.get(s.id));
     assert.equal(store.bookmarks().bookmarks[0].text, '결정: 캐시를 5분으로 둡니다.');
     assert.deepEqual(store.bookmarkMarks([s.id]), { [s.id]: ['f1'] });
@@ -276,7 +276,7 @@ test('Store: a bookmark follows where its colleague is now, its copy only once t
     store.preferences({ excludedProjects: ['first'] });
     assert.equal(store.bookmarks().total, 1);
     // Gone: the project it was bookmarked in.
-    store.upsert([], 'codex');
+    store.db.prepare('DELETE FROM sessions WHERE provider=?').run('codex');
     assert.equal(store.bookmarks().total, 0);
   }));
 
@@ -334,6 +334,8 @@ test('Store: a message left only as a retained notice excerpt is bookmarked from
     // The record moves on: the reply left its bounded window.
     const later = session([ev('r3', 'user', '다음 일', 20)]);
     store.upsert([later], 'codex');
+    // Simulate an older database where no native events were retained.
+    store.db.exec('DELETE FROM archive_events');
     const b = store.bookmark(s.id, 'f1');
     assert.equal(b.excerpt, true);
     assert.equal(b.text, notice!.text);

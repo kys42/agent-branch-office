@@ -1,3 +1,4 @@
+import { ArchiveTools, archiveFilter, archiveDate, matchesArchive } from './ArchiveTools';
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { zoneLabel } from '../shared/zones';
@@ -18,7 +19,7 @@ import {
 import type { OfficeZone, Provider, ReplySender, Session, Snapshot } from '../shared/types';
 import { veilToggle, zoneVeilIds, type OfficeModel } from '../shared/office-model';
 import { PROVIDERS } from '../shared/types';
-import { helperName, projectKey, sessionName } from '../shared/office';
+import { parentSession, helperName, projectKey, sessionName } from '../shared/office';
 import { ago } from '../lib/format';
 import { Office } from './Office';
 import { OfficeList } from './OfficeList';
@@ -44,6 +45,7 @@ const ZONES = [
   { id: 'archive', icon: Archive },
 ] as const;
 export function OfficeWorkspace({
+  onFavorite,
   snapshot,
   onReceipt,
   selected,
@@ -69,6 +71,7 @@ export function OfficeWorkspace({
   notify,
   floating,
 }: {
+  onFavorite?: (s: Session) => Promise<void>;
   snapshot: Snapshot;
   onReceipt: ReceiptHandler;
   selected: string | null;
@@ -118,7 +121,16 @@ export function OfficeWorkspace({
     () => officeListPrefs(saved(key, {})).order,
   );
   const { preferences: prefs } = snapshot;
-  const { residents: sessions, hidden, zones } = model;
+  const { residents: sessions, hidden } = model;
+  const [criteria, setCriteria] = useState(archiveFilter);
+  const [page, setPage] = useState(0);
+  const zones = { ...model.zones, archive: snapshot.sessions.filter((s) => s.zone === 'archive') };
+  useEffect(() => {
+    setPage(0);
+  }, [filter, query, criteria, sort, zone]);
+  useEffect(() => {
+    if (prefs.privacy) setCriteria(archiveFilter);
+  }, [prefs.privacy]);
   const [historyLimit, setHistoryLimit] = useState(20);
   // List hover spotlights a desk; desk hover only highlights its list row (no room dimming).
   const [listHover, setListHover] = useState<string | null>(null);
@@ -150,9 +162,10 @@ export function OfficeWorkspace({
     const owner = selected ? model.view(selected) : undefined;
     if (owner) setZone(owner.zone);
   }, [selected]);
-  const rows = zones[zone]
+  const filtered = zones[zone]
     .filter(
       (s) =>
+        (zone !== 'archive' || matchesArchive(s, criteria)) &&
         (filter === 'all' || s.provider === filter) &&
         (!project || zone !== 'office' || projectKey(s) === project.key) &&
         [
@@ -168,6 +181,7 @@ export function OfficeWorkspace({
     )
     .sort(
       (a, b) =>
+        (zone === 'archive' ? Number(!!b.favorite) - Number(!!a.favorite) : 0) ||
         Number(b.pinned) - Number(a.pinned) ||
         (sort === 'frequent' ? (b.openCount || 0) - (a.openCount || 0) : 0) ||
         b.updatedAt - a.updatedAt,
@@ -179,6 +193,10 @@ export function OfficeWorkspace({
       // Viewing the office works even when this viewer cannot remember preferences.
     }
   }, [key, zone, sort, officeView, listOrder]);
+  const lastPage = Math.max(0, Math.ceil(filtered.length / 40) - 1),
+    currentPage = Math.min(page, lastPage);
+  const rows =
+    zone === 'archive' ? filtered.slice(40 * currentPage, 40 * (currentPage + 1)) : filtered;
   const listView = officeView === 'list';
   const scope =
     project && zone === 'office'
@@ -324,7 +342,7 @@ export function OfficeWorkspace({
         {toolbarSlot ? createPortal(stageToolbar, toolbarSlot) : stageToolbar}
         <div className="office-view-bar">
           <span>
-            {t.office.list.count(listView || zone !== 'office' ? rows.length : office.length)}
+            {t.office.list.count(listView || zone !== 'office' ? filtered.length : office.length)}
           </span>
           <div
             className="zone-tabs office-view-switch"
@@ -344,6 +362,31 @@ export function OfficeWorkspace({
             ))}
           </div>
         </div>
+        {zone === 'archive' && (
+          <div className="archive-head">
+            <ArchiveTools
+              items={zones.archive}
+              value={criteria}
+              onChange={setCriteria}
+              privacy={prefs.privacy}
+              count={filtered.length}
+            />
+            {lastPage > 0 && (
+              <div className="archive-nav">
+                <button disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>
+                  {t.memory.previous}
+                </button>
+                {currentPage + 1} / {lastPage + 1}
+                <button
+                  disabled={currentPage === lastPage}
+                  onClick={() => setPage(currentPage + 1)}
+                >
+                  {t.memory.next}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         {listView ? (
           <>
             <OfficeList
@@ -461,12 +504,31 @@ export function OfficeWorkspace({
                           </p>
                           <small>
                             <Clock3 size={11} />
-                            {t.office.archive.activity(ago(s.updatedAt), s.openCount || 0)}
+                            {archiveDate(s.updatedAt)} · {sessionScopeLabel(s)} ·{' '}
+                            {s.sourceMissing
+                              ? t.office.archive.missing
+                              : s.partial
+                                ? t.office.archive.partial
+                                : t.office.archive.full}
                           </small>
                         </div>
                       </button>
                       <div className="room-session-bottom">
                         <span>{s.archived ? t.office.archive.byYou : t.office.archive.aged}</span>
+                        {onFavorite && !s.remote && (
+                          <button
+                            aria-label={t.office.archive.favorite}
+                            aria-pressed={!!s.favorite}
+                            onClick={() => onFavorite(s).catch((e) => notify?.(e.message))}
+                          >
+                            {s.favorite ? '★' : '☆'}
+                          </button>
+                        )}
+                        {parentSession(s, snapshot.sessions) && (
+                          <button onClick={() => onSelect(parentSession(s, snapshot.sessions)!.id)}>
+                            {t.office.archive.parent}
+                          </button>
+                        )}
                         <button onClick={() => bring(s.id)}>
                           {t.office.archive.bringBack} <ArrowUpRight size={13} />
                         </button>

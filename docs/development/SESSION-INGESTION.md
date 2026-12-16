@@ -72,7 +72,7 @@ Claude-Mem, AgentPet은 비교 조사만 했고 현재 수집 런타임에 포�
 | OpenClaw    | `$OPENCLAW_STATE_DIR/agents`, 기본 `~/.openclaw/agents`; agent별 sessions와 `agent/openclaw-agent.sqlite`                                              | JSONL이 이관되어 없어도 DB 수집. DB는 최근 180개 + 초기 12개 표본. seq 외 rewrite watermark로 변경 감지                                                                                                                    |
 | Antigravity | `~/.gemini/antigravity-cli`(agy), `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`(앱·IDE)                                                         | 허용 목록 안의 파일만 연다. 앱·IDE 대화는 읽기 전용([아래](#antigravity-464))                                                                                                                                              |
 
-기본 수집 상한은 공급자당 최근 120개, 설정 범위는 60~300개다. JSONL은 파일 mtime 기준 탐색 후보에도 상한을 적용하므로 모든 대화 조각을 영구 보장하는 것이 아니다. DB/파일 결과는 병합 후 다시 상한을 적용한다. 오류 보존 경로에서 마지막 정상 기록을 추가로 남길 수 있다.
+기본 최근 수집 범위는 도구별 120개다. JSONL은 일반 파일과 Claude의 하위 작업 파일에 각각 적용한다. 범위 밖의 파일은 크기와 수정 시각을 확인해 변경분과 미수집 파일을 순차 처리한다. OpenClaw DB와 Antigravity는 최근 구간 뒤에서 매회 최대 16건을 추가로 읽는다. 탐색에서 빠진 세션은 삭제하지 않는다. 읽은 JSONL 이벤트 중 최근 180개보다 오래된 내용과 이후 수집 창을 벗어난 이벤트를 별도 보관한다. 대용량 원본에서 처음부터 읽지 못한 구간은 복원되지 않는다.
 
 ### 외장 디스크·연결 폴더의 JSONL 탐색
 

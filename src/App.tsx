@@ -1038,6 +1038,7 @@ export default function App() {
             </div>
           ) : view === 'office' ? (
             <OfficeWorkspace
+              onFavorite={(s) => onPatch(s.id, { favorite: !s.favorite })}
               key={demo ? 'demo' : `live:${activeRoom}`}
               snapshot={snapshot}
               model={model}

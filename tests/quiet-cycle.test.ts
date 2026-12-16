@@ -203,7 +203,7 @@ test('Parsed rows are reused until another connection writes the same data', asy
     // Our own rewrite is picked up too.
     ours.upsert([{ ...record('세 번째'), revision: 'third' }], 'codex');
     assert.match(ours.list(false, CANONICAL)[0].title, /세 번째/);
-    ours.upsert([], 'codex');
+    theirs.db.prepare('DELETE FROM sessions WHERE provider=?').run('codex');
     assert.equal(ours.list(false, CANONICAL).length, 0);
   } finally {
     ours.close();

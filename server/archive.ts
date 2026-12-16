@@ -1,0 +1,250 @@
+import { m } from '../src/shared/i18n/index.js';
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  lstatSync,
+} from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Preferences, Session, UsageEntry } from '../src/shared/types.js';
+import { entryTokens } from './pricing.js';
+const day = 86400000;
+const tables = [
+  'sessions',
+  'settings',
+  'personal',
+  'notices',
+  'notice_cursors',
+  'notice_observed',
+  'usage_ledger',
+  'bookmarks',
+  'session_outputs',
+  'archive_events',
+];
+const pattern = /^(daily|manual|before)-\d+\.sqlite$/;
+export class Archive {
+  constructor(
+    private db: DatabaseSync,
+    readonly dir: string,
+  ) {}
+  files() {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    return readdirSync(this.dir)
+      .filter((n) => pattern.test(n) && lstatSync(path.join(this.dir, n)).isFile())
+      .sort((a, b) => this.time(b) - this.time(a));
+  }
+  time(n: string) {
+    return Number(n.split('-')[1].split('.')[0]);
+  }
+  backup(kind: 'daily' | 'manual' | 'before') {
+    const old = this.files().filter((n) => n.startsWith(kind));
+    if (kind === 'daily' && !this.db.prepare('SELECT 1 FROM sessions LIMIT 1').get()) return;
+    if (kind === 'daily' && old.length && Date.now() - this.time(old[0]) < day) return;
+    const name =
+        kind + '-' + Math.max(Date.now(), old.length ? this.time(old[0]) + 1 : 0) + '.sqlite',
+      target = path.join(this.dir, name);
+    try {
+      this.db.prepare('VACUUM INTO ?').run(target + '.tmp');
+      chmodSync(target + '.tmp', 0o600);
+      renameSync(target + '.tmp', target);
+    } catch (error) {
+      if (existsSync(target + '.tmp')) unlinkSync(target + '.tmp');
+      throw error;
+    }
+    if (kind === 'daily')
+      for (const n of old.slice(6)) {
+        const pending = path.join(this.dir, 'restore.json');
+        if (!existsSync(pending) || JSON.parse(readFileSync(pending, 'utf8')) !== n)
+          unlinkSync(path.join(this.dir, n));
+      }
+  }
+  restore(name: string) {
+    if (!this.files().includes(name)) throw Error(m().office.storage.invalid);
+    this.backup('before');
+    this.db.prepare('ATTACH DATABASE ? AS saved').run(path.join(this.dir, name));
+    try {
+      if (this.db.prepare('PRAGMA saved.quick_check').get()?.quick_check !== 'ok')
+        throw Error(m().office.storage.invalid);
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const t of tables)
+          if (this.db.prepare('SELECT 1 FROM saved.sqlite_master WHERE name=?').get(t))
+            this.db.exec(`DELETE FROM main.${t}; INSERT INTO main.${t} SELECT * FROM saved.${t}`);
+        if (!this.db.prepare("SELECT 1 FROM saved.sqlite_master WHERE name='archive_events'").get())
+          this.db.exec('DELETE FROM archive_events');
+        this.db.exec(
+          'DELETE FROM archive_fts; DELETE FROM indexed_sessions; DELETE FROM transcript_fts; DELETE FROM source_state; DELETE FROM file_stamps;',
+        );
+        this.rebuild();
+        this.db.exec('COMMIT');
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw e;
+      }
+    } finally {
+      this.db.exec('DETACH DATABASE saved');
+    }
+  }
+  schedule(name: string) {
+    if (!this.files().includes(name)) throw Error(m().office.storage.invalid);
+    writeFileSync(path.join(this.dir, 'restore.json'), JSON.stringify(name), { mode: 0o600 });
+  }
+  init() {
+    const first = !this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='archive_events'").get();
+    if (first && this.db.prepare('SELECT 1 FROM sessions LIMIT 1').get()) this.backup('before');
+    this.db
+      .exec(`CREATE TABLE IF NOT EXISTS archive_events(session_id TEXT,event_id TEXT,at INTEGER,data TEXT,PRIMARY KEY(session_id,event_id));
+ CREATE INDEX IF NOT EXISTS archive_time ON archive_events(session_id,at);
+ CREATE VIRTUAL TABLE IF NOT EXISTS archive_fts USING fts5(body,tokenize='trigram');
+ CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(body,tokenize='trigram');
+ CREATE TABLE IF NOT EXISTS indexed_sessions(id TEXT PRIMARY KEY);
+ CREATE TRIGGER IF NOT EXISTS remove_transcript AFTER DELETE ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=old.id);DELETE FROM indexed_sessions WHERE id=old.id; END;
+ CREATE TRIGGER IF NOT EXISTS invalidate_transcript AFTER INSERT ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
+ CREATE TRIGGER IF NOT EXISTS invalidate_updated_transcript AFTER UPDATE OF data ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
+ CREATE TABLE IF NOT EXISTS source_state(id TEXT PRIMARY KEY,missing INTEGER);
+ CREATE TABLE IF NOT EXISTS file_stamps(path TEXT PRIMARY KEY,stamp TEXT,id TEXT);
+ CREATE INDEX IF NOT EXISTS recent_sessions ON sessions(updated_at DESC,id DESC);`);
+    const pending = path.join(this.dir, 'restore.json');
+    if (existsSync(pending)) {
+      try {
+        const name = JSON.parse(readFileSync(pending, 'utf8'));
+        this.restore(name);
+        unlinkSync(pending);
+        if (existsSync(pending + '.failed')) unlinkSync(pending + '.failed');
+      } catch {
+        renameSync(pending, pending + '.failed');
+      }
+    }
+    this.db.exec(`INSERT OR IGNORE INTO file_stamps
+ SELECT json_extract(data,'$.sourcePath'),'',id FROM sessions
+ WHERE json_extract(data,'$.sourcePath') LIKE '%.jsonl' AND NOT EXISTS(SELECT 1 FROM file_stamps LIMIT 1)`);
+  }
+  rebuild() {
+    this.db.exec(
+      "INSERT INTO archive_fts(rowid,body) SELECT rowid,json_extract(data,'$.text') FROM archive_events",
+    );
+  }
+  // Index quiet transcripts incrementally. A pending or changed row is always searched directly.
+  indexBatch() {
+    const batch = this.db.prepare(
+      'SELECT id,data FROM sessions WHERE updated_at<? AND id NOT IN (SELECT id FROM indexed_sessions) ORDER BY updated_at DESC LIMIT 12',
+    );
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const put = this.db.prepare('INSERT INTO indexed_sessions(id) VALUES(?)');
+      const index = this.db.prepare(
+        'INSERT OR REPLACE INTO transcript_fts(rowid,body) VALUES(?,?)',
+      );
+      for (const r of batch.all(Date.now() - 3600000)) {
+        const s = JSON.parse(String(r.data)) as Session;
+        index.run(put.run(s.id).lastInsertRowid, s.events.map((e) => e.text).join('\n'));
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  retain(previous: Session, next: Session) {
+    const active = new Set(next.events.flatMap((e) => [e.id, e.legacyId]));
+    const signatures = new Set(next.events.map((e) => JSON.stringify([e.at, e.kind, e.text])));
+    const put = this.db.prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)');
+    const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
+    for (const e of previous.events) {
+      if (active.has(e.id) || signatures.has(JSON.stringify([e.at, e.kind, e.text]))) continue;
+      const r = put.run(previous.id, e.id, e.at, JSON.stringify(e));
+      if (r.changes) fts.run(r.lastInsertRowid, e.text);
+    }
+  }
+  history(id: string, limit = 2147483647, at = Number.MAX_SAFE_INTEGER, cursor?: string) {
+    const anchor = cursor
+      ? this.db
+          .prepare('SELECT rowid,at FROM archive_events WHERE session_id=? AND event_id=?')
+          .get(id, cursor)
+      : undefined;
+    return this.db
+      .prepare(
+        'SELECT data FROM archive_events WHERE session_id=? AND (at,rowid)<=(?,?) ORDER BY at DESC,rowid DESC LIMIT ?',
+      )
+      .all(id, anchor?.at ?? at, anchor?.rowid ?? Number.MAX_SAFE_INTEGER, limit)
+      .reverse()
+      .map((r) => JSON.parse(String(r.data)) as Session['events'][number]);
+  }
+  clean() {
+    this.db
+      .prepare(
+        "DELETE FROM notices WHERE json_extract(data,'$.seenAt')<? AND json_extract(data,'$.kind') NOT IN ('attention','error','reply')",
+      )
+      .run(Date.now() - 30 * day);
+    this.db.exec('PRAGMA optimize');
+  }
+  report(p: Preferences, group: 'day' | 'month' | 'project') {
+    const scalar = (sql: string) => Number(Object.values(this.db.prepare(sql).get()!)[0]);
+    const groups = new Map<string, number>(),
+      seen = new Set<string>();
+    let duplicates = 0;
+    for (const row of this.db
+      .prepare(
+        'SELECT l.session_id,l.entry_id,l.data,s.project FROM usage_ledger l LEFT JOIN sessions s ON s.id=l.session_id ORDER BY l.session_id',
+      )
+      .iterate()) {
+      const provider = String(row.session_id).split(':')[0];
+      if (
+        !p.enabledProviders.some((v) => v === provider) ||
+        p.excludedProjects.includes(String(row.project)) ||
+        (!row.project && p.excludedProjects.length)
+      )
+        continue;
+      const entry = JSON.parse(String(row.data)) as UsageEntry;
+      if (/^(response:|msg_|message:msg_)/.test(entry.id)) {
+        const key = provider + ':' + entry.id;
+        if (seen.has(key)) {
+          duplicates++;
+          continue;
+        }
+        seen.add(key);
+      }
+      const date = new Date(entry.at);
+      if (!Number.isFinite(date.valueOf())) continue;
+      const key =
+        group === 'project'
+          ? String(row.project ?? m().office.storage.unknown)
+          : new Date(entry.at - date.getTimezoneOffset() * 60000)
+              .toISOString()
+              .slice(0, group === 'day' ? 10 : 7);
+      groups.set(key, (groups.get(key) ?? 0) + entryTokens(entry));
+    }
+    const files = this.files();
+    return {
+      restoreFailed: existsSync(path.join(this.dir, 'restore.json.failed')),
+      dir: this.dir,
+      files,
+      backupBytes: files.reduce((v, n) => v + statSync(path.join(this.dir, n)).size, 0),
+      bytes: scalar('PRAGMA page_count') * scalar('PRAGMA page_size'),
+      sizes: ['sessions', 'notices', 'usage_ledger', 'personal'].map((table) =>
+        scalar('SELECT coalesce(sum(length(cast(data AS blob))),0) FROM ' + table),
+      ),
+      missing: scalar('SELECT count(*) FROM source_state WHERE missing=1'),
+      detached: ['personal', 'usage_ledger', 'notices'].map((t, i) =>
+        scalar(
+          `SELECT count(distinct a.${i ? 'session_id' : 'id'}) FROM ${t} a LEFT JOIN sessions s ON s.id=a.${i ? 'session_id' : 'id'} WHERE s.id IS NULL`,
+        ),
+      ),
+      duplicates,
+      usage: p.privacy
+        ? []
+        : [...groups]
+            .map(([key, tokens]) => ({ key, tokens }))
+            .sort((a, b) =>
+              group === 'project' ? b.tokens - a.tokens : b.key.localeCompare(a.key),
+            ),
+    };
+  }
+}

@@ -392,7 +392,7 @@ export const settings = {
   },
   records: {
     title: 'Recent records per tool',
-    body: 'Sessions in this range go into the Office and Memory. Large files are read from the start and the most recent part.',
+    body: 'Recent files are checked frequently. Older files are imported in batches and kept when this limit changes. Large files may be partial.',
     aria: 'Sessions to collect per tool',
     recent: (n: number) => `Latest ${n}`,
   },

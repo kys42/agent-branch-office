@@ -54,12 +54,16 @@ export function Memory({
 }) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'search' | 'bookmarks'>('search');
+  const [offset, setOffset] = useState(0);
   const [query, setQuery] = useState(initialQuery),
     [filter, setFilter] = useState<Provider | 'all'>('all'),
     [notesOnly, setNotesOnly] = useState(false),
     [hits, setHits] = useState<SearchHit[]>([]),
     [loading, setLoading] = useState(false),
     [error, setError] = useState('');
+  useEffect(() => {
+    setOffset(0);
+  }, [query, filter, notesOnly]);
   useEffect(() => {
     if (mode !== 'search') {
       setLoading(false);
@@ -78,7 +82,11 @@ export function Memory({
                   (filter === 'all' || s.provider === filter),
               )
               .map((session) => ({ session, snippet: session.action, eventId: null }))
-          : await api.search(query, filter === 'all' ? undefined : filter);
+          : await api.search(query, filter === 'all' ? undefined : filter, {
+              offset,
+              notesOnly,
+              lookahead: true,
+            });
         if (active) setHits(result);
       } catch (e) {
         if (active) setError((e as Error).message);
@@ -90,8 +98,8 @@ export function Memory({
       active = false;
       clearTimeout(timer);
     };
-  }, [query, filter, demo, sessions, mode]);
-  const results = hits.filter((h) => !notesOnly || h.session.notes);
+  }, [query, filter, demo, sessions, mode, offset, notesOnly]);
+  const results = (demo ? hits : hits.slice(0, 50)).filter((h) => !notesOnly || h.session.notes);
   return (
     <div className="memory-page page">
       <header className="page-head">
@@ -178,6 +186,20 @@ export function Memory({
           </div>
           <div className="results-header">
             <span>{loading ? t.memory.searching : t.memory.results(results.length)}</span>
+            {!demo && (offset > 0 || hits.length > 50) && (
+              <div className="archive-nav">
+                <button disabled={!offset || loading} onClick={() => setOffset(offset - 50)}>
+                  {t.memory.previous}
+                </button>
+                {1 + offset / 50}
+                <button
+                  disabled={hits.length <= 50 || loading}
+                  onClick={() => setOffset(offset + 50)}
+                >
+                  {t.memory.next}
+                </button>
+              </div>
+            )}
             <span>{t.memory.sort}</span>
           </div>
           {error && <div className="inline-error">{error}</div>}

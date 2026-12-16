@@ -120,6 +120,7 @@ const patchSchema = z
     alias: z.string().max(60).optional(),
     notes: z.string().max(12000).optional(),
     pinned: z.boolean().optional(),
+    favorite: z.boolean().optional(),
     archived: z.boolean().optional(),
     completed: z.boolean().optional(),
   })
@@ -489,6 +490,9 @@ export class OfficeService extends EventEmitter {
   /** Antigravity sessions as last read, by surface and conversation (adapters/antigravity.ts). */
   antigravityCache = new BoundedCache<string, Session>(16 * 1048576, 1000);
   timer: ReturnType<typeof setTimeout> | null = null;
+  private coldOffset = new Map<Provider, number>();
+  private databaseOffset = new Map<Provider, number>();
+  private maintenance = 0;
   pending: Promise<Snapshot> | null = null;
   stopped = false;
   roots: Record<Provider, string>;
@@ -868,6 +872,20 @@ export class OfficeService extends EventEmitter {
       return this.emitSnapshot();
     }
     this.error = null;
+    if (Date.now() - this.maintenance > 3600000) {
+      this.maintenance = Date.now();
+      try {
+        this.store.archive.backup('daily');
+        this.store.archive.clean();
+      } catch {
+        this.error = m().office.storage.error;
+      }
+    }
+    try {
+      this.store.archive.indexBatch();
+    } catch {
+      this.error = m().office.storage.error;
+    }
     for (const provider of PROVIDER_IDS) {
       if (this.stopped) break;
       const connector = this.connectors.find((c) => c.provider === provider)!;
@@ -892,12 +910,21 @@ export class OfficeService extends EventEmitter {
               : new Map<string, CodexMeta>();
         /** Sessions that come (also) from an OpenClaw database: never rebuilt from files alone. */
         const fromDatabase = new Set<string>();
+        const dbOffset = this.databaseOffset.get(provider) ?? 0;
+        const advance = (n: number) =>
+          this.databaseOffset.set(provider, n > prefs.maxSessions ? dbOffset + 16 : 0);
         if (provider === 'openclaw') {
+          let more = false;
           const r = await readOpenClawDatabases(
             this.roots.openclaw,
             prefs.maxSessions,
             this.clawCache,
+            dbOffset,
+            () => {
+              more = true;
+            },
           );
+          advance(more ? prefs.maxSessions + 1 : 0);
           sessions = r.sessions.filter((s) => !isInternalRun(s.cwd, this.internalDirs));
           errors = r.errors;
           for (const s of r.sessions) fromDatabase.add(s.id);
@@ -909,32 +936,59 @@ export class OfficeService extends EventEmitter {
             this.roots.antigravity,
             prefs.maxSessions,
             this.antigravityCache,
+            Date.now(),
+            dbOffset,
           );
+          advance(r.sessions.length);
           sessions = r.sessions;
           errors = r.errors;
           for (const s of r.sessions) fromDatabase.add(s.id);
         }
-        const files =
+        const db = this.store.db;
+        let incomplete = false;
+        const all =
           provider === 'antigravity'
             ? []
-            : (await discover(this.roots[provider], provider === 'openclaw' ? 2 : 5)).slice(
-                0,
-                prefs.maxSessions,
-              );
+            : await discover(this.roots[provider], provider === 'openclaw' ? 2 : 5, () => {
+                incomplete = true;
+              });
+        if (incomplete) errors++;
+        const indexed = new Map(
+          db
+            .prepare('SELECT path,stamp FROM file_stamps')
+            .all()
+            .map((r) => [r.path, r.stamp]),
+        );
+        const stamp = (f: SourceFile) => 'v15:' + f.size + ':' + f.mtime;
+        let roots = 0,
+          helpers = 0,
+          backfill = 0;
+        const start = this.coldOffset.get(provider) ?? 0;
+        const pending = all.filter((f) => indexed.get(f.path) !== stamp(f));
+        const retry = new Set(pending.slice(start, start + 16).map((f) => f.path));
+        this.coldOffset.set(provider, start + 16 < pending.length ? start + 16 : 0);
+        const files = all.filter((f) => {
+          const live = (f.path.includes('/subagents/') ? helpers++ : roots++) < prefs.maxSessions;
+          return (
+            live || (indexed.get(f.path) !== stamp(f) && (backfill++ < 16 || retry.has(f.path)))
+          );
+        });
+        const imported = new Map<SourceFile, string>();
+        const earlier = new Map<string, Session['events']>();
         /** Each session's source files, in merge order. */
         const sources = new Map<string, string[]>();
         for (const file of files) {
-          const s = await this.readSession(provider, file, metadata);
+          const s = await this.readSession(provider, file, metadata, earlier);
           if (s === 'error') errors++;
+
           if (!s || s === 'error') continue;
+          imported.set(file, s.id);
           sessions.push(s);
           sources.set(s.id, [...(sources.get(s.id) ?? []), file.path]);
         }
         this.forget(provider, new Set(files.map((f) => f.path)));
         // Discovery is newest-first. Never let an older duplicate replace live activity.
-        sessions = mergeSessions(sessions)
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-          .slice(0, prefs.maxSessions);
+        sessions = mergeSessions(sessions).sort((a, b) => b.updatedAt - a.updatedAt);
         const places = new Map(sessions.map((s) => [s.id, place(s)]));
         sessions = await enrichWorkspaces(sessions);
         sessions = sessions.map((s) => ({
@@ -962,20 +1016,43 @@ export class OfficeService extends EventEmitter {
               wait: liveWaitSignature(waits.get(s.nativeId)),
             });
         }
-        // On partial source failure, retain existing records instead of silently deleting their history.
-        if (errors) {
-          const ids = new Set(sessions.map((s) => s.id));
-          // As stored (not decorated or filtered by visibility): a hidden project's records must
-          // not be deleted for a pass that failed to read them.
-          sessions.push(...this.store.storedRecords(provider).filter((s) => !ids.has(s.id)));
+        this.store.upsert(sessions, provider, false, earlier);
+        const stampPut = db.prepare('INSERT OR REPLACE INTO file_stamps VALUES(?,?,?)');
+        for (const [file, id] of imported)
+          if (indexed.get(file.path) !== stamp(file)) stampPut.run(file.path, stamp(file), id);
+        if (!incomplete && provider !== 'antigravity') {
+          const paths = new Set(all.map((f) => f.path));
+          const mark = db.prepare('INSERT OR REPLACE INTO source_state VALUES(?,?)');
+          const found = new Map<string, boolean>();
+          for (const r of db
+            .prepare(
+              'SELECT f.path,f.id FROM file_stamps f JOIN sessions s ON s.id=f.id WHERE s.provider=?',
+            )
+            .iterate(provider))
+            found.set(
+              String(r.id),
+              fromDatabase.has(String(r.id)) ||
+                !!found.get(String(r.id)) ||
+                paths.has(String(r.path)),
+            );
+          const old = new Set(
+            db
+              .prepare('SELECT id FROM source_state WHERE missing=1')
+              .all()
+              .map((r) => r.id),
+          );
+          for (const [id, present] of found)
+            if (old.has(id) === present) mark.run(id, Number(!present));
         }
-        this.store.upsert(sessions, provider);
+        const retained = Number(
+          db.prepare('SELECT count(*) n FROM sessions WHERE provider=?').get(provider)?.n,
+        );
         Object.assign(connector, {
           state: errors ? 'error' : 'connected',
-          count: sessions.length,
+          count: retained,
           lastSync: Date.now(),
         });
-        const count = sessions.length;
+        const count = retained;
         this.say(connector, () =>
           errors
             ? m().server.connector.partial(errors)
@@ -1006,6 +1083,7 @@ export class OfficeService extends EventEmitter {
     provider: Provider,
     file: SourceFile,
     metadata: Map<string, CodexMeta>,
+    earlier?: Map<string, Session['events']>,
   ): Promise<Session | null | 'error'> {
     const stamp = `office-v15:${file.size}:${file.mtime}`;
     let cached = this.cache.get(file.path);
@@ -1038,7 +1116,11 @@ export class OfficeService extends EventEmitter {
         if (!records.length) return null;
         if (provider === 'codex' && partial && !records.some((r) => r.type === 'session_meta'))
           throw new Error('Native identity header could not be read');
+        let overflow: Session['events'] = [];
         s = parseRecords(records, {
+          onEarlier: (events) => {
+            overflow = events;
+          },
           provider,
           sourcePath: file.path,
           mtime: file.mtime,
@@ -1048,6 +1130,8 @@ export class OfficeService extends EventEmitter {
               ? path.relative(this.roots.openclaw, file.path).split(path.sep)[0]
               : undefined,
         });
+        if (overflow.length && earlier)
+          earlier.set(s.id, [...(earlier.get(s.id) ?? []), ...overflow]);
         const meta = metadata.get(s.nativeId);
         if (meta) {
           s = {
@@ -1389,6 +1473,29 @@ export class OfficeService extends EventEmitter {
     switch (method) {
       case 'sessionUsage':
         return this.store.sessionUsage(z.enum(USAGE_PERIODS).parse(args[0]));
+      case 'storage': {
+        const operation = z.enum(['report', 'backup', 'restore', 'clean', 'rescan']).parse(args[0]);
+        const group = z.enum(['day', 'month', 'project']).parse(args[1]);
+        const archive = this.store.archive;
+        if (operation === 'backup') {
+          this.store.persistStaged();
+          archive.backup('manual');
+        }
+        if (operation === 'clean') archive.clean();
+        if (operation === 'restore') archive.schedule(z.string().parse(args[2]));
+        if (operation === 'rescan') {
+          if (this.pending) await this.pending;
+          this.store.db.exec('DELETE FROM file_stamps');
+          this.coldOffset.clear();
+          this.databaseOffset.clear();
+          this.cache.clear();
+          this.coldCache.clear();
+          this.clawCache.clear();
+          this.antigravityCache.clear();
+          await this.refresh();
+        }
+        return archive.report(this.store.preferences(), group);
+      }
       case 'quotas':
         return Promise.all(
           this.store.preferences().enabledProviders.map((p) => this.quotaService.read(p)),
@@ -1471,6 +1578,15 @@ export class OfficeService extends EventEmitter {
         return this.store.search(
           z.string().max(200).parse(args[0]),
           args[1] ? providerSchema.parse(args[1]) : undefined,
+          getLocale(),
+          z
+            .object({
+              offset: z.number().int().nonnegative().optional(),
+              notesOnly: z.boolean().optional(),
+              lookahead: z.boolean().optional(),
+            })
+            .optional()
+            .parse(args[2]),
         );
       case 'bookmarks':
         return this.store.bookmarks(bookmarkQuerySchema.optional().parse(args[0] ?? undefined));
