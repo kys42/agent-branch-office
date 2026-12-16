@@ -1098,6 +1098,10 @@ export function builtinScreen(read: ScreenRead): Screen {
   };
 }
 
+/** The host gives its program's own signals at all (`HostIO.signals`: the built-in terminal). */
+export const hostHasSignals = (host: TerminalHost, deps: TerminalDeps = defaultTerminalDeps()) =>
+  !!hostIO(host, deps).signals;
+
 /** The session's own signals (`HostIO.signals`), null when its host gives none. */
 export const hostSignals = async (host: TerminalHost, deps: TerminalDeps = defaultTerminalDeps()) =>
   (await hostIO(host, deps).signals?.()) ?? null;

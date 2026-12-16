@@ -1830,6 +1830,26 @@ test('Hooks: a lost line never makes another waiting call the dialog’s — the
   assert.deepEqual(whole.sim.answer, { choice: '1' });
 });
 
+test('Hooks: the call they name is offered alone only when the dialog on screen is its own', async () => {
+  // A Read the person allowed still runs (its PermissionRequest the last the hooks heard); the
+  // Bash dialog's lines were lost. The hooks name the Read, but the screen shows the Bash dialog:
+  // every unfinished call is offered again, and the screen picks the Bash call.
+  const shown: Shown = { kind: 'bash', command: 'echo hi > hello.txt' };
+  const calls = [
+    { id: 'toolu_read', name: 'Read', input: { file_path: '/p/big.log' } },
+    bashCall('echo hi > hello.txt'),
+  ];
+  const r = await answer(BASH, shown, calls, { number: 1, label: 'Yes' }, () => {}, {
+    host: 'builtin',
+    hooks: () => [
+      hookLine('PreToolUse', 'Read', 'toolu_read'),
+      hookLine('PermissionRequest', 'Read'),
+    ],
+  });
+  assert.equal((r.result as { status?: string }).status, 'answered', failed(r.result));
+  assert.deepEqual(r.sim.answer, { choice: '1' });
+});
+
 test('Hooks: a denied call’s result takes it out of the dialog’s candidates', async () => {
   // A was denied (no hook; the transcript has its error result), then B asks: B alone remains.
   const shown: Shown = { kind: 'bash', command: 'ls' };

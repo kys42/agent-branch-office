@@ -653,6 +653,8 @@ interface Options {
   hooks?: (form: Form348) => string[] | string;
   /** Called on every read of the record's result for the call (counts the reads). */
   onResult?: () => void;
+  /** Called on every read of the transcript's end (counts them). */
+  onTail?: () => void;
 }
 
 /** A signal line as the hook command writes it (measured order of the pairs). */
@@ -740,6 +742,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
       await writeFile(path.join(dir, '4242.json'), record());
     },
     readTail: async () =>
+      (options.onTail?.(), true) &&
       jsonl([
         promptRecord('please'),
         usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input }]),
@@ -1932,6 +1935,72 @@ test('Hooks: a dialog the screen no longer shows is not waiting (an allowed comm
   });
   assert.equal(r.view.status === 'unavailable' && r.view.reason, 'not-waiting');
   assert.deepEqual(r.form.keys, []);
+});
+
+test('Hooks that said nothing at first are read again: an answer told later stops the keys', async () => {
+  const open = [
+    hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q'),
+    hookLine('PermissionRequest', 'AskUserQuestion'),
+  ];
+  // First look: an empty file, or the first line half written. Then (answered in the terminal
+  // meanwhile, the transcript not written yet) the hooks tell PostToolUse.
+  for (const first of ['', hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q')]) {
+    let reads = 0;
+    const form = new Form348(ONE.questions);
+    const h = await harness(form, ONE, {
+      host: 'builtin',
+      hooks: () =>
+        reads++ === 0 ? first : [...open, hookLine('PostToolUse', 'AskUserQuestion', 'toolu_q')],
+    });
+    try {
+      const event = asking(request(ONE));
+      const r = await answerRequest(claudeCodePrompts, event, h.target, {
+        eventId: event.id,
+        kind: 'question',
+        callId: 'toolu_q',
+        answers: [{ options: [0] }],
+      }).catch((e: Error) => e);
+      assert.ok(reads >= 2, `read again (${reads})`);
+      assert.match(message(r), /이미 답이 들어갔어요/, JSON.stringify(first));
+      assert.deepEqual(form.keys, []);
+    } finally {
+      await h.done();
+    }
+  }
+});
+
+test('office:prompt on a host without hooks, or hooks with nothing open, parses no more transcript', async () => {
+  const cases: [string, Options, number, number][] = [
+    // [name, options, reads making the target, reads of one look]
+    ['tmux', { host: 'tmux' }, 0, 1],
+    ['orca', { host: 'orca' }, 0, 1],
+    ['builtin, no hooks', { host: 'builtin' }, 0, 1],
+    [
+      'builtin, nothing open',
+      {
+        host: 'builtin',
+        hooks: () => [hookLine('PreToolUse', 'Read', 'r1'), hookLine('PostToolUse', 'Read', 'r1')],
+      },
+      0,
+      1,
+    ],
+    // A dialog open: its call checked against the transcript — once per look, shared.
+    ['builtin, open', { host: 'builtin', hooks: askHooks }, 1, 1],
+  ];
+  for (const [name, options, making, looking] of cases) {
+    let reads = 0;
+    const form = new Form348(ONE.questions);
+    const h = await harness(form, ONE, { ...options, onTail: () => (reads += 1) });
+    try {
+      assert.equal(reads, making, `${name}: making the target`);
+      const before = reads;
+      const view = await inspectPrompt(claudeCodePrompts, asking(request(ONE)), h.target, 'on');
+      assert.equal(view.status, 'ready', name);
+      assert.equal(reads - before, looking, `${name}: one look`);
+    } finally {
+      await h.done();
+    }
+  }
 });
 
 test('A result without the answers is read once, not waited on (tmux, Orca, built-in)', async () => {
