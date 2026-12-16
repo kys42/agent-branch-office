@@ -427,7 +427,12 @@ try {
       assert.equal(anchor.visible, true, 'the anchor is on screen');
       assert.equal(anchor.allSpaces, false, 'the anchor is an ordinary one-Space window');
       assert.equal(anchor.focusable, false, 'the anchor never takes the keys');
-      assert.equal(anchor.cardKey, true, 'the card is key as the app activates');
+      // The card's key state live, not the snapshot: activation may finish a moment later.
+      await expect
+        .poll(() => bw.evaluate((w) => w.isFocused()), {
+          message: 'the card is key as the app activates',
+        })
+        .toBe(true);
       const cardAt = await bounds(b);
       assert.ok(
         anchor.bounds.x >= cardAt.x &&

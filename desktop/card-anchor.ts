@@ -1,6 +1,7 @@
 import { app, BrowserWindow, screen } from 'electron';
 import type { Rect } from '../src/shared/dock-geometry.js';
 import {
+  type CardAnchorOutcome,
   cardAnchorOutcome,
   cardAnchors,
   cardAnchorYanked,
@@ -168,21 +169,24 @@ export async function activateAnchored(
     (!placed || !placed.anchor.isDestroyed()) &&
     spaceGeneration() === space &&
     stands();
-  const decide = (stays: boolean) =>
-    cardAnchorOutcome({
-      stands: holds(),
-      listed: !!listed,
-      onScreen:
-        !!placed &&
-        number !== null &&
-        !!listed?.has(number) &&
-        screen.getDisplayMatching(placed.anchor.getBounds()).id === placed.display &&
-        // The card itself still mostly on that display (it may have been moved meanwhile).
-        !window.isDestroyed() &&
-        screen.getDisplayMatching(window.getBounds()).id === placed.display,
-      clear: !!listed && clear(listed),
-      stays,
-    });
+  // Nothing of the windows is looked at once the ask is gone (the anchor may be destroyed).
+  const decide = (stays: boolean): CardAnchorOutcome =>
+    !holds()
+      ? 'moot'
+      : cardAnchorOutcome({
+          stands: true,
+          listed: !!listed,
+          onScreen:
+            !!placed &&
+            number !== null &&
+            !!listed?.has(number) &&
+            screen.getDisplayMatching(placed.anchor.getBounds()).id === placed.display &&
+            // The card itself still mostly on that display (it may have been moved meanwhile).
+            !window.isDestroyed() &&
+            screen.getDisplayMatching(window.getBounds()).id === placed.display,
+          clear: !!listed && clear(listed),
+          stays,
+        });
   let outcome = decide(false);
   // macOS's own setting is read only when nothing else lets the app activate, then decided again
   // (the ask may have gone meanwhile).

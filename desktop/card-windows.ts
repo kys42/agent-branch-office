@@ -722,9 +722,8 @@ export class CardWindows {
           appActive: appKitActive(),
           anchors: cardAnchorsNow(),
         });
-        // The anchor put there for this ask is still on screen: activated again over it.
-        const anchorHolds = activation === 'anchor' && !!attempt.anchored && cardAnchorShown();
-        if (activation === 'anchor' && !anchorHolds) this.anchor(e, attempt);
+        // Anchored again, placed and checked afresh: the card may have moved since.
+        if (activation === 'anchor') this.anchor(e, attempt);
         else if (activation !== 'none') {
           attempt.activated = true;
           attempt.kept = activation === 'keep';
