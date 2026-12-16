@@ -1,4 +1,6 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import path from 'node:path';
 import {
   TermHostClient,
   TermHostError,
@@ -61,6 +63,13 @@ export interface BuiltinTerminals {
   /** Ends a session and everything in its process group (never starts a daemon). */
   kill?(sessionId: string): Promise<boolean>;
   /**
+   * The file a session's agent appends its signals to (#513, `SIGNALS_ENV`): its folder made
+   * (0700), the file left to the agent. Left out where sessions get none.
+   */
+  signalsFile?(sessionId: string): string;
+  /** The end of that file (the last 64 KB); null when there is none. */
+  signals?(sessionId: string): Promise<string | null>;
+  /**
    * Brings a session's screen to the front (a terminal window), answering what was done. Left
    * out where the app cannot show one: going there is then refused with a reason.
    */
@@ -86,6 +95,9 @@ export interface TermBuiltinOptions {
   /** The control connection closes after this long unused. */
   idleMs?: number;
 }
+
+/** How much of a session's signal file is read: its end, where the open dialog is told. */
+const SIGNALS_TAIL = 64 * 1024;
 
 /** Where the built-in terminal exists at all (Windows comes with #401's 2b). */
 export const builtinSupported = (platform: string = process.platform) =>
@@ -172,6 +184,55 @@ export class TermBuiltin implements BuiltinTerminals {
   async screen(sessionId: string): Promise<ScreenRead> {
     const client = await this.connection(false);
     return this.timed(client, client.screen(sessionId));
+  }
+
+  /** Where sessions' signals go: `<data>/term-signals/<session>.log` (ids are `ao-<hex>`). */
+  private get signalsDir() {
+    return path.join(this.options.dataDir, 'term-signals');
+  }
+
+  signalsFile(sessionId: string): string {
+    if (!/^[\w-]{1,64}$/.test(sessionId)) throw new Error('bad session id');
+    mkdirSync(this.signalsDir, { recursive: true, mode: 0o700 });
+    return path.join(this.signalsDir, `${sessionId}.log`);
+  }
+
+  async signals(sessionId: string): Promise<string | null> {
+    if (!/^[\w-]{1,64}$/.test(sessionId)) return null;
+    let handle;
+    try {
+      handle = await open(path.join(this.signalsDir, `${sessionId}.log`), 'r');
+    } catch {
+      return null;
+    }
+    try {
+      const { size } = await handle.stat();
+      const length = Math.min(size, SIGNALS_TAIL);
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, size - length);
+      const text = buffer.toString('utf8');
+      // A cut first line is no line.
+      return size > length ? text.slice(text.indexOf('\n') + 1) : text;
+    } finally {
+      await handle.close();
+    }
+  }
+
+  /**
+   * Signal files of sessions that are no longer alive, older than `keepMs` (a session that ended
+   * may still be read for a while). Never fails.
+   */
+  pruneSignals(alive: ReadonlySet<string>, keepMs = 24 * 60 * 60 * 1000) {
+    try {
+      for (const name of readdirSync(this.signalsDir)) {
+        const id = name.replace(/\.log$/, '');
+        if (id === name || alive.has(id)) continue;
+        const file = path.join(this.signalsDir, name);
+        if (this.now() - statSync(file).mtimeMs > keepMs) rmSync(file, { force: true });
+      }
+    } catch {
+      // Nothing there yet, or a file gone meanwhile.
+    }
   }
 
   async write(sessionId: string, data: string): Promise<void> {

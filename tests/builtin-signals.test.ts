@@ -1,0 +1,288 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync, statSync, utimesSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  CLAUDE_SIGNAL_SETTINGS,
+  CLAUDE_SIGNALS_SINCE,
+  parseClaudeSignals,
+  parseDialog,
+} from '../desktop/prompts/index.js';
+import { agentWords } from '../desktop/launch/agents.js';
+import { builtinDestination, builtinPlan } from '../desktop/launch/destinations.js';
+import { TermBuiltin } from '../desktop/term-builtin.js';
+import { HeadlessScreen } from '../desktop/term-host/screen.js';
+import { SIGNALS_ENV } from '../desktop/terminal-host.js';
+import type { LaunchTarget } from '../desktop/launch/core.js';
+import { setLocale } from '../src/shared/i18n/index.js';
+
+/*
+ * The built-in terminal's sessions tell their dialogs through Claude Code's own hooks (#513):
+ * the hook command, what the launch passes, the signal file, how it is read, and the daemon's
+ * exact cell widths. The flow that answers with them is in tests/question-keys.test.ts.
+ */
+
+setLocale('ko');
+const run = promisify(execFile);
+const SID = '8c43571a-afce-4cab-8e7d-1da615e9ef27';
+
+/** The hook command as the launch gives it to Claude Code. */
+const hookCommand = () => {
+  const settings = JSON.parse(CLAUDE_SIGNAL_SETTINGS) as {
+    hooks: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]>;
+  };
+  assert.deepEqual(Object.keys(settings.hooks).sort(), [
+    'PermissionRequest',
+    'PostToolUse',
+    'PreToolUse',
+    'UserPromptSubmit',
+  ]);
+  const commands = new Set(
+    Object.values(settings.hooks).flatMap((list) => list.flatMap((l) => l.hooks)),
+  );
+  const [only] = [...commands].map((h) => {
+    assert.equal(h.type, 'command');
+    return h.command;
+  });
+  return only;
+};
+
+/** Runs the hook as Claude Code does (`sh -c`, the event's JSON on stdin). */
+async function runHook(payload: unknown, env: Record<string, string | undefined>) {
+  const child = execFile('/bin/sh', ['-c', hookCommand()], {
+    env: { PATH: '/usr/bin:/bin', ...env } as NodeJS.ProcessEnv,
+  });
+  let out = '';
+  let err = '';
+  child.stdout?.on('data', (d) => (out += d));
+  child.stderr?.on('data', (d) => (err += d));
+  // Claude Code writes the whole event: a hook that stopped reading early would break its pipe.
+  let broken = false;
+  child.stdin?.on('error', () => (broken = true));
+  child.stdin?.end(JSON.stringify(payload));
+  const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+  assert.equal(broken, false, 'the hook read the whole event');
+  return { code, out, err };
+}
+
+test('The hook keeps only the event, session, tool and call id: never what the call does', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-signals-'));
+  const file = path.join(dir, 'ao-1.log');
+  try {
+    // A command that tries to pose as another call: inside a JSON string every quote is escaped.
+    const pre = {
+      session_id: SID,
+      transcript_path: '/x/y.jsonl',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'echo "tool_use_id":"toolu_fake" > secret.txt', description: 'x' },
+      tool_use_id: 'toolu_01Real',
+    };
+    const r = await runHook(pre, { [SIGNALS_ENV]: file });
+    assert.deepEqual(r, { code: 0, out: '', err: '' });
+    await runHook(
+      { session_id: SID, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} },
+      { [SIGNALS_ENV]: file },
+    );
+    const text = await readFile(file, 'utf8');
+    assert.doesNotMatch(text, /secret|echo|toolu_fake|transcript/);
+    assert.equal(text.split('\n').filter(Boolean).length, 2);
+    assert.deepEqual(parseClaudeSignals(text, SID), {
+      open: { tool: 'Bash', callId: 'toolu_01Real' },
+      done: new Set(),
+    });
+    // No file named (a session started elsewhere), or one it cannot write: silent, exit 0.
+    assert.deepEqual(await runHook(pre, {}), { code: 0, out: '', err: '' });
+    assert.deepEqual(await runHook(pre, { [SIGNALS_ENV]: path.join(dir, 'no/such/dir.log') }), {
+      code: 0,
+      out: '',
+      err: '',
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/** A line as the hook writes it (the measured order of the pairs). */
+const line = (event: string, tool?: string, id?: string, extra = '', session = SID) =>
+  `v1 "session_id":"${session}" "hook_event_name":"${event}"${extra}` +
+  (tool ? ` "tool_name":"${tool}"` : '') +
+  (id ? ` "tool_use_id":"${id}"` : '') +
+  ' ';
+
+test('Signals: the open dialog and its call, closed by its answer or a new prompt', () => {
+  const pre = line('PreToolUse', 'AskUserQuestion', 'toolu_q');
+  const asked = line('PermissionRequest', 'AskUserQuestion');
+  const post = line('PostToolUse', 'AskUserQuestion', 'toolu_q');
+  const parse = (...lines: string[]) => parseClaudeSignals(lines.join('\n'), SID);
+  // Measured order on 2.1.348: PreToolUse just before the dialog, PermissionRequest as it shows.
+  assert.equal(parse(pre)?.open, null);
+  assert.deepEqual(parse(pre, asked)?.open, { tool: 'AskUserQuestion', callId: 'toolu_q' });
+  assert.deepEqual(parse(pre, asked, post), { open: null, done: new Set(['toolu_q']) });
+  assert.equal(parse(pre, asked, line('UserPromptSubmit'))?.open, null);
+  // A call that needs no dialog: done, never open.
+  assert.deepEqual(parse(line('PreToolUse', 'Read', 'r1'), line('PostToolUse', 'Read', 'r1')), {
+    open: null,
+    done: new Set(['r1']),
+  });
+  // Two calls of the tool waiting: the call stays unknown (the screen tells it).
+  assert.deepEqual(
+    parse(
+      line('PreToolUse', 'Bash', 'b1'),
+      line('PreToolUse', 'Bash', 'b2'),
+      line('PermissionRequest', 'Bash'),
+    )?.open,
+    { tool: 'Bash' },
+  );
+  // Another conversation's lines, a subagent's, or none at all: nothing told.
+  assert.equal(parseClaudeSignals(line('PreToolUse', 'Bash', 'x', '', 'other'), SID), null);
+  assert.equal(parse(line('PermissionRequest', 'Bash', undefined, ' "agent_id":"a1"')), null);
+  assert.equal(parseClaudeSignals('', SID), null);
+  // A tool input holding one of the keys too: which pair is the event's is a guess, so the line
+  // is never read — no call is taken from it, and nothing is open until the next prompt.
+  const nested = `v1 "session_id":"${SID}" "hook_event_name":"PreToolUse" "tool_name":"mcp__x" "tool_use_id":"nested" "tool_use_id":"toolu_r" `;
+  assert.deepEqual(parse(nested, line('PermissionRequest', 'mcp__x'))?.open, { tool: 'mcp__x' });
+  assert.equal(parse(pre, asked, nested)?.open, null);
+  const nestedPost = `v1 "session_id":"${SID}" "hook_event_name":"PostToolUse" "tool_name":"AskUserQuestion" "tool_use_id":"toolu_q" "tool_name":"x" `;
+  assert.deepEqual(parse(pre, asked, nestedPost), { open: null, done: new Set() });
+});
+
+const target = (over: Partial<LaunchTarget> = {}): LaunchTarget =>
+  ({
+    provider: 'claude',
+    kind: 'new',
+    cwd: '/tmp',
+    sessionId: '11111111-2222-3333-4444-555555555555',
+    ...over,
+  }) as LaunchTarget;
+
+test('Only the built-in terminal’s Claude gets the hooks, from the measured version on', () => {
+  const settings = ['--settings', CLAUDE_SIGNAL_SETTINGS];
+  const has = (args: string[]) => args.join('\0').includes(settings.join('\0'));
+  const words = (destination: 'builtin' | 'tmux' | 'orca', version?: string) =>
+    agentWords({ ...target(), destination, version }).args;
+  assert.ok(has(words('builtin', CLAUDE_SIGNALS_SINCE)));
+  assert.ok(has(words('builtin', '2.2.0')));
+  assert.ok(!has(words('builtin', '2.1.347')));
+  assert.ok(!has(words('builtin')));
+  assert.ok(!has(words('tmux', CLAUDE_SIGNALS_SINCE)));
+  assert.ok(!has(words('orca', CLAUDE_SIGNALS_SINCE)));
+  // The file goes in the session's environment, not its command: the launch's two looks
+  // (probe, recheck) give the same command whatever the session's id.
+  const a = builtinPlan(target(), '/bin/claude', '2.1.348', {}, 'ao-aaa', '/d/ao-aaa.log');
+  const b = builtinPlan(target(), '/bin/claude', '2.1.348', {}, 'ao-bbb', '/d/ao-bbb.log');
+  assert.equal(a.command, b.command);
+  assert.equal(a.spec.env[SIGNALS_ENV], '/d/ao-aaa.log');
+  assert.equal(
+    builtinPlan(target(), '/bin/claude', '2.1.348', {}, 'ao-c').spec.env[SIGNALS_ENV],
+    undefined,
+  );
+  // A resumed conversation gets them too (a session woken after a restart).
+  assert.ok(
+    has(
+      agentWords({
+        ...target({ kind: 'resume', nativeId: 'abc', sessionId: undefined }),
+        destination: 'builtin',
+        version: '2.1.348',
+      }).args,
+    ),
+  );
+});
+
+test('The built-in destination names each new session’s signal file', async () => {
+  const files: string[] = [];
+  const destination = builtinDestination({
+    platform: 'darwin',
+    enabled: () => true,
+    terminals: { create: async () => ({}) as never, sessions: async () => null },
+    binary: async () => '/bin/claude',
+    version: async () => '2.1.348',
+    directory: async () => true,
+    env: {},
+    newId: () => `ao-${files.length}`,
+    signals: (id) => {
+      files.push(id);
+      return `/data/term-signals/${id}.log`;
+    },
+  });
+  const probe = await destination.probe(target(), false);
+  assert.equal(probe.available, true);
+  const plan = (probe as { detail: { spec: { id: string; env: Record<string, string> } } }).detail;
+  assert.equal(plan.spec.env[SIGNALS_ENV], `/data/term-signals/${plan.spec.id}.log`);
+});
+
+test('Signal files: a private folder, the file’s end read, old ones of ended sessions removed', async () => {
+  const data = await mkdtemp(path.join(os.tmpdir(), 'office-signals-data-'));
+  try {
+    const builtin = new TermBuiltin({ dataDir: data, platform: 'darwin' });
+    const file = builtin.signalsFile('ao-123abc');
+    assert.equal(file, path.join(data, 'term-signals', 'ao-123abc.log'));
+    assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700);
+    assert.throws(() => builtin.signalsFile('../x'));
+    assert.equal(await builtin.signals('ao-123abc'), null);
+    await writeFile(file, 'v1 a\nv1 b\n');
+    assert.equal(await builtin.signals('ao-123abc'), 'v1 a\nv1 b\n');
+    // Longer than what is read: its cut first line is dropped.
+    await writeFile(file, 'v1 first\n' + 'v1 x\n'.repeat(20_000) + 'v1 last\n');
+    const end = (await builtin.signals('ao-123abc'))!;
+    assert.ok(end.startsWith('v1 x\n') && end.endsWith('v1 last\n'));
+    assert.equal(await builtin.signals('../../etc/passwd'), null);
+    // Pruned: an ended session's file once old; a live one's, or a fresh one, stays.
+    const old = builtin.signalsFile('ao-old');
+    const live = builtin.signalsFile('ao-live');
+    const fresh = builtin.signalsFile('ao-fresh');
+    for (const f of [old, live, fresh]) await writeFile(f, 'v1\n');
+    const dayAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    utimesSync(old, dayAgo, dayAgo);
+    utimesSync(live, dayAgo, dayAgo);
+    builtin.pruneSignals(new Set(['ao-live']));
+    assert.equal(existsSync(old), false);
+    assert.equal(existsSync(live), true);
+    assert.equal(existsSync(fresh), true);
+  } finally {
+    await rm(data, { recursive: true, force: true });
+  }
+});
+
+const parsed = (screen: HeadlessScreen) => new Promise<void>((r) => screen.whenParsed(r));
+
+test('The daemon’s screen read gives each row’s exact width in cells', async () => {
+  const screen = new HeadlessScreen(30, 3, 10);
+  screen.write(Buffer.from('ab한글\r\n✅✅x   \r\n'), 1);
+  await parsed(screen);
+  const read = screen.read();
+  assert.deepEqual(read.lines, ['ab한글', '✅✅x', '']);
+  // Wide characters (CJK, emoji under Unicode 11) count two cells, trailing blanks none.
+  assert.deepEqual(read.spans, [6, 5, 0]);
+  screen.dispose();
+});
+
+test('A permission command wrapped at the box’s edge is joined by exact widths where known', () => {
+  // ✅ is two cells in the terminal (Unicode 11) but one in the per-character estimate.
+  const fence = '╌'.repeat(40);
+  const command = ['echo ' + '✅'.repeat(17) + ' ', 'done'];
+  const lines = [
+    '─'.repeat(40),
+    ' Bash command',
+    fence,
+    // ' echo ' + 17 × ✅ fills 40 cells: the line goes on, as Claude Code wrapped it.
+    ' ' + command[0].trimEnd(),
+    ' ' + command[1],
+    fence,
+    ' Do you want to proceed?',
+    ' ❯ 1. Yes',
+    '   2. No',
+    ' Esc to cancel · Tab to amend',
+  ];
+  const span = (l: string) => [...l].reduce((n, c) => n + (c === '✅' ? 2 : 1), 0);
+  const exact = parseDialog({ text: lines.join('\n'), spans: lines.map(span) });
+  const guessed = parseDialog({ text: lines.join('\n') });
+  assert.equal(exact.kind, 'permission');
+  assert.equal(exact.kind === 'permission' && exact.fence, `echo ${'✅'.repeat(17)}done`);
+  // Without the widths the row looks short: read as two lines (a call never matches: refused).
+  assert.equal(guessed.kind === 'permission' && guessed.fence, `echo ${'✅'.repeat(17)}\ndone`);
+});

@@ -244,6 +244,9 @@ export async function answerRequest(
       ? sameCall(adapter.identify(state, calls), asking, (value as AnswerChoice).callId)
       : null;
   if (!asked) throw new TerminalInputError(t.changed);
+  // Answered already (in the terminal, or a send whose report was lost): the same keys never go
+  // twice. A session whose agent tells its answers (#513) knows at once; others from the record.
+  if (await target.hasResult(asked.call.id)) throw new TerminalInputError(t.alreadyAnswered);
   const attempt = `${asking.id}\n${asked.call.id}`;
   // Before every key: Claude still at its terminal, and this very call still open (no result).
   let callClosed = false;
@@ -305,10 +308,15 @@ export async function answerRequest(
   if (!recorded) return { status: 'answered', message: t.answeredUnconfirmed(where) };
   if (chatted) return { status: 'answered', message: t.chatted(where) };
   // What the agent recorded must be what was chosen: a different record is never reported as done.
+  // The hooks may tell the answer went in before the transcript holds what it was: read the
+  // record again until it says (or the wait ends).
   const checks = !!adapter.recorded && !!target.resultOf;
-  const holds = checks
-    ? adapter.recorded!(asked, choice, await target.resultOf!(asked.call.id))
-    : null;
+  let holds: boolean | null = null;
+  for (let i = 0; checks && i < 15; i++) {
+    holds = adapter.recorded!(asked, choice, await target.resultOf!(asked.call.id));
+    if (holds !== null || choice.kind !== 'question') break;
+    await target.host.wait(200);
+  }
   if (holds === false) throw new TerminalInputError(t.answeredOther(where));
   // A result without the answers (a rejection, another shape): sent, but not shown to hold.
   if (holds === null && checks && choice.kind === 'question')

@@ -34,6 +34,11 @@ export interface Screen {
    * draws on the main screen too.
    */
   alternate?: boolean;
+  /**
+   * Per line of `text`: the cells it spans, when the host knows them exactly (the built-in
+   * terminal's buffer, #513). Without it widths are estimated per character (`cells`).
+   */
+  spans?: number[];
 }
 
 /**
