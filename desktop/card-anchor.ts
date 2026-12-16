@@ -13,6 +13,7 @@ import { quiet } from './quiet.js';
 import {
   onSpaceChange,
   readActivationSwitchesSpaces,
+  readingUnderWay,
   readSpaces,
   spaceGeneration,
   watchSpaces,
@@ -160,8 +161,12 @@ export async function activateAnchored(
   const token = ++owner;
   const space = spaceGeneration();
   const number = placed ? mediaSourceWindow(placed.anchor.getMediaSourceId()) : null;
-  // Read even with no anchor placed: the reading alone may show nothing elsewhere (`clear`).
-  const listed = await readSpaces(process.platform, !!placed);
+  // A reading already under way (the pointer came onto the card) may show nothing elsewhere
+  // (`clear`) at once; begun before the anchor was put there, only a later one can list it. Read
+  // even with no anchor placed: the reading alone may show nothing elsewhere.
+  const underWay = placed ? readingUnderWay() : null;
+  let listed = await (underWay ?? readSpaces(process.platform, !!placed));
+  if (underWay && !(listed && clear(listed))) listed = await readSpaces(process.platform, true);
   const holds = () =>
     owner === token &&
     !window.isDestroyed() &&

@@ -104,8 +104,9 @@ export function cardAnchorOutcome(anchor: {
   stays?: boolean;
 }): CardAnchorOutcome {
   if (!anchor.stands) return 'moot';
-  if (anchor.listed && anchor.onScreen) return 'anchored';
+  // Nothing elsewhere needs no anchor (and no watch for the screen moving after it).
   if (anchor.listed && anchor.clear) return 'clear';
+  if (anchor.listed && anchor.onScreen) return 'anchored';
   if (anchor.stays) return 'stays';
   return anchor.listed ? 'elsewhere' : 'unread';
 }

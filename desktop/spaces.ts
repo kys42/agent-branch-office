@@ -224,6 +224,11 @@ const readOnScreen: OnScreenReader = () => {
   return Promise.resolve(ids ? new Set(ids) : null);
 };
 
+/** The reading of the window server under way for this Space, if any (`readSpaces`). */
+export function readingUnderWay() {
+  return reading?.generation === generation ? reading.done : null;
+}
+
 /**
  * macOS: asks the window server which of the app's windows are on the Space on screen right now,
  * by window number (for `onThisSpace`). Null when it cannot be read, or when the person changed
