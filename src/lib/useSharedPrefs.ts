@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Preferences } from '../shared/types';
+import { prefsPatch, type PrefsChange } from '../components/BuiltinTerminalOptions';
 import { api } from './api';
 
 /**
@@ -9,8 +10,25 @@ import { api } from './api';
  * them; every other window hears the change through its snapshot). A change shows at once and
  * is replaced by what the service saved, or undone with the reason when it refused.
  */
-export function useSharedPrefs(active: boolean, notify: (message: string) => void) {
-  const [prefs, setPrefs] = useState<Preferences | undefined>(undefined);
+export function useSharedPrefs(
+  active: boolean,
+  notify: (message: string) => void,
+  /** Main says the preferences changed (another window saved them): read again. */
+  onChanged?: (cb: () => void) => () => void,
+) {
+  const [prefs, setState] = useState<Preferences | undefined>(undefined);
+  /** What is set now as far as this page knows (its own changes included at once). */
+  const latest = useRef<Preferences | undefined>(undefined);
+  const setPrefs = useCallback(
+    (
+      next:
+        Preferences | undefined | ((before: Preferences | undefined) => Preferences | undefined),
+    ) => {
+      latest.current = typeof next === 'function' ? next(latest.current) : next;
+      setState(latest.current);
+    },
+    [],
+  );
   /** Saves answer in order: an older answer never overwrites a newer change. */
   const generation = useRef(0);
   const read = useCallback(async () => {
@@ -21,16 +39,22 @@ export function useSharedPrefs(active: boolean, notify: (message: string) => voi
     } catch (e) {
       notify((e as Error).message);
     }
-  }, [notify]);
+  }, [notify, setPrefs]);
   useEffect(() => {
     if (!active) return;
     void read();
     const seen = () => document.visibilityState !== 'hidden' && void read();
     document.addEventListener('visibilitychange', seen);
-    return () => document.removeEventListener('visibilitychange', seen);
-  }, [active, read]);
+    const off = onChanged?.(() => void read());
+    return () => {
+      document.removeEventListener('visibilitychange', seen);
+      off?.();
+    };
+  }, [active, read, onChanged]);
   const save = useCallback(
-    async (patch: Partial<Preferences>) => {
+    async (change: PrefsChange) => {
+      // A switch flips what is set now (a change saved elsewhere was read meanwhile).
+      const patch = prefsPatch(change, latest.current);
       const mine = ++generation.current;
       setPrefs((before) => (before ? { ...before, ...patch } : before));
       try {
@@ -43,7 +67,7 @@ export function useSharedPrefs(active: boolean, notify: (message: string) => voi
         return false;
       }
     },
-    [notify, read],
+    [notify, read, setPrefs],
   );
   return { prefs, save };
 }

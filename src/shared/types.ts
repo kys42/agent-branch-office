@@ -1431,6 +1431,10 @@ export interface OfficeAPI {
     list: () => Promise<import('./term-list').BuiltinListing>;
     /** The session main has chosen for it (a jump opened it there), or null. */
     selected: () => Promise<string | null>;
+    /** A one-time word to show (#535: sleeping is on by default now), or null. */
+    notice?: () => Promise<string | null>;
+    /** The shared preferences changed (#535: its ⚙ panel reads them again). */
+    onPrefs?: (cb: () => void) => () => void;
     select: (session: string) => Promise<import('./term-view').TermTarget>;
     preview: (sessions: string[]) => Promise<Record<string, import('./term-list').TermPreview>>;
     /** true/false: done or not; a string: a note to show (a wake that may have started unseen). */

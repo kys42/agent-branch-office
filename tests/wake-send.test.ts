@@ -13,12 +13,18 @@ import {
   asleepFor,
   asleepTarget,
   composerReady,
+  fallbackTarget,
+  sendRoute,
   wakeAndSend,
   WAKE_SEND_POLL_MS,
   WAKE_SEND_READY_MS,
+  WAKE_SEND_UNATTENDED_MS,
   WakeSendError,
+  WOKEN_HOLD_MS,
   type WakeSendDeps,
 } from '../desktop/wake-send.js';
+import { LaunchWithdrawnError } from '../desktop/launch/attention.js';
+import type { TerminalTarget } from '../src/shared/types.js';
 import { previewsTarget } from '../src/lib/terminalDraft.js';
 import { renameBlock, sessionRenameFor } from '../src/shared/session-rename.js';
 
@@ -49,6 +55,8 @@ function world(over: Partial<WakeSendDeps> & { readyAfter?: number } = {}) {
   const deps: WakeSendDeps = {
     hidden: () => false,
     enabled: () => true,
+    stillAsleep: () => true,
+    coming: () => true,
     wake: async (r) => {
       events.push(`wake:${r.id}`);
       return 'ao-9';
@@ -69,8 +77,19 @@ function world(over: Partial<WakeSendDeps> & { readyAfter?: number } = {}) {
     now: () => now,
     ...over,
   };
-  return { deps, events, elapsed: () => now - 1_000_000 };
+  return {
+    deps,
+    events,
+    elapsed: () => now - 1_000_000,
+    /** Moves the clock (a look or a wake that takes time). */
+    pass: (ms: number) => void (now += ms),
+  };
 }
+
+const refused =
+  (code: string, withdrawn = false) =>
+  (e: unknown) =>
+    e instanceof WakeSendError && e.code === code && e.withdrawn === withdrawn && e.nothingSent;
 
 test('asleepFor: the newest asleep record of that office conversation, restored ones too', () => {
   const records = [
@@ -135,7 +154,7 @@ test('asleepTarget: sendable, never focused or previewed, no rename; images as i
 test('wake, wait until its agent takes input, then the usual send', async () => {
   const w = world({ readyAfter: 2 });
   const result = await wakeAndSend(record(), w.deps);
-  assert.deepEqual(result, { ...SENT, woke: true });
+  assert.deepEqual(result, SENT);
   assert.deepEqual(w.events, [
     'wake:ao-1',
     'look',
@@ -157,13 +176,61 @@ test('screen content hidden or the built-in terminal off: refused, nothing woken
   for (const [over, code] of [
     [{ hidden: () => true }, 'hidden'],
     [{ enabled: () => false }, 'off'],
+    [{ cancelled: () => true }, 'cancelled'],
   ] as const) {
     const w = world(over);
-    await assert.rejects(
-      wakeAndSend(record(), w.deps),
-      (e: unknown) => e instanceof WakeSendError && e.code === code,
-    );
+    await assert.rejects(wakeAndSend(record(), w.deps), refused(code));
     assert.deepEqual(w.events, [], code);
+  }
+});
+
+test('the wake is told to stop when it is no longer wanted (#535 review: hidden, off, forgotten, given up)', async () => {
+  let wanted: (() => boolean) | null = null;
+  let hidden = false;
+  let enabled = true;
+  let asleep = true;
+  let cancelled = false;
+  const w = world({
+    hidden: () => hidden,
+    enabled: () => enabled,
+    stillAsleep: () => asleep,
+    cancelled: () => cancelled,
+    wake: async (_r, stillWanted) => {
+      wanted = stillWanted;
+      return 'ao-9';
+    },
+  });
+  await wakeAndSend(record(), w.deps);
+  const still = wanted as unknown as () => boolean;
+  assert.equal(still(), true);
+  hidden = true;
+  assert.equal(still(), false, 'hidden');
+  hidden = false;
+  enabled = false;
+  assert.equal(still(), false, 'off');
+  enabled = true;
+  asleep = false;
+  assert.equal(still(), false, 'its row went away');
+  asleep = true;
+  cancelled = true;
+  assert.equal(still(), false, 'the request ended');
+});
+
+test('a wake called off in the queue: "not woken" with why, nothing sent', async () => {
+  for (const why of ['hidden', 'off', 'gone', 'cancelled'] as const) {
+    // Fine when it starts; the change lands while the wake waits its turn.
+    let calls = 0;
+    const later = () => calls++ > 0;
+    const w = world({
+      ...(why === 'hidden' && { hidden: later }),
+      ...(why === 'off' && { enabled: () => !later() }),
+      ...(why === 'cancelled' && { cancelled: later }),
+      wake: async () => {
+        throw new LaunchWithdrawnError('no longer wanted');
+      },
+    });
+    await assert.rejects(wakeAndSend(record(), w.deps), refused(why, true), why);
+    assert.equal(w.events.includes('deliver'), false, why);
   }
 });
 
@@ -199,24 +266,103 @@ test('already being woken (깨우기 meanwhile, another send) or awake just now:
         throw new SleepError(code);
       },
     });
-    const result = await wakeAndSend(record(), w.deps);
-    assert.deepEqual(result, { ...SENT, woke: false }, code);
+    assert.deepEqual(await wakeAndSend(record(), w.deps), SENT, code);
     assert.deepEqual(w.events, ['look', `wait:${WAKE_SEND_POLL_MS}`, 'look', 'deliver']);
   }
 });
 
+test('woken by someone else but nothing on its way any more: ends at once, no minute of waiting (#535 review)', async () => {
+  for (const code of ['waking', 'gone'] as const) {
+    const w = world({
+      readyAfter: Number.POSITIVE_INFINITY,
+      coming: () => false,
+      wake: async () => {
+        throw new SleepError(code);
+      },
+    });
+    await assert.rejects(wakeAndSend(record(), w.deps), refused('gone'), code);
+    assert.deepEqual(w.events, ['look'], code);
+    assert.equal(w.elapsed(), 0);
+  }
+});
+
+test('no record (a wake of it under way): waits for that one, never wakes again', async () => {
+  const w = world({ readyAfter: 2 });
+  assert.deepEqual(await wakeAndSend(null, w.deps), SENT);
+  assert.equal(
+    w.events.some((e) => e.startsWith('wake:')),
+    false,
+  );
+  assert.equal(w.events.at(-1), 'deliver');
+  // And once that wake is over without a session (failed, forgotten): gone, not a minute's wait.
+  let coming = true;
+  const lost = world({
+    readyAfter: Number.POSITIVE_INFINITY,
+    coming: () => coming,
+    wait: async () => void (coming = false),
+  });
+  await assert.rejects(wakeAndSend(null, lost.deps), refused('gone'));
+});
+
 test('never ready in time: nothing sent, not-ready (the card keeps the text)', async () => {
   const w = world({ readyAfter: Number.POSITIVE_INFINITY });
-  await assert.rejects(
-    wakeAndSend(record(), w.deps),
-    (e: unknown) => e instanceof WakeSendError && e.code === 'not-ready',
-  );
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready'));
   assert.equal(w.events.includes('deliver'), false);
   assert.equal(w.elapsed(), WAKE_SEND_READY_MS);
   // A shorter limit is kept by the same clock.
   const quick = world({ readyAfter: Number.POSITIVE_INFINITY, readyMs: 3_000, pollMs: 500 });
   await assert.rejects(wakeAndSend(record(), quick.deps), WakeSendError);
   assert.equal(quick.elapsed(), 3_000);
+});
+
+test('the deadline is looked at after a slow look and right before the send (#535 review)', async () => {
+  // Ready, but the look itself took past the deadline: nothing sent.
+  let w = world();
+  w = world({
+    ready: async () => {
+      w.pass(WAKE_SEND_READY_MS + 1);
+      return true;
+    },
+  });
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready'));
+  assert.equal(w.events.includes('deliver'), false);
+  // A look that starts after the deadline (a wait ran long) is not even made.
+  let looks = 0;
+  const late = world({
+    ready: async () => {
+      looks++;
+      return false;
+    },
+    wait: async () => late.pass(WAKE_SEND_READY_MS),
+  });
+  await assert.rejects(wakeAndSend(record(), late.deps), refused('not-ready'));
+  assert.equal(looks, 1);
+});
+
+test('unattended (another device): the wake and the wait end within its request (#535 review)', async () => {
+  // The wake itself takes 30 s: only 15 s are left to get ready, not a whole minute.
+  const w = world({
+    readyAfter: Number.POSITIVE_INFINITY,
+    totalMs: WAKE_SEND_UNATTENDED_MS,
+    wake: async () => {
+      w.pass(30_000);
+      return 'ao-9';
+    },
+  });
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready'));
+  assert.equal(w.elapsed(), WAKE_SEND_UNATTENDED_MS);
+  assert.ok(WAKE_SEND_UNATTENDED_MS < 60_000, 'under the mobile page’s own 60 s');
+});
+
+test('given up meanwhile (the request ended): nothing sent after it', async () => {
+  let cancelled = false;
+  const w = world({
+    readyAfter: 2,
+    cancelled: () => cancelled,
+    wait: async () => void (cancelled = true),
+  });
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('cancelled'));
+  assert.equal(w.events.includes('deliver'), false);
 });
 
 test('a look that fails counts as not ready yet; the next one decides', async () => {
@@ -234,37 +380,81 @@ test('a look that fails counts as not ready yet; the next one decides', async ()
 test('the usual send decides the rest: text in the agent box comes back to ask about', async () => {
   const asks: SendResult = { status: 'needs-confirm', draft: 'half typed', agent: 'Claude' };
   const w = world({ deliver: async () => asks });
-  assert.deepEqual(await wakeAndSend(record(), w.deps), { ...asks, woke: true });
+  assert.deepEqual(await wakeAndSend(record(), w.deps), asks);
 });
 
-test('with the real sleeper: a 깨우기 under way is waited for, never started twice', async () => {
+test('sendRoute: where it runs now, else asleep (woken), else being woken (waited for), else none', () => {
+  const look = (over: Partial<Parameters<typeof sendRoute>[0]>) =>
+    sendRoute({ live: false, canWake: true, asleep: () => false, coming: () => false, ...over });
+  const never = () => assert.fail('not asked while live');
+  assert.equal(look({ live: true, asleep: never, coming: never }), 'live');
+  assert.equal(look({ asleep: () => true }), 'wake');
+  assert.equal(look({ coming: () => true }), 'wait');
+  assert.equal(look({}), 'none');
+  // A second send (or a retry) never wakes: only the first one may.
+  assert.equal(look({ canWake: false, asleep: () => true, coming: () => true }), 'none');
+});
+
+test('fallbackTarget: an Orca tab to jump to first, then asleep, only while waking is possible', () => {
+  const tab = { kind: 'orca', label: 'tab', canFocus: true } as unknown as TerminalTarget;
+  const asleep = asleepTarget();
+  const pick = (over: Partial<Parameters<typeof fallbackTarget<TerminalTarget>>[0]>) =>
+    fallbackTarget<TerminalTarget>({
+      tab: null,
+      canWake: true,
+      asleep: () => true,
+      asleepTarget: () => asleep,
+      ...over,
+    });
+  // The tab keeps its 'Orca로 이동' (canFocus) even when the conversation is also asleep.
+  assert.equal(pick({ tab }), tab);
+  assert.equal(pick({}), asleep);
+  assert.equal(pick({ asleep: () => false }), null);
+  // Off, or screen content hidden: no asleep target (the card says nothing can be sent).
+  assert.equal(pick({ canWake: false }), null);
+});
+
+function sleeperWith(records: SleptSession[], resume: TermSleeperResume, now = () => clock) {
   const file: SleepFile & { text: string | null } = {
     text: null,
     read: () => file.text,
     write: (t) => void (file.text = t),
   };
   const store = new SleepStore(file);
-  store.add(record());
-  const resumed: (WakeOptions | undefined)[] = [];
-  let finish: (id: string) => void = () => {};
-  const sleeper = new TermSleeper({
+  for (const r of records) store.add(r);
+  return new TermSleeper({
     prefs: () => ({ enabled: true, minutes: 30 }),
     listing: async () => null,
     conversationsIn: async () => new Map(),
     shown: () => false,
     trees: async () => new Map(),
     kill: async () => true,
-    resume: (_r, options) => {
-      resumed.push(options);
-      return new Promise((done) => (finish = done));
-    },
+    resume,
     store,
+    now,
+  });
+}
+type TermSleeperResume = (r: SleptSession, options?: WakeOptions) => Promise<string | null>;
+let clock = 10_000_000;
+
+test('with the real sleeper: a 깨우기 under way is waited for, never started twice', async () => {
+  const resumed: (WakeOptions | undefined)[] = [];
+  let finish: (id: string) => void = () => {};
+  const sleeper = sleeperWith([record()], (_r, options) => {
+    resumed.push(options);
+    return new Promise((done) => (finish = done));
   });
   // The person pressed 깨우기 in the manager; it has not started yet.
   const manual = sleeper.wake('ao-1');
   let awake = false;
+  let woke = false;
   const w = world({
-    wake: (r) => sleeper.wake(r.id, { unattended: true }),
+    wake: (r, stillWanted) =>
+      sleeper.wake(r.id, { unattended: true, stillWanted }).then((id) => {
+        woke = true;
+        return id;
+      }),
+    coming: () => sleeper.coming('s1', WOKEN_HOLD_MS),
     ready: async () => awake,
     wait: async () => {
       // That wake starts its session while the send waits.
@@ -275,38 +465,72 @@ test('with the real sleeper: a 깨우기 under way is waited for, never started 
   });
   const result = await wakeAndSend(record(), w.deps);
   assert.equal(result.status, 'sent');
-  assert.equal(result.woke, false);
+  assert.equal(woke, false, 'this send started no wake');
   assert.equal(resumed.length, 1, 'resumed once, by the manual wake');
   assert.equal(resumed[0], undefined, 'the manual wake ran as the person asked it');
   assert.equal(sleeper.has('ao-1'), false, 'no longer asleep');
 });
 
 test('with the real sleeper: a send-started wake resumes once with its options and forgets it', async () => {
-  const file: SleepFile & { text: string | null } = {
-    text: null,
-    read: () => file.text,
-    write: (t) => void (file.text = t),
-  };
-  const store = new SleepStore(file);
-  store.add(record({ id: 'ao-2', officeId: 's2' }));
   const resumed: { id: string; options?: WakeOptions }[] = [];
-  const sleeper = new TermSleeper({
-    prefs: () => ({ enabled: true, minutes: 30 }),
-    listing: async () => null,
-    conversationsIn: async () => new Map(),
-    shown: () => false,
-    trees: async () => new Map(),
-    kill: async () => true,
-    resume: async (r, options) => {
-      resumed.push({ id: r.id, options });
-      return 'ao-10';
-    },
-    store,
+  const sleeper = sleeperWith([record({ id: 'ao-2', officeId: 's2' })], async (r, options) => {
+    resumed.push({ id: r.id, options });
+    return 'ao-10';
   });
   const found = asleepFor(sleeper.asleep(), 's2');
   assert.ok(found);
-  const w = world({ wake: (r) => sleeper.wake(r.id, { unattended: true }) });
-  assert.equal((await wakeAndSend(found, w.deps)).woke, true);
-  assert.deepEqual(resumed, [{ id: 'ao-2', options: { unattended: true } }]);
+  const w = world({
+    wake: (r, stillWanted) => sleeper.wake(r.id, { unattended: true, stillWanted }),
+  });
+  assert.equal((await wakeAndSend(found, w.deps)).status, 'sent');
+  assert.equal(resumed.length, 1);
+  assert.equal(resumed[0].id, 'ao-2');
+  assert.equal(resumed[0].options?.unattended, true);
+  assert.equal(typeof resumed[0].options?.stillWanted, 'function');
   assert.equal(asleepFor(sleeper.asleep(), 's2'), undefined);
+});
+
+test('coming: asleep, or woken a moment ago (until live or the hold ends) — a second send waits for it (#535 review)', async () => {
+  clock = 10_000_000;
+  const sleeper = sleeperWith([record({ id: 'ao-3', officeId: 's3' })], async () => 'ao-11');
+  assert.equal(sleeper.coming('s3', WOKEN_HOLD_MS), true, 'asleep');
+  assert.equal(sleeper.coming('s4', WOKEN_HOLD_MS), false);
+  await sleeper.wake('ao-3');
+  // Its record is gone and its session is not live yet: still on its way.
+  assert.equal(asleepFor(sleeper.asleep(), 's3'), undefined);
+  assert.equal(sleeper.coming('s3', WOKEN_HOLD_MS), true, 'woken a moment ago');
+  // A second send now (no live terminal yet): the route is to wait for it, not "no terminal".
+  assert.equal(
+    sendRoute({
+      live: false,
+      canWake: true,
+      asleep: () => !!asleepFor(sleeper.asleep(), 's3'),
+      coming: () => sleeper.coming('s3', WOKEN_HOLD_MS),
+    }),
+    'wait',
+  );
+  let live = false;
+  const w = world({
+    coming: () => sleeper.coming('s3', WOKEN_HOLD_MS),
+    ready: async () => live,
+    wait: async (ms) => {
+      clock += ms;
+      w.pass(ms);
+      live = true;
+    },
+  });
+  assert.equal((await wakeAndSend(null, w.deps)).status, 'sent');
+  clock += WOKEN_HOLD_MS;
+  assert.equal(sleeper.coming('s3', WOKEN_HOLD_MS), false, 'the hold ended');
+});
+
+test('a wake that fails leaves no hold: a send after it is not kept waiting', async () => {
+  const sleeper = sleeperWith([record({ id: 'ao-4', officeId: 's5' })], async () => {
+    throw new Error('Orca에 이미 열려 있어요');
+  });
+  await assert.rejects(sleeper.wake('ao-4'));
+  // Still asleep (it failed), so a send would wake it; nothing pretends it is on its way.
+  assert.equal(sleeper.has('ao-4'), true);
+  sleeper.forget('ao-4');
+  assert.equal(sleeper.coming('s5', WOKEN_HOLD_MS), false);
 });

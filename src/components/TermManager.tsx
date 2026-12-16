@@ -113,6 +113,14 @@ export function TermManagerWindow() {
     }
   }, [service]);
 
+  // Said once (#535): sleeping is on by default now, and where to turn it off (⚙).
+  useEffect(() => {
+    void service
+      ?.notice?.()
+      .then((said) => said && setNote(said))
+      .catch(() => undefined);
+  }, [service]);
+
   const choose = useCallback(
     async (session: string | null) => {
       if (!service || !session || session === wanted.current) return;

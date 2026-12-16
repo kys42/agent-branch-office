@@ -54,8 +54,14 @@ async function fixture(t: test.TestContext) {
   });
   const url = `http://127.0.0.1:${port}`;
   let cookie = '';
-  const post = (route: string, value: unknown = {}, headers: Record<string, string> = {}) =>
+  const post = (
+    route: string,
+    value: unknown = {},
+    headers: Record<string, string> = {},
+    signal?: AbortSignal,
+  ) =>
     fetch(url + '/mobile/api/' + route, {
+      signal,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -305,6 +311,56 @@ test('revoking access during target resolution prevents dispatch and occupied dr
   const receipt = await (await f.post('send', { ...input, requestId: randomUUID() })).json();
   assert.equal(receipt.status, 'blocked');
   assert.ok(!JSON.stringify(receipt).includes('private terminal'));
+});
+test('a send refused before anything was typed (an asleep session not woken or not ready) is blocked, not uncertain (#535)', async (t) => {
+  const f = await fixture(t);
+  await f.on();
+  await f.login();
+  f.backend.send = async () => {
+    throw Object.assign(new Error('깨웠지만 입력을 받을 준비가 제때 되지 않아 보내지 않았어요.'), {
+      nothingSent: true,
+    });
+  };
+  const input = { id: f.s.sessions[0].id, text: 'wake up', requestId: randomUUID() };
+  const receipt = await (await f.post('send', input)).json();
+  assert.equal(receipt.status, 'blocked');
+  assert.ok(!JSON.stringify(receipt).includes('준비'));
+  assert.equal(
+    (await (await f.post('receipt', { requestId: input.requestId })).json()).status,
+    'blocked',
+  );
+});
+test('a request the page gave up on tells the send to stop: a wake under way types nothing after it (#535)', async (t) => {
+  const f = await fixture(t);
+  await f.on();
+  await f.login();
+  let signal: AbortSignal | undefined;
+  let started!: () => void;
+  const begun = new Promise<void>((r) => (started = r));
+  let stopped!: () => void;
+  const ended = new Promise<void>((r) => (stopped = r));
+  f.backend.send = async (_id, _text, _authorized, s) => {
+    signal = s;
+    started();
+    await new Promise<void>((r) => s?.addEventListener('abort', () => r(), { once: true }));
+    stopped();
+    throw Object.assign(new Error('cancelled'), { nothingSent: true });
+  };
+  const page = new AbortController();
+  const input = { id: f.s.sessions[0].id, text: 'later', requestId: randomUUID() };
+  const send = f.post('send', input, {}, page.signal).catch(() => null);
+  await begun;
+  assert.equal(signal?.aborted, false, 'still waiting while the page waits');
+  // The page gives up (its own 60 s, or the link dropped): the connection closes unanswered.
+  page.abort();
+  await send;
+  await ended;
+  assert.equal(signal?.aborted, true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(
+    (await (await f.post('receipt', { requestId: input.requestId })).json()).status,
+    'blocked',
+  );
 });
 test('login brute force is bounded', async (t) => {
   const f = await fixture(t);

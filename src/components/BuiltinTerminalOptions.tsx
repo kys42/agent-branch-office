@@ -34,6 +34,17 @@ import { setTermTheme, useActiveTermTheme, useTermTheme } from '../lib/termTheme
 import { Toggle } from './Toggle';
 
 /**
+ * A change to save: the values, or (a switch) made from the latest preferences when it is saved,
+ * so a switch flips what is set now rather than what this page last showed.
+ */
+export type PrefsChange =
+  Partial<Preferences> | ((latest: Preferences | undefined) => Partial<Preferences>);
+
+/** The values of a change, against these preferences. */
+export const prefsPatch = (change: PrefsChange, latest: Preferences | undefined) =>
+  typeof change === 'function' ? change(latest) : change;
+
+/**
  * The built-in terminal's options (#535): Settings › 터미널 and the terminal manager's ⚙ panel
  * draw this one list, from the same shared preferences, saved through the same `onPrefs`. Which
  * rows show is `builtinOptionRows`; this only draws them.
@@ -43,7 +54,7 @@ export function BuiltinTerminalOptions({
   onPrefs,
 }: {
   prefs: Preferences | undefined;
-  onPrefs: (patch: Partial<Preferences>) => unknown;
+  onPrefs: (change: PrefsChange) => unknown;
 }) {
   const { t } = useI18n();
   const s = t.settings;
@@ -64,7 +75,7 @@ export function BuiltinTerminalOptions({
               checked={prefs?.builtinTerminalWindow !== false}
               label={s.builtinTerminalWindow}
               onChange={() =>
-                onPrefs({ builtinTerminalWindow: prefs?.builtinTerminalWindow === false })
+                onPrefs((p) => ({ builtinTerminalWindow: p?.builtinTerminalWindow === false }))
               }
             />
           </>
@@ -103,7 +114,7 @@ export function BuiltinTerminalOptions({
               checked={prefs?.builtinTerminalOnTop === true}
               label={s.builtinOnTop}
               onChange={() =>
-                onPrefs({ builtinTerminalOnTop: prefs?.builtinTerminalOnTop !== true })
+                onPrefs((p) => ({ builtinTerminalOnTop: p?.builtinTerminalOnTop !== true }))
               }
             />
           </>
@@ -142,7 +153,7 @@ export function BuiltinTerminalOptions({
             <Toggle
               checked={builtinSleepChosen(prefs)}
               label={s.builtinSleep}
-              onChange={() => onPrefs({ builtinTerminalSleep: !builtinSleepChosen(prefs) })}
+              onChange={() => onPrefs((p) => ({ builtinTerminalSleep: !builtinSleepChosen(p) }))}
             />
           </>
         );
@@ -183,10 +194,10 @@ export function BuiltinTerminalOptions({
               checked={prefs?.builtinTerminalRestoreAfterRestart !== false}
               label={s.builtinRestore}
               onChange={() =>
-                onPrefs({
+                onPrefs((p) => ({
                   builtinTerminalRestoreAfterRestart:
-                    prefs?.builtinTerminalRestoreAfterRestart === false,
-                })
+                    p?.builtinTerminalRestoreAfterRestart === false,
+                }))
               }
             />
           </>

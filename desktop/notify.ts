@@ -103,13 +103,15 @@ export class Notifier {
   /**
    * An app notice: shown like an error (Settings › 알림 › calls and errors), at most once per
    * key in a while. It carries no screen content: callers say what happened, never what a
-   * terminal showed.
+   * terminal showed. Answers whether it was shown (off in Settings, said a moment ago, or no
+   * notifications on this system: not).
    */
-  app(notice: AppNotice) {
-    if (!notifyPreferences(this.latest?.preferences).calls) return;
+  app(notice: AppNotice): boolean {
+    if (!notifyPreferences(this.latest?.preferences).calls) return false;
+    if (!this.options.record && !Notification.isSupported()) return false;
     const now = Date.now();
     const last = this.appShown.get(notice.key);
-    if (last !== undefined && now - last < APP_NOTICE_GAP_MS) return;
+    if (last !== undefined && now - last < APP_NOTICE_GAP_MS) return false;
     this.appShown.set(notice.key, now);
     this.show(
       {
@@ -123,6 +125,7 @@ export class Notifier {
       },
       notice.click,
     );
+    return true;
   }
 
   private show(item: NotifyItem, onClick?: () => void) {

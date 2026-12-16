@@ -144,6 +144,12 @@ const api: OfficeAPI = {
         termManager: {
           list: () => action('office:term-manager', 'list'),
           selected: () => action('office:term-manager', 'selected'),
+          notice: () => action('office:term-manager', 'notice'),
+          onPrefs: (cb: () => void) => {
+            const f = () => cb();
+            ipcRenderer.on('office:term-manager-prefs', f);
+            return () => ipcRenderer.removeListener('office:term-manager-prefs', f);
+          },
           select: (session: string) => action('office:term-manager', 'select', session),
           preview: (sessions: string[]) => action('office:term-manager', 'preview', sessions),
           act: (session: string, what: string) =>

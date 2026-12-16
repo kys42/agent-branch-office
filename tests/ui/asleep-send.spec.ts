@@ -51,6 +51,10 @@ async function card(page: Page) {
         w.calls.push(['send', id, text]);
         // Main is waking it and waiting for its agent: held until the test lets it finish.
         await new Promise<void>((resolve) => (w.finish = resolve));
+        if (w.outcome === 'withdrawn')
+          throw new Error(
+            '깨우지 않았어요 · 화면 내용 숨기기가 켜졌어요. 보내지 않았고 쓴 글은 그대로 있어요.',
+          );
         if (w.outcome === 'not-ready')
           throw new Error(
             '깨웠지만 입력을 받을 준비가 제때 되지 않아 보내지 않았어요. 쓴 글은 그대로 있으니 잠시 뒤 다시 보내 주세요.',
@@ -103,4 +107,19 @@ test('woken but not ready in time: nothing sent, the reason shown and the text k
   );
   await expect(input(page)).toHaveValue('준비되면 보내야 할 말');
   await expect(page.locator('.terminal-send-waking')).toHaveCount(0);
+});
+
+test('the wake called off while it waited (screen hidden meanwhile): "깨우지 않았어요", the text kept (#535 review)', async ({
+  page,
+}) => {
+  await card(page);
+  await page.evaluate(() => ((window as any).outcome = 'withdrawn'));
+  await input(page).fill('깨우면 보낼 말');
+  await input(page).press('Enter');
+  await expect(page.locator('.terminal-send-waking')).toBeVisible();
+  await page.evaluate(() => (window as any).finish());
+  await expect(page.locator('.terminal-send-error')).toContainText(
+    '깨우지 않았어요 · 화면 내용 숨기기가 켜졌어요',
+  );
+  await expect(input(page)).toHaveValue('깨우면 보낼 말');
 });

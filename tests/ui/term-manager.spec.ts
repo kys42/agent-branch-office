@@ -165,6 +165,15 @@ async function setup(page: Page, options: Options = {}) {
             };
           },
           selected: async () => selected ?? null,
+          // Said once (#535): sleeping is on by default now.
+          notice: async () => {
+            w.notices = (w.notices ?? 0) + 1;
+            return w.notice ?? null;
+          },
+          onPrefs: (cb: () => void) => {
+            w.prefsChanged = cb;
+            return () => void (w.prefsChanged = null);
+          },
           select: async (id: string) => {
             w.selects.push(id);
             const r = rows.find((x) => x.id === id)!;
@@ -592,6 +601,48 @@ test('⚙ changes the built-in terminal settings in place, saved as Settings sav
   await gear.click();
   await panel.getByRole('button', { name: '닫기' }).click();
   await expect(panel).toBeHidden();
+});
+
+test('⚙ follows a change saved elsewhere, and a switch flips what is set now (#535 review)', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByRole('button', { name: '터미널 설정' }).click();
+  const panel = page.getByRole('dialog', { name: '터미널 설정' });
+  const sleep = panel.getByRole('switch', { name: '쉬는 세션 재우기' });
+  await expect(sleep).toBeChecked();
+  // The Settings window turns it off; main tells the manager, the panel reads again.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.prefs = { ...w.prefs, builtinTerminalSleep: false };
+    w.prefsChanged?.();
+  });
+  await expect(sleep).not.toBeChecked();
+  await expect(panel.locator('[data-setting="builtin-terminal-sleep-minutes"]')).toHaveCount(0);
+  // Changed elsewhere again, not told yet: the switch still flips what is set now.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.prefs = { ...w.prefs, builtinTerminalOnTop: true };
+  });
+  await page.evaluate(() => (window as any).prefsChanged?.());
+  const onTop = panel.getByRole('switch', { name: '터미널 창을 다른 창 위에 띄우기' });
+  await expect(onTop).toBeChecked();
+  await onTop.click();
+  expect(await page.evaluate(() => (window as any).saved)).toEqual([
+    { builtinTerminalOnTop: false },
+  ]);
+});
+
+test('the one-time word that sleeping is on by default shows when the manager opens (#535 review)', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).notice =
+      '쉬는 내장 세션을 30분 뒤 재워요 · 터미널 관리 창 ⚙에서 끌 수 있어요. 보내면 다시 깨워서 전달해요.';
+  });
+  await setup(page);
+  await expect(page.getByText('쉬는 내장 세션을 30분 뒤 재워요', { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).notices)).toBe(1);
 });
 
 test('⚙ with the built-in terminal off: says so, only the text size and theme', async ({

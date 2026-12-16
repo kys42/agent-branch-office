@@ -69,6 +69,18 @@ export const desktop = {
       "Woke it, but it didn't get ready for input in time, so nothing was sent. Your text is still here; send again in a moment.",
     wakeFailed: (reason: string) =>
       `Couldn't wake it, so nothing was sent: ${reason} Your text is still here.`,
+    wakeGone:
+      "It's no longer asleep (removed from the list, or another wake of it failed). Nothing was sent; your text is still here.",
+    wakeCancelled: 'The send request ended, so nothing was sent.',
+    wakeWithdrawn: (why: string) => `Not woken · ${why} Nothing was sent; your text is still here.`,
+    withdrawnWhy: {
+      hidden: 'Screen content was hidden.',
+      off: 'The built-in terminal was turned off.',
+      gone: 'Its asleep entry went away.',
+      cancelled: 'The send request ended.',
+      failed: 'The wake was called off.',
+      'not-ready': 'The wake was called off.',
+    } as Record<'hidden' | 'off' | 'gone' | 'cancelled' | 'failed' | 'not-ready', string>,
     background: (command: string) =>
       `This Claude session runs in the background, and no terminal could be confirmed to show it. Open it with ${command} in a terminal, then send.`,
     parked: (job: string) =>

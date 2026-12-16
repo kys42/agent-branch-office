@@ -12,7 +12,7 @@ import { FederationSettings } from './FederationSettings';
 import { AppHealth } from './AppHealth';
 import { BriefSettings } from './BriefSettings';
 import { BuiltinTerminals } from './BuiltinTerminals';
-import { BuiltinTerminalOptions } from './BuiltinTerminalOptions';
+import { BuiltinTerminalOptions, prefsPatch } from './BuiltinTerminalOptions';
 import { Toggle } from './Toggle';
 import { builtinSleepOn } from '../shared/term-list';
 import { petLook, PET_CHARACTERS, PET_ACCESSORIES } from '../shared/pets';
@@ -678,7 +678,10 @@ export function Settings({
               />
             </div>
           )}
-          <BuiltinTerminalOptions prefs={snapshot.preferences} onPrefs={onPrefs} />
+          <BuiltinTerminalOptions
+            prefs={snapshot.preferences}
+            onPrefs={(change) => onPrefs(prefsPatch(change, snapshot.preferences))}
+          />
           {terminalSend !== undefined && !isWindows && (
             <BuiltinTerminals
               enabled={snapshot.preferences?.builtinTerminal === true}

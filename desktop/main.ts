@@ -60,6 +60,7 @@ import {
   asleepRow,
   sleepFile,
   SleepError,
+  SleepNotice,
   SleepStore,
   processTree,
   TermSleeper,
@@ -68,7 +69,19 @@ import {
   type WakeOptions,
 } from './term-sleep.js';
 import { LaunchAttentionError } from './launch/attention.js';
-import { asleepFor, asleepTarget, composerReady, wakeAndSend, WakeSendError } from './wake-send.js';
+import {
+  asleepFor,
+  asleepTarget,
+  composerReady,
+  fallbackTarget,
+  sendRoute,
+  wakeAndSend,
+  WAKE_SEND_UNATTENDED_MS,
+  WakeSendError,
+  WOKEN_HOLD_MS,
+} from './wake-send.js';
+import { agentTimers } from './agent-timers.js';
+import { BUILTIN_OPTION_KEYS } from '../src/shared/builtin-options.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
 import { RestoreOffer, restoreStep } from './term-restore-resume.js';
 import { canonicalProject } from '../src/shared/canonical.js';
@@ -603,6 +616,10 @@ let builtinPrefsChanged: (() => void) | undefined;
 let asleepSends:
   | {
       recordFor: (officeId: string) => SleptSession | undefined;
+      /** That record is still listed asleep (not forgotten, not woken meanwhile). */
+      stillAsleep: (record: SleptSession) => boolean;
+      /** A session of it is on its way: asleep, being woken, or woken a moment ago. */
+      coming: (officeId: string) => boolean;
       wake: (record: SleptSession, options?: WakeOptions) => Promise<string | null>;
       hidden: () => boolean;
       enabled: () => boolean;
@@ -1612,6 +1629,15 @@ function setupBuiltinViews(
     // Asleep now (its own record), or handed over: never restored as well (#494).
     kill: (id) => endAndForget(id),
     resume: (record, options) => resumeAsleep(record, false, options),
+    // Its agent's own clock (#535): the adapter reads the conversation's records.
+    timers: (c) =>
+      agentTimers(c.provider).pending(
+        {
+          nativeId: c.nativeId,
+          sourcePath: delivery.latest?.sessions.find((s) => s.id === c.id)?.sourcePath,
+        },
+        Date.now(),
+      ),
     store: sleeperStore,
   });
   // A look once a minute, only while the option is on (it never starts a daemon).
@@ -1624,6 +1650,7 @@ function setupBuiltinViews(
     const t = m().shell.term;
     const text = {
       busy: t.sleepBusy,
+      scheduled: t.sleepScheduled,
       unknown: t.sleepUnknown,
       gone: t.sleepGone,
       ended: t.sleepGone,
@@ -1909,6 +1936,9 @@ function setupBuiltinViews(
   asleepSends = {
     // As listed (a restored one excluded from the office now is not offered, #494).
     recordFor: (officeId) => asleepFor(shownAsleep(sleeper.asleep(), excludedFromOffice), officeId),
+    stillAsleep: (record) =>
+      shownAsleep(sleeper.asleep(), excludedFromOffice).some((r) => r.id === record.id),
+    coming: (officeId) => sleeper.coming(officeId, WOKEN_HOLD_MS),
     // Nothing is shown: the person is writing in a card (the manager's list shows the new row).
     wake: (record, options) => sleeper.wake(record.id, options),
     hidden: () => !!delivery.latest?.preferences?.privacy,
@@ -2019,9 +2049,43 @@ function setupBuiltinViews(
   });
   // Quitting: a batch under way stops before its next wake (no daemon connected or started).
   app.on('before-quit', () => restoreOffer.abort());
+  /**
+   * Sleeping is on by default now (#535): said once, by an app notification (its click opens the
+   * manager), else in the terminal manager when it next opens (`office:term-manager` `notice`).
+   */
+  const sleepNotice = new SleepNotice(
+    sleepFile(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-sleep-told.json'),
+  );
+  const sleepNoticeText = () =>
+    m().shell.term.sleepNotice(
+      builtinSleepMinutes(delivery.latest?.preferences?.builtinTerminalSleepMinutes),
+    );
+  const offerSleepNotice = () =>
+    sleepNotice.offer(
+      delivery.latest?.preferences,
+      () =>
+        !quiet &&
+        !!notifier?.app({
+          key: 'sleep-default-on',
+          title: m().shell.term.sleepNoticeTitle,
+          body: sleepNoticeText(),
+          click: () => void showManager().catch(() => undefined),
+        }),
+    );
   const offerRestored = () => void restoreOffer.check().catch(() => undefined);
+  /** The shared preferences the manager's ⚙ panel shows, as last told (#535). */
+  let managerPrefs = '';
   builtinPrefsChanged = () => {
     restorer.prefsChanged();
+    offerSleepNotice();
+    const p = delivery.latest?.preferences;
+    const shown = JSON.stringify(
+      p && [p.builtinTerminal, p.privacy, ...BUILTIN_OPTION_KEYS.map((k) => p[k])],
+    );
+    if (shown !== managerPrefs) {
+      managerPrefs = shown;
+      termManager.prefsChanged();
+    }
     // Settings now known, privacy off, the feature on: a batch waiting is asked about now.
     offerRestored();
   };
@@ -2034,6 +2098,7 @@ function setupBuiltinViews(
     }
     // Sessions it just listed again as asleep (or ones from before a relaunch, not asked yet).
     offerRestored();
+    offerSleepNotice();
   };
   const endedActions = (inManager: boolean) => ({
     dismiss: (id: string) => {
@@ -2269,6 +2334,11 @@ function setupBuiltinViews(
           return listing();
         case 'selected':
           return termManager.selected?.session ?? null;
+        // Sleeping on by default (#535), said here once when no notification could say it.
+        case 'notice':
+          return sleepNotice.offer(delivery.latest?.preferences, () => true)
+            ? sleepNoticeText()
+            : null;
         case 'select': {
           const target = await managerSelect(managerDeps, arg).catch((error: Error) => {
             throw new Error(
@@ -2966,7 +3036,7 @@ function setupIPC() {
       ...(options.stillWanted && { stillWanted: options.stillWanted }),
     };
     const key = `${provider}:${record.nativeId}`;
-    if (waking.has(key)) throw new Error(m().shell.term.waking);
+    if (waking.has(key)) throw new SleepError('waking', m().shell.term.waking);
     // Moved by a handover (#458): its old session ended with the old daemon, so a reservation of
     // its own recent built-in start is no duplicate (one anywhere else still is).
     const reserved = { provider, nativeId: record.nativeId, cwd: record.cwd };
@@ -3389,11 +3459,14 @@ function setupIPC() {
           const known = found.get(id);
           if (!known) return [id, null] as const;
           const unknown = { kind: 'unknown' } as const;
-          // Nowhere live, but asleep in the built-in terminal: a send wakes it there (#535).
+          // Nowhere live and no Orca tab to jump to, but asleep in the built-in terminal (or
+          // woken a moment ago): a send wakes it there, or waits for it (#535). Only while
+          // waking is possible (the built-in terminal on, screen content shown).
+          const canWake = !!asleepSends && asleepSends.enabled() && !asleepSends.hidden();
           const asleep = () =>
-            asleepSends?.recordFor(known.id)
-              ? asleepTarget(composerFor(known.provider).capabilities(null).images)
-              : null;
+            !!asleepSends?.recordFor(known.id) || !!asleepSends?.coming(known.id);
+          const sleeping = () =>
+            asleepTarget(composerFor(known.provider).capabilities(null).images);
           if (known.provider !== 'codex') {
             const lookup =
               (await typedTerminals[known.provider]?.(known.nativeId, false).catch(
@@ -3401,30 +3474,54 @@ function setupIPC() {
               )) ?? ({ kind: 'none' } as const);
             if (lookup.kind === 'found')
               return [id, terminalTarget(lookup.terminal, composerFor(known.provider))] as const;
-            const sleeping = lookup.kind === 'none' ? asleep() : null;
-            if (sleeping) return [id, sleeping] as const;
-            const tab = lookup.kind === 'none' ? await orcaTab(sessions.get(id)) : null;
-            return [id, tab ? orcaTabTarget(tab) : null] as const;
+            // Not verified yet (a session just woken is still starting): kept as asleep while
+            // it is on its way, so the card does not flicker to nowhere (#535).
+            if (lookup.kind !== 'none')
+              return [id, canWake && asleepSends?.coming(known.id) ? sleeping() : null] as const;
+            const tab = await orcaTab(sessions.get(id));
+            return [
+              id,
+              fallbackTarget({
+                tab: tab ? orcaTabTarget(tab) : null,
+                canWake,
+                asleep,
+                asleepTarget: sleeping,
+              }),
+            ] as const;
           }
           // Mobile only needs the message transport; terminal screen discovery can take
           // seconds and must not delay an already available Desktop/queue destination.
           if (!focus) {
             const thread = await codex(known);
-            return [id, (!thread && asleep()) || codexDestinationTarget(thread)] as const;
+            if (thread) return [id, codexDestinationTarget(thread)] as const;
+            return [
+              id,
+              fallbackTarget({ tab: null, canWake, asleep, asleepTarget: sleeping }) ??
+                codexDestinationTarget(thread),
+            ] as const;
           }
           // A screen can be present even while the queue's loaded-thread lookup is unavailable.
           const [thread, screen] = await Promise.all([
             Promise.resolve(codex(known)).catch(() => null),
             lookupCodexTerminal(known.nativeId).catch(() => unknown),
           ]);
-          const sleeping = !thread && screen.kind === 'none' ? asleep() : null;
-          if (sleeping) return [id, sleeping] as const;
           // With no screen at all, its Orca tab can still be jumped to (the queue stays the send).
+          const tab = screen.kind === 'none' ? await orcaTab(sessions.get(id)) : null;
+          // Nowhere to send: its Orca tab to jump to first, else asleep (the same order as above).
+          if (!thread && screen.kind === 'none') {
+            const fallback = fallbackTarget({
+              tab: tab ? codexDestinationTarget(null, tab) : null,
+              canWake,
+              asleep,
+              asleepTarget: sleeping,
+            });
+            if (fallback) return [id, fallback] as const;
+          }
           const host =
             screen.kind === 'found'
               ? screen.terminal.host
               : screen.kind === 'none'
-                ? ((await orcaTab(sessions.get(id))) ?? undefined)
+                ? (tab ?? undefined)
                 : undefined;
           return [id, codexDestinationTarget(thread, host)] as const;
         } catch {
@@ -3670,6 +3767,8 @@ function setupIPC() {
       images?: unknown;
     },
     authorized?: () => Promise<void>,
+    /** The other device's request ended (#535): a wake under way sends nothing after it. */
+    signal?: AbortSignal,
   ): Promise<SendResult> => {
     if (typeof text !== 'string' || text.length > 20000) throw new Error(m().desktop.badRequest);
     // Ids only, resolved to this app's own files; anything else refuses the send.
@@ -3713,13 +3812,19 @@ function setupIPC() {
     const deliver = async (wake: boolean): Promise<SendResult> => {
       const thread = delivery === 'queue' ? await codex(known, true) : null;
       const terminal = delivery === 'terminal' ? await live(known, true) : null;
-      if (!thread && !terminal) {
-        const asleep = wake ? asleepSends?.recordFor(known.id) : undefined;
-        if (asleep) return wakeThenDeliver(asleep);
+      // Where it runs now, else asleep (woken first), else being woken a moment ago (waited for).
+      const route = sendRoute({
+        live: !!thread || !!terminal,
+        canWake: wake && !!asleepSends,
+        asleep: () => !!asleepSends?.recordFor(known.id),
+        coming: () => !!asleepSends?.coming(known.id),
+      });
+      if (route === 'wake') return wakeThenDeliver(asleepSends!.recordFor(known.id) ?? null);
+      if (route === 'wait') return wakeThenDeliver(null);
+      if (route === 'none')
         throw new Error(
           delivery === 'queue' ? m().desktop.terminal.noTarget : await noTerminal(known),
         );
-      }
       if (thread)
         try {
           return {
@@ -3766,19 +3871,28 @@ function setupIPC() {
     };
     /**
      * Wakes its asleep built-in session (same folder, conversation, queue and duplicate checks,
-     * its own permission flag), waits until its agent takes input (its adapter's own read of the
-     * box, or its queue), then sends as usual. Nothing typed otherwise; the card keeps the text.
-     * A send from another device (`authorized`) wakes it unattended: nothing asked on this Mac.
+     * its own permission flag), or with none (`null`) waits for the wake of it under way; then
+     * waits until its agent takes input (its adapter's own read of the box, or its queue) and
+     * sends as usual. Nothing typed otherwise; the card keeps the text. A send from another
+     * device (`authorized`) wakes it unattended (nothing asked on this Mac), all within its
+     * request's time, and sends nothing once that request has ended (`signal`).
      */
-    const wakeThenDeliver = async (asleep: SleptSession): Promise<SendResult> => {
+    const wakeThenDeliver = async (asleep: SleptSession | null): Promise<SendResult> => {
       const t = m().desktop.terminal;
+      const sends = asleepSends!;
       try {
-        const result = await wakeAndSend(asleep, {
-          hidden: () => asleepSends?.hidden() ?? true,
-          enabled: () => asleepSends?.enabled() ?? false,
-          wake: async (record) => {
+        const sent = await wakeAndSend(asleep, {
+          hidden: () => sends.hidden(),
+          enabled: () => sends.enabled(),
+          cancelled: () => !!signal?.aborted,
+          stillAsleep: (record) => sends.stillAsleep(record),
+          coming: () => sends.coming(known.id),
+          wake: async (record, stillWanted) => {
             await authorized?.();
-            return asleepSends!.wake(record, authorized ? { unattended: true } : undefined);
+            return sends.wake(record, {
+              ...(authorized && { unattended: true }),
+              stillWanted,
+            });
           },
           ready: () => inputReady(known),
           deliver: async () => {
@@ -3787,18 +3901,24 @@ function setupIPC() {
             return deliver(false);
           },
           wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+          ...(authorized && { totalMs: WAKE_SEND_UNATTENDED_MS }),
         });
-        const { woke: _woke, ...sent } = result;
-        void _woke;
         return sent.status === 'sent' ? { ...sent, message: t.wokeAndSent(sent.message) } : sent;
       } catch (error) {
         // Stopped before anything was typed: why. A failure of the send itself comes as is.
         if (!(error instanceof WakeSendError)) throw error;
-        throw new TerminalInputError(
-          error.code === 'failed'
-            ? t.wakeFailed(error.message)
-            : { hidden: t.wakeHidden, off: t.wakeOff, 'not-ready': t.wakeNotReady }[error.code],
-        );
+        const why = {
+          hidden: t.wakeHidden,
+          off: t.wakeOff,
+          gone: t.wakeGone,
+          cancelled: t.wakeCancelled,
+          'not-ready': t.wakeNotReady,
+          failed: t.wakeFailed(error.message),
+        }[error.code];
+        // Called off before its session started: nothing was woken, and why.
+        const message = error.withdrawn ? t.wakeWithdrawn(t.withdrawnWhy[error.code]) : why;
+        // Nothing typed: a send from another device reads it as blocked, not uncertain.
+        throw Object.assign(new TerminalInputError(message), { nothingSent: true });
       }
     };
     return deliver(true);
@@ -3835,7 +3955,7 @@ function setupIPC() {
     snapshot: () => bridge.call('snapshot'),
     detail: (id, page) => bridge.call('detail', [id, page]),
     targets: (ids) => sendTargets(ids, false),
-    send: (id, text, authorized) => sendMessage(id, text, undefined, authorized),
+    send: (id, text, authorized, signal) => sendMessage(id, text, undefined, authorized, signal),
     sendEnabled: terminalSendEnabled,
   });
   void mobile.restore();

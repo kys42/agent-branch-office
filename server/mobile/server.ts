@@ -30,7 +30,16 @@ export interface MobileBackend {
   snapshot(): Promise<Snapshot>;
   detail(id: string, page?: DetailPage): Promise<SessionDetail>;
   targets(ids: string[]): Promise<Record<string, TerminalTarget | null>>;
-  send(id: string, text: string, authorized: () => Promise<void>): Promise<SendResult>;
+  /**
+   * `signal`: the request ended (the page gave up or the link dropped); a send still waiting (a
+   * wake, #535) types nothing after it. An error with `nothingSent: true` typed nothing.
+   */
+  send(
+    id: string,
+    text: string,
+    authorized: () => Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<SendResult>;
   sendEnabled(): Promise<boolean>;
 }
 export function mobileAddresses() {
@@ -258,6 +267,7 @@ export class MobileServer {
   }
   private async send(
     req: IncomingMessage,
+    res: ServerResponse,
     generation: number,
     value: unknown,
   ): Promise<MobileReceipt> {
@@ -278,16 +288,30 @@ export class MobileServer {
       throw new Denied(507);
     db.prepare("INSERT INTO attempts VALUES (?,?,'uncertain')").run(input.requestId, digest);
     this.active.add(input.id);
+    // The page gave up on it (or its link dropped) before the answer: nothing typed after that.
+    const ended = new AbortController();
+    const close = () => {
+      if (!res.writableFinished) ended.abort();
+    };
+    res.once('close', close);
     const operation = (async () => {
       let status: MobileReceipt['status'] = 'uncertain';
       try {
-        const result = await this.backend.send(input.id, input.text, async () => {
-          await this.agent(req, generation, input.id, true);
-        });
+        const result = await this.backend.send(
+          input.id,
+          input.text,
+          async () => {
+            await this.agent(req, generation, input.id, true);
+          },
+          ended.signal,
+        );
         status = result.status === 'sent' ? 'sent' : 'blocked';
-      } catch {
-        /* A partial send is never replayed, including after restarting the app. */
+      } catch (error) {
+        // Refused before anything was typed (an asleep session not woken or not ready): blocked.
+        if ((error as { nothingSent?: unknown } | null)?.nothingSent === true) status = 'blocked';
+        /* Otherwise a partial send is never replayed, including after restarting the app. */
       } finally {
+        res.off('close', close);
         this.active.delete(input.id);
       }
       db.prepare('UPDATE attempts SET status=? WHERE id=?').run(status, input.requestId);
@@ -472,7 +496,8 @@ export class MobileServer {
         const row = this.db().prepare('SELECT status FROM attempts WHERE id=?').get(requestId) as
           { status: MobileReceipt['status'] } | undefined;
         result = { requestId, status: row?.status ?? 'uncertain' };
-      } else if (route === '/mobile/api/send') result = await this.send(req, generation, value);
+      } else if (route === '/mobile/api/send')
+        result = await this.send(req, res, generation, value);
       else throw new Denied(404);
       this.authorize(req, generation);
       reply(200, result);

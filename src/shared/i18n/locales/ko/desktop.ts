@@ -66,6 +66,18 @@ export const desktop: Messages['desktop'] = {
     wakeNotReady:
       '깨웠지만 입력을 받을 준비가 제때 되지 않아 보내지 않았어요. 쓴 글은 그대로 있으니 잠시 뒤 다시 보내 주세요.',
     wakeFailed: (reason) => `깨우지 못해 보내지 않았어요: ${reason} 쓴 글은 그대로 있어요.`,
+    wakeGone:
+      '잠든 세션이 더 이상 없어요(목록에서 지워졌거나 다른 곳의 깨우기가 실패했어요). 보내지 않았어요. 쓴 글은 그대로 있어요.',
+    wakeCancelled: '보내기 요청이 끊겨 보내지 않았어요.',
+    wakeWithdrawn: (why) => `깨우지 않았어요 · ${why} 보내지 않았고 쓴 글은 그대로 있어요.`,
+    withdrawnWhy: {
+      hidden: '화면 내용 숨기기가 켜졌어요.',
+      off: '내장 터미널이 꺼졌어요.',
+      gone: '잠든 기록이 사라졌어요.',
+      cancelled: '보내기 요청이 끊겼어요.',
+      failed: '깨우기가 취소됐어요.',
+      'not-ready': '깨우기가 취소됐어요.',
+    },
     background: (command) =>
       `백그라운드에서 도는 Claude 세션이라 보여 주는 터미널을 확인하지 못했어요. 터미널에서 ${command}로 연 뒤 보내 주세요.`,
     parked: (job) =>

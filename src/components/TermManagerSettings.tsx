@@ -20,7 +20,7 @@ export function TermManagerSettings({
 }) {
   const { t } = useI18n();
   const s = t.shell.manager;
-  const { prefs, save } = useSharedPrefs(true, notify);
+  const { prefs, save } = useSharedPrefs(true, notify, api.termManager?.onPrefs);
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;

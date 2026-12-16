@@ -1,5 +1,6 @@
 import type { ImageDelivery } from '../src/shared/attachments.js';
 import type { ComposerDraftView, SendResult, TerminalTarget } from '../src/shared/types.js';
+import { LaunchWithdrawnError } from './launch/attention.js';
 import { SleepError, type SleptSession } from './term-sleep.js';
 
 /**
@@ -16,8 +17,19 @@ import { SleepError, type SleptSession } from './term-sleep.js';
 
 /** How long a woken agent may take to show its input box (a long conversation loads slowly). */
 export const WAKE_SEND_READY_MS = 60_000;
+/**
+ * The whole wake-and-send of a send from another device (the mobile page, unattended): its
+ * request is given up after 60 s, so the wake and the wait end well before that (45 s).
+ */
+export const WAKE_SEND_UNATTENDED_MS = 45_000;
 /** Between looks at whether it is ready. */
 export const WAKE_SEND_POLL_MS = 1_000;
+/**
+ * How long a conversation counts as "being woken" after its wake started a session (#535): a
+ * send meanwhile (its session not seen live yet) waits for that one, and its card keeps the
+ * asleep target instead of showing nowhere to send.
+ */
+export const WOKEN_HOLD_MS = WAKE_SEND_READY_MS;
 
 /**
  * The asleep record of an office conversation (`officeId`), the newest when there are several:
@@ -60,18 +72,27 @@ export function composerReady(view: ComposerDraftView): boolean {
 }
 
 /**
- * Why a wake-and-send stopped before typing anything. `hidden`: screen content is hidden (waking
- * is refused then, as everywhere). `off`: the built-in terminal setting is off (it cannot be
- * resumed there). `failed`: the wake was refused or failed (running or open elsewhere, not
- * verified, no saved session…; `message` is its reason). `not-ready`: woken, but its agent did
- * not take input in time. A failure of the send itself is never one of these: it comes as is.
+ * Why a wake-and-send stopped before typing anything (nothing typed in every case). `hidden`:
+ * screen content is hidden (waking is refused then, as everywhere). `off`: the built-in terminal
+ * setting is off (it cannot be resumed there). `gone`: it is no longer asleep nor being woken
+ * (its row was forgotten, or another wake of it failed). `cancelled`: the send was given up (the
+ * other device's request ended). `failed`: the wake was refused or failed (running or open
+ * elsewhere, not verified, no saved session…; `message` is its reason). `not-ready`: woken, but
+ * its agent did not take input in time. A failure of the send itself is never one of these: it
+ * comes as is.
+ *
+ * `withdrawn`: the wake itself was called off before its session started (`stillWanted` false
+ * while it waited in the launch queue or the daemon's check): nothing was started, `code` says why.
  */
-export type WakeSendRefusal = 'hidden' | 'off' | 'failed' | 'not-ready';
+export type WakeSendRefusal = 'hidden' | 'off' | 'gone' | 'cancelled' | 'failed' | 'not-ready';
 
 export class WakeSendError extends Error {
+  /** Nothing was typed: a send from another device reads it as `blocked`. */
+  readonly nothingSent = true;
   constructor(
     readonly code: WakeSendRefusal,
     message?: string,
+    readonly withdrawn = false,
   ) {
     super(message ?? code);
   }
@@ -82,46 +103,116 @@ export interface WakeSendDeps {
   hidden(): boolean;
   /** The built-in terminal setting is on (`preferences.builtinTerminal`). */
   enabled(): boolean;
+  /** The send was given up (a request from another device ended): nothing more is done. */
+  cancelled?(): boolean;
+  /** This record is still listed asleep (not forgotten, not woken by someone else). */
+  stillAsleep(record: SleptSession): boolean;
   /**
-   * Wakes it (`TermSleeper.wake`). Throws `SleepError` `waking` when a wake of it is already
-   * under way (the person pressed 깨우기, another send), `gone` when it is no longer asleep (woken
-   * or forgotten just now); anything else is a refusal or failure with its reason.
+   * Its conversation is asleep or being woken now, or was woken a moment ago
+   * (`TermSleeper.coming`): a session for it is on its way.
    */
-  wake(record: SleptSession): Promise<string | null>;
+  coming(): boolean;
+  /**
+   * Wakes it (`TermSleeper.wake`), with `stillWanted` looked at again right before its session
+   * starts (false: nothing starts, `LaunchWithdrawnError`). Throws `SleepError` `waking` when a
+   * wake of it is already under way (the person pressed 깨우기, another send), `gone` when it is
+   * no longer asleep (woken or forgotten just now); anything else is a refusal or failure with
+   * its reason.
+   */
+  wake(record: SleptSession, stillWanted: () => boolean): Promise<string | null>;
   /** Its agent takes input now, as its adapter tells. A failed look counts as not yet. */
   ready(): Promise<boolean>;
   /** The usual send, once it is ready. */
   deliver(): Promise<SendResult>;
   wait(ms: number): Promise<void>;
   now?(): number;
+  /** How long its agent may take to take input once woken (`WAKE_SEND_READY_MS`). */
   readyMs?: number;
+  /** The whole of it, wake included (unattended: `WAKE_SEND_UNATTENDED_MS`); none by default. */
+  totalMs?: number;
   pollMs?: number;
 }
 
-/** What happened, for the message and the tests: `woke` the wake this send started. */
-export type WakeSendResult = SendResult & { woke: boolean };
-
+/**
+ * Wakes `record` (or, with none, waits for the wake of it already under way) and sends once its
+ * agent takes input. Each step looks again: hidden, off and a given-up send stop it before
+ * anything is typed, and so does the deadline, looked at before each look, after each (a look
+ * can take seconds) and right before the send.
+ */
 export async function wakeAndSend(
-  record: SleptSession,
+  record: SleptSession | null,
   deps: WakeSendDeps,
-): Promise<WakeSendResult> {
-  if (deps.hidden()) throw new WakeSendError('hidden');
-  if (!deps.enabled()) throw new WakeSendError('off');
-  let woke = true;
-  try {
-    await deps.wake(record);
-  } catch (error) {
-    // Being woken already, or awake just now: that wake is waited for like this one.
-    if (!(error instanceof SleepError) || (error.code !== 'waking' && error.code !== 'gone'))
-      throw new WakeSendError('failed', (error as Error)?.message || String(error));
-    woke = false;
-  }
+): Promise<SendResult> {
   const now = deps.now ?? Date.now;
-  const deadline = now() + (deps.readyMs ?? WAKE_SEND_READY_MS);
-  for (;;) {
-    if (await deps.ready().catch(() => false)) break;
+  const started = now();
+  const cancelled = () => deps.cancelled?.() === true;
+  /** Why it may not go on now, or null. */
+  const stop = (): WakeSendRefusal | null =>
+    deps.hidden() ? 'hidden' : !deps.enabled() ? 'off' : cancelled() ? 'cancelled' : null;
+  const first = stop();
+  if (first) throw new WakeSendError(first);
+  let woke = false;
+  if (record)
+    try {
+      await deps.wake(record, () => stop() === null && deps.stillAsleep(record));
+      woke = true;
+    } catch (error) {
+      if (error instanceof LaunchWithdrawnError)
+        throw new WakeSendError(stop() ?? 'gone', undefined, true);
+      // Being woken already, or awake just now: that wake is waited for like this one.
+      if (!(error instanceof SleepError) || (error.code !== 'waking' && error.code !== 'gone'))
+        throw new WakeSendError('failed', (error as Error)?.message || String(error));
+    }
+  const readyBy = now() + (deps.readyMs ?? WAKE_SEND_READY_MS);
+  const deadline = deps.totalMs === undefined ? readyBy : Math.min(readyBy, started + deps.totalMs);
+  const check = () => {
+    const why = stop();
+    if (why) throw new WakeSendError(why);
     if (now() >= deadline) throw new WakeSendError('not-ready');
+  };
+  for (;;) {
+    check();
+    const ready = await deps.ready().catch(() => false);
+    check();
+    if (ready) break;
+    // Not woken by this send, and nothing is on its way any more: no use waiting it out.
+    if (!woke && !deps.coming()) throw new WakeSendError('gone');
     await deps.wait(deps.pollMs ?? WAKE_SEND_POLL_MS);
   }
-  return { ...(await deps.deliver()), woke };
+  return deps.deliver();
+}
+
+/**
+ * Where a send goes, in order (#535): where it runs now (its terminal or its agent's queue),
+ * else, with nowhere live, its asleep built-in session (woken first), or one being woken a moment
+ * ago (waited for). `asleep` and `coming` are asked only when nothing is live.
+ */
+export type SendRoute = 'live' | 'wake' | 'wait' | 'none';
+
+export function sendRoute(look: {
+  live: boolean;
+  /** Waking is possible now (the built-in terminal on, screen content shown). */
+  canWake: boolean;
+  asleep: () => boolean;
+  coming: () => boolean;
+}): SendRoute {
+  if (look.live) return 'live';
+  if (!look.canWake) return 'none';
+  if (look.asleep()) return 'wake';
+  return look.coming() ? 'wait' : 'none';
+}
+
+/**
+ * The card's target with no terminal of its own found (#535), in order: its Orca tab (a place to
+ * jump to, `Orca로 이동`), else nowhere at all and asleep (or being woken) in the built-in terminal
+ * while waking is possible: the asleep target. Null: nowhere.
+ */
+export function fallbackTarget<T>(look: {
+  tab: T | null;
+  canWake: boolean;
+  asleep: () => boolean;
+  asleepTarget: () => TerminalTarget;
+}): T | TerminalTarget | null {
+  if (look.tab) return look.tab;
+  return look.canWake && look.asleep() ? look.asleepTarget() : null;
 }
