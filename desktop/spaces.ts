@@ -1,5 +1,6 @@
 import { app, BrowserWindow, systemPreferences } from 'electron';
 import { execFile } from 'node:child_process';
+import { activationSwitchesSpaces } from '../src/shared/card-focus.js';
 import {
   mediaSourceWindow,
   onScreenFailure,
@@ -28,6 +29,8 @@ let watching = false;
 /** Counts Space changes: a reading started before the last one says nothing about this Space. */
 let generation = 0;
 let reading: { generation: number; done: Promise<Set<number> | null> } | null = null;
+/** The one fresh reading waiting for the reading under way to end (`readSpaces`). */
+let queued: Promise<Set<number> | null> | null = null;
 /** The last answer read (`readSpaces`), with when and on which Space. */
 let last: {
   generation: number;
@@ -35,6 +38,9 @@ let last: {
   ids: Set<number>;
   reading: SpacesReading | null;
 } | null = null;
+/** Readings started, and the latest one kept in `last`, in the order they were started. */
+let started = 0;
+let kept = 0;
 /** Counts other apps coming to the front: a card's ask is moot once the person went to one. */
 let foreground = 0;
 
@@ -52,6 +58,13 @@ function markAway(window: BrowserWindow) {
   away.add(window);
 }
 
+const spaceListeners: (() => void)[] = [];
+
+/** Calls `listener` on every Space change (macOS, once `watchSpaces` started). */
+export function onSpaceChange(listener: () => void) {
+  spaceListeners.push(listener);
+}
+
 /** Starts following Space changes (once, macOS only). */
 export function watchSpaces(platform: NodeJS.Platform = process.platform) {
   if (watching || platform !== 'darwin') return;
@@ -62,6 +75,7 @@ export function watchSpaces(platform: NodeJS.Platform = process.platform) {
       generation++;
       last = null;
       for (const window of BrowserWindow.getAllWindows()) markAway(window);
+      for (const listener of spaceListeners) listener();
     },
   );
   systemPreferences.subscribeWorkspaceNotification(
@@ -163,18 +177,10 @@ function noteReading(reading: SpacesReading) {
   (globalThis as { agentOfficeSpacesReading?: SpacesReading }).agentOfficeSpacesReading = reading;
 }
 
-const readOnScreen: OnScreenReader = () =>
+/** The window server's answer itself (`ON_SCREEN`), noted for the log and the card smoke. */
+const readWindowServer: OnScreenReader = () =>
   new Promise((resolve) => {
     const started = Date.now();
-    // The card focus smoke stands in for the window server (it cannot move windows across Spaces).
-    const stub = (globalThis as { agentOfficeOnScreen?: () => number[] | null })
-      .agentOfficeOnScreen;
-    if (stub) {
-      const ids = stub();
-      noteReading({ source: 'stand-in', status: ids ? 'ok' : 'null', ms: 0, ids });
-      resolve(ids ? new Set(ids) : null);
-      return;
-    }
     execFile(
       '/usr/bin/osascript',
       ['-l', 'JavaScript', '-e', ON_SCREEN, String(process.pid)],
@@ -197,22 +203,95 @@ const readOnScreen: OnScreenReader = () =>
     );
   });
 
+const readOnScreen: OnScreenReader = () => {
+  // The card focus smoke stands in for the window server (it cannot move windows across Spaces).
+  const stand = globalThis as {
+    agentOfficeOnScreen?: () => number[] | null;
+    agentOfficeOnScreenReal?: boolean;
+  };
+  const stub = stand.agentOfficeOnScreen;
+  if (!stub) return readWindowServer();
+  const ids = stub();
+  // `agentOfficeOnScreenReal`: only what the real window server lists too, so a window the
+  // stand-in names (the card anchor, #510) counts only once it is truly on screen.
+  if (ids && stand.agentOfficeOnScreenReal)
+    return readWindowServer().then((real) => {
+      const both = real ? ids.filter((id) => real.has(id)) : null;
+      noteReading({ source: 'stand-in', status: both ? 'ok' : 'null', ms: 0, ids: both });
+      return both ? new Set(both) : null;
+    });
+  noteReading({ source: 'stand-in', status: ids ? 'ok' : 'null', ms: 0, ids });
+  return Promise.resolve(ids ? new Set(ids) : null);
+};
+
+/** The reading of the window server under way for this Space, if any (`readSpaces`). */
+export function readingUnderWay() {
+  return reading?.generation === generation ? reading.done : null;
+}
+
 /**
  * macOS: asks the window server which of the app's windows are on the Space on screen right now,
  * by window number (for `onThisSpace`). Null when it cannot be read, or when the person changed
  * Spaces while it was read (the answer is about the Space left). A reading already under way for
  * this Space is shared.
  */
-export function readSpaces(platform: NodeJS.Platform = process.platform) {
+export function readSpaces(
+  platform: NodeJS.Platform = process.platform,
+  fresh = false,
+): Promise<Set<number> | null> {
   if (platform !== 'darwin') return Promise.resolve(null);
-  if (reading?.generation === generation) return reading.done;
+  // `fresh`: a reading started before now may miss a window just ordered in (the card anchor).
+  if (!fresh && reading?.generation === generation) return reading.done;
+  // Fresh while one is under way: one more reading once it ends, shared by every fresh ask made
+  // meanwhile (presses in a row never pile up readings).
+  if (fresh && reading) {
+    if (!queued) {
+      const next: Promise<Set<number> | null> = reading.done.then(() => {
+        queued = null;
+        return readSpaces(platform, true);
+      });
+      queued = next;
+    }
+    return queued;
+  }
   const asked = generation;
+  const order = ++started;
   const done = readOnScreen().then((ids) => {
     if (reading?.done === done) reading = null;
     if (asked !== generation) return null;
-    if (ids) last = { generation: asked, at: Date.now(), ids, reading: lastReading };
+    // Only the latest reading started is kept for others (`recentSpaces`): one started earlier
+    // that ends later says less about now.
+    if (ids && order > kept) {
+      kept = order;
+      last = { generation: asked, at: Date.now(), ids, reading: lastReading };
+    }
     return ids;
   });
   reading = { generation: asked, done };
   return done;
+}
+
+/**
+ * macOS: whether activating an app switches to a Space with its windows (Desktop & Dock: "When
+ * switching to an application, switch to a Space with open windows for the application", on by
+ * default), read afresh each time (`activationSwitchesSpaces`): a card's anchor (#510) that cannot
+ * join the Space on screen — another app's full-screen Space — may still activate the app when it
+ * is off. True when it cannot be read. The card smoke stands in for it (`agentOfficeSpacesSwitch`).
+ */
+export function readActivationSwitchesSpaces(
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  if (platform !== 'darwin') return Promise.resolve(true);
+  const stub = (globalThis as { agentOfficeSpacesSwitch?: boolean }).agentOfficeSpacesSwitch;
+  if (typeof stub === 'boolean') return Promise.resolve(stub);
+  return new Promise((resolve) => {
+    execFile(
+      '/usr/bin/defaults',
+      // The global domain: System Settings › Desktop & Dock writes it there.
+      ['read', '-g', 'AppleSpacesSwitchOnActivate'],
+      { timeout: 1000 },
+      (error, stdout) =>
+        resolve(activationSwitchesSpaces({ failed: !!error, out: String(stdout) })),
+    );
+  });
 }

@@ -230,6 +230,7 @@ import { CardWindows, type CardMaterial } from './card-windows.js';
 import { isSettingsSection, type SettingsSection } from '../src/shared/settings.js';
 import type { SnapshotPatch } from '../src/shared/snapshot-patch.js';
 import { present, quiet, quietStart } from './quiet.js';
+import { tagWindow } from './window-kinds.js';
 import { releaseChecker } from './release-update.js';
 import type { ReleaseCheck } from '../src/shared/release-check.js';
 import { Notifier } from './notify.js';
@@ -736,6 +737,7 @@ function createMain() {
     },
   });
   dropAppMenu(main);
+  tagWindow(main, 'office');
   secure(main);
   watch(main);
   if (quiet) main.showInactive();
@@ -845,6 +847,7 @@ function showSettings(section: SettingsSection | null = null) {
     },
   });
   settingsWindow = window;
+  tagWindow(window, 'settings');
   if (process.platform !== 'darwin') window.removeMenu();
   secure(window);
   watch(window);
@@ -1033,6 +1036,7 @@ function showDock(mode: DockMode = 'pet') {
         sandbox: true,
       },
     });
+    tagWindow(dock, 'dock');
     secure(dock);
     watch(dock);
     dock.setVisibleOnAllWorkspaces(true, {
