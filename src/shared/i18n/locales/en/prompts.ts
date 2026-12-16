@@ -19,6 +19,8 @@ export const prompts = {
     other: 'Something else',
     otherLabel: (n: number) => `Your own answer to question ${n}`,
     otherPlaceholder: 'Type your own answer',
+    otherCount: (n: number, max: number) =>
+      n >= max ? `Up to ${max} characters` : `${n}/${max} characters`,
     submit: 'Send answers',
     sending: 'Sending…',
     sent: 'Sent · waiting for the record to confirm',
@@ -90,7 +92,7 @@ export const prompts = {
     otherTooLong: (max: string) => `Keep your own answer to ${max} characters.`,
     otherOneLine: 'Write your own answer on one line, without line breaks or control characters.',
     otherUnsendable:
-      'Your own answer is too long (over 300 characters) to check that the terminal shows it as written. Shorten it or answer in the terminal.',
+      'Your own answer is too long to check that the terminal shows it as written. Shorten it or answer in the terminal.',
     stoppedBefore:
       'This app pressed some keys for this request earlier and stopped. It will not continue from there: finish answering in the terminal.',
     otherEmpty: 'Type your own answer first.',

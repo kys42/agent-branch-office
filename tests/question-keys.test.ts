@@ -358,10 +358,12 @@ class Form348 {
   textTicked: boolean[] = [];
   /** Typed words drawn without their last character (a paste the row took only in part). */
   dropLast = false;
+  /** A lone question still goes through the review (as forms that draw one do). */
+  loneReview = false;
   private reads = 0;
   private q = 0;
   private review = false;
-  private cursor: number[];
+  cursor: number[];
   private submitFocus = false;
   readonly picked: (number | null)[];
   readonly checked: boolean[][];
@@ -405,7 +407,7 @@ class Form348 {
   }
   private advance() {
     if (this.q < this.questions.length - 1) this.q++;
-    else if (this.lone()) this.close();
+    else if (this.lone() && !this.loneReview) this.close();
     else this.review = true;
   }
   /** One key as a terminal sends it (tmux key names; bytes are mapped by the harness). */
@@ -895,8 +897,8 @@ test('Not from the first question, or into a text row that holds words: left to 
     f.typed[0] = '쓰던 글';
   });
   assert.match(message(words.result), /이미 고르던 답이 있어요/);
-  // The digit moved the marker only; nothing was typed onto the old words.
-  assert.deepEqual(typedKeys(words.form), ['3']);
+  // Not even the text row's digit: nothing goes near the old words.
+  assert.deepEqual(typedKeys(words.form), []);
   assert.equal(words.form.typed[0], '쓰던 글');
   assert.equal(words.form.closed, false);
 });
@@ -1376,4 +1378,140 @@ test('After this app stopped midway, a retry says so instead of blaming the pers
   // Another request in the same state: still the plain wording.
   const fresh = await answer(FOUR, ALL, (f) => f.key('2'), { eventId: 'retry-2' });
   assert.match(message(fresh.result), /이미 고르던 답이 있어요/);
+});
+
+// ── PR #531 review, round 2 ──────────────────────────────────────────────────────────────────
+
+test('Someone writing in the text row: no digit at all, before or between keys', async () => {
+  // Words there, the marker elsewhere; the marker on it (editing), empty or not.
+  for (const setup of [
+    (f: Form348) => {
+      f.typed[0] = '쓰던 글';
+    },
+    (f: Form348) => {
+      f.cursor[0] = 2;
+    },
+    (f: Form348) => {
+      f.cursor[0] = 2;
+      f.typed[0] = '쓰던';
+    },
+  ]) {
+    const r = await answer(ONE, [{ options: [1] }], setup);
+    assert.match(message(r.result), /이미 고르던 답이 있어요/);
+    assert.deepEqual(r.form.keys, []);
+    assert.equal(r.form.closed, false);
+  }
+  // The person moves onto the text row of question 2 right before its digit: stopped there.
+  const between = await answer(FOUR, ALL, (f) => {
+    f.onRead = (x, reads) => {
+      if (x.keys.length === 1 && reads === 3) x.cursor[1] = CHECKS.options.length;
+    };
+  });
+  assert.match(message(between.result), /화면이 바뀌어 멈췄어요/);
+  assert.deepEqual(between.form.keys, ['2']);
+});
+
+test('A lone multi-select question: Enter only while exactly the picks are ticked', async () => {
+  const r = await answer(ONE_MULTI, [{ options: [1, 2] }], (f) => {
+    f.onKey = (x) => {
+      // The person unticks a box as the marker reaches Submit.
+      if (x.keys.at(-1) === 'Right') x.checked[0][2] = false;
+    };
+  });
+  assert.match(message(r.result), /제대로 반영되지 않아/);
+  assert.deepEqual(typedKeys(r.form), ['2', '3', 'Right']);
+  assert.equal(r.form.closed, false);
+});
+
+test('A lone single-select question: a review that comes is checked and submitted, a blank frame is no answer', async () => {
+  const r = await answer(ONE, [{ options: [1] }], (f) => {
+    f.loneReview = true;
+    f.onKey = (x) => {
+      if (x.keys.length === 1) x.blank = 2;
+    };
+  });
+  assert.match(message(r.result), /에서 답했어요/);
+  assert.deepEqual(typedKeys(r.form), ['2', '1']);
+  assert.ok(r.form.closed);
+  // The review lists another answer: not submitted.
+  const other = await answer(ONE, [{ options: [1] }], (f) => {
+    f.loneReview = true;
+    f.onKey = (x) => {
+      if (x.current === -1) x.picked[0] = 0;
+    };
+  });
+  assert.match(message(other.result), /제대로 반영되지 않아/);
+  assert.equal(other.form.closed, false);
+});
+
+test('Preview notes: only the notes field under the preview box, read whole across its lines', () => {
+  // The hint wrapped onto two lines in a narrow pane: no notes.
+  const narrow = asForm(parseDialog(plainScreen('q322-preview-narrow')));
+  assert.equal(narrow.notes, '');
+  assert.equal(asForm(parseDialog(plainScreen('q322-preview-single'))).notes, '');
+  // Notes typed: all of them, the wrapped line too.
+  const typed = asForm(
+    parseDialog(
+      variant('q322-preview-narrow', [
+        [/Notes: press n to add\n( +)notes\n/, 'Notes: 제목은 굵게, 본문은\n$1보통으로\n'],
+      ]),
+    ),
+  );
+  assert.equal(typed.notes, '제목은굵게,본문은보통으로');
+  // An option's description saying "Notes:" is no notes field.
+  const described = asForm(
+    parseDialog(
+      variant('q348-n1-q1-open-80', [
+        ['     모든 서버에 동시에 반영해요.', '     Notes: 모든 서버에 동시에 반영해요.'],
+      ]),
+    ),
+  );
+  assert.equal(described.notes, undefined);
+});
+
+test('The review is split where its entries start their lines, never where a header’s words recur', async () => {
+  const deploy = {
+    header: 'Deploy',
+    multiSelect: false,
+    question: 'How should we deploy?',
+    options: [{ label: 'Canary' }, { label: 'All at once' }],
+  };
+  const owner = {
+    header: 'Owner',
+    multiSelect: false,
+    question: 'Who answers pages?',
+    options: [{ label: 'On-call' }, { label: 'Author' }],
+  };
+  const r = await answer({ questions: [deploy, owner] }, [
+    { other: 'Ask Owner: first' },
+    { options: [1] },
+  ]);
+  assert.match(message(r.result), /에서 답했어요/);
+  assert.deepEqual(r.form.recorded, {
+    [deploy.question]: 'Ask Owner: first',
+    [owner.question]: 'Author',
+  });
+});
+
+test('The record is compared with the call’s own words, not the request as shown', async () => {
+  const build = {
+    header: 'Build',
+    multiSelect: false,
+    question: 'Where  to build?',
+    options: [{ label: 'Build  locally' }, { label: 'CI' }],
+  };
+  const input = { questions: [build] };
+  const r = request(input);
+  // The request as shown folds the spaces; the record keeps them.
+  assert.equal(r.questions[0].options[0].label, 'Build locally');
+  const record = { answers: { 'Where  to build?': 'Build  locally' } };
+  assert.equal(recordedAnswers(r, [{ options: [0] }], record, input), true);
+  assert.equal(recordedAnswers(r, [{ options: [1] }], record, input), false);
+  // Without the call's words the folded request does not match the record.
+  assert.equal(recordedAnswers(r, [{ options: [0] }], record), false);
+  // An input of another shape says nothing.
+  assert.equal(recordedAnswers(r, [{ options: [0] }], record, { questions: [] }), null);
+  // End to end: identified on screen, sent, and the record holds the label as written.
+  const sent = await answer(input, [{ options: [0] }]);
+  assert.match(message(sent.result), /에서 답했어요/);
 });

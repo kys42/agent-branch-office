@@ -134,6 +134,8 @@ export interface FormRow {
 export interface QuestionForm {
   /** The form's lines, from its top rule to its footer (a side pane's text included). */
   lines: string[];
+  /** The lines above the rows, as drawn (side pane cut off). */
+  above: string[];
   /** Everything above the rows (tab bar, question), whitespace, gutters and markdown marks out. */
   head: string;
   /** The same with only whitespace and gutters out: answers compared character for character. */
@@ -149,7 +151,7 @@ export interface QuestionForm {
   submitFocus: boolean;
   /** The keyboard hints under the form, lowercased. */
   footer: string;
-  /** Beside previews (2.1.322): the notes typed in the terminal ('' when none). */
+  /** Beside previews (2.1.322): its notes field, as drawn ('' when only the hint shows). */
   notes?: string;
   /** The pane's height, when the host reports it. */
   height?: number;

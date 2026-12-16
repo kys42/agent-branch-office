@@ -219,7 +219,19 @@ test('Typed words and several questions are collected, then sent together', asyn
   await expect(send).toBeDisabled();
   // The second question (single choice) takes typed words instead.
   await card.getByRole('button', { name: '직접 입력' }).last().click();
-  await card.getByRole('textbox', { name: '질문 2에 직접 쓴 답' }).fill('중간 크기');
+  const own = card.getByRole('textbox', { name: '질문 2에 직접 쓴 답' });
+  // The limit the terminal can read back (shared with the app's check): told while typing, and
+  // never passed; a line break stays out (the terminal's text row is one line).
+  await expect(own).toHaveAttribute('maxlength', '300');
+  await own.fill('가'.repeat(310));
+  await expect(own).toHaveValue('가'.repeat(300));
+  await expect(card.locator('.request-other-count')).toHaveText('300자까지 쓸 수 있어요');
+  await own.fill('');
+  await own.pressSequentially('중간');
+  await own.press('Enter');
+  await own.pressSequentially(' 크기');
+  await expect(own).toHaveValue('중간 크기');
+  await expect(card.locator('.request-other-count')).toHaveText('5/300자');
   await send.click();
   expect((await answers(page))[0].choice).toEqual({
     kind: 'question',

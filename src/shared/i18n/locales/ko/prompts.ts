@@ -18,6 +18,7 @@ export const prompts: Messages['prompts'] = {
     other: '직접 입력',
     otherLabel: (n) => `질문 ${n}에 직접 쓴 답`,
     otherPlaceholder: '직접 답을 써 주세요',
+    otherCount: (n, max) => (n >= max ? `${max}자까지 쓸 수 있어요` : `${n}/${max}자`),
     submit: '답 보내기',
     sending: '보내는 중…',
     sent: '보냈어요 · 기록에서 확인하는 중',
@@ -79,7 +80,7 @@ export const prompts: Messages['prompts'] = {
     otherTooLong: (max) => `직접 쓴 답은 ${max}자 이하로 써 주세요.`,
     otherOneLine: '직접 쓴 답은 줄바꿈이나 제어 문자 없이 한 줄로 써 주세요.',
     otherUnsendable:
-      '직접 쓴 답이 길어서(300자 넘음) 터미널에 그대로 들어갔는지 확인할 수 없어요. 짧게 쓰거나 터미널에서 답해 주세요.',
+      '직접 쓴 답이 길어서 터미널에 그대로 들어갔는지 확인할 수 없어요. 짧게 쓰거나 터미널에서 답해 주세요.',
     stoppedBefore:
       '앞서 이 앱이 이 요청에 키를 일부 누르다 멈췄어요. 그 상태에서는 이어서 보내지 않으니 터미널에서 마저 답해 주세요.',
     otherEmpty: '직접 쓸 답을 먼저 입력해 주세요.',

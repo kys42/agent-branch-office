@@ -927,6 +927,16 @@ button.request-option:hover:not(:disabled) {
   background: var(--field, var(--bg-2));
   border: 1px solid var(--accent-line);
 }
+.request-other-count {
+  display: block;
+  margin-top: 2px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-3, var(--text-2));
+}
+.request-other-count.full {
+  color: var(--warn, var(--accent));
+}
 .request-submit,
 .request-choices {
   display: flex;

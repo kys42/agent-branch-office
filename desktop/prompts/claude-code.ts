@@ -709,7 +709,7 @@ export const claudeCodeDialogs = {
   /** The tool result Claude Code recorded holds exactly the answers sent (questions only). */
   recorded: (asked: Asked, choice: PromptChoice, result: unknown): boolean | null =>
     asked.request.kind === 'question' && choice.kind === 'question'
-      ? recordedAnswers(asked.request, choice.answers, result)
+      ? recordedAnswers(asked.request, choice.answers, result, asked.call.input)
       : null,
   async answer(
     host: PromptHost,

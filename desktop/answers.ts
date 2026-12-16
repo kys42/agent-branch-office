@@ -6,7 +6,7 @@ import type {
   PromptUnavailable,
   PromptView,
 } from '../src/shared/types.js';
-import type { AskingEvent } from '../src/shared/requests.js';
+import { OTHER_ANSWER_MAX, type AskingEvent } from '../src/shared/requests.js';
 import { getLocale, intlLocale, m } from '../src/shared/i18n/index.js';
 import { redactStrict } from '../server/adapters/normalize.js';
 import { TerminalInputError } from './terminals.js';
@@ -39,7 +39,7 @@ export const decodeSetting = (value: unknown): AnswerSetting =>
   value === 'on' || value === true ? 'on' : value === 'off' || value === false ? 'off' : 'unset';
 
 /** Typed answers for a question's own text row: plain words, at most this long. */
-export const MAX_OTHER_LENGTH = 2000;
+export const MAX_OTHER_LENGTH = OTHER_ANSWER_MAX;
 
 const isDialog = (s: DialogState): s is Dialog =>
   s.kind === 'question' || s.kind === 'review' || s.kind === 'plan' || s.kind === 'permission';

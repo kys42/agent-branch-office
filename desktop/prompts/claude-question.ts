@@ -1,5 +1,6 @@
 import type { InputRequest, QuestionAnswer, RequestQuestion } from '../../src/shared/types.js';
 import { cells, drawn } from '../composer/screen.js';
+import { OTHER_ANSWER_MAX } from '../../src/shared/requests.js';
 import type {
   AnswerOutcome,
   DialogState,
@@ -60,7 +61,8 @@ const SUBMIT_ROW = /^\s*(❯\s*)?(?:Submit|Next)\s*$/;
 const SUBMIT_FOCUS = /^\s*❯\s*(?:Submit|Next)\b/;
 /** A tab bar's first line: 2.1.348 `Ask …`, 2.1.296/2.1.322 `☐ Color`, `←  ☐ Fruit  ✔ Submit  →`. */
 const TAB_BAR = /^\s*(?:Ask(?:\s|·|$)|←\s|[☐☒]\s)/;
-const NOTES = /\bNotes:\s*(.*)$/;
+/** The notes field beside previews (2.1.322): `Notes:` right under the preview box. */
+const NOTES = /^(\s*)Notes:\s*(.*)$/;
 const NOTES_HINT = 'pressntoaddnotes';
 /** The empty text row's hint: "Type something." (2.1.296) or "Type something else" (2.1.348). */
 const typeHint = (text: string) => /^Typesomething(?:else)?\.?$/.test(squash(text));
@@ -83,6 +85,31 @@ function withinCells(line: string, width: number): string {
     out += char;
   }
   return out;
+}
+
+/**
+ * The preview layout's notes field (2.1.322): a `Notes:` line starting in the column of the
+ * preview box's bottom edge (`└`) right above it, with the lines that wrap on in that column.
+ * Read as drawn, all of it; a description holding "Notes:" is no field. undefined: none drawn.
+ */
+function notesField(region: string[]): string | undefined {
+  for (let i = region.length - 1; i > 0; i--) {
+    const m = NOTES.exec(region[i]);
+    if (!m) continue;
+    const col = m[1].length;
+    const box = region.slice(0, i).findLast((line) => line.trim());
+    if (col <= EDGE || box === undefined || box.slice(col, col + 1) !== '└') continue;
+    const parts = [m[2]];
+    for (let j = i + 1; j < region.length; j++) {
+      const line = region[j];
+      if (!line.trim() || RULE.test(line)) break;
+      const indent = line.length - line.trimStart().length;
+      if (indent !== col) break;
+      parts.push(line.trim());
+    }
+    return squash(parts.join(' ').split(/\s{3,}|│/)[0]);
+  }
+  return undefined;
 }
 
 /** The question form at the bottom of `lines` (prompt already ruled out), or null. */
@@ -156,10 +183,10 @@ export function readForm(lines: string[], height?: number): QuestionForm | null 
   if (rows.some((row, i) => row.number !== i + 1)) return null;
   const above = region.slice(0, own[0].i);
   const first = above.find((line) => line.trim());
-  const notesLine = region.map((line) => NOTES.exec(line)).findLast((m) => !!m);
-  const notes = notesLine ? squash(notesLine[1].split(/\s{3,}|│/)[0]) : undefined;
+  const notes = notesField(region);
   return {
     lines: region,
+    above,
     head: squash(above.join('\n')),
     bare: bare(above.join('\n')),
     rows,
@@ -280,42 +307,51 @@ export const answeredTabs = (form: QuestionForm, r: QRequest) =>
  */
 export function reviewEntries(form: QuestionForm, r: QRequest): (string | null)[] | null {
   if (!form.review || form.cutTop) return null;
-  const tabs = tabsOf(form.bare, r, bare);
-  if (!tabs) return null;
-  const rest = tabs.rest;
-  const headers = r.questions.map((q) => bare(q.header!));
-  if (rest.startsWith(`${headers[0]}:`)) {
-    // Each header, then its answer up to the next header (in the request's order).
+  const lines = form.above.filter((line) => line.trim());
+  const indent = (line: string) => line.length - line.trimStart().length;
+  // The tab bar: the first lines (it may wrap), exactly this request's and nothing after it.
+  const bar = [...lines.keys()].find(
+    (k) => k > 0 && tabsOf(bare(lines.slice(0, k).join('\n')), r, bare)?.rest === '',
+  );
+  if (bar === undefined) return null;
+  const body = lines.slice(bar);
+  const headers = r.questions.map((q) => `${bare(q.header!)}:`);
+  if (body.length && bare(body[0]).startsWith(headers[0])) {
+    // 2.1.348: one entry per question in order, each starting its own line at the entries'
+    // column with its header; a line further in wraps the entry above it.
+    const col = indent(body[0]);
     const entries: string[] = [];
-    let at = 0;
-    for (let i = 0; i < headers.length; i++) {
-      const tag = `${headers[i]}:`;
-      if (!rest.startsWith(tag, at)) return null;
-      const from = at + tag.length;
-      const next = i + 1 < headers.length ? rest.indexOf(`${headers[i + 1]}:`, from) : rest.length;
-      if (next < 0) return null;
-      entries.push(rest.slice(from, next));
-      at = next;
+    for (const line of body) {
+      if (indent(line) > col && entries.length) {
+        entries[entries.length - 1] += bare(line);
+        continue;
+      }
+      const tag = headers[entries.length];
+      if (indent(line) !== col || !tag || !bare(line).startsWith(tag)) return null;
+      entries.push(bare(line).slice(tag.length));
     }
-    return entries;
+    return entries.length === headers.length ? entries : null;
   }
-  const intro = /^Reviewyouranswers(?:⚠Youhavenotansweredallquestions)?/.exec(rest);
-  const outro = 'Readytosubmityouranswers?';
-  if (!intro || !rest.endsWith(outro)) return null;
-  const body = rest.slice(intro[0].length, rest.length - outro.length);
+  // 2.1.296: `Review your answers` (and a warning), then `● question` / `→ answer` blocks (the
+  // answered ones, in order), then `Ready to submit your answers?`.
+  const words = body.map(bare);
+  let at = words[0] === 'Reviewyouranswers' ? 1 : -1;
+  if (at < 0 || words.at(-1) !== 'Readytosubmityouranswers?') return null;
+  if (words[at] === '⚠Youhavenotansweredallquestions') at++;
   const entries: (string | null)[] = r.questions.map(() => null);
-  let at = 0;
   let qi = 0;
-  while (at < body.length) {
-    // The next listed question, in order; its answer runs to the next `●`.
-    const i = r.questions.findIndex(
-      (q, k) => k >= qi && body.startsWith(`●${bare(q.question)}→`, at),
-    );
+  const end = words.length - 1;
+  while (at < end) {
+    if (!words[at].startsWith('●')) return null;
+    let question = words[at++].slice(1);
+    while (at < end && !words[at].startsWith('→') && !words[at].startsWith('●'))
+      question += words[at++];
+    if (at >= end || !words[at].startsWith('→')) return null;
+    let answer = words[at++].slice(1);
+    while (at < end && !words[at].startsWith('●')) answer += words[at++];
+    const i = r.questions.findIndex((q, k) => k >= qi && bare(q.question) === question);
     if (i < 0) return null;
-    const from = at + bare(r.questions[i].question).length + 2;
-    const next = body.indexOf('●', from);
-    entries[i] = body.slice(from, next < 0 ? body.length : next);
-    at = next < 0 ? body.length : next;
+    entries[i] = answer;
     qi = i + 1;
   }
   return entries;
@@ -337,7 +373,7 @@ export const previewLayout = (q: RequestQuestion) =>
  * whole up to 3,000 characters (never folded into `[Pasted text …]`); the cap keeps the wrapped row
  * on screen in a narrow pane, where it is read back whole before Enter.
  */
-export const OTHER_MAX = 300;
+export const OTHER_MAX = OTHER_ANSWER_MAX;
 /** Typed words the text row shows back exactly: one line, no control characters, not too long. */
 export const sendableText = (text: string) =>
   !!text.trim() && text.length <= OTHER_MAX && !/[\u0000-\u001f\u007f-\u009f]/.test(text);
@@ -384,12 +420,17 @@ export function recordedAnswers(
   r: QRequest,
   answers: QuestionAnswer[],
   result: unknown,
+  input?: unknown,
 ): boolean | null {
   const got = (result as { answers?: unknown } | null)?.answers;
   if (!got || typeof got !== 'object') return null;
   const map = got as Record<string, unknown>;
-  const want = expectedAnswers(r, answers);
-  return r.questions.every((q, qi) => {
+  // Compared with the call's own words (`input`, as Claude Code got them), never the request as
+  // shown (spacing folded, secrets masked): the record keys and labels are those words.
+  const own = input === undefined ? r : asWritten(input, r);
+  if (!own) return null;
+  const want = expectedAnswers(own, answers);
+  return own.questions.every((q, qi) => {
     const value = map[q.question];
     return (
       typeof value === 'string' &&
@@ -400,6 +441,33 @@ export function recordedAnswers(
       )
     );
   });
+}
+
+/**
+ * The request with the call's own question texts and labels (`input.questions` as written), or
+ * null when the input does not have the request's shape (questions and options, in order).
+ */
+function asWritten(input: unknown, r: QRequest): QRequest | null {
+  const qs = (input as { questions?: unknown } | null)?.questions;
+  if (!Array.isArray(qs) || qs.length !== r.questions.length) return null;
+  const questions = r.questions.map((q, qi) => {
+    const raw = qs[qi] as { question?: unknown; options?: unknown } | null;
+    const options = raw?.options;
+    if (
+      typeof raw?.question !== 'string' ||
+      !Array.isArray(options) ||
+      options.length !== q.options.length
+    )
+      return null;
+    const labels = options.map((o) => (o as { label?: unknown } | null)?.label);
+    if (labels.some((label) => typeof label !== 'string')) return null;
+    return {
+      ...q,
+      question: raw.question,
+      options: q.options.map((o, oi) => ({ ...o, label: labels[oi] as string })),
+    };
+  });
+  return questions.every(Boolean) ? { ...r, questions: questions as RequestQuestion[] } : null;
 }
 
 // ── Answering ────────────────────────────────────────────────────────────────────────────────
@@ -413,6 +481,8 @@ class Stop extends Error {
 /** How often and how long a step's outcome is looked for (each key gets up to ~3 s). */
 const STEP_MS = 150;
 const TRIES = 20;
+/** Reads in a row without the form before a lone single-select question counts as sent. */
+const GONE_READS = 5;
 /** A pane lower than this cannot show a review of n questions whole (14 + 2 per question). */
 const reviewRows = (n: number) => 14 + 2 * n;
 
@@ -490,7 +560,17 @@ class Steps {
 const rowOf = (form: QuestionForm, n: number) => form.rows.find((row) => row.number === n);
 const cursorOn = (form: QuestionForm, n: number) => !!rowOf(form, n)?.cursor;
 /** Notes typed beside a preview go to Claude with the answer: never sent unseen from here. */
-const notesFree = (form: QuestionForm) => !form.notes;
+/** Notes typed beside previews go to Claude with the answer: read only in that layout. */
+const notesFree = (form: QuestionForm, q: RequestQuestion) => !previewLayout(q) || !form.notes;
+/**
+ * Nobody is writing in the question's text row: the marker is not on it, and it shows only its
+ * hint. A digit there would be typed into the person's words.
+ */
+function textRowIdle(form: QuestionForm, q: RequestQuestion): boolean {
+  if (previewLayout(q)) return true;
+  const row = rowOf(form, q.options.length + 1);
+  return !!row && !row.cursor && typeHint(row.text) && !row.below.length;
+}
 const isChat = (row?: FormRow) => !!row && squash(row.text) === 'Chataboutthis';
 
 /**
@@ -563,22 +643,36 @@ async function moveOn(s: Steps, r: QRequest, answers: QuestionAnswer[], qi: numb
   // closing is checked afterwards (answers.ts). Any other form is gone only through its review
   // or Submit row: a frame without it (mid-redraw, unreadable) is waited out, never taken as done.
   const straight = lone && !r.questions[0].multiSelect;
+  // A lone single-select form may still bring a review: it is gone only once nothing of it shows
+  // for GONE_READS reads in a row (a frame mid-redraw, or unreadable, is one read).
+  let gone = 0;
   const next = await s.until((seen) => {
-    if (seen.kind !== 'form') return straight ? 'done' : null;
+    if (seen.kind !== 'form') {
+      gone++;
+      return straight && gone >= GONE_READS ? 'done' : null;
+    }
+    gone = 0;
     if (seen.form.review) return 'review';
     return lone && seen.form.submitFocus ? 'submit' : null;
   });
   if (next === 'review') await submitReview(s, r, answers);
   else if (next === 'submit') {
-    // A lone multi-select question: the marker on `Submit`, nothing else changed.
+    // A lone multi-select question: the marker on `Submit`, and exactly the picks still ticked
+    // (the person may have changed a box meanwhile).
+    const a = answers[qi];
+    const picks = 'options' in a ? [...new Set(a.options)] : [];
     const onSubmit = (seen: Seen) => {
       const f = s.question(qi)(seen);
-      return f && f.submitFocus ? f : null;
+      return f && f.submitFocus && exactlyTicked(f, picks) ? f : null;
     };
     await s.until(onSubmit);
     await s.press('Enter', onSubmit);
   }
 }
+
+/** Exactly the picked rows ticked: none missing, none other (the text row included). */
+const exactlyTicked = (form: QuestionForm, picks: number[]) =>
+  form.rows.every((row, i) => !!row.checked === picks.includes(i));
 
 /**
  * Answers the form the way a person at the keyboard would, in the call's order: question by
@@ -615,11 +709,17 @@ export async function answerForm(
       const q = r.questions[qi];
       const a = answers[qi];
       const here = s.question(qi);
+      // Every digit: nobody writing in the text row right then (the digit would go into it).
+      const pick = (seen: Seen) => {
+        const f = here(seen);
+        return f && textRowIdle(f, q) ? f : null;
+      };
       const form = await s.until(here);
-      if (!notesFree(form)) throw new Stop('notes');
+      if (!notesFree(form, q)) throw new Stop('notes');
+      if (!textRowIdle(form, q)) throw new Stop('partial');
       if ('other' in a) {
         const n = q.options.length + 1;
-        await s.press(digit(n), here);
+        await s.press(digit(n), pick);
         // The marker on the text row, and nothing typed there yet (else it would be added to).
         const onText = (seen: Seen) => {
           const f = here(seen);
@@ -644,14 +744,14 @@ export async function answerForm(
         const n = picks[0] + 1;
         if (previewLayout(q)) {
           // Beside previews a digit only moves: Enter picks the row it moved to.
-          await s.press(digit(n), here);
+          await s.press(digit(n), pick);
           const moved = (seen: Seen) => {
             const f = here(seen);
-            return f && cursorOn(f, n) && notesFree(f) ? f : null;
+            return f && cursorOn(f, n) && notesFree(f, q) ? f : null;
           };
           await s.until(moved);
           await s.press('Enter', moved);
-        } else await s.press(digit(n), here);
+        } else await s.press(digit(n), pick);
         await moveOn(s, r, answers, qi);
         continue;
       }
@@ -661,7 +761,7 @@ export async function answerForm(
       for (const oi of picks) {
         const n = oi + 1;
         if (rowOf(form, n)?.checked) continue;
-        await s.press(digit(n), here);
+        await s.press(digit(n), pick);
         await s.until((seen) => {
           const f = here(seen);
           return f && rowOf(f, n)?.checked ? true : null;
@@ -670,7 +770,7 @@ export async function answerForm(
       // Exactly the picked rows ticked, then on.
       const exact = (seen: Seen) => {
         const f = here(seen);
-        return f && f.rows.every((row, i) => !!row.checked === picks.includes(i)) ? f : null;
+        return f && exactlyTicked(f, picks) ? f : null;
       };
       const ticked = here(await s.look());
       if (!ticked || !exact({ kind: 'form', form: ticked })) throw new Stop('unverified');
@@ -722,7 +822,7 @@ export async function answerChat(
     const start = await s.look();
     if (start.kind === 'unreadable') throw new Stop('unreadable');
     if (start.kind !== 'form' || start.form.review) throw new Stop('changed');
-    if (!notesFree(start.form)) throw new Stop('notes');
+    if (start.form.notes) throw new Stop('notes');
     if (r.questions.some(previewLayout) || !chatRow(start.form, r)) throw new Stop('bad-choice');
     if (!chatOffered(start.form, r)) throw new Stop('partial');
     const row = chatRow(start.form, r)!;

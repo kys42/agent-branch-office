@@ -19,14 +19,13 @@ import type {
   Session,
   TerminalTarget,
 } from '../shared/types';
-import { openRequest } from '../shared/requests';
+import { OTHER_ANSWER_MAX, openRequest } from '../shared/requests';
 import { useI18n } from '../lib/i18n';
 import { api, isDesktop } from '../lib/api';
 import { answerPrompt, usePrompt } from '../lib/usePrompt';
 import { cardAnswers } from '../lib/terminalTargetText';
 import { BubbleMarkdown } from './BubbleMarkdown';
 
-const OTHER_LIMIT = 2000;
 /** A choice as picked on the card; the call it answers is the one the screen showed. */
 type Picked = AnswerChoice extends infer C
   ? C extends AnswerChoice
@@ -361,24 +360,41 @@ function Questions({
                   {c.other}
                 </button>
               ) : (
-                <textarea
-                  aria-label={c.otherLabel(qi + 1)}
-                  placeholder={c.otherPlaceholder}
-                  rows={2}
-                  maxLength={OTHER_LIMIT}
-                  autoFocus
-                  value={typed[qi]!}
-                  disabled={sending}
-                  onChange={(e) =>
-                    setTyped((all) => all.map((v, i) => (i === qi ? e.target.value : v)))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
-                      e.stopPropagation();
-                      setTyped((all) => all.map((v, i) => (i === qi ? null : v)));
+                <>
+                  <textarea
+                    aria-label={c.otherLabel(qi + 1)}
+                    aria-describedby={`request-other-count-${eventId}-${qi}`}
+                    placeholder={c.otherPlaceholder}
+                    rows={2}
+                    maxLength={OTHER_ANSWER_MAX}
+                    autoFocus
+                    value={typed[qi]!}
+                    disabled={sending}
+                    onChange={(e) =>
+                      setTyped((all) =>
+                        all.map((v, i) =>
+                          // One line, as the terminal's text row takes it; never past the limit.
+                          i === qi
+                            ? e.target.value.replace(/[\r\n]+/g, ' ').slice(0, OTHER_ANSWER_MAX)
+                            : v,
+                        ),
+                      )
                     }
-                  }}
-                />
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault();
+                      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                        e.stopPropagation();
+                        setTyped((all) => all.map((v, i) => (i === qi ? null : v)));
+                      }
+                    }}
+                  />
+                  <small
+                    id={`request-other-count-${eventId}-${qi}`}
+                    className={`request-other-count${typed[qi]!.length >= OTHER_ANSWER_MAX ? ' full' : ''}`}
+                  >
+                    {c.otherCount(typed[qi]!.length, OTHER_ANSWER_MAX)}
+                  </small>
+                </>
               )}
             </div>
           )}
