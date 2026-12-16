@@ -500,6 +500,8 @@ export class MobileServer {
                   canPrepare: enabled && !!targets[id]!.canPrepare,
                   desktop: !!targets[id]!.desktop,
                   queues: !!targets[id]!.queues,
+                  // Asleep in the built-in terminal (#535): a send wakes it first.
+                  asleep: !!targets[id]!.asleep,
                 }
               : null,
           ]),

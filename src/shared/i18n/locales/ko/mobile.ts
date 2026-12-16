@@ -42,6 +42,7 @@ export const mobile = {
   checkingTarget: '전송 대상을 확인하는 중…',
   sendDesktop: 'Codex Desktop으로 보내기',
   sendQueue: 'Codex 대기열로 보내기',
+  sendAsleep: '잠든 세션 · 보내면 깨워서 전달',
   sendTerminal: '열린 터미널로 보내기',
   back: '목록으로',
   loading: '불러오는 중…',

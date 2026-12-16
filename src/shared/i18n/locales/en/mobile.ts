@@ -41,6 +41,7 @@ export const mobile = {
   checkingTarget: 'Checking the send destination…',
   sendDesktop: 'Send to Codex Desktop',
   sendQueue: 'Send to the Codex queue',
+  sendAsleep: 'Asleep · sending wakes it, then delivers',
   sendTerminal: 'Send to the open terminal',
   back: 'Back to agents',
   loading: 'Loading…',

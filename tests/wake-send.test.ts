@@ -788,3 +788,91 @@ test('sends that come during a wake share it: started, they go on to the readine
     ['deliver'],
   );
 });
+
+/** A watch whose ticks run at once, moving the world's clock by their interval. */
+const tickingIn = (w: { pass: (ms: number) => void }) => (ms: number, fn: () => void) => {
+  let cancelled = false;
+  setImmediate(() => {
+    if (cancelled) return;
+    w.pass(ms);
+    fn();
+  });
+  return { cancel: () => void (cancelled = true) };
+};
+
+test("mobile: waiting on another send's wake ends at its 45 s, that wake left to go on (#536 review 7)", async () => {
+  let otherSettled = false;
+  const other = new Promise<string>(() => {}); // a wake that never finishes in time
+  other.finally(() => (otherSettled = true));
+  const w = world({
+    totalMs: WAKE_SEND_UNATTENDED_MS,
+    wake: async () => {
+      throw new SleepError('waking');
+    },
+    waking: () => other,
+  });
+  w.deps.tick = tickingIn(w);
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready'));
+  assert.ok(
+    w.elapsed() >= WAKE_SEND_UNATTENDED_MS && w.elapsed() < WAKE_SEND_UNATTENDED_MS + 2_000,
+  );
+  assert.equal(otherSettled, false, 'the other wake is never called off');
+  assert.equal(w.events.includes('deliver'), false);
+});
+
+test("mobile: the page gives up while another send's wake runs: blocked at once (#536 review 7)", async () => {
+  const page = new AbortController();
+  const w = world({
+    totalMs: WAKE_SEND_UNATTENDED_MS,
+    cancelled: () => page.signal.aborted,
+    wake: async () => {
+      throw new SleepError('waking');
+    },
+    waking: () => new Promise(() => {}),
+  });
+  w.deps.tick = (ms, fn) => {
+    // The second look: the page has given up by then.
+    setImmediate(() => {
+      page.abort();
+      fn();
+    });
+    return { cancel: () => {} };
+  };
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('cancelled'));
+  assert.ok(w.elapsed() < 2_000);
+});
+
+test('a look for readiness that hangs ends at the deadline, and on a cancel (#536 review 7)', async () => {
+  const hang = () => new Promise<boolean>(() => {});
+  const w = world({ totalMs: WAKE_SEND_UNATTENDED_MS, ready: hang });
+  w.deps.tick = tickingIn(w);
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready'));
+  assert.ok(w.elapsed() >= WAKE_SEND_UNATTENDED_MS);
+  let gaveUp = false;
+  const c = world({ cancelled: () => gaveUp, ready: hang });
+  c.deps.tick = (ms, fn) => {
+    setImmediate(() => {
+      gaveUp = true;
+      fn();
+    });
+    return { cancel: () => {} };
+  };
+  await assert.rejects(wakeAndSend(record(), c.deps), refused('cancelled'));
+});
+
+test("the transport's own check runs before anything is woken (#536 review 7)", async () => {
+  const tooLong = world({
+    validate: () => {
+      throw new Error('4,000자까지 보낼 수 있어요.');
+    },
+  });
+  await assert.rejects(
+    wakeAndSend(record(), tooLong.deps),
+    (e: unknown) =>
+      /4,000자/.test((e as Error).message) && (e as { nothingSent?: boolean }).nothingSent === true,
+  );
+  assert.deepEqual(tooLong.events, [], 'nothing woken, nothing looked at');
+  // Images alone pass (the check allows them): woken and sent.
+  const images = world({ validate: () => {} });
+  assert.equal((await wakeAndSend(record(), images.deps)).status, 'sent');
+});

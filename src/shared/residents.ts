@@ -46,6 +46,14 @@ export function helperUnfinished(
 }
 
 /**
+ * A helper that answered and is not at work (the ✓ on its desk): done with its task as far as
+ * the office can tell. `working`: as the desk shows it (`isWorking`). Also what lets a session
+ * that started it in the background sleep (#536 review 7, desktop/agent-timers.ts).
+ */
+export const helperResponded = (s: Session, working: boolean) =>
+  s.runtime?.phase === 'responded' && !working;
+
+/**
  * Retain a helper's result for its parent's current task, independent of silence duration.
  * `host` is the top visible session of its chain; officeResidents attaches the helper there even
  * when a finished helper between them has retired.

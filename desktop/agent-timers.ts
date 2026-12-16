@@ -5,36 +5,47 @@ import type { Provider } from '../src/shared/types.js';
 /**
  * Whether an agent waits on a clock of its own (#535, docs/development/TERM-HOST.md): work it
  * will pick up later by itself, held in its own process rather than in a child process (those
- * are judged by `processTree`). Putting such a session to sleep would silently drop that work,
- * so it stays awake. Each agent's adapter reads its own records; nothing here names a provider
+ * are judged by `processTree`: a background shell or a monitor runs as one, and once its process
+ * is gone so is its work). Putting such a session to sleep would silently drop that work, so it
+ * stays awake. Each agent's adapter reads its own records; nothing here names a provider
  * outside the table. Not known (unreadable records, an agent without a reader) holds it awake.
+ * Ended only by evidence a person cannot write (#536 review 7): never by text in the talk.
  */
 export interface AgentTimers {
   /**
    * True: something is still due; false: nothing is; null: could not tell. `sourcePaths`: the
    * conversation's own record files, every part of it as collected (#536 review 6).
+   * `helperDone`: a helper it started in the background (its agent id, the record file that
+   * started it) is over, as the office tells it (its ✓, `helperResponded`); null: not known
+   * (not collected). Without it, such a helper is not known.
    */
   pending(
-    conversation: { nativeId: string; sourcePaths?: readonly string[] },
+    conversation: {
+      nativeId: string;
+      sourcePaths?: readonly string[];
+      helperDone?: (agentId: string, sourcePath: string) => boolean | null;
+    },
     now: number,
   ): Promise<boolean | null>;
 }
 
 /**
- * What is still due as of a record's end: each item due until its time (`Infinity`: until seen
- * done). `unknown`: a line about these tools could not be read (cut short, no time): not known.
+ * What is still due as of a record's end: each item due until its time (`Infinity`: until a
+ * deletion that worked). `unknown`: a line about these tools could not be read (cut short, no
+ * time): not known. `helpers`: background helpers it started (their agent ids), over only once
+ * the office sees them done.
  */
 export interface DueItems {
   until: number[];
   unknown?: boolean;
+  helpers?: string[];
 }
 
 /** Claude Code: a scheduled wakeup of a self-paced loop after its delay, plus this grace. */
 const WAKEUP_GRACE_MS = 5 * 60_000;
 
 /** Lines worth parsing: the rest of a long record is skipped without JSON parsing. */
-const CLAUDE_WORDS =
-  /ScheduleWakeup|CronCreate|CronDelete|run_in_background|"Monitor"|task-notification|TaskStop|KillShell|KillBash/;
+const CLAUDE_WORDS = /ScheduleWakeup|CronCreate|CronDelete|run_in_background/;
 
 type Block = {
   type?: string;
@@ -58,43 +69,19 @@ const textOf = (content: unknown): string =>
           .join('\n')
       : '';
 
-/** The text of a user row itself: never a tool's result (which may quote anything). */
-const saidIn = (content: unknown): string =>
-  typeof content === 'string'
-    ? content
-    : Array.isArray(content)
-      ? content
-          .filter((c) => typeof c === 'string' || (c as Block)?.type === 'text')
-          .map((c) => (typeof c === 'string' ? c : ((c as Block).text ?? '')))
-          .join('\n')
-      : '';
-
-/** A task id a background tool's result names ("…with ID: b1x2", "agentId: a1", "task_id": "t1"). */
-const taskIdIn = (text: string): string | null =>
+/** A cron job's id its result names ("…job 5a1b2c3d", "ID: x1"). */
+const jobIdIn = (text: string): string | null =>
   /\bwith ID:\s*([\w-]+)/i.exec(text)?.[1] ??
-  /\bagentId:\s*([\w-]+)/.exec(text)?.[1] ??
-  /\btask[_ ]?id["']?\s*[:=]\s*["']?([\w-]+)/i.exec(text)?.[1] ??
   /\bID:\s*([\w-]+)/.exec(text)?.[1] ??
+  /\b([0-9a-f]{6,})\b/i.exec(text)?.[1] ??
   null;
 
-/** A task notification's statuses that end it. Any other (pending, running, unknown): not over. */
-const FINISHED = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled', 'canceled']);
+/** A background helper's agent id its result names ("…agentId: a1b2c3"). */
+const agentIdIn = (text: string): string | null => /\bagentId:\s*([\w-]+)/.exec(text)?.[1] ?? null;
 
-/**
- * Tasks a notification says are over (`<task-notification>` … `<task-id>x</task-id>` …
- * `<status>completed</status>`), read only from the text of a user row (the harness's own
- * notification): never from an assistant's words or a tool's result quoting one.
- */
-function finishedIn(text: string): string[] {
-  const out: string[] = [];
-  for (const block of text.split(/<task-notification>/).slice(1)) {
-    const body = block.split(/<\/task-notification>/)[0];
-    const id = /<task-id>\s*([\w-]+)\s*<\/task-id>/.exec(body)?.[1];
-    const status = /<status>\s*([\w-]+)\s*<\/status>/.exec(body)?.[1]?.toLowerCase();
-    if (id && status && FINISHED.has(status)) out.push(id);
-  }
-  return out;
-}
+/** A helper started in the background (Claude Code's `Agent`, formerly `Task`). */
+const isBackgroundHelper = (b: Block) =>
+  (b.name === 'Agent' || b.name === 'Task') && b.input?.run_in_background === true;
 
 /**
  * A wakeup's delay as given: a positive finite number, or a string of digits alone. Anything
@@ -110,16 +97,12 @@ export function delaySeconds(value: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : NaN;
 }
 
-/** The tools that set or end something on the agent's own clock. */
+/** The calls that set or end something on the agent's own clock, inside its own process. */
 const isTimerCall = (b: Block) =>
   b.name === 'ScheduleWakeup' ||
   b.name === 'CronCreate' ||
   b.name === 'CronDelete' ||
-  b.name === 'TaskStop' ||
-  b.name === 'KillShell' ||
-  b.name === 'KillBash' ||
-  b.name === 'Monitor' ||
-  b.input?.run_in_background === true;
+  isBackgroundHelper(b);
 
 /**
  * Pure: what is still due in a Claude Code record (its JSONL lines, oldest first). Not known
@@ -133,45 +116,39 @@ const isTimerCall = (b: Block) =>
  *   (#536 review 6). Nothing else ends it here: not its time, not what the conversation says. A
  *   one-shot job that fired and went away by itself keeps its session awake until deleted (or
  *   the session ends): the price of never guessing.
- * - Background work (`run_in_background`, `Monitor`): due until a task notification (a user
- *   row's own text, never a quote in an answer or a tool's result) says it ended (`FINISHED`:
- *   pending, running or a status not known is not), or it is stopped (`TaskStop`, `KillShell`);
- *   its id read from its result. A deletion
- *   or a stop counts only once its own result says it worked (an error, or no result: still
- *   due). One whose result names no id, or a call with no result yet, stays due; one whose
- *   result is an error never started.
+ * - A helper started in the background (`Agent` with `run_in_background`, in the agent's own
+ *   process): its agent id read from its result, over only once the office sees that helper
+ *   done (`helpers`). Its result naming no id, or no result yet: due.
+ * - Not read here (#536 review 7): background shells and monitors (child processes, judged by
+ *   `processTree`), and task notifications (text in the talk, which a person can paste).
  * - A line naming these tools that cannot be read (cut short, no time on a call): `unknown`.
  * Lines are taken one at a time (`line`), so a long record is never held whole; only lines that
- * name one of these tools, a notification, or a call still waiting for its result are parsed.
+ * name one of these tools or a call still waiting for its result are parsed.
  */
 export function claudeParser() {
   let wakeup: number | null = null;
   let unknown = false;
   /** Cron jobs by id: due until. */
   const crons = new Map<string, number>();
-  /** Calls by their tool-use id, until their result names the job or the task. */
+  /** Calls by their tool-use id, until their result names the job or the helper. */
   const cronCalls = new Set<string>();
-  const backgroundCalls = new Map<string, number>();
-  /**
-   * Calls that would end a cron job or a task (`CronDelete`, `TaskStop`, `KillShell`), by their
-   * tool-use id: taken only once their result says it worked. Refused, or no result yet: the
-   * job or task is still there.
-   */
-  const stopCalls = new Map<string, { cron?: string; task?: string }>();
+  const helperCalls = new Set<string>();
+  /** `CronDelete` calls by their tool-use id (the job's id): taken only once they worked. */
+  const deleteCalls = new Map<string, string>();
   /**
    * `ScheduleWakeup` calls by their tool-use id: until its result says it was taken, the wakeup
    * set before stays (and this one may be set too). Its delay in ms (NaN: not readable), null
    * for a stop of the loop.
    */
   const wakeCalls = new Map<string, number | null>();
-  const tasks = new Set<string>();
-  const done = new Set<string>();
-  /** Background work whose id was not read: never seen over. */
+  /** Background helpers by agent id. */
+  const helpers = new Set<string>();
+  /** A background helper whose id was not read: never seen done. */
   let unnamed = false;
   const waitsFor = (line: string) => {
     for (const id of cronCalls) if (line.includes(id)) return true;
-    for (const id of backgroundCalls.keys()) if (line.includes(id)) return true;
-    for (const id of stopCalls.keys()) if (line.includes(id)) return true;
+    for (const id of helperCalls) if (line.includes(id)) return true;
+    for (const id of deleteCalls.keys()) if (line.includes(id)) return true;
     for (const id of wakeCalls.keys()) if (line.includes(id)) return true;
     return false;
   };
@@ -187,9 +164,6 @@ export function claudeParser() {
     }
     const at = Date.parse(row.timestamp ?? '');
     const content = row.message?.content;
-    // Only the harness's own notification: a user row's text, not a tool's result in it.
-    if (row.type === 'user' || row.message?.role === 'user')
-      for (const id of finishedIn(saidIn(content))) done.add(id);
     if (!Array.isArray(content)) return;
     for (const b of content as Block[]) {
       if (b?.type === 'tool_use' && b.name && b.id) {
@@ -200,21 +174,19 @@ export function claudeParser() {
           unknown = true;
           continue;
         }
-        if (b.name === 'ScheduleWakeup') {
+        if (b.name === 'ScheduleWakeup')
           // Counted from when it is taken (its result), not asked; not readable: NaN.
           wakeCalls.set(b.id, input.stop === true ? null : delaySeconds(input.delaySeconds) * 1000);
-        } else if (b.name === 'CronCreate') cronCalls.add(b.id);
+        else if (b.name === 'CronCreate') cronCalls.add(b.id);
         else if (b.name === 'CronDelete') {
-          if (typeof input.id === 'string') stopCalls.set(b.id, { cron: input.id });
-        } else if (b.name === 'TaskStop' || b.name === 'KillShell' || b.name === 'KillBash') {
-          const id = input.task_id ?? input.shell_id ?? input.id;
-          if (typeof id === 'string') stopCalls.set(b.id, { task: id });
-        } else backgroundCalls.set(b.id, at);
+          if (typeof input.id === 'string') deleteCalls.set(b.id, input.id);
+        } else helperCalls.add(b.id);
       } else if (b?.type === 'tool_result' && b.tool_use_id) {
         const result = textOf(b.content);
-        if (wakeCalls.has(b.tool_use_id)) {
-          const delay = wakeCalls.get(b.tool_use_id)!;
-          wakeCalls.delete(b.tool_use_id);
+        const id = b.tool_use_id;
+        if (wakeCalls.has(id)) {
+          const delay = wakeCalls.get(id)!;
+          wakeCalls.delete(id);
           // Taken: it replaces (or, a stop, ends) the wakeup set before. Refused: that one stays.
           // Its time from the result (when it was taken); a result with no time, or a delay not
           // read: not known when it fires, due until another replaces it.
@@ -226,32 +198,24 @@ export function claudeParser() {
                   ? at + delay + WAKEUP_GRACE_MS
                   : Infinity;
         }
-        const stop = stopCalls.get(b.tool_use_id);
-        if (stop) {
-          stopCalls.delete(b.tool_use_id);
-          if (!b.is_error) {
-            if (stop.cron !== undefined) crons.delete(stop.cron);
-            if (stop.task !== undefined) done.add(stop.task);
-          }
+        const job = deleteCalls.get(id);
+        if (job !== undefined) {
+          deleteCalls.delete(id);
+          if (!b.is_error) crons.delete(job);
         }
-        if (cronCalls.has(b.tool_use_id)) {
-          cronCalls.delete(b.tool_use_id);
+        if (cronCalls.has(id)) {
+          cronCalls.delete(id);
           // Recurring or one-shot: until a deletion of its id works.
-          if (!b.is_error)
-            crons.set(
-              taskIdIn(result) ??
-                /\b([0-9a-f]{6,})\b/i.exec(result)?.[1] ??
-                `call:${b.tool_use_id}`,
-              Infinity,
-            );
+          if (!b.is_error) crons.set(jobIdIn(result) ?? `call:${id}`, Infinity);
         }
-        const started = backgroundCalls.get(b.tool_use_id);
-        if (started !== undefined) {
-          backgroundCalls.delete(b.tool_use_id);
-          if (b.is_error) continue;
-          const id = taskIdIn(result);
-          if (id) tasks.add(id);
-          else unnamed = true;
+        if (helperCalls.has(id)) {
+          helperCalls.delete(id);
+          // An error: it never started.
+          if (!b.is_error) {
+            const agent = agentIdIn(result);
+            if (agent) helpers.add(agent);
+            else unnamed = true;
+          }
         }
       }
     }
@@ -259,13 +223,16 @@ export function claudeParser() {
   const result = (): DueItems => {
     const until: number[] = [...crons.values()];
     if (wakeup !== null) until.push(wakeup);
-    for (const id of tasks) if (!done.has(id)) until.push(Infinity);
     if (unnamed) until.push(Infinity);
     // A call whose result is not written yet: it may have started.
-    if (cronCalls.size || backgroundCalls.size) until.push(Infinity);
+    if (cronCalls.size || helperCalls.size) until.push(Infinity);
     // A wakeup asked for, its result not written yet: it may be set (from when, not known).
     for (const w of wakeCalls.values()) if (w !== null) until.push(Infinity);
-    return { until, ...(unknown && { unknown }) };
+    return {
+      until,
+      ...(unknown && { unknown }),
+      ...(helpers.size > 0 && { helpers: [...helpers] }),
+    };
   };
   return { line, result };
 }
@@ -277,9 +244,24 @@ export function claudeDue(lines: Iterable<string>): DueItems {
   return parser.result();
 }
 
-/** Something is due at `now`; null: a line about it could not be read (not known). */
-export const dueNow = (items: DueItems, now: number): boolean | null =>
-  items.unknown ? null : items.until.some((t) => t > now);
+/**
+ * Something is due at `now`; null: not known (a line about it could not be read, or a helper it
+ * started that the office cannot tell done). `helperDone`: as `AgentTimers.pending` has it.
+ */
+export function dueNow(
+  items: DueItems,
+  now: number,
+  helperDone?: (agentId: string) => boolean | null,
+): boolean | null {
+  if (items.unknown) return null;
+  let due = items.until.some((t) => t > now);
+  for (const agent of items.helpers ?? []) {
+    const done = helperDone ? helperDone(agent) : null;
+    if (done === null) return null;
+    due ||= !done;
+  }
+  return due;
+}
 
 /** A record file read once per change (its size and time), its due items kept. */
 function fileReader(parser: () => { line(text: string): void; result(): DueItems }) {
@@ -314,7 +296,7 @@ const claudeTimers: AgentTimers = {
     for (const file of c.sourcePaths) {
       let part: boolean | null;
       try {
-        part = dueNow(await readClaude(file), now);
+        part = dueNow(await readClaude(file), now, (agent) => c.helperDone?.(agent, file) ?? null);
       } catch {
         return null;
       }

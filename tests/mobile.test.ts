@@ -229,6 +229,18 @@ test('DTOs omit native paths and handles, respect privacy and project exclusions
   const targets = await (await f.post('targets', { ids: [agent.id] })).json();
   assert.equal(targets[agent.id].canSend, true);
   assert.ok(!JSON.stringify(targets).includes('private handle'));
+  assert.equal(targets[agent.id].asleep, false);
+  // Asleep in the built-in terminal (#536 review 7): the page is told, nothing more of it.
+  const live = f.backend.targets;
+  f.backend.targets = async (ids) =>
+    Object.fromEntries(
+      Object.entries(await live(ids)).map(([k, v]) => [k, v && { ...v, asleep: true }]),
+    );
+  assert.equal(
+    (await (await f.post('targets', { ids: [agent.id] })).json())[agent.id].asleep,
+    true,
+  );
+  f.backend.targets = live;
   const detail = await (await f.post('detail', { id: agent.id })).json();
   assert.equal(detail.older, true);
   assert.ok(!JSON.stringify(detail).includes('sourceRef'));
@@ -329,6 +341,10 @@ test('a send refused before anything was typed (an asleep session not woken or n
     (await (await f.post('receipt', { requestId: input.requestId })).json()).status,
     'blocked',
   );
+  // Its one-at-a-time hold on that colleague is released: the next send goes (#536 review 7).
+  f.backend.send = async () => ({ status: 'sent', message: 'ok' });
+  const next = { id: f.s.sessions[0].id, text: 'again', requestId: randomUUID() };
+  assert.equal((await (await f.post('send', next)).json()).status, 'sent');
 });
 test('a request the page gave up on tells the send to stop: a wake under way types nothing after it (#535)', async (t) => {
   const f = await fixture(t);

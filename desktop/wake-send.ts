@@ -126,6 +126,18 @@ export interface WakeSendDeps {
    * apart from the asleep record (which goes once the session started).
    */
   waking?(): Promise<unknown> | undefined;
+  /**
+   * The transport's own check of what goes (`cleanInput`: its length, nothing left once cleaned
+   * up, images alone allowed), run before anything is woken: a send that could never go wakes
+   * nothing (#536 review 7). Throws its reason; the error then carries `nothingSent`.
+   */
+  validate?(): void;
+  /**
+   * Calls `fn` after `ms` (cancelled once the wait it bounds is over). The watch that ends a
+   * wait on another wake, or on readiness, at this send's deadline or once it is given up.
+   * Default: a timer.
+   */
+  tick?(ms: number, fn: () => void): { cancel(): void };
   /** Its agent takes input now, as its adapter tells. A failed look counts as not yet. */
   ready(): Promise<boolean>;
   /**
@@ -162,10 +174,41 @@ export async function wakeAndSend(
     deps.hidden() ? 'hidden' : !deps.enabled() ? 'off' : cancelled() ? 'cancelled' : null;
   const first = stop();
   if (first) throw new WakeSendError(first);
+  try {
+    deps.validate?.();
+  } catch (error) {
+    throw Object.assign(error as Error, { nothingSent: true });
+  }
   // The whole of it (unattended): fixed before the wake, so a wake still queued past it starts
   // nothing (its request is over by then).
   const endsBy = deps.totalMs === undefined ? Infinity : started + deps.totalMs;
   let woke = false;
+  const pollMs = deps.pollMs ?? WAKE_SEND_POLL_MS;
+  /**
+   * Waits for `work`, but only as long as this send may (#536 review 7): past `by`, or given
+   * up (the request ended, screen content hidden, the built-in terminal off), the wait ends with
+   * that reason. The work itself goes on (another send's wake is never called off).
+   */
+  const bounded = async <T>(work: Promise<T>, by: number): Promise<T> => {
+    let over = false;
+    let timer: { cancel(): void } | undefined;
+    const watch = new Promise<never>((_ok, no) => {
+      const look = () => {
+        if (over) return;
+        const why = stop();
+        if (why) return no(new WakeSendError(why));
+        if (now() >= by) return no(new WakeSendError('not-ready'));
+        timer = (deps.tick ?? tickAfter)(pollMs, look);
+      };
+      look();
+    });
+    try {
+      return await Promise.race([work, watch]);
+    } finally {
+      over = true;
+      timer?.cancel();
+    }
+  };
   /** A wake that did not start its session, said as this send's refusal. */
   const failed = (error: unknown) =>
     error instanceof LaunchWithdrawnError
@@ -176,8 +219,14 @@ export async function wakeAndSend(
     const other = deps.waking?.();
     if (!other) return;
     try {
-      await other;
+      await bounded(
+        other.catch((error: unknown) => {
+          throw failed(error);
+        }),
+        endsBy,
+      );
     } catch (error) {
+      if (error instanceof WakeSendError) throw error;
       throw failed(error);
     }
     woke = true;
@@ -200,14 +249,24 @@ export async function wakeAndSend(
   };
   for (;;) {
     check();
-    const ready = await deps.ready().catch(() => false);
+    const ready = await bounded(
+      deps.ready().catch(() => false),
+      deadline,
+    );
     check();
     if (ready) break;
     // Not woken by this send, and nothing is on its way any more: no use waiting it out.
     if (!woke && !deps.coming()) throw new WakeSendError('gone');
-    await deps.wait(deps.pollMs ?? WAKE_SEND_POLL_MS);
+    await deps.wait(pollMs);
   }
   return deps.deliver(check);
+}
+
+/** A timer that never keeps the app running by itself. */
+function tickAfter(ms: number, fn: () => void) {
+  const handle = setTimeout(fn, ms);
+  handle.unref?.();
+  return { cancel: () => clearTimeout(handle) };
 }
 
 /**

@@ -16,6 +16,7 @@ import { confirmShown } from '../desktop/notice-shown.js';
 import {
   SleepError,
   SleepNotice,
+  processTree,
   sleepBlock,
   sleepNoticeDue,
   SleepStore,
@@ -118,9 +119,7 @@ test('claude: not known is held for every kind (an unanswered call, an unread id
   for (const [name, input] of [
     ['ScheduleWakeup', { delaySeconds: 300 }],
     ['CronCreate', { cron: '*/5 * * * *' }],
-    ['Bash', { command: 'x', run_in_background: true }],
     ['Agent', { prompt: 'x', run_in_background: true }],
-    ['Monitor', { command: 'tail -f log' }],
   ] as const)
     assert.equal(
       dueNow(claudeDue([use(NOW - MIN, 'tq', name, input as Record<string, unknown>)]), NOW),
@@ -259,57 +258,6 @@ test('claude: a 60-minute wakeup approved 40 minutes late counts from its approv
   );
 });
 
-test("claude: a task ends only by the harness's own notification with a status that ends it (#536 review 5)", () => {
-  const started = [
-    use(NOW - 30 * MIN, 'tb', 'Bash', { command: 'npm test', run_in_background: true }),
-    result(NOW - 30 * MIN, 'tb', 'Command running in background with ID: b7k2p.'),
-  ];
-  // A notification copied into a tool's result (a file read, a log) is not one.
-  const copied = [
-    ...started,
-    use(NOW - 5 * MIN, 'tr', 'Read', { file_path: '/tmp/log' }),
-    result(NOW - 5 * MIN, 'tr', notification('b7k2p', 'completed')),
-  ];
-  assert.equal(dueNow(claudeDue(copied), NOW), true);
-  // Nor one quoted in an answer.
-  const quoted = [
-    ...started,
-    JSON.stringify({
-      type: 'assistant',
-      timestamp: iso(NOW - 4 * MIN),
-      message: {
-        role: 'assistant',
-        content: [{ type: 'text', text: notification('b7k2p', 'completed') }],
-      },
-    }),
-  ];
-  assert.equal(dueNow(claudeDue(quoted), NOW), true);
-  // Pending, running, or a status not known: not over.
-  for (const status of ['pending', 'running', 'started', 'paused', 'whatever'])
-    assert.equal(
-      dueNow(claudeDue([...started, said(NOW - MIN, notification('b7k2p', status))]), NOW),
-      true,
-      status,
-    );
-  // The ones that end it.
-  for (const status of ['completed', 'failed', 'killed', 'stopped', 'cancelled'])
-    assert.equal(
-      dueNow(claudeDue([...started, said(NOW - MIN, notification('b7k2p', status))]), NOW),
-      false,
-      status,
-    );
-  // The same in a user row's text block.
-  const block = JSON.stringify({
-    type: 'user',
-    timestamp: iso(NOW - MIN),
-    message: {
-      role: 'user',
-      content: [{ type: 'text', text: notification('b7k2p', 'completed') }],
-    },
-  });
-  assert.equal(dueNow(claudeDue([...started, block]), NOW), false);
-});
-
 test('claude: a line about these tools that cannot be read: not known (null), never asleep (#536 review 4)', () => {
   const made = [
     use(NOW - 10 * MIN, 'tu1', 'ScheduleWakeup', { delaySeconds: 60 }),
@@ -329,69 +277,6 @@ test('claude: a line about these tools that cannot be read: not known (null), ne
   assert.equal(dueNow(claudeDue([...made, timeless]), NOW), null);
   // Other unreadable lines (nothing of these tools in them) change nothing.
   assert.equal(dueNow(claudeDue([...made, 'not json', '{"type":"summary"']), NOW), false);
-});
-
-test('claude: background work is due until its notification says it is over, or it is stopped', () => {
-  const started = [
-    use(NOW - 30 * MIN, 'tu1', 'Bash', { command: 'npm test', run_in_background: true }),
-    result(NOW - 30 * MIN, 'tu1', 'Command running in background with ID: b7k2p. Output…'),
-    filler(NOW - 29 * MIN),
-  ];
-  assert.equal(dueNow(claudeDue(started), NOW), true);
-  assert.equal(
-    dueNow(claudeDue([...started, said(NOW - 2 * MIN, notification('b7k2p', 'completed'))]), NOW),
-    false,
-  );
-  const stopping = [...started, use(NOW - 2 * MIN, 'tu2', 'TaskStop', { task_id: 'b7k2p' })];
-  assert.equal(dueNow(claudeDue(stopping), NOW), true, 'asked to stop, no result: still running');
-  assert.equal(
-    dueNow(claudeDue([...stopping, result(NOW - 2 * MIN, 'tu2', 'No task b7k2p', true)]), NOW),
-    true,
-    'the stop failed: still running',
-  );
-  assert.equal(
-    dueNow(claudeDue([...stopping, result(NOW - 2 * MIN, 'tu2', 'Stopped task b7k2p')]), NOW),
-    false,
-  );
-  // KillShell (older name) the same way.
-  const killed = [
-    ...started,
-    use(NOW - 2 * MIN, 'tu3', 'KillShell', { shell_id: 'b7k2p' }),
-    result(NOW - 2 * MIN, 'tu3', 'Killed'),
-  ];
-  assert.equal(dueNow(claudeDue(killed), NOW), false);
-  // Another task's notification does not end this one.
-  assert.equal(
-    dueNow(claudeDue([...started, said(NOW, notification('zz9', 'completed'))]), NOW),
-    true,
-  );
-  // A background agent and a monitor the same way.
-  const agent = [
-    use(NOW - 30 * MIN, 'tu3', 'Agent', { prompt: 'review', run_in_background: true }),
-    result(NOW - 30 * MIN, 'tu3', 'Async agent launched successfully. agentId: a1b2c3'),
-  ];
-  assert.equal(dueNow(claudeDue(agent), NOW), true);
-  assert.equal(
-    dueNow(claudeDue([...agent, said(NOW, notification('a1b2c3', 'failed'))]), NOW),
-    false,
-  );
-  const monitor = [
-    use(NOW - 30 * MIN, 'tu4', 'Monitor', { command: 'tail -f log' }),
-    result(NOW - 30 * MIN, 'tu4', 'Monitor started with ID: m55'),
-  ];
-  assert.equal(dueNow(claudeDue(monitor), NOW), true);
-  // Its result names no id: never seen over, so held. An error never started.
-  const unnamed = [
-    use(NOW - 30 * MIN, 'tu5', 'Bash', { command: 'x', run_in_background: true }),
-    result(NOW - 30 * MIN, 'tu5', 'started'),
-  ];
-  assert.equal(dueNow(claudeDue(unnamed), NOW), true);
-  assert.equal(dueNow(claudeDue(unnamed), NOW + 30 * 24 * 60 * MIN), true);
-  const refused = [
-    use(NOW - 30 * MIN, 'tu6', 'Bash', { command: 'x', run_in_background: true }),
-    result(NOW - 30 * MIN, 'tu6', 'denied', true),
-  ];
-  assert.equal(dueNow(claudeDue(refused), NOW), false);
 });
 
 test('claude: nothing of the kind, or unreadable lines: nothing due', () => {
@@ -712,15 +597,16 @@ test('the Claude adapter reads every part of a conversation: one not done, or no
       result(NOW - 3 * 60 * MIN, 'tc', 'Scheduled recurring job 5a1b2c3d.'),
     ]);
     const taskPart = await write('b.jsonl', [
-      use(NOW - 2 * 60 * MIN, 'tb', 'Bash', { command: 'x', run_in_background: true }),
-      result(NOW - 2 * 60 * MIN, 'tb', 'Command running in background with ID: b7k2p.'),
+      use(NOW - 2 * 60 * MIN, 'tb', 'Agent', { prompt: 'review', run_in_background: true }),
+      result(NOW - 2 * 60 * MIN, 'tb', 'Async agent launched successfully. agentId: a1b2c3'),
     ]);
     const talk = await write('c.jsonl', [said(NOW - MIN, 'hi'), filler(NOW)]);
     const claude = agentTimers('claude');
-    const pending = (paths: string[]) => claude.pending({ nativeId: 'x', sourcePaths: paths }, NOW);
+    const pending = (paths: string[]) =>
+      claude.pending({ nativeId: 'x', sourcePaths: paths, helperDone: () => false }, NOW);
     assert.equal(await pending([talk]), false);
     assert.equal(await pending([cronPart, talk]), true, 'a cron job in an earlier part');
-    assert.equal(await pending([taskPart, talk]), true, 'background work in an earlier part');
+    assert.equal(await pending([taskPart, talk]), true, 'a background helper in an earlier part');
     // One part not readable (gone, or a line about these tools cut short): not known.
     assert.equal(await pending([path.join(dir, 'missing.jsonl'), talk]), null);
     const cut = await write('d.jsonl', [
@@ -770,4 +656,112 @@ test('ScheduleWakeup delaySeconds: a positive number, or digits alone; anything 
   ];
   assert.equal(dueNow(claudeDue(text), NOW), false, '1 min + grace: over');
   assert.equal(dueNow(claudeDue(text), NOW - 8 * MIN), true);
+});
+
+test('claude: a background helper is over only once the office sees it done (its ✓); not collected: not known (#536 review 7)', async () => {
+  const lines = [
+    use(NOW - 30 * MIN, 'ta', 'Agent', { prompt: 'review', run_in_background: true }),
+    result(NOW - 30 * MIN, 'ta', 'Async agent launched successfully. agentId: a1b2c3'),
+  ];
+  const items = claudeDue(lines);
+  assert.deepEqual(items.helpers, ['a1b2c3']);
+  assert.equal(
+    dueNow(items, NOW, () => false),
+    true,
+    'still at it',
+  );
+  assert.equal(
+    dueNow(items, NOW, () => true),
+    false,
+    'its ✓',
+  );
+  assert.equal(
+    dueNow(items, NOW, () => null),
+    null,
+    'not collected',
+  );
+  assert.equal(dueNow(items, NOW), null, 'no one to ask');
+  // Through the adapter: asked by its agent id and the record that started it.
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ao-timers-helper-'));
+  try {
+    const file = path.join(dir, '11111111-2222-3333-4444-555555555555.jsonl');
+    await writeFile(file, lines.map((l) => l + '\n').join(''));
+    const asked: string[] = [];
+    const done = await agentTimers('claude').pending(
+      {
+        nativeId: 'x',
+        sourcePaths: [file],
+        helperDone: (agent, from) => {
+          asked.push(`${agent}@${path.basename(from)}`);
+          return true;
+        },
+      },
+      NOW,
+    );
+    assert.equal(done, false);
+    assert.deepEqual(asked, ['a1b2c3@11111111-2222-3333-4444-555555555555.jsonl']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  // No agent id in its result, or no result yet: due. An error: it never started.
+  const unnamed = [
+    use(NOW - MIN, 'tb', 'Agent', { prompt: 'x', run_in_background: true }),
+    result(NOW - MIN, 'tb', 'launched'),
+  ];
+  assert.equal(
+    dueNow(claudeDue(unnamed), NOW + 30 * 24 * 60 * MIN, () => true),
+    true,
+  );
+  assert.equal(
+    dueNow(
+      claudeDue([use(NOW - MIN, 'tc', 'Agent', { prompt: 'x', run_in_background: true })]),
+      NOW,
+      () => true,
+    ),
+    true,
+  );
+  const failed = [
+    use(NOW - MIN, 'td', 'Agent', { prompt: 'x', run_in_background: true }),
+    result(NOW - MIN, 'td', 'denied', true),
+  ];
+  assert.equal(dueNow(claudeDue(failed), NOW), false);
+  // A helper in the foreground (no run_in_background): over with its own call, never held.
+  const foreground = [
+    use(NOW - MIN, 'te', 'Agent', { prompt: 'x' }),
+    result(NOW - MIN, 'te', 'done. agentId: zz9'),
+  ];
+  assert.equal(dueNow(claudeDue(foreground), NOW), false);
+});
+
+test('claude: a completed notification the person pasted (and asked about) ends nothing (#536 review 7)', () => {
+  const pasted = `What does this mean?\n${notification('a1b2c3', 'completed')}`;
+  const helper = [
+    use(NOW - 30 * MIN, 'ta', 'Agent', { prompt: 'review', run_in_background: true }),
+    result(NOW - 30 * MIN, 'ta', 'Async agent launched successfully. agentId: a1b2c3'),
+    said(NOW - 5 * MIN, pasted),
+  ];
+  // The office does not see the helper done: still due, whatever the talk says.
+  assert.equal(
+    dueNow(claudeDue(helper), NOW, () => false),
+    true,
+  );
+  // Background shells and monitors are not read from the record at all (child processes,
+  // judged by processTree): a pasted notification cannot end those either.
+  const shell = [
+    use(NOW - 30 * MIN, 'tb', 'Bash', { command: 'npm test', run_in_background: true }),
+    result(NOW - 30 * MIN, 'tb', 'Command running in background with ID: b7k2p.'),
+    said(NOW - 5 * MIN, pasted.replace('a1b2c3', 'b7k2p')),
+  ];
+  assert.deepEqual(claudeDue(shell).until, []);
+});
+
+test('background shells and monitors are judged by the process tree: running, it stays awake; gone, so is their work (#536 review 7)', () => {
+  const ROOT = 100;
+  const table = (...rows: string[]) =>
+    [`${ROOT} 1 ${ROOT} /usr/local/bin/claude --resume abc`, ...rows].join('\n');
+  // A background shell (npm test) and a monitor (tail -f) are child processes of the agent.
+  assert.equal(processTree(table(`201 ${ROOT} ${ROOT} /bin/zsh -c npm test`), ROOT), 'busy');
+  assert.equal(processTree(table(`202 ${ROOT} ${ROOT} tail -f /tmp/log`), ROOT), 'busy');
+  // Finished: no process left, nothing holds it.
+  assert.equal(processTree(table(), ROOT), 'quiet');
 });

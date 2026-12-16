@@ -3,7 +3,7 @@ import { EyeOff } from 'lucide-react';
 import { MOODS, type Mood, type Session } from '../shared/types';
 import { helperName, sessionName } from '../shared/office';
 import { stackLead } from '../shared/presentation';
-import { isTeammate } from '../shared/residents';
+import { helperResponded, isTeammate } from '../shared/residents';
 import { Furniture } from './Furniture';
 import { Sprite } from './Sprite';
 import { VeilButton } from './VeilButton';
@@ -38,7 +38,7 @@ export function HelperDesk({
   onVeil?: () => void;
 }) {
   const { t } = useI18n();
-  const responded = s.runtime?.phase === 'responded' && !working;
+  const responded = helperResponded(s, working);
   return (
     <>
       <button
@@ -157,7 +157,7 @@ export function HelperStack({
   }, [open]);
   const calling = (s: Session) => s.status === 'call' || s.status === 'error';
   const lead = stackLead(members, (s) => pose(s).working);
-  const responded = (s: Session) => s.runtime?.phase === 'responded' && !pose(s).working;
+  const responded = (s: Session) => helperResponded(s, pose(s).working);
   const anyCalling = members.some(calling);
   const anyNews = members.some(news);
   // Helpers often share a role (e.g. "explorer"): keep each one's own name next to it.

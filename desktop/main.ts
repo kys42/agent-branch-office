@@ -84,6 +84,8 @@ import {
 } from './wake-send.js';
 import { agentTimers } from './agent-timers.js';
 import { notifyPreferences } from '../src/shared/notify-plan.js';
+import { helperResponded } from '../src/shared/residents.js';
+import { isWorking } from '../src/shared/presentation.js';
 import { BUILTIN_OPTION_KEYS } from '../src/shared/builtin-options.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
 import { RestoreOffer, restoreStep } from './term-restore-resume.js';
@@ -212,6 +214,7 @@ import { TermBuiltin, builtinSupported } from './term-builtin.js';
 import {
   defaultTerminalDeps,
   focusTerminal,
+  cleanInput,
   forgetTerminal,
   hostName,
   useBuiltinTerminals,
@@ -1584,6 +1587,18 @@ function setupBuiltinViews(
   const sleeperStore = new SleepStore(
     sleepFile(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData')),
   );
+  /**
+   * A background helper of a Claude conversation, as collected (its record under the record
+   * that started it: `subagent:<that record's id>:<agent id>`): done once it shows its ✓
+   * (`helperResponded`); not collected: not known (#536 review 7).
+   */
+  const backgroundHelperDone = (agentId: string, file: string, now: number) => {
+    const nativeId = `subagent:${path.basename(file, '.jsonl')}:${agentId}`;
+    const helper = delivery.latest?.sessions.find(
+      (s) => !s.remote && s.provider === 'claude' && s.nativeId === nativeId,
+    );
+    return helper ? helperResponded(helper, isWorking(helper, now)) : null;
+  };
   const sleeper = new TermSleeper({
     prefs: sleepPrefs,
     listing: () => builtin.listing(true),
@@ -1645,6 +1660,8 @@ function setupBuiltinViews(
           sourcePaths: ((s) => s?.sourcePaths ?? (s?.sourcePath ? [s.sourcePath] : undefined))(
             delivery.latest?.sessions.find((s) => s.id === c.id),
           ),
+          // A helper it started in the background: done only as the office shows it (its ✓).
+          helperDone: (agentId, file) => backgroundHelperDone(agentId, file, Date.now()),
         },
         Date.now(),
       ),
@@ -3945,6 +3962,8 @@ function setupIPC() {
           stillAsleep: (record) => sends.stillAsleep(record),
           coming: () => sends.coming(known.id),
           waking: () => sends.waking(known.id),
+          // The transport's own check first: a send that could never go wakes nothing.
+          validate: () => void cleanInput(text, { allowEmpty: images.length > 0 }),
           wake: async (record, stillWanted) => {
             await authorized?.();
             return sends.wake(record, {
