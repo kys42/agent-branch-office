@@ -9,7 +9,13 @@ import {
 import { cardAnchorPoint, mediaSourceWindow } from '../src/shared/card-windows.js';
 import { writeCardFocusLog } from './card-focus-log.js';
 import { quiet } from './quiet.js';
-import { onSpaceChange, readSpaces, spaceGeneration, watchSpaces } from './spaces.js';
+import {
+  onSpaceChange,
+  readActivationSwitchesSpaces,
+  readSpaces,
+  spaceGeneration,
+  watchSpaces,
+} from './spaces.js';
 import { tagWindow } from './window-kinds.js';
 
 /**
@@ -52,6 +58,11 @@ function make() {
   tagWindow(w, 'anchor');
   w.excludedFromShownWindowsMenu = true;
   w.setIgnoreMouseEvents(true);
+  // On one Space only (never `CanJoinAllSpaces`), but allowed onto a full-screen Space too
+  // (`FullScreenAuxiliary`): a terminal in full screen is a Space of its own (#510). Whether macOS
+  // lets an ordinary window join another app's full-screen Space is read from the window server
+  // each time (`activateAnchored`); where it does not, nothing is activated over it.
+  w.setVisibleOnAllWorkspaces(false, { visibleOnFullScreen: true, skipTransformProcessType: true });
   w.on('closed', () => {
     if (anchor === w) anchor = null;
   });
@@ -131,8 +142,10 @@ let owner = 0;
  * screen: the anchor is put there, then the window server is read afresh, and only once it lists
  * the anchor on screen, on the card's display, and `stands()` still holds — and no later placement
  * took the anchor over — is `window` made key and the app activated (`cardAnchorOutcome`). Over
- * another app's full-screen Space an ordinary window cannot join it: nothing is activated then,
- * and the anchor goes.
+ * another app's full-screen Space an ordinary window may not join it: nothing is activated then,
+ * and the anchor goes — unless macOS is set never to switch Spaces on activation
+ * (`readActivationSwitchesSpaces`): then the app is activated without it (`stays`). `activated`:
+ * the app was activated; `anchor`: the anchor it was activated over, if any.
  */
 export async function activateAnchored(window: BrowserWindow, stands: () => boolean) {
   watchCardAnchor();
@@ -140,15 +153,17 @@ export async function activateAnchored(window: BrowserWindow, stands: () => bool
   const token = ++owner;
   const space = spaceGeneration();
   const number = placed ? mediaSourceWindow(placed.anchor.getMediaSourceId()) : null;
-  const listed = placed ? await readSpaces(process.platform, true) : null;
+  const [listed, switches] = await Promise.all([
+    placed ? readSpaces(process.platform, true) : Promise.resolve(null),
+    readActivationSwitchesSpaces(),
+  ]);
   const mine = owner === token;
   const outcome = cardAnchorOutcome({
     stands:
       mine &&
-      !!placed &&
       !window.isDestroyed() &&
       window.isVisible() &&
-      !placed.anchor.isDestroyed() &&
+      (!placed || !placed.anchor.isDestroyed()) &&
       spaceGeneration() === space &&
       stands(),
     listed: !!listed,
@@ -157,14 +172,15 @@ export async function activateAnchored(window: BrowserWindow, stands: () => bool
       number !== null &&
       !!listed?.has(number) &&
       screen.getDisplayMatching(placed.anchor.getBounds()).id === placed.display,
+    stays: !switches,
   });
   if (outcome !== 'anchored') {
     // A later placement owns the anchor now: left to it.
     if (mine) dropCardAnchor();
-    return { outcome, anchor: null };
+    if (outcome !== 'stays') return { outcome, activated: false, anchor: null };
   }
   anchoredAt = { at: Date.now(), space, window: window.id };
   window.focus();
   app.focus({ steal: true });
-  return { outcome, anchor: placed!.anchor };
+  return { outcome, activated: true, anchor: outcome === 'anchored' ? placed!.anchor : null };
 }

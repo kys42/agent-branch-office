@@ -276,7 +276,7 @@ export class QuickSwitchWindow {
     const mark = { foreground: foregroundChanges(), blurs: this.blurs };
     const stands = () =>
       this.window === w && foregroundChanges() === mark.foreground && this.blurs === mark.blurs;
-    void activateAnchored(w, stands).then(({ outcome, anchor }) => {
+    void activateAnchored(w, stands).then(({ outcome, activated }) => {
       if (w.isDestroyed()) return;
       writeCardFocusLog(
         cardFocusLine('anchor', Date.now(), null, {
@@ -287,7 +287,7 @@ export class QuickSwitchWindow {
           awayKinds: cardAwayKinds(others),
         }),
       );
-      if (anchor) w.webContents.focus();
+      if (activated) w.webContents.focus();
     });
   }
   context() {

@@ -460,12 +460,10 @@ export class CardWindows {
   private anchor(e: Entry, attempt: FocusAttempt) {
     // A keyboard choice put away meanwhile no longer stands either (as for `checkFocus`).
     const stands = () => !this.mootReason(e, attempt) && !attempt.ask?.cancelled();
-    attempt.pending = activateAnchored(e.window, stands).then(({ outcome, anchor }) => {
+    attempt.pending = activateAnchored(e.window, stands).then(({ outcome, activated, anchor }) => {
       attempt.pending = undefined;
-      if (anchor) {
-        attempt.activated = true;
-        attempt.anchored = true;
-      }
+      if (activated) attempt.activated = true;
+      if (anchor) attempt.anchored = true;
       if (e.window.isDestroyed()) return;
       writeCardFocusLog(
         cardFocusLine('anchor', Date.now(), null, {
@@ -474,8 +472,8 @@ export class CardWindows {
           ...(attempt.why === 'switch' ? { via: 'switch' as const } : {}),
         }),
       );
-      if (!anchor) return;
-      this.noteAnchor(e, anchor);
+      if (!activated) return;
+      if (anchor) this.noteAnchor(e, anchor);
       e.window.webContents.focus();
     });
   }

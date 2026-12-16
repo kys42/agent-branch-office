@@ -77,21 +77,42 @@ export function cardAnchors(app: { platform: NodeJS.Platform; quiet: boolean; ya
 /**
  * What came of putting the anchor on screen for a card or the quick switch (desktop/card-anchor.ts):
  * `anchored` — the window server lists it on screen (on the Space shown on its display) and the ask
- * still stands, so the app was activated; `moot` — the ask no longer stands; `unread` — the window
- * server could not be read; `elsewhere` — it is not on screen, as over another app's full-screen
- * Space, where an ordinary window cannot go: not activated, since that could leave the full-screen
- * Space for another.
+ * still stands, so the app was activated; `moot` — the ask no longer stands; `stays` — the anchor
+ * is not on screen (or the window server could not be read), but macOS is set never to switch
+ * Spaces when an app is activated (`stays`, `activationSwitchesSpaces`), so the app was activated
+ * anyway; `unread` — the window server could not be read; `elsewhere` — it is not on screen, as
+ * over another app's full-screen Space (#510: a terminal in full screen is a Space of its own),
+ * which an ordinary window of an app that is not active may not join: not activated, since that
+ * could leave the full-screen Space for another.
  */
-export type CardAnchorOutcome = 'anchored' | 'moot' | 'unread' | 'elsewhere';
+export type CardAnchorOutcome = 'anchored' | 'moot' | 'stays' | 'unread' | 'elsewhere';
 
 export function cardAnchorOutcome(anchor: {
   stands: boolean;
   listed: boolean;
   onScreen: boolean;
+  /**
+   * macOS never switches Spaces on activating an app (Desktop & Dock: "When switching to an
+   * application, switch to a Space with open windows for the application" off). Optional: unknown
+   * counts as switching.
+   */
+  stays?: boolean;
 }): CardAnchorOutcome {
   if (!anchor.stands) return 'moot';
-  if (!anchor.listed) return 'unread';
-  return anchor.onScreen ? 'anchored' : 'elsewhere';
+  if (anchor.listed && anchor.onScreen) return 'anchored';
+  if (anchor.stays) return 'stays';
+  return anchor.listed ? 'elsewhere' : 'unread';
+}
+
+/**
+ * Whether macOS switches to a Space with the app's windows when the app is activated, from
+ * `defaults read com.apple.dock workspaces-auto-swoosh` (desktop/spaces.ts): false only when it
+ * read cleanly as off (`0`); unset (the default, an error), unreadable or anything else is on.
+ */
+export function activationSwitchesSpaces(read: { failed: boolean; out: string }) {
+  if (read.failed) return true;
+  const value = read.out.trim().toLowerCase();
+  return !(value === '0' || value === 'false' || value === 'no');
 }
 
 /**

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  activationSwitchesSpaces,
   cardActivation,
   cardAnchorOutcome,
   cardAnchors,
@@ -343,4 +344,26 @@ test('the app is activated over an anchor only once the window server lists it h
   assert.equal(cardAnchorOutcome({ ...ok, onScreen: false }), 'elsewhere');
   assert.equal(cardAnchorOutcome({ ...ok, listed: false, onScreen: false }), 'unread');
   assert.equal(cardAnchorOutcome({ ...ok, stands: false }), 'moot');
+});
+
+test('macOS set never to switch Spaces on activation: activated even with no anchor here', () => {
+  const off = { stands: true, listed: true, onScreen: false, stays: true };
+  // Over a full-screen terminal (#510): the anchor cannot join it, yet nothing can move.
+  assert.equal(cardAnchorOutcome(off), 'stays');
+  assert.equal(cardAnchorOutcome({ ...off, listed: false }), 'stays');
+  // The anchor on screen is still the anchor; an ask that no longer stands is still moot.
+  assert.equal(cardAnchorOutcome({ ...off, onScreen: true }), 'anchored');
+  assert.equal(cardAnchorOutcome({ ...off, stands: false }), 'moot');
+  // Switching on (or unknown): as before.
+  assert.equal(cardAnchorOutcome({ ...off, stays: false }), 'elsewhere');
+});
+
+test('the Space-switch setting is off only when it reads cleanly as off', () => {
+  assert.equal(activationSwitchesSpaces({ failed: false, out: '0\n' }), false);
+  assert.equal(activationSwitchesSpaces({ failed: false, out: 'false' }), false);
+  assert.equal(activationSwitchesSpaces({ failed: false, out: '1\n' }), true);
+  // Unset is the default (on): `defaults read` fails.
+  assert.equal(activationSwitchesSpaces({ failed: true, out: '' }), true);
+  assert.equal(activationSwitchesSpaces({ failed: false, out: '' }), true);
+  assert.equal(activationSwitchesSpaces({ failed: false, out: 'garbage' }), true);
 });

@@ -292,6 +292,9 @@ try {
     // is on another Space (the card anchor of #510, put on this Space, is listed as it would be).
     const officeId = await mw.evaluate((w) => w.id);
     await app.evaluate(({ BrowserWindow }, office) => {
+      // macOS's own setting stood in for too: activating switches Spaces (the default), whatever
+      // the runner has set (desktop/spaces.ts `readActivationSwitchesSpaces`).
+      globalThis.agentOfficeSpacesSwitch = true;
       globalThis.agentOfficeOnScreen = () =>
         BrowserWindow.getAllWindows()
           .filter((w) => w.id !== office && !w.isDestroyed() && w.isVisible())

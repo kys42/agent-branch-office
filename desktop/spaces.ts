@@ -1,5 +1,6 @@
 import { app, BrowserWindow, systemPreferences } from 'electron';
 import { execFile } from 'node:child_process';
+import { activationSwitchesSpaces } from '../src/shared/card-focus.js';
 import {
   mediaSourceWindow,
   onScreenFailure,
@@ -233,4 +234,28 @@ export function readSpaces(platform: NodeJS.Platform = process.platform, fresh =
   });
   reading = { generation: asked, done };
   return done;
+}
+
+/**
+ * macOS: whether activating an app switches to a Space with its windows (Desktop & Dock: "When
+ * switching to an application, switch to a Space with open windows for the application", on by
+ * default), read afresh each time (`activationSwitchesSpaces`): a card's anchor (#510) that cannot
+ * join the Space on screen — another app's full-screen Space — may still activate the app when it
+ * is off. True when it cannot be read. The card smoke stands in for it (`agentOfficeSpacesSwitch`).
+ */
+export function readActivationSwitchesSpaces(
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  if (platform !== 'darwin') return Promise.resolve(true);
+  const stub = (globalThis as { agentOfficeSpacesSwitch?: boolean }).agentOfficeSpacesSwitch;
+  if (typeof stub === 'boolean') return Promise.resolve(stub);
+  return new Promise((resolve) => {
+    execFile(
+      '/usr/bin/defaults',
+      ['read', 'com.apple.dock', 'workspaces-auto-swoosh'],
+      { timeout: 1000 },
+      (error, stdout) =>
+        resolve(activationSwitchesSpaces({ failed: !!error, out: String(stdout) })),
+    );
+  });
 }
