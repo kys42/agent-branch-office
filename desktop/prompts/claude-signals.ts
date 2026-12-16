@@ -152,3 +152,19 @@ export function parseClaudeSignals(text: string, sessionId: string): ClaudeSigna
   }
   return seen ? { open, done } : null;
 }
+
+const SESSION = /"session_id":"([A-Za-z0-9_.:-]{1,200})"/;
+
+/**
+ * The conversations (native ids) whose hooks in this file say a dialog is open now: where to look
+ * closer (`PromptTarget.confirmed`), never an answer by itself.
+ */
+export function signalledConversations(text: string): string[] {
+  const ids = new Set<string>();
+  for (const line of text.split('\n').slice(0, -1))
+    if (line.startsWith(FORMAT)) {
+      const id = line.match(SESSION)?.[1];
+      if (id) ids.add(id);
+    }
+  return [...ids].filter((id) => parseClaudeSignals(text, id)?.open);
+}

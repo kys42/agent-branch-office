@@ -252,6 +252,23 @@ export function claudeTarget(
       const text = await readText(transcript, deps);
       return text === null ? undefined : recordIn(text, callId);
     },
+    ...(hooked && {
+      async confirmed() {
+        const record = once();
+        const callId = (await signals(record))?.open?.callId;
+        if (!callId) return null;
+        const call = (await record())?.open.find((c) => c.id === callId);
+        if (!call) return null;
+        const dialog = parseDialog(
+          await promptHost(live.host, deps)
+            .read()
+            .catch(() => null),
+        );
+        return isDialog(dialog) && claudeCodeDialogs.identify(dialog, [call]).status === 'one'
+          ? { callId, tool: call.tool }
+          : null;
+      },
+    }),
   };
 }
 

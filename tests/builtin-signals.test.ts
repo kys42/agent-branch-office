@@ -13,8 +13,16 @@ import {
   parseDialog,
 } from '../desktop/prompts/index.js';
 import { agentWords, shownWords } from '../desktop/launch/agents.js';
-import { builtinDestination, builtinPlan } from '../desktop/launch/destinations.js';
+import {
+  builtinDestination,
+  builtinEnv,
+  builtinPlan,
+  builtinShellPlan,
+} from '../desktop/launch/destinations.js';
 import { TermBuiltin } from '../desktop/term-builtin.js';
+import { LiveDialogs } from '../desktop/live-dialogs.js';
+import { signalledConversations } from '../desktop/prompts/claude-signals.js';
+import { claudeCodePrompts } from '../desktop/prompts/index.js';
 import { HeadlessScreen } from '../desktop/term-host/screen.js';
 import { SIGNALS_ENV } from '../desktop/terminal-host.js';
 import type { LaunchTarget } from '../desktop/launch/core.js';
@@ -338,6 +346,144 @@ test('The signal file is made when the launch starts, never by a look; only for 
     assert.equal(created.at(-1)!.env[SIGNALS_ENV], undefined);
   }
   assert.equal(files.length, 1);
+});
+
+test('An inherited signal file is never passed on: only the one made for this launch, or none', async () => {
+  // The app itself started from a session of the built-in terminal (its environment names one).
+  const inherited = { PATH: '/usr/bin:/bin', [SIGNALS_ENV]: '/data/term-signals/ao-other.log' };
+  const created: { id: string; env: Record<string, string> }[] = [];
+  const destination = (signals: (id: string) => string | undefined, version = '2.1.348') =>
+    builtinDestination({
+      platform: 'darwin',
+      enabled: () => true,
+      terminals: {
+        create: async (spec) => {
+          created.push(spec as never);
+          return { id: spec.id! } as never;
+        },
+        sessions: async () => ({
+          daemonPid: 1,
+          sessions: created.map((c) => ({ id: c.id }) as never),
+        }),
+      },
+      binary: async () => '/bin/agent',
+      version: async () => version,
+      directory: async () => true,
+      env: inherited,
+      wait: async () => {},
+      newId: () => `ao-${created.length}`,
+      signals,
+    });
+  const started = async (d: ReturnType<typeof destination>, t = target()) => {
+    const probe = await d.probe(t, false);
+    assert.equal(probe.available, true, JSON.stringify(probe));
+    assert.equal(
+      (probe.detail as { spec: { env: Record<string, string> } }).spec.env[SIGNALS_ENV],
+      undefined,
+    );
+    await d.start(t, { probe, hold: () => {} });
+    return created.at(-1)!.env[SIGNALS_ENV];
+  };
+  // Made: its own file.
+  assert.equal(
+    await started(destination((id) => `/data/term-signals/${id}.log`)),
+    '/data/term-signals/ao-0.log',
+  );
+  // Not made (an unwritable folder): none at all, the hooks stay off.
+  assert.equal(await started(destination(() => undefined)), undefined);
+  // Codex, or a Claude older than the hooks: none.
+  assert.equal(
+    await started(
+      destination((id) => `/x/${id}.log`, '0.130.0'),
+      target({ provider: 'codex', sessionId: undefined }),
+    ),
+    undefined,
+  );
+  assert.equal(await started(destination((id) => `/x/${id}.log`, '2.1.347')), undefined);
+  // A plain shell, and the agent's environment without a file of its own.
+  assert.equal(
+    builtinShellPlan('/bin/zsh', '/p', inherited, 'ao-s').spec.env[SIGNALS_ENV],
+    undefined,
+  );
+  assert.equal(builtinEnv(inherited, '/bin/claude', 'claude', 'ao-e')[SIGNALS_ENV], undefined);
+  assert.equal(
+    builtinEnv(inherited, '/bin/claude', 'claude', 'ao-e', '/mine.log')[SIGNALS_ENV],
+    '/mine.log',
+  );
+});
+
+test('The desktop reports confirmed dialogs once per change, by office session, and again after a failure', async () => {
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+  const line = (session: string, event: string, tool?: string, id?: string) =>
+    `v2 "session_id":"${session}" "hook_event_name":"${event}"` +
+    (tool ? ` "tool_name":"${tool}"` : '') +
+    (id ? ` "tool_use_id":"${id}"` : '') +
+    '\n';
+  // One file may hold two conversations (one resumed into another): each is told apart.
+  let file =
+    line(A, 'PreToolUse', 'Bash', 'ta') +
+    line(A, 'PermissionRequest', 'Bash') +
+    line(B, 'PreToolUse', 'Read', 'tb') +
+    line(B, 'PostToolUse', 'Read', 'tb');
+  assert.deepEqual(signalledConversations(file), [A]);
+  assert.deepEqual(signalledConversations(file.slice(0, -1)), [A], 'a half line is no line');
+  const looked: string[] = [];
+  let screen: string | null = 'ta';
+  const target = (nativeId: string) =>
+    ({
+      confirmed: async () => {
+        looked.push(nativeId);
+        return screen ? { callId: screen, tool: 'Bash' } : null;
+      },
+    }) as never;
+  const reports: unknown[][] = [];
+  let fail = false;
+  let now = 100;
+  const dialogs = new LiveDialogs({
+    sessions: async () => ['ao-1', 'ao-gone'],
+    signals: async (id) => (id === 'ao-1' ? file : null),
+    adapters: () => [
+      {
+        provider: 'claude',
+        adapter: { ...claudeCodePrompts, target: async (s) => target(s.nativeId) },
+      },
+      // An agent that tells nothing is never asked.
+      {
+        provider: 'codex',
+        adapter: { ...claudeCodePrompts, signalled: undefined, target: async () => assert.fail() },
+      },
+    ],
+    conversation: async (provider, nativeId) =>
+      provider === 'claude' && nativeId === A
+        ? { id: 'claude:a', provider, nativeId, sourcePath: '/a.jsonl' }
+        : null,
+    report: async (list) => {
+      if (fail) throw new Error('collector restarting');
+      reports.push(list);
+    },
+    now: () => now,
+  });
+  const open = [{ sessionId: 'claude:a', callId: 'ta', tool: 'Bash', at: 100 }];
+  assert.deepEqual(await dialogs.look(), open);
+  now = 200;
+  // Looked again: the same dialog keeps its first time, and nothing new is sent.
+  assert.deepEqual(await dialogs.look(), open);
+  assert.deepEqual(reports, [open]);
+  // Closed on screen while the report fails: sent on the next look.
+  screen = null;
+  fail = true;
+  await assert.rejects(dialogs.look());
+  fail = false;
+  assert.deepEqual(await dialogs.look(), []);
+  assert.deepEqual(reports, [open, []]);
+  // Its answer told (PostToolUse): not even looked at.
+  screen = 'ta';
+  file += line(A, 'PostToolUse', 'Bash', 'ta');
+  looked.length = 0;
+  assert.deepEqual(await dialogs.look(), []);
+  assert.deepEqual(looked, []);
+  assert.equal(reports.length, 2);
 });
 
 test('The end-session dialog and the tooltips show the hooks by name, from any argv', () => {

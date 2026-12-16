@@ -323,13 +323,15 @@ export function builtinEnv(
 
 /**
  * The environment of any built-in terminal session, an agent's or a plain shell's: Agent
- * Office's own as for a terminal (no inherited tmux or Orca terminal, a UTF-8 locale, xterm
- * colours) and the session's own marker for the terminal lookup.
+ * Office's own as for a terminal (no inherited tmux or Orca terminal, no inherited signal file,
+ * a UTF-8 locale, xterm colours) and the session's own marker for the terminal lookup.
  */
 export function builtinShellEnv(base: NodeJS.ProcessEnv, id: string): Record<string, string> {
   const env = shellEnv(base);
   delete env.ORCA_TERMINAL_HANDLE;
   delete env.ORCA_TAB_ID;
+  // Another session's signal file (the app started from one): only this launch's own is set.
+  delete env[SIGNALS_ENV];
   env[TERM_SESSION_ENV] = id;
   env.AGENT_OFFICE_TERM_HOST = String(TERM_HOST_PROTOCOL);
   const out: Record<string, string> = {};

@@ -27,6 +27,7 @@ import {
   type QuestionForm,
 } from '../desktop/prompts/index.js';
 import { answerRequest, inspectPrompt } from '../desktop/answers.js';
+import { throughOffice } from './fixtures/office-dialog.js';
 import { CLAUDE_SIGNAL_SETTINGS } from '../desktop/prompts/claude-signals.js';
 import { SIGNALS_ENV } from '../desktop/terminal-host.js';
 import type { LiveTerminal, RunOptions } from '../desktop/terminals.js';
@@ -1785,6 +1786,81 @@ test('Hooks: the open dialog is waiting even while the record says busy; tmux wi
   const plain = await answer(ONE, [{ options: [1] }], () => {}, { host: 'tmux', status: busy });
   assert.equal(plain.view.status === 'unavailable' && plain.view.reason, 'not-waiting');
   assert.deepEqual(plain.form.keys, []);
+});
+
+test('#537: a busy session whose hooks and screen agree on four questions gets its card, and the answer goes in', async () => {
+  // The record says busy (a teammate runs); the hooks drew the question form and the screen shows it.
+  const busy = () => 'busy';
+  const records = [
+    promptRecord('please'),
+    usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input: FOUR }]),
+  ];
+  const answers = [
+    { options: [1] },
+    { options: [0, 2] },
+    { other: '운영 채널과 담당자 둘 다' },
+    { options: [0] },
+  ];
+  const form = new Form348(FOUR.questions);
+  const h = await harness(form, FOUR, { host: 'builtin', hooks: askHooks, status: busy });
+  try {
+    const signals = askHooks(form)
+      .map((l) => `${l}\n`)
+      .join('');
+    const o = await throughOffice(h.target, records, signals);
+    // A question is a request in the transcript already; the hooks confirm it is drawn now.
+    assert.equal(o.asked.before?.callId, 'toolu_q');
+    assert.deepEqual(
+      o.list.map((c) => [c.sessionId, c.callId, c.tool]),
+      [[o.before.id, 'toolu_q', 'AskUserQuestion']],
+    );
+    assert.equal(o.after.observedStatus, 'call');
+    assert.equal(o.state.after, 'attention', 'the card is drawn');
+    const asked = o.asked.after!;
+    assert.equal(asked.callId, 'toolu_q');
+    assert.equal(asked.request.kind === 'question' && asked.request.questions.length, 4);
+    // What office:prompt and office:answer do with it: ready, and the call's own keys.
+    const view = await inspectPrompt(claudeCodePrompts, asked, h.target, 'on');
+    assert.equal(view.status, 'ready');
+    const result = await answerRequest(claudeCodePrompts, asked, h.target, {
+      eventId: asked.id,
+      kind: 'question',
+      callId: 'toolu_q',
+      answers,
+    });
+    assert.match(message(result), /에서 답했어요/);
+    assert.deepEqual(typedKeys(form), ['2', '1', '3', 'Right', '3', 'type', 'Enter', '1', '1']);
+    assert.deepEqual(form.recorded, {
+      [DEPLOY.question]: '한 번에 배포',
+      [CHECKS.question]: '단위 테스트, 보안 점검 (Recommended)',
+      [CHANNEL.question]: '운영 채널과 담당자 둘 다',
+      [OWNER.question]: '백엔드 당번 (Recommended)',
+    });
+    // Answered: the hooks' PostToolUse closes it, nothing is reported open any more.
+    const again = await throughOffice(
+      h.target,
+      records,
+      askHooks(form)
+        .map((l) => `${l}\n`)
+        .join(''),
+    );
+    assert.deepEqual(again.list, []);
+  } finally {
+    await h.done();
+  }
+  // Without hooks (tmux): nothing is told, the session is as the transcript and record say.
+  const plain = new Form348(FOUR.questions);
+  const t = await harness(plain, FOUR, { host: 'tmux', status: busy });
+  try {
+    const o = await throughOffice(t.target, records, null);
+    assert.deepEqual(o.list, []);
+    assert.equal(o.after, o.before);
+    const view = await inspectPrompt(claudeCodePrompts, o.asked.after!, t.target, 'on');
+    assert.equal(view.status === 'unavailable' && view.reason, 'not-waiting');
+    assert.deepEqual(plain.keys, []);
+  } finally {
+    await t.done();
+  }
 });
 
 test('Hooks that tell nothing for sure leave it to the screen and the transcript, as without them', async () => {

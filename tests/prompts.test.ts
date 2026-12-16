@@ -22,6 +22,7 @@ import {
   withoutSidePane,
 } from '../desktop/prompts/index.js';
 import { answerRequest, decodeSetting, inspectPrompt } from '../desktop/answers.js';
+import { throughOffice } from './fixtures/office-dialog.js';
 import type { LiveTerminal, RunOptions } from '../desktop/terminals.js';
 import { OfficeService } from '../server/service.js';
 import type { AskingEvent } from '../src/shared/requests.js';
@@ -1828,6 +1829,103 @@ test('Hooks: a lost line never makes another waiting call the dialog’s — the
   });
   assert.equal((whole.result as { status: string }).status, 'answered');
   assert.deepEqual(whole.sim.answer, { choice: '1' });
+});
+
+test('#537: a busy session whose hooks and screen agree on a permission or a plan gets its card, and the answer goes in', async () => {
+  const busy = () => 'busy';
+  const cases = [
+    {
+      request: BASH,
+      shown: { kind: 'bash', command: 'echo hi > hello.txt' } as Shown,
+      call: bashCall('echo hi > hello.txt'),
+      choice: { number: 1, label: 'Yes' },
+      picked: '1',
+    },
+    {
+      request: PLAN,
+      shown: { kind: 'plan', plan: PLAN_INPUT.plan } as Shown,
+      call: planCall,
+      choice: { number: 2, label: 'Yes, manually approve edits' },
+      picked: '2',
+    },
+  ];
+  for (const c of cases) {
+    const tool = c.call.name;
+    const hooks = (sim: Claude) => [
+      hookLine('UserPromptSubmit'),
+      hookLine('PreToolUse', tool, 'toolu_q'),
+      hookLine('PermissionRequest', tool),
+      ...(sim.closed ? [hookLine('PostToolUse', tool, 'toolu_q')] : []),
+    ];
+    const records = [prompt('please'), uses([c.call])];
+    const text = (sim: Claude) => hooks(sim).join('\n') + '\n';
+    const sim = new Claude(c.shown);
+    const h = await harness(sim, { host: 'builtin', status: busy, calls: [c.call], hooks });
+    try {
+      const o = await throughOffice(h.target, records, text(sim));
+      if (tool === 'Bash') {
+        // The transcript alone: a command at work, no request: no card, nothing to answer.
+        assert.equal(o.asked.before, undefined);
+        assert.notEqual(o.state.before, 'attention');
+      }
+      assert.deepEqual(
+        o.list.map((x) => [x.callId, x.tool]),
+        [['toolu_q', tool]],
+        tool,
+      );
+      assert.equal(o.after.observedStatus, 'call', tool);
+      assert.equal(o.state.after, 'attention', tool);
+      const asked = o.asked.after!;
+      assert.equal(asked.callId, 'toolu_q', tool);
+      assert.deepEqual(asked.request, tool === 'Bash' ? BASH : asked.request);
+      assert.equal(asked.request.kind, c.request.kind, tool);
+      const view = await inspectPrompt(claudeCodePrompts, asked, h.target, 'on');
+      assert.equal(view.status, 'ready', tool);
+      const result = await answerRequest(claudeCodePrompts, asked, h.target, {
+        eventId: asked.id,
+        kind: asked.request.kind,
+        callId: 'toolu_q',
+        ...c.choice,
+      } as never);
+      assert.equal((result as { status: string }).status, 'answered', tool);
+      assert.deepEqual(sim.answer, { choice: c.picked }, tool);
+      assert.deepEqual((await throughOffice(h.target, records, text(sim))).list, [], tool);
+    } finally {
+      await h.done();
+    }
+  }
+  // The hooks name a Read the person allowed (it still runs) while the screen shows the Bash
+  // dialog: not confirmed, nothing changes (the screen and the transcript decide as before).
+  const bash = bashCall('echo hi > hello.txt');
+  const read = { id: 'toolu_read', name: 'Read', input: { file_path: '/p/big.log' } };
+  const other = new Claude({ kind: 'bash', command: 'echo hi > hello.txt' });
+  const hooks = () => [
+    hookLine('PreToolUse', 'Read', 'toolu_read'),
+    hookLine('PermissionRequest', 'Read'),
+  ];
+  const m = await harness(other, { host: 'builtin', status: busy, calls: [read, bash], hooks });
+  try {
+    const o = await throughOffice(
+      m.target,
+      [prompt('please'), uses([read, bash])],
+      hooks().join('\n') + '\n',
+    );
+    assert.deepEqual(o.list, []);
+    assert.equal(o.after, o.before);
+  } finally {
+    await m.done();
+  }
+  // No hooks (tmux): nothing told; a busy command is no request, as before.
+  const plain = new Claude({ kind: 'bash', command: 'echo hi > hello.txt' });
+  const t = await harness(plain, { host: 'tmux', status: busy, calls: [bash] });
+  try {
+    const o = await throughOffice(t.target, [prompt('please'), uses([bash])], null);
+    assert.deepEqual(o.list, []);
+    assert.equal(o.asked.after, undefined);
+    assert.equal(plain.answer, null);
+  } finally {
+    await t.done();
+  }
 });
 
 test('Hooks: the call they name is offered alone only when the dialog on screen is its own', async () => {

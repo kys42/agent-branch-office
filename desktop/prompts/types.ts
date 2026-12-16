@@ -87,6 +87,18 @@ export interface PromptTarget {
    * it yet (or cannot be read).
    */
   resultOf?(callId: string): Promise<unknown>;
+  /**
+   * The open call whose dialog the session's own signals name and its screen shows now (#537),
+   * null when they do not both say so. The office takes it as calling about that call, whatever
+   * the agent's record says (desktop/live-dialogs.ts). Absent: a host without signals.
+   */
+  confirmed?(): Promise<ConfirmedCall | null>;
+}
+
+/** A call whose dialog is open for sure (`PromptTarget.confirmed`). */
+export interface ConfirmedCall {
+  callId: string;
+  tool: string;
 }
 
 /** One numbered row of a dialog, as drawn. */
@@ -257,6 +269,11 @@ export interface PromptAdapter {
   answers(host: PromptHost['kind']): ReadonlySet<InputRequest['kind']>;
   /** The live session to answer in, or null (none found, or this agent has none). */
   target(session: SessionIdentity, fresh: boolean): Promise<PromptTarget | null>;
+  /**
+   * The conversations (native ids) whose own signals (`HostIO.signals`, a session's text) say a
+   * dialog is open now: worth a closer look (`PromptTarget.confirmed`). Absent: none told.
+   */
+  signalled?(signals: string): string[];
   inspect(host: PromptHost): Promise<DialogState>;
   /** Which of the open calls the dialog is about (exact, see Identified). */
   identify(dialog: Dialog, calls: readonly OpenCall[]): Identified;

@@ -1,6 +1,7 @@
 import type { InputRequest, Provider } from '../../src/shared/types.js';
 import { claudeCodeDialogs } from './claude-code.js';
 import { findClaudeTarget } from './claude-target.js';
+import { signalledConversations } from './claude-signals.js';
 import type { PromptAdapter } from './types.js';
 
 export {
@@ -54,6 +55,7 @@ export const claudeCodePrompts: PromptAdapter = {
   ...claudeCodeDialogs,
   answers: () => ALL,
   target: findClaudeTarget,
+  signalled: signalledConversations,
 };
 
 /**

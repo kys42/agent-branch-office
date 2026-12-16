@@ -10,6 +10,7 @@ import { parseRecords } from '../server/adapters/normalize.js';
 import { readClaudeProcessesCached, type ClaudeLiveDeps } from '../server/adapters/claude-live.js';
 import type { Session, Snapshot } from '../src/shared/types.js';
 import { applyPatch, type SnapshotPatch } from '../src/shared/snapshot-patch.js';
+import { openRequest } from '../src/shared/requests.js';
 
 const START = 'Tue Oct  6 13:05:12 2026';
 const iso = (at: number) => new Date(at).toISOString();
@@ -55,6 +56,14 @@ const final = (id: string, at: number, text: string) =>
     },
   });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const toolResult = (id: string, at: number, tool: string) =>
+  line({
+    type: 'user',
+    sessionId: id,
+    uuid: `r-${at}`,
+    timestamp: iso(at),
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tool, content: 'ok' }] },
+  });
 
 /** A fake process table: every pid in `alive` started at START. */
 const liveDeps = (sessionsDir: string, alive: number[]): ClaudeLiveDeps => ({
@@ -709,6 +718,53 @@ test('Closing the collector writes what the hot path staged', async () => {
     }
   } finally {
     await rm(o.temp, { recursive: true, force: true });
+  }
+});
+
+test('#537: a dialog the desktop confirmed shows a busy colleague calling, its request answerable', async () => {
+  const o = await office();
+  const id = sid(23);
+  const now = Date.now();
+  try {
+    await writeFile(
+      o.file(id),
+      user(id, now - 5000, '테스트 돌려 줘') + progress(id, now - 4000, '돌립니다', 'toolu_bash'),
+    );
+    // The process is busy (a teammate runs): its record never says waiting.
+    await writeFile(path.join(o.sessionsDir, '4242.json'), processRecord(4242, id));
+    o.service.live = liveDeps(o.sessionsDir, [4242]);
+    await o.service.refresh();
+    const office = o.stored(id).id;
+    assert.equal(o.stored(id).status, 'work');
+    assert.equal(openRequest(o.stored(id)), undefined, 'no card, office:answer refuses');
+
+    const dialog = { sessionId: office, callId: 'toolu_bash', tool: 'Bash', at: now - 3000 };
+    assert.equal(await o.service.call('confirmedDialogs', [[dialog]]), true);
+    assert.equal(await o.service.call('confirmedDialogs', [[dialog]]), false, 'the same: no news');
+    await o.service.hotTick();
+    assert.equal(o.stored(id).status, 'call', 'shown on the hot path');
+    const detail = (await o.service.call('detail', [office])) as Session;
+    assert.deepEqual(openRequest(detail)?.request, { kind: 'permission', tool: 'Bash' });
+    assert.equal(openRequest(detail)?.callId, 'toolu_bash');
+    const called = o.stored(id).revision;
+    await o.service.refresh();
+    assert.equal(o.stored(id).revision, called, 'the full pass agrees');
+
+    // Closed (answered on the terminal): no longer reported, the colleague is at work again.
+    await o.service.call('confirmedDialogs', [[]]);
+    await o.service.hotTick();
+    assert.equal(o.stored(id).status, 'work');
+    assert.equal(openRequest(o.stored(id)), undefined);
+
+    // A call the transcript already has the result of is not open, whatever is reported.
+    await appendFile(o.file(id), toolResult(id, Date.now(), 'toolu_bash'));
+    await o.service.call('confirmedDialogs', [[{ ...dialog, at: now - 1000 }]]);
+    await o.service.hotTick();
+    assert.notEqual(o.stored(id).status, 'call');
+    // Nothing the office does not know, nothing malformed.
+    await assert.rejects(o.service.call('confirmedDialogs', [[{ sessionId: office }]]));
+  } finally {
+    await o.done();
   }
 });
 

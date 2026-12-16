@@ -2,11 +2,10 @@ import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { OfficeEvent, Session } from '../../src/shared/types.js';
-import { summarizeActivity } from '../../src/shared/activity.js';
-import { deriveState, runtimeObservation } from '../../src/shared/runtime.js';
-import { CANONICAL, canonical } from '../../src/shared/canonical.js';
+import { canonical } from '../../src/shared/canonical.js';
 import { isResultOf } from '../../src/shared/notices.js';
-import { hash, PLAN_APPROVAL_TOOL } from './normalize.js';
+import { PLAN_APPROVAL_TOOL } from './normalize.js';
+import { callingAbout } from './live-dialog.js';
 
 /*
  * Live Claude Code process state: `<claude config>/sessions/<pid>.json`, written by every
@@ -452,11 +451,6 @@ export function applyLiveWait(s: Session, live: ClaudeProcess, now = Date.now())
   if (!since || s.events.some((e) => e.kind !== 'tool' && e.at > since)) return null;
   const target = pendingToolIndex(s.events);
   const pending = target >= 0 ? s.events[target] : undefined;
-  // The pending call is what the prompt asks about: the same attention notice as a question.
-  const events =
-    pending && pending.intent !== 'request-input'
-      ? s.events.map((e, i) => (i === target ? { ...e, intent: 'request-input' as const } : e))
-      : s.events;
   const t = canonical().server.reason;
   const reason =
     pending && PLAN_APPROVAL_TOOL.test(pending.tool ?? '')
@@ -464,18 +458,6 @@ export function applyLiveWait(s: Session, live: ClaudeProcess, now = Date.now())
       : /permission/i.test(live.waitingFor ?? '')
         ? t.permissionPrompt
         : t.liveWaiting;
-  const state = deriveState('call', s.updatedAt, now, false, undefined, undefined, CANONICAL);
-  const activity = summarizeActivity(events, 'call', s.updatedAt, CANONICAL);
-  return {
-    ...s,
-    events,
-    status: state.status,
-    observedStatus: 'call',
-    runtime: runtimeObservation('call', Math.max(s.updatedAt, since), reason),
-    statusEvidence: state.reason ? 'derived' : 'observed',
-    statusReason: state.reason ?? reason,
-    activity,
-    action: activity.text,
-    revision: hash(`${s.revision}:live-wait:${live.pid}:${since}:${reason}:${pending?.id ?? ''}`),
-  };
+  // The pending call is what the prompt asks about: the same attention notice as a question.
+  return callingAbout(s, target, reason, since, `live-wait:${live.pid}`, now);
 }
