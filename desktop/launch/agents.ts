@@ -4,7 +4,6 @@ import { m } from '../../src/shared/i18n/index.js';
 import type { LaunchDestinationId, LaunchKind } from '../../src/shared/launch.js';
 import type { Provider } from '../../src/shared/types.js';
 import { antigravityReadOnly } from '../../src/shared/antigravity.js';
-import { CLAUDE_SIGNAL_SETTINGS, CLAUDE_SIGNALS_SINCE } from '../prompts/claude-signals.js';
 
 /**
  * How each agent is started, shared by every destination (tmux, Orca, Terminal.app, a copied
@@ -158,12 +157,7 @@ export const AGENT_LAUNCH: Record<Provider, AgentLauncher> = {
     at: {
       tmux: [{ words: ['--teammate-mode', 'in-process'], since: '2.1.16' }],
       // The built-in terminal (#401) holds one conversation per session, like the app's tmux.
-      // Its sessions also get hooks of their own (#513, desktop/prompts/claude-signals.ts): which
-      // dialog is open and which call got its answer, told rather than guessed from the screen.
-      builtin: [
-        { words: ['--teammate-mode', 'in-process'], since: '2.1.16' },
-        { words: ['--settings', CLAUDE_SIGNAL_SETTINGS], since: CLAUDE_SIGNALS_SINCE },
-      ],
+      builtin: [{ words: ['--teammate-mode', 'in-process'], since: '2.1.16' }],
     },
     newSessionId: () => randomUUID(),
     // Its updater: "Restart to update", "restart Claude Code to apply the update".

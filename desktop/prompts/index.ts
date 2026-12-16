@@ -12,7 +12,6 @@ export {
 } from './claude-code.js';
 export {
   claudeTarget,
-  signalledTarget,
   openCallsIn,
   recordIn,
   resultIn,
@@ -26,12 +25,6 @@ export {
   shownQuestion,
   squash,
 } from './claude-question.js';
-export {
-  CLAUDE_SIGNAL_SETTINGS,
-  CLAUDE_SIGNALS_SINCE,
-  parseClaudeSignals,
-  type ClaudeSignals,
-} from './claude-signals.js';
 export * from './types.js';
 
 const ALL: ReadonlySet<InputRequest['kind']> = new Set(['question', 'plan', 'permission']);
