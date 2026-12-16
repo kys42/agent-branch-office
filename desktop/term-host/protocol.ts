@@ -171,6 +171,11 @@ export interface ScreenRead {
   alternate: boolean;
   /** The window title the program set (OSC 0/2); '' when it set none. */
   title: string;
+  /**
+   * Per row: the cells `lines[row]` spans (a wide character counts two, its second cell adds no
+   * character to the text). Absent from a daemon older than this field (#513).
+   */
+  spans?: number[];
 }
 
 export interface AttachResult extends ScreenRestore {

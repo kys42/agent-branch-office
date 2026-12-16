@@ -8,7 +8,7 @@ import { parseStyledScreen } from '../desktop/composer/index.js';
 import {
   callShows,
   claudeCodePrompts,
-  claudeTarget,
+  signalledTarget,
   openCallsIn,
   parseDialog,
   promptsFor,
@@ -783,7 +783,9 @@ const SOCKET = '/private/tmp/tmux-501/default';
 const ORCA = 'term_205af179-74b5-4973-9cd8-0fb07bf63fa9';
 
 interface Harness {
-  host?: 'tmux' | 'orca';
+  host?: 'tmux' | 'orca' | 'builtin';
+  /** The built-in session's hook lines (#513); absent: a host without signals. */
+  hooks?: (sim: Claude) => string[];
   fg?: () => string;
   status?: () => string;
   /** The open calls the transcript holds (the asked one is `toolu_q`). */
@@ -829,6 +831,28 @@ async function harness(sim: Claude, options: Harness = {}) {
         uses(options.calls ?? []),
         ...(sim.closed && !options.noResult ? [result('toolu_q')] : []),
       ]),
+    builtin: {
+      sessions: async () => null,
+      screen: async () => {
+        const lines = screen().split('\n');
+        return {
+          lines,
+          faint: lines.map(() => []),
+          cols: 120,
+          rows: 40,
+          cursor: { x: 0, y: 0 },
+          alternate: false,
+        } as never;
+      },
+      write: async (_session: string, data: string) => {
+        const names: Record<string, string> = { '\x1b[A': 'Up', '\x1b[B': 'Down', '\r': 'Enter' };
+        const keys = data.match(/\x1b\[[ABCD]|./gs) ?? [];
+        calls.push(['builtin', 'send-keys', '-t', '%b', ...keys.map((k) => names[k] ?? k)]);
+        for (const key of keys) sim.key(names[key] ?? key);
+        await writeFile(path.join(dir, '4242.json'), record());
+      },
+      ...(options.hooks && { signals: async () => options.hooks!(sim).join('\n') + '\n' }),
+    } as never,
     run: async (file: string, args: string[], run?: RunOptions) => {
       calls.push([file, ...args]);
       await writeFile(path.join(dir, '4242.json'), record());
@@ -876,13 +900,21 @@ async function harness(sim: Claude, options: Harness = {}) {
     },
   };
   const live: LiveTerminal = {
-    process: { pid: 4242, sessionId: SID, procStart: START, status: 'waiting', updatedAt: 1000 },
+    process: {
+      pid: 4242,
+      sessionId: SID,
+      procStart: START,
+      status: options.status?.() ?? 'waiting',
+      updatedAt: 1000,
+    },
     host:
       options.host === 'orca'
         ? { kind: 'orca', handle: ORCA, title: 'claude' }
-        : { kind: 'tmux', socket: SOCKET, pane: '%3', label: 'work:1.0' },
+        : options.host === 'builtin'
+          ? { kind: 'builtin', session: 'ao-b1', label: 'agent-office' }
+          : { kind: 'tmux', socket: SOCKET, pane: '%3', label: 'work:1.0' },
   };
-  const target = claudeTarget(live, '/tmp/x.jsonl', deps);
+  const target = await signalledTarget(live, '/tmp/x.jsonl', deps);
   return { target, calls, done: () => rm(dir, { recursive: true, force: true }) };
 }
 
@@ -1701,3 +1733,78 @@ const TWO_PREVIEWS = {
   ],
 };
 const TWO_SHOWN = shownQuestions(TWO_PREVIEWS as { questions: Question[] });
+
+// ── Signals: the built-in terminal's own hooks (#513) ─────────────────────────────────────────
+
+/** A signal line as the hook command writes it (the measured order of the pairs). */
+const hookLine = (event: string, tool?: string, id?: string) =>
+  `v1 "session_id":"${SID}" "hook_event_name":"${event}"` +
+  (tool ? ` "tool_name":"${tool}"` : '') +
+  (id ? ` "tool_use_id":"${id}"` : '') +
+  ' ';
+
+test('Hooks: plan approval and a permission answered while the record says busy (a teammate runs)', async () => {
+  const opened = (tool: string) => (sim: Claude) => [
+    hookLine('PreToolUse', tool, 'toolu_q'),
+    hookLine('PermissionRequest', tool),
+    ...(sim.closed ? [hookLine('PostToolUse', tool, 'toolu_q')] : []),
+  ];
+  const busy = { host: 'builtin' as const, status: () => 'busy' };
+  const plan = await answer(
+    PLAN,
+    { kind: 'plan', plan: PLAN_INPUT.plan },
+    [planCall],
+    { number: 2, label: 'Yes, manually approve edits' },
+    () => {},
+    { ...busy, hooks: opened('ExitPlanMode') },
+  );
+  assert.equal((plan.result as { status: string }).status, 'answered');
+  assert.deepEqual(keysOf(plan.calls), ['Down', 'Enter']);
+  const bash: Shown = { kind: 'bash', command: 'echo hi > hello.txt' };
+  const yes = await answer(
+    BASH,
+    bash,
+    [bashCall('echo hi > hello.txt')],
+    { number: 1, label: 'Yes' },
+    () => {},
+    {
+      ...busy,
+      hooks: opened('Bash'),
+    },
+  );
+  assert.equal((yes.result as { status: string }).status, 'answered');
+  assert.deepEqual(yes.sim.answer, { choice: '1' });
+  // The same without hooks: not waiting, nothing pressed.
+  const plain = await answer(
+    BASH,
+    bash,
+    [bashCall('echo hi > hello.txt')],
+    { number: 1, label: 'Yes' },
+    () => {},
+    busy,
+  );
+  assert.ok(plain.result instanceof Error);
+  assert.equal(plain.sim.keys.length, 0);
+});
+
+test('Hooks: two open calls of the same command are told apart by which one already ran', async () => {
+  const shown: Shown = { kind: 'bash', command: 'ls' };
+  const calls = [bashCall('ls'), bashCall('ls', 'toolu_twin')];
+  const yes = { number: 1, label: 'Yes' };
+  // The twin ran (its PostToolUse came) before the transcript wrote its result: the open one is q.
+  const told = await answer(BASH, shown, calls, yes, () => {}, {
+    host: 'builtin',
+    hooks: () => [
+      hookLine('PreToolUse', 'Bash', 'toolu_twin'),
+      hookLine('PostToolUse', 'Bash', 'toolu_twin'),
+      hookLine('PreToolUse', 'Bash', 'toolu_q'),
+      hookLine('PermissionRequest', 'Bash'),
+    ],
+  });
+  assert.equal((told.result as { status: string }).status, 'answered');
+  assert.deepEqual(told.sim.answer, { choice: '1' });
+  // Without hooks the screen alone cannot tell them: refused, nothing pressed.
+  const plain = await answer(BASH, shown, calls, yes, () => {}, { host: 'builtin' });
+  assert.ok(plain.result instanceof Error);
+  assert.equal(plain.sim.keys.length, 0);
+});

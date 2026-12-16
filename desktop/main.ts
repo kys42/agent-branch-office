@@ -2820,6 +2820,13 @@ function setupIPC() {
     version: daemonVersion(),
   });
   useBuiltinTerminals(builtinTerminals);
+  // Signal files of sessions long gone (#513): looked at once, a minute after start.
+  setTimeout(() => {
+    builtinTerminals
+      .sessions(true)
+      .then((list) => builtinTerminals.pruneSignals(new Set(list?.sessions.map((s) => s.id))))
+      .catch(() => undefined);
+  }, 60_000).unref();
   // Its sessions keep running in the daemon: only this app's connection ends.
   app.on('before-quit', () => builtinTerminals.close());
   const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended, options) =>
@@ -2847,6 +2854,14 @@ function setupIPC() {
               : async (options) => (await dialog.showMessageBox(options)).response,
           ),
         diagnose: async (id) => (await daemonControl?.launchMessage(id)) ?? null,
+        // Its agent's own hooks tell the cards which dialog is open (#513); none if unwritable.
+        signals: (id) => {
+          try {
+            return builtinTerminals.signalsFile(id);
+          } catch {
+            return undefined;
+          }
+        },
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).
