@@ -76,7 +76,7 @@ export const desktop: Messages['desktop'] = {
       gone: '잠든 기록이 사라졌어요.',
       cancelled: '보내기 요청이 끊겼어요.',
       failed: '깨우기가 취소됐어요.',
-      'not-ready': '깨우기가 취소됐어요.',
+      'not-ready': '요청 시간 안에 깨우지 못했어요.',
     },
     background: (command) =>
       `백그라운드에서 도는 Claude 세션이라 보여 주는 터미널을 확인하지 못했어요. 터미널에서 ${command}로 연 뒤 보내 주세요.`,

@@ -641,8 +641,17 @@ test('the one-time word that sleeping is on by default shows when the manager op
       '쉬는 내장 세션을 30분 뒤 재워요 · 터미널 관리 창 ⚙에서 끌 수 있어요. 보내면 다시 깨워서 전달해요.';
   });
   await setup(page);
-  await expect(page.getByText('쉬는 내장 세션을 30분 뒤 재워요', { exact: false })).toBeVisible();
+  const notice = page.getByRole('note');
+  await expect(notice).toContainText('쉬는 내장 세션을 30분 뒤 재워요');
   expect(await page.evaluate(() => (window as any).notices)).toBe(1);
+  // Choosing sessions (its passing notes cleared each time) leaves it be (#536 review 2).
+  await list(page).locator('li[data-term-session="ao-4"]').click();
+  await expect(page.locator('.xterm-rows')).toBeVisible();
+  await list(page).locator('li[data-term-session="ao-1"]').click();
+  await expect(notice).toContainText('쉬는 내장 세션을 30분 뒤 재워요');
+  // Kept until the person closes it.
+  await notice.getByRole('button', { name: '닫기' }).click();
+  await expect(page.getByRole('note')).toHaveCount(0);
 });
 
 test('⚙ with the built-in terminal off: says so, only the text size and theme', async ({

@@ -151,20 +151,26 @@ export async function wakeAndSend(
     deps.hidden() ? 'hidden' : !deps.enabled() ? 'off' : cancelled() ? 'cancelled' : null;
   const first = stop();
   if (first) throw new WakeSendError(first);
+  // The whole of it (unattended): fixed before the wake, so a wake still queued past it starts
+  // nothing (its request is over by then).
+  const endsBy = deps.totalMs === undefined ? Infinity : started + deps.totalMs;
   let woke = false;
   if (record)
     try {
-      await deps.wake(record, () => stop() === null && deps.stillAsleep(record));
+      await deps.wake(record, () => stop() === null && now() < endsBy && deps.stillAsleep(record));
       woke = true;
     } catch (error) {
       if (error instanceof LaunchWithdrawnError)
-        throw new WakeSendError(stop() ?? 'gone', undefined, true);
+        throw new WakeSendError(
+          stop() ?? (now() >= endsBy ? 'not-ready' : 'gone'),
+          undefined,
+          true,
+        );
       // Being woken already, or awake just now: that wake is waited for like this one.
       if (!(error instanceof SleepError) || (error.code !== 'waking' && error.code !== 'gone'))
         throw new WakeSendError('failed', (error as Error)?.message || String(error));
     }
-  const readyBy = now() + (deps.readyMs ?? WAKE_SEND_READY_MS);
-  const deadline = deps.totalMs === undefined ? readyBy : Math.min(readyBy, started + deps.totalMs);
+  const deadline = Math.min(now() + (deps.readyMs ?? WAKE_SEND_READY_MS), endsBy);
   const check = () => {
     const why = stop();
     if (why) throw new WakeSendError(why);
@@ -180,6 +186,23 @@ export async function wakeAndSend(
     await deps.wait(deps.pollMs ?? WAKE_SEND_POLL_MS);
   }
   return deps.deliver();
+}
+
+/**
+ * The last word before anything is typed, and again before Enter (a send's `beforeSend`): the
+ * other device's authority still holds (`authorized`), and its request is still open (`signal`:
+ * a page that gave up, or a link that dropped, gets nothing typed after it). Refused before
+ * typing, nothing was sent: the error carries `nothingSent` (the receipt says `blocked`).
+ */
+export function sendGate(
+  authorized: (() => Promise<void>) | undefined,
+  signal: AbortSignal | undefined,
+  refusal: () => Error,
+): () => Promise<void> {
+  return async () => {
+    await authorized?.();
+    if (signal?.aborted) throw Object.assign(refusal(), { nothingSent: true });
+  };
 }
 
 /**

@@ -79,7 +79,7 @@ export const desktop = {
       gone: 'Its asleep entry went away.',
       cancelled: 'The send request ended.',
       failed: 'The wake was called off.',
-      'not-ready': 'The wake was called off.',
+      'not-ready': 'It could not be woken within the request’s time.',
     } as Record<'hidden' | 'off' | 'gone' | 'cancelled' | 'failed' | 'not-ready', string>,
     background: (command: string) =>
       `This Claude session runs in the background, and no terminal could be confirmed to show it. Open it with ${command} in a terminal, then send.`,

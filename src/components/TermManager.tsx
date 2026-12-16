@@ -113,11 +113,13 @@ export function TermManagerWindow() {
     }
   }, [service]);
 
-  // Said once (#535): sleeping is on by default now, and where to turn it off (⚙).
+  // Said once (#535): sleeping is on by default now, and where to turn it off (⚙). Its own line,
+  // kept until the person closes it: the passing notes (a selection, a refusal) never clear it.
+  const [notice, setNotice] = useState('');
   useEffect(() => {
     void service
       ?.notice?.()
-      .then((said) => said && setNote(said))
+      .then((said) => said && setNotice(said))
       .catch(() => undefined);
   }, [service]);
 
@@ -750,6 +752,20 @@ export function TermManagerWindow() {
       )}
       {settingsOpen && (
         <TermManagerSettings onClose={() => setSettingsOpen(false)} notify={setNote} />
+      )}
+      {notice && (
+        <footer className="mini-shell-note term-manager-notice" role="note">
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="term-manager-notice-close"
+            aria-label={t.app.close}
+            title={t.app.close}
+            onClick={() => setNotice('')}
+          >
+            <X size={12} />
+          </button>
+        </footer>
       )}
       {note && (
         <footer className="mini-shell-note" role="status">

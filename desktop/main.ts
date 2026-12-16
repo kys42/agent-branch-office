@@ -74,6 +74,7 @@ import {
   asleepTarget,
   composerReady,
   fallbackTarget,
+  sendGate,
   sendRoute,
   wakeAndSend,
   WAKE_SEND_UNATTENDED_MS,
@@ -3809,6 +3810,16 @@ function setupIPC() {
      * The usual send to where it runs now. `wake`: with nowhere to send, a conversation whose
      * built-in session sleeps is woken first and sent to once its agent takes input (#535).
      */
+    /**
+     * The last word before anything is typed (and again before Enter): another device's authority
+     * still holds, and its request is still open (#535: a page that gave up, or a link that
+     * dropped, gets nothing typed after it). Refused before typing: nothing sent (`blocked`).
+     */
+    const mayType = sendGate(
+      authorized,
+      signal,
+      () => new TerminalInputError(m().desktop.terminal.wakeCancelled),
+    );
     const deliver = async (wake: boolean): Promise<SendResult> => {
       const thread = delivery === 'queue' ? await codex(known, true) : null;
       const terminal = delivery === 'terminal' ? await live(known, true) : null;
@@ -3834,7 +3845,7 @@ function setupIPC() {
               text,
               undefined,
               async () => {
-                await authorized?.();
+                await mayType();
                 if (!(await terminalSendEnabled()))
                   throw new TerminalInputError(m().desktop.terminal.enableFirst);
               },
@@ -3855,7 +3866,7 @@ function setupIPC() {
           replaceDraft,
           allowPartialDraft: allowPartialDraft === true,
           exactDraft: exactDraft === true,
-          beforeSend: authorized,
+          beforeSend: mayType,
           // The main process writes the clipboard: no permission prompt, nothing in the renderer.
           backup: async (draft) => clipboard.writeText(draft),
           clipboardText: () => clipboard.readText(),
@@ -3896,7 +3907,7 @@ function setupIPC() {
           },
           ready: () => inputReady(known),
           deliver: async () => {
-            await authorized?.();
+            await mayType();
             if (!(await terminalSendEnabled())) throw new TerminalInputError(t.enableFirst);
             return deliver(false);
           },

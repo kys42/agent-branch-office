@@ -69,7 +69,15 @@ test('claude: a cron job holds it until deleted; a one-shot for a day, a recurri
   assert.equal(dueNow(claudeDue(made), NOW), true);
   assert.equal(dueNow(claudeDue(made), NOW + 6 * 24 * 60 * MIN), true);
   assert.equal(dueNow(claudeDue(made), NOW + 8 * 24 * 60 * MIN), false, 'expired by itself');
-  const deleted = [...made, use(NOW - 5 * MIN, 'tu2', 'CronDelete', { id: '5a1b2c3d' })];
+  // A deletion counts only once its own result says it worked (#536 review).
+  const asked = [...made, use(NOW - 5 * MIN, 'tu2', 'CronDelete', { id: '5a1b2c3d' })];
+  assert.equal(dueNow(claudeDue(asked), NOW), true, 'asked, no result yet: still there');
+  assert.equal(
+    dueNow(claudeDue([...asked, result(NOW - 5 * MIN, 'tu2', 'No such job', true)]), NOW),
+    true,
+    'refused: still there',
+  );
+  const deleted = [...asked, result(NOW - 5 * MIN, 'tu2', 'Deleted job 5a1b2c3d.')];
   assert.equal(dueNow(claudeDue(deleted), NOW), false);
   const once = [
     use(NOW - 60 * MIN, 'tu3', 'CronCreate', { cron: '0 9 * * *', recurring: false }),
@@ -96,13 +104,24 @@ test('claude: background work is due until its notification says it is over, or 
     dueNow(claudeDue([...started, said(NOW - 2 * MIN, notification('b7k2p', 'completed'))]), NOW),
     false,
   );
+  const stopping = [...started, use(NOW - 2 * MIN, 'tu2', 'TaskStop', { task_id: 'b7k2p' })];
+  assert.equal(dueNow(claudeDue(stopping), NOW), true, 'asked to stop, no result: still running');
   assert.equal(
-    dueNow(
-      claudeDue([...started, use(NOW - 2 * MIN, 'tu2', 'TaskStop', { task_id: 'b7k2p' })]),
-      NOW,
-    ),
+    dueNow(claudeDue([...stopping, result(NOW - 2 * MIN, 'tu2', 'No task b7k2p', true)]), NOW),
+    true,
+    'the stop failed: still running',
+  );
+  assert.equal(
+    dueNow(claudeDue([...stopping, result(NOW - 2 * MIN, 'tu2', 'Stopped task b7k2p')]), NOW),
     false,
   );
+  // KillShell (older name) the same way.
+  const killed = [
+    ...started,
+    use(NOW - 2 * MIN, 'tu3', 'KillShell', { shell_id: 'b7k2p' }),
+    result(NOW - 2 * MIN, 'tu3', 'Killed'),
+  ];
+  assert.equal(dueNow(claudeDue(killed), NOW), false);
   // Another task's notification does not end this one.
   assert.equal(
     dueNow(claudeDue([...started, said(NOW, notification('zz9', 'completed'))]), NOW),

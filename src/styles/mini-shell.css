@@ -191,6 +191,31 @@ body.shell-mode {
   background: var(--term-bg, #1c1c1e);
   border-top: 1px solid var(--line, #fff1);
 }
+/* The manager's one-time word (#535): kept until closed, beside the passing notes. */
+.term-manager > .term-manager-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.term-manager-notice > span {
+  flex: 1;
+  min-width: 0;
+}
+.term-manager-notice-close {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.term-manager-notice-close:hover {
+  background: var(--line, #fff1);
+}
 /* Both terminal windows (TermChrome.tsx): ⌘F find bar, text-size note and right-click menu,
    in the terminal theme's colours. */
 .term-find {

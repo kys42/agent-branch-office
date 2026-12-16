@@ -362,6 +362,44 @@ test('a request the page gave up on tells the send to stop: a wake under way typ
     'blocked',
   );
 });
+test('a page that gave up before its send was even looked at: the send hears it at once (#536 review 2)', async (t) => {
+  const f = await fixture(t);
+  await f.on();
+  await f.login();
+  // The first look (the office's list) is held: the page gives up meanwhile.
+  const snapshot = f.backend.snapshot;
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let looking!: () => void;
+  const looked = new Promise<void>((r) => (looking = r));
+  let holding = true;
+  f.backend.snapshot = async () => {
+    if (holding) {
+      looking();
+      await held;
+    }
+    return snapshot();
+  };
+  let seen: boolean | undefined;
+  let called!: () => void;
+  const reached = new Promise<void>((r) => (called = r));
+  f.backend.send = async (_id, _text, _authorized, s) => {
+    seen = s?.aborted;
+    called();
+    throw Object.assign(new Error('cancelled'), { nothingSent: true });
+  };
+  const page = new AbortController();
+  const input = { id: f.s.sessions[0].id, text: 'too late', requestId: randomUUID() };
+  const send = f.post('send', input, {}, page.signal).catch(() => null);
+  await looked;
+  page.abort();
+  await send;
+  await new Promise((r) => setTimeout(r, 30));
+  holding = false;
+  release();
+  await reached;
+  assert.equal(seen, true, 'already given up when the send starts');
+});
 test('login brute force is bounded', async (t) => {
   const f = await fixture(t);
   await f.on();

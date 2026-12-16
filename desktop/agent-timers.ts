@@ -86,7 +86,8 @@ function finishedIn(text: string): string[] {
  * - `CronCreate` without a later `CronDelete` of its id: a recurring one for its 7 days, a
  *   one-shot one for a day (its firing is not in the record).
  * - Background work (`run_in_background`, `Monitor`): due until a task notification says it is
- *   over, or it is stopped (`TaskStop`, `KillShell`); its id read from its result. One whose
+ *   over, or it is stopped (`TaskStop`, `KillShell`); its id read from its result. A deletion
+ *   or a stop counts only once its own result says it worked (an error, or no result: still due). One whose
  *   result names no id is held for a day; one whose result is an error never started.
  * Lines are taken one at a time (`line`), so a long record is never held whole; only lines that
  * name one of these tools, a notification, or a call still waiting for its result are parsed.
@@ -97,12 +98,19 @@ export function claudeParser() {
   /** Calls by their tool-use id, until their result names the job or the task. */
   const cronCalls = new Map<string, { at: number; recurring: boolean }>();
   const backgroundCalls = new Map<string, number>();
+  /**
+   * Calls that would end a cron job or a task (`CronDelete`, `TaskStop`, `KillShell`), by their
+   * tool-use id: taken only once their result says it worked. Refused, or no result yet: the
+   * job or task is still there.
+   */
+  const stopCalls = new Map<string, { cron?: string; task?: string }>();
   const tasks = new Map<string, number>();
   const done = new Set<string>();
   const unnamed: number[] = [];
   const waitsForResult = (line: string) => {
     for (const id of cronCalls.keys()) if (line.includes(id)) return true;
     for (const id of backgroundCalls.keys()) if (line.includes(id)) return true;
+    for (const id of stopCalls.keys()) if (line.includes(id)) return true;
     return false;
   };
   const line = (text: string) => {
@@ -129,14 +137,23 @@ export function claudeParser() {
               : at + delay * 1000 + WAKEUP_GRACE_MS;
         } else if (b.name === 'CronCreate')
           cronCalls.set(b.id, { at, recurring: input.recurring !== false });
-        else if (b.name === 'CronDelete' && typeof input.id === 'string') crons.delete(input.id);
+        else if (b.name === 'CronDelete' && typeof input.id === 'string')
+          stopCalls.set(b.id, { cron: input.id });
         else if (b.name === 'TaskStop' || b.name === 'KillShell' || b.name === 'KillBash') {
           const id = input.task_id ?? input.shell_id ?? input.id;
-          if (typeof id === 'string') done.add(id);
+          if (typeof id === 'string') stopCalls.set(b.id, { task: id });
         } else if (input.run_in_background === true || b.name === 'Monitor')
           backgroundCalls.set(b.id, at);
       } else if (b?.type === 'tool_result' && b.tool_use_id) {
         const result = textOf(b.content);
+        const stop = stopCalls.get(b.tool_use_id);
+        if (stop) {
+          stopCalls.delete(b.tool_use_id);
+          if (!b.is_error) {
+            if (stop.cron !== undefined) crons.delete(stop.cron);
+            if (stop.task !== undefined) done.add(stop.task);
+          }
+        }
         const cron = cronCalls.get(b.tool_use_id);
         if (cron) {
           cronCalls.delete(b.tool_use_id);

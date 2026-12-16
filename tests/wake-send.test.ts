@@ -14,6 +14,7 @@ import {
   asleepTarget,
   composerReady,
   fallbackTarget,
+  sendGate,
   sendRoute,
   wakeAndSend,
   WAKE_SEND_POLL_MS,
@@ -533,4 +534,69 @@ test('a wake that fails leaves no hold: a send after it is not kept waiting', as
   assert.equal(sleeper.has('ao-4'), true);
   sleeper.forget('ao-4');
   assert.equal(sleeper.coming('s5', WOKEN_HOLD_MS), false);
+});
+
+test('unattended: the deadline is fixed before the wake; a wake still queued past it starts nothing (#536 review 2)', async () => {
+  let wanted: (() => boolean) | null = null;
+  const w = world({
+    totalMs: WAKE_SEND_UNATTENDED_MS,
+    wake: async (_r, stillWanted) => {
+      wanted = stillWanted;
+      // It waited its turn in the launch queue past the request's time.
+      assert.equal(stillWanted(), true, 'wanted while there is time');
+      w.pass(WAKE_SEND_UNATTENDED_MS);
+      if (!stillWanted()) throw new LaunchWithdrawnError('no longer wanted');
+      return 'ao-9';
+    },
+  });
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready', true));
+  assert.equal(w.events.includes('deliver'), false);
+  assert.equal((wanted as unknown as () => boolean)(), false);
+  // Attended (this Mac): no such limit on the wake itself.
+  let attended: (() => boolean) | null = null;
+  const mac = world({
+    wake: async (_r, stillWanted) => {
+      mac.pass(10 * 60_000);
+      attended = stillWanted;
+      return 'ao-9';
+    },
+  });
+  assert.equal((await wakeAndSend(record(), mac.deps)).status, 'sent');
+  assert.equal((attended as unknown as () => boolean)(), true);
+});
+
+test('sendGate: the request ended after the last look: nothing typed, blocked (#536 review 2)', async () => {
+  const page = new AbortController();
+  const checks: string[] = [];
+  const gate = sendGate(
+    async () => void checks.push('authorized'),
+    page.signal,
+    () => new Error('보내기 요청이 끊겨 보내지 않았어요.'),
+  );
+  await gate();
+  assert.deepEqual(checks, ['authorized']);
+  page.abort();
+  await assert.rejects(
+    gate(),
+    (e: unknown) => (e as { nothingSent?: boolean }).nothingSent === true,
+  );
+  // Through the whole flow: ready, then the page gives up before the send types anything.
+  let typed = false;
+  const late = new AbortController();
+  const w = world({
+    cancelled: () => late.signal.aborted,
+    ready: async () => {
+      late.abort();
+      return true;
+    },
+    deliver: async () => {
+      await sendGate(undefined, late.signal, () => new Error('cancelled'))();
+      typed = true;
+      return SENT;
+    },
+  });
+  await assert.rejects(wakeAndSend(record(), w.deps));
+  assert.equal(typed, false);
+  // A send from this Mac (no signal) is never held by it.
+  await sendGate(undefined, undefined, () => new Error('x'))();
 });

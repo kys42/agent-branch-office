@@ -271,6 +271,26 @@ export class MobileServer {
     generation: number,
     value: unknown,
   ): Promise<MobileReceipt> {
+    // The page gave up on it (or its link dropped) before the answer: nothing typed after that.
+    // Heard from the first moment (before any wait), and already over if it closed meanwhile.
+    const ended = new AbortController();
+    const close = () => {
+      if (!res.writableFinished) ended.abort();
+    };
+    res.once('close', close);
+    if ((res.destroyed || res.closed) && !res.writableFinished) ended.abort();
+    try {
+      return await this.dispatch(req, generation, value, ended.signal);
+    } finally {
+      res.off('close', close);
+    }
+  }
+  private async dispatch(
+    req: IncomingMessage,
+    generation: number,
+    value: unknown,
+    signal: AbortSignal,
+  ): Promise<MobileReceipt> {
     const input = sendSchema.parse(value);
     await this.agent(req, generation, input.id, true);
     const db = this.db();
@@ -288,12 +308,6 @@ export class MobileServer {
       throw new Denied(507);
     db.prepare("INSERT INTO attempts VALUES (?,?,'uncertain')").run(input.requestId, digest);
     this.active.add(input.id);
-    // The page gave up on it (or its link dropped) before the answer: nothing typed after that.
-    const ended = new AbortController();
-    const close = () => {
-      if (!res.writableFinished) ended.abort();
-    };
-    res.once('close', close);
     const operation = (async () => {
       let status: MobileReceipt['status'] = 'uncertain';
       try {
@@ -303,7 +317,7 @@ export class MobileServer {
           async () => {
             await this.agent(req, generation, input.id, true);
           },
-          ended.signal,
+          signal,
         );
         status = result.status === 'sent' ? 'sent' : 'blocked';
       } catch (error) {
@@ -311,7 +325,6 @@ export class MobileServer {
         if ((error as { nothingSent?: unknown } | null)?.nothingSent === true) status = 'blocked';
         /* Otherwise a partial send is never replayed, including after restarting the app. */
       } finally {
-        res.off('close', close);
         this.active.delete(input.id);
       }
       db.prepare('UPDATE attempts SET status=? WHERE id=?').run(status, input.requestId);
