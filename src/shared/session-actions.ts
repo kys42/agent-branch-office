@@ -119,6 +119,17 @@ export function canJumpTo(
   return o.jump && !o.privacy && !o.demo && !!target?.canFocus;
 }
 
+/**
+ * The card's tabs for a session, in order: a remote office's colleague has its conversation and
+ * details only (no local notes); the Outputs tab where its setting has it on.
+ */
+export function cardTabs(s: Pick<Session, 'remote'>, outputs: boolean): CardTab[] {
+  return (['history', 'overview', 'notes', 'outputs'] as const).filter(
+    (tab) =>
+      (!s.remote || tab === 'history' || tab === 'overview') && (tab !== 'outputs' || outputs),
+  );
+}
+
 /** What the session's view knows, and what the window it is drawn in can do. */
 export interface SessionActionFacts {
   session: Session;
@@ -232,14 +243,14 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
       on: f.offers.brief.open,
       keywords: k.brief,
     });
-  const tabs: [SessionActionId, CardTab, string][] = [
-    ['tab-history', 'history', a.tabs.history],
-    ['tab-overview', 'overview', a.tabs.overview],
-    ['tab-notes', 'notes', a.tabs.notes],
-    ...(f.offers.outputs ? [['tab-outputs', 'outputs', a.tabs.outputs] as const] : []),
-  ] as [SessionActionId, CardTab, string][];
-  for (const [id, tab, label] of tabs)
-    add({ id, group: 'go', label, on: f.tab === tab, keywords: k.tabs });
+  for (const tab of cardTabs(s, !!f.offers.outputs))
+    add({
+      id: `tab-${tab}`,
+      group: 'go',
+      label: a.tabs[tab],
+      on: f.tab === tab,
+      keywords: k.tabs[tab],
+    });
   add({
     id: 'reveal',
     group: 'go',
@@ -440,5 +451,12 @@ export function filterSessionActions(t: Messages, actions: SessionAction[], quer
   return actions.filter((x) => sessionActionMatches(t, x, q));
 }
 
-/** The first action Enter runs from the search: the first that can run. */
-export const firstRunnable = (actions: SessionAction[]) => actions.find((x) => !x.off);
+/**
+ * The action Enter runs from the search: the first that can run whose name has the words, else
+ * the first that can run at all (found by its group or other names).
+ */
+export function firstRunnable(actions: SessionAction[], query = '') {
+  const q = paletteNorm(query);
+  const runnable = actions.filter((x) => !x.off);
+  return (q && runnable.find((x) => paletteNorm(x.label).includes(q))) || runnable[0];
+}

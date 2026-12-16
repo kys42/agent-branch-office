@@ -14,13 +14,15 @@ async function card(
     edit?: (s: Snapshot) => void;
     /** Where its terminal was found. */
     terminal?: 'orca' | 'builtin';
+    /** The built-in terminal's list names its conversation (it names the newest only). */
+    listed?: boolean;
   } = {},
 ) {
   const snapshot = demoSnapshot();
   opts.edit?.(snapshot);
   await page.setViewportSize({ width: 480, height: 760 });
   await page.addInitScript(
-    ({ s, id, kind }) => {
+    ({ s, id, kind, listed }) => {
       const w = window as any;
       w.fixture = s;
       w.veils = [];
@@ -80,7 +82,7 @@ async function card(
                 id: 'term-1',
                 program: 'claude',
                 cwd: '/work',
-                agents: [{ id, name: '코코', provider: 'claude' }],
+                agents: listed ? [{ id, name: '코코', provider: 'claude' }] : [],
                 startedAt: Date.now(),
                 pid: 1,
                 windowOpen: false,
@@ -91,6 +93,10 @@ async function card(
           act: async (session: string, action: string) => {
             w.acts.push([session, action]);
             return true;
+          },
+          manager: async () => {
+            w.acts.push(['manager']);
+            return '';
           },
         },
         card: async (what: string) => {
@@ -104,7 +110,12 @@ async function card(
         },
       };
     },
-    { s: snapshot, id: opts.id ?? 'demo:0', kind: opts.terminal ?? 'orca' },
+    {
+      s: snapshot,
+      id: opts.id ?? 'demo:0',
+      kind: opts.terminal ?? 'orca',
+      listed: opts.listed ?? true,
+    },
   );
   await page.goto('/#card');
   const aside = page.getByRole('complementary', { name: '동료의 업무 카드' });
@@ -214,6 +225,16 @@ test('An agent in the built-in terminal can be ended from the menu; main asks fi
   await end.click();
   // The built-in terminal's own action: main shows its confirmation before ending anything.
   await expect.poll(() => page.evaluate(() => (window as any).acts)).toEqual([['term-1', 'kill']]);
+});
+
+test('A conversation the terminal list does not name opens the terminal manager instead', async ({
+  page,
+}) => {
+  await card(page, { terminal: 'builtin', listed: false });
+  const menu = await openMenu(page);
+  await menu.getByRole('menuitem', { name: /에이전트 종료/ }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).acts)).toEqual([['manager']]);
+  await expect(page.locator('.dock-card-toast')).toContainText('터미널 관리 창에서 끝내 주세요');
 });
 
 test("A remote office's teammate keeps the menu; what cannot apply says why", async ({ page }) => {

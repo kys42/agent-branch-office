@@ -20,7 +20,7 @@ export const sessionActions: Messages['sessionActions'] = {
   },
   copyPath: '실행 경로 복사',
   endHint: '내장 터미널에서 도는 이 에이전트를 끝내요. 끝내기 전에 한 번 더 물어요.',
-  endMissing: '이 대화가 도는 내장 터미널을 찾지 못했어요.',
+  endMissing: '이 대화가 도는 내장 터미널을 찾지 못했어요. 터미널 관리 창에서 끝내 주세요.',
   off: {
     remote: '다른 사무실의 동료라 여기서는 할 수 없어요',
     readOnly: 'Antigravity 앱·IDE 대화라 읽기만 할 수 있어요',
@@ -36,7 +36,12 @@ export const sessionActions: Messages['sessionActions'] = {
     fork: '복제 분기 새로 fork',
     expand: '큰 사무실 전체 모드 expand',
     brief: '브리핑 요약 패널 brief',
-    tabs: '탭 기록 대화 정보 자세히 메모 산출물 파일 history',
+    tabs: {
+      history: '탭 대화 기록 채팅 history',
+      overview: '탭 작업 정보 자세히 overview',
+      notes: '탭 기억 메모 북마크 notes',
+      outputs: '탭 산출물 파일 outputs',
+    },
     reveal: '원본 파일 폴더 finder',
     veil: '가리기 숨기기 숨김 다시 보기 hide',
     pin: '고정 핀 pin',

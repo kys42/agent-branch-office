@@ -88,6 +88,7 @@ import { nowState } from '../shared/now-state';
 import { CardMenu } from './CardMenu';
 import { SessionActionsMenu } from './SessionActionsMenu';
 import {
+  cardTabs,
   resumeKind,
   resumeLabel as resumeWords,
   sessionActions,
@@ -850,25 +851,22 @@ export function Inspector({
   const tabBar = (
     <>
       <div className="inspector-tabs" role="tablist" aria-label={t.inspector.tabsLabel}>
-        {(['history', 'overview', 'notes', 'outputs'] as const)
-          .filter((key) => !s.remote || key === 'history' || key === 'overview')
-          .filter((key) => key !== 'outputs' || outputsOn)
-          .map((key) => (
-            <button
-              key={key}
-              role="tab"
-              aria-selected={tab === key}
-              className={tab === key ? 'active' : ''}
-              onClick={() => setTab(key)}
-            >
-              {t.inspector.tabs[key]}
-              {key === 'notes' &&
-                (s.notes || [...members].some((id) => bookmarkMarks?.[id]?.length)) && <i />}
-              {key === 'outputs' && outputs.total > 0 && (
-                <span className="tab-count">{outputs.total}</span>
-              )}
-            </button>
-          ))}
+        {cardTabs(s, outputsOn).map((key) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={tab === key}
+            className={tab === key ? 'active' : ''}
+            onClick={() => setTab(key)}
+          >
+            {t.inspector.tabs[key]}
+            {key === 'notes' &&
+              (s.notes || [...members].some((id) => bookmarkMarks?.[id]?.length)) && <i />}
+            {key === 'outputs' && outputs.total > 0 && (
+              <span className="tab-count">{outputs.total}</span>
+            )}
+          </button>
+        ))}
       </div>
     </>
   );
@@ -1090,7 +1088,12 @@ export function Inspector({
       const row = listing.sessions.find(
         (r) => !r.exit && !r.asleep && r.agents.some((x) => x.id === s.id),
       );
-      if (!row) return notify(t.sessionActions.endMissing);
+      // Not in the list (it names the newest conversations per folder only): the terminal
+      // manager, where every built-in session can be ended, opens instead.
+      if (!row) {
+        await terminals.manager?.();
+        return notify(t.sessionActions.endMissing);
+      }
       const said = await terminals.act(row.id, 'kill');
       if (typeof said === 'string' && said) notify(said);
       refreshTargets();

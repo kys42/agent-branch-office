@@ -141,6 +141,11 @@ test("a remote office's colleague lists its actions, the personal ones off with 
   // Hiding is the viewer's own: a remote colleague hides here as its desk and roster row do.
   for (const id of ['veil', 'veil-project'])
     assert.equal(list.find((a) => a.id === id)?.off, undefined, id);
+  // Its card has no local notes: the menu lists the same tabs as its tab bar.
+  assert.deepEqual(
+    list.filter((a) => a.id.startsWith('tab-')).map((a) => a.id),
+    ['tab-history', 'tab-overview'],
+  );
   // Looking stays: tabs, the brief, the big office.
   for (const id of ['tab-history', 'expand', 'brief'])
     assert.equal(list.find((a) => a.id === id)?.off, undefined, id);
@@ -234,6 +239,13 @@ test('the search finds an action by its words, its group or its other names', ()
     facts({ session: make('r', { remote: { label: 'x' } as never }) }),
   );
   assert.equal(firstRunnable(filterSessionActions(ko, remote, '이 카드 고정'))?.id, 'card-pin');
+  // Enter prefers the action whose name has the words over one found by its other names.
+  const english = sessionActions(en, facts());
+  const enter = (q: string, from = english, t = en) =>
+    firstRunnable(filterSessionActions(t, from, q), q)?.id;
+  assert.equal(enter('notes'), 'tab-notes');
+  assert.equal(enter('메모', list, ko), 'tab-notes');
+  assert.equal(enter('outputs'), 'tab-outputs');
 });
 
 test('hiding a run hides its colleague, and its project as the office list does', () => {

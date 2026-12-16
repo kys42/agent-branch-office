@@ -19,7 +19,8 @@ export const sessionActions = {
   },
   copyPath: 'Copy start folder',
   endHint: 'Ends the agent running in the built-in terminal. You are asked first.',
-  endMissing: "Couldn't find the built-in terminal this conversation runs in.",
+  endMissing:
+    "Couldn't tell which built-in terminal this conversation runs in. End it from the terminal manager.",
   /** Why an action is off, under it. */
   off: {
     remote: "A remote office's teammate: not from here",
@@ -37,7 +38,12 @@ export const sessionActions = {
     fork: 'copy duplicate new branch',
     expand: 'big office full view',
     brief: 'brief summary panel',
-    tabs: 'tab history chat conversation info details notes memo outputs files',
+    tabs: {
+      history: 'tab history chat conversation',
+      overview: 'tab info details overview',
+      notes: 'tab notes memo memory bookmarks',
+      outputs: 'tab outputs files',
+    },
     reveal: 'file finder source folder',
     veil: 'hide hidden conceal show again',
     pin: 'pin keep',

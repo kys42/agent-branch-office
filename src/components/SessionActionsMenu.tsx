@@ -91,7 +91,8 @@ export function SessionActionsMenu({
     onRun(action.id);
   };
   const fromSearch = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    // Keys that pick an input method's candidate stay with the search box.
+    if (e.nativeEvent.isComposing) return e.stopPropagation();
     const items = menuItems(list.current);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -100,7 +101,7 @@ export function SessionActionsMenu({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      const first = firstRunnable(shown);
+      const first = firstRunnable(shown, query);
       if (first) run(first);
     } else if (e.key === 'Home' || e.key === 'End') {
       // The caret's, not the list's.
