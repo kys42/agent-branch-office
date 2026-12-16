@@ -9,7 +9,7 @@ import {
   agentTimers,
   claudeDue,
   dueNow,
-  nextCronAt,
+  delaySeconds,
 } from '../desktop/agent-timers.js';
 import { planHandover } from '../desktop/term-handover.js';
 import { confirmShown } from '../desktop/notice-shown.js';
@@ -170,32 +170,27 @@ test('claude: a recurring cron job holds it until a deletion that worked; no 7-d
   assert.equal(dueNow(claudeDue(failed), NOW), false);
 });
 
-test('claude: a one-shot cron job holds it until its time (read from its expression) plus a grace (#536 review 4)', () => {
-  // Due in three hours, local time (Claude Code reads cron in local time).
-  const fire = new Date(NOW + 3 * 60 * MIN);
-  const expr = `${fire.getMinutes()} ${fire.getHours()} ${fire.getDate()} ${fire.getMonth() + 1} *`;
+test('claude: a one-shot cron job holds it until a deletion that worked, whatever its time (#536 review 6)', () => {
+  // Due in three hours: still due long after (it may have fired and gone; not guessed).
   const once = [
-    use(NOW - 60 * MIN, 'tu3', 'CronCreate', { cron: expr, recurring: false, prompt: 'deploy' }),
+    use(NOW - 60 * MIN, 'tu3', 'CronCreate', {
+      cron: '0 13 16 12 *',
+      recurring: false,
+      prompt: 'deploy',
+    }),
     result(NOW - 60 * MIN, 'tu3', 'Scheduled one-shot job 77aa88bb.'),
   ];
   assert.equal(dueNow(claudeDue(once), NOW), true);
-  assert.equal(dueNow(claudeDue(once), NOW + 3 * 60 * MIN + 4 * MIN), true, 'a little late');
-  assert.equal(dueNow(claudeDue(once), NOW + 3 * 60 * MIN + 6 * MIN), false, 'past its time');
-  // Its prompt said in the conversation is no sign it fired (#536 review 5): only its time.
-  assert.equal(dueNow(claudeDue([...once, said(NOW, 'deploy')]), NOW + 60 * MIN), true);
-  // More than a day off: not cut short at a day (#536 review 4).
-  const later = new Date(NOW + 3 * 24 * 60 * MIN);
-  const far = [
-    use(NOW, 'tu5', 'CronCreate', {
-      cron: `${later.getMinutes()} ${later.getHours()} ${later.getDate()} ${later.getMonth() + 1} *`,
-      recurring: false,
-    }),
-    result(NOW, 'tu5', 'Scheduled one-shot job 99cc00dd.'),
+  assert.equal(dueNow(claudeDue(once), NOW + 3 * 24 * 60 * MIN), true, 'past its time: still');
+  const deleted = [
+    ...once,
+    use(NOW, 'tu4', 'CronDelete', { id: '77aa88bb' }),
+    result(NOW, 'tu4', 'Deleted.'),
   ];
-  assert.equal(dueNow(claudeDue(far), NOW + 2 * 24 * 60 * MIN), true);
+  assert.equal(dueNow(claudeDue(deleted), NOW), false);
 });
 
-test('claude: a one-shot job whose time cannot be read waits for its deletion only (#536 review 4, 5)', () => {
+test('claude: a one-shot job in a form not read waits for its deletion only (#536 review 4, 5)', () => {
   const once = [
     use(NOW - 60 * MIN, 'tu3', 'CronCreate', {
       cron: '0 9 * JAN MON',
@@ -233,7 +228,8 @@ test("claude: a deploy set for tomorrow, then the person asks 'when will you dep
   ];
   assert.equal(dueNow(claudeDue(lines), NOW), true);
   assert.equal(dueNow(claudeDue(lines), tomorrow.getTime() - MIN), true, 'right before it');
-  assert.equal(dueNow(claudeDue(lines), tomorrow.getTime() + 10 * MIN), false, 'past its time');
+  // After its time too (#536 review 6): only a deletion that worked ends it.
+  assert.equal(dueNow(claudeDue(lines), tomorrow.getTime() + 10 * MIN), true);
 });
 
 test('claude: a 60-minute wakeup approved 40 minutes late counts from its approval (#536 review 5)', () => {
@@ -312,21 +308,6 @@ test("claude: a task ends only by the harness's own notification with a status t
     },
   });
   assert.equal(dueNow(claudeDue([...started, block]), NOW), false);
-});
-
-test('nextCronAt: the next local time a cron expression fires; null when it cannot be read', () => {
-  const at = new Date(2026, 11, 16, 10, 7, 30).getTime(); // Wed 16 Dec 2026 10:07:30 local
-  const local = (...a: [number, number, number, number, number]) => new Date(...a).getTime();
-  assert.equal(nextCronAt('*/15 * * * *', at), local(2026, 11, 16, 10, 15));
-  assert.equal(nextCronAt('0 9 * * *', at), local(2026, 11, 17, 9, 0));
-  assert.equal(nextCronAt('30 8 1 1 *', at), local(2027, 0, 1, 8, 30));
-  assert.equal(nextCronAt('0 9 * * 1-5', local(2026, 11, 18, 12, 0)), local(2026, 11, 21, 9, 0));
-  assert.equal(nextCronAt('0 0 * * 7', at), local(2026, 11, 20, 0, 0), 'Sunday as 7');
-  assert.equal(nextCronAt('0,30 9-10/1 16 12 *', at), local(2026, 11, 16, 10, 30));
-  assert.equal(nextCronAt('0 9 * JAN MON', at), null, 'names: not read here');
-  assert.equal(nextCronAt('0 9 * *', at), null);
-  assert.equal(nextCronAt('99 * * * *', at), null);
-  assert.equal(nextCronAt('0 0 31 2 *', at), null, 'never');
 });
 
 test('claude: a line about these tools that cannot be read: not known (null), never asleep (#536 review 4)', () => {
@@ -433,17 +414,20 @@ test('the adapters: Claude reads its record file (not known without one); Codex 
         .join(''),
     );
     const claude = agentTimers('claude');
-    assert.equal(await claude.pending({ nativeId: 'x', sourcePath: file }, NOW), true);
-    assert.equal(await claude.pending({ nativeId: 'x', sourcePath: file }, NOW + 60 * MIN), false);
+    assert.equal(await claude.pending({ nativeId: 'x', sourcePaths: [file] }, NOW), true);
+    assert.equal(
+      await claude.pending({ nativeId: 'x', sourcePaths: [file] }, NOW + 60 * MIN),
+      false,
+    );
     assert.equal(await claude.pending({ nativeId: 'x' }, NOW), null, 'no record: not known');
     assert.equal(
-      await claude.pending({ nativeId: 'x', sourcePath: path.join(dir, 'missing.jsonl') }, NOW),
+      await claude.pending({ nativeId: 'x', sourcePaths: [path.join(dir, 'missing.jsonl')] }, NOW),
       null,
       'unreadable: not known',
     );
     // Changed on disk: read again.
     await writeFile(file, filler(NOW) + '\n');
-    assert.equal(await claude.pending({ nativeId: 'x', sourcePath: file }, NOW), false);
+    assert.equal(await claude.pending({ nativeId: 'x', sourcePaths: [file] }, NOW), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -713,4 +697,77 @@ test('confirmShown: its show event says shown; failed, a close first, or none in
     for (const e of events) e === 'timeout' ? t.run() : n.fire(e);
     assert.deepEqual(told, expected, events.join(','));
   }
+});
+
+test('the Claude adapter reads every part of a conversation: one not done, or not readable, holds it (#536 review 6)', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ao-timers-parts-'));
+  try {
+    const write = (name: string, lines: string[]) =>
+      writeFile(path.join(dir, name), lines.map((l) => l + '\n').join('')).then(() =>
+        path.join(dir, name),
+      );
+    // The earlier part made a cron job (never deleted); the last part is an ordinary talk.
+    const cronPart = await write('a.jsonl', [
+      use(NOW - 3 * 60 * MIN, 'tc', 'CronCreate', { cron: '*/30 * * * *', prompt: 'check' }),
+      result(NOW - 3 * 60 * MIN, 'tc', 'Scheduled recurring job 5a1b2c3d.'),
+    ]);
+    const taskPart = await write('b.jsonl', [
+      use(NOW - 2 * 60 * MIN, 'tb', 'Bash', { command: 'x', run_in_background: true }),
+      result(NOW - 2 * 60 * MIN, 'tb', 'Command running in background with ID: b7k2p.'),
+    ]);
+    const talk = await write('c.jsonl', [said(NOW - MIN, 'hi'), filler(NOW)]);
+    const claude = agentTimers('claude');
+    const pending = (paths: string[]) => claude.pending({ nativeId: 'x', sourcePaths: paths }, NOW);
+    assert.equal(await pending([talk]), false);
+    assert.equal(await pending([cronPart, talk]), true, 'a cron job in an earlier part');
+    assert.equal(await pending([taskPart, talk]), true, 'background work in an earlier part');
+    // One part not readable (gone, or a line about these tools cut short): not known.
+    assert.equal(await pending([path.join(dir, 'missing.jsonl'), talk]), null);
+    const cut = await write('d.jsonl', [
+      use(NOW - MIN, 'tw', 'ScheduleWakeup', { delaySeconds: 60 }).slice(0, -12),
+    ]);
+    assert.equal(await pending([talk, cut]), null);
+    assert.equal(await pending([]), null, 'no part: not known');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ScheduleWakeup delaySeconds: a positive number, or digits alone; anything else not known (#536 review 6)', () => {
+  assert.equal(delaySeconds(1200), 1200);
+  assert.equal(delaySeconds('600'), 600);
+  assert.equal(delaySeconds('90.5'), 90.5);
+  for (const bad of [
+    null,
+    undefined,
+    '',
+    ' ',
+    false,
+    true,
+    -5,
+    0,
+    '0',
+    NaN,
+    Infinity,
+    '10s',
+    '1e3',
+    '-1',
+    {},
+  ])
+    assert.ok(Number.isNaN(delaySeconds(bad)), String(bad));
+  // In a record: a wakeup taken with such a delay is due until another replaces it.
+  for (const bad of [null, '', false, -60, 'soon']) {
+    const lines = [
+      use(NOW - MIN, 'tw', 'ScheduleWakeup', { delaySeconds: bad }),
+      result(NOW - MIN, 'tw', 'Scheduled'),
+    ];
+    assert.equal(dueNow(claudeDue(lines), NOW + 30 * 24 * 60 * MIN), true, String(bad));
+  }
+  // A digits-only string counts like the number.
+  const text = [
+    use(NOW - 10 * MIN, 'tw', 'ScheduleWakeup', { delaySeconds: '60' }),
+    result(NOW - 10 * MIN, 'tw', 'Scheduled'),
+  ];
+  assert.equal(dueNow(claudeDue(text), NOW), false, '1 min + grace: over');
+  assert.equal(dueNow(claudeDue(text), NOW - 8 * MIN), true);
 });

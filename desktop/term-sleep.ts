@@ -647,6 +647,8 @@ export class TermSleeper {
   private waking = new Set<string>();
   /** Office conversations whose wake started a session, and when (`coming`). */
   private woken = new Map<string, number>();
+  /** Wakes under way, by office conversation: shared by the sends that come meanwhile. */
+  private wakes = new Map<string, Promise<string | null>>();
   private putting = new Set<string>();
   private running = false;
   private readonly now: () => number;
@@ -671,6 +673,15 @@ export class TermSleeper {
   coming(officeId: string, withinMs: number): boolean {
     if (this.deps.store.list().some((r) => r.officeId === officeId)) return true;
     return this.wokenWithin(officeId, withinMs);
+  }
+
+  /**
+   * The wake of this office conversation under way now, if any (#536 review 6): sends that come
+   * meanwhile wait on it, and its failure is theirs. Apart from the asleep record, which stays
+   * until the session started.
+   */
+  wakingFor(officeId: string): Promise<string | null> | undefined {
+    return this.wakes.get(officeId);
   }
 
   /** A wake of this office conversation started a session less than `withinMs` ago. */
@@ -920,13 +931,18 @@ export class TermSleeper {
     if (!record) throw new SleepError('gone');
     if (this.waking.has(id)) throw new SleepError('waking');
     this.waking.add(id);
-    try {
+    const run = (async () => {
       const session = await this.deps.resume(record, options);
       this.deps.store.remove(id);
       this.woken.set(record.officeId, this.now());
       return session;
+    })();
+    this.wakes.set(record.officeId, run);
+    try {
+      return await run;
     } finally {
       this.waking.delete(id);
+      if (this.wakes.get(record.officeId) === run) this.wakes.delete(record.officeId);
     }
   }
 

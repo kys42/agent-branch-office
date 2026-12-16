@@ -120,6 +120,12 @@ export interface WakeSendDeps {
    * its reason.
    */
   wake(record: SleptSession, stillWanted: () => boolean): Promise<string | null>;
+  /**
+   * The wake of its conversation under way now (`TermSleeper.wakingFor`), started by another
+   * send or by 깨우기: this send waits on it, and ends with its failure (#536 review 6). Tracked
+   * apart from the asleep record (which goes once the session started).
+   */
+  waking?(): Promise<unknown> | undefined;
   /** Its agent takes input now, as its adapter tells. A failed look counts as not yet. */
   ready(): Promise<boolean>;
   /**
@@ -160,21 +166,32 @@ export async function wakeAndSend(
   // nothing (its request is over by then).
   const endsBy = deps.totalMs === undefined ? Infinity : started + deps.totalMs;
   let woke = false;
+  /** A wake that did not start its session, said as this send's refusal. */
+  const failed = (error: unknown) =>
+    error instanceof LaunchWithdrawnError
+      ? new WakeSendError(stop() ?? (now() >= endsBy ? 'not-ready' : 'gone'), undefined, true)
+      : new WakeSendError('failed', (error as Error)?.message || String(error));
+  /** Another wake of it under way: waited for, its failure this send's too. */
+  const join = async () => {
+    const other = deps.waking?.();
+    if (!other) return;
+    try {
+      await other;
+    } catch (error) {
+      throw failed(error);
+    }
+    woke = true;
+  };
   if (record)
     try {
       await deps.wake(record, () => stop() === null && now() < endsBy && deps.stillAsleep(record));
       woke = true;
     } catch (error) {
-      if (error instanceof LaunchWithdrawnError)
-        throw new WakeSendError(
-          stop() ?? (now() >= endsBy ? 'not-ready' : 'gone'),
-          undefined,
-          true,
-        );
-      // Being woken already, or awake just now: that wake is waited for like this one.
-      if (!(error instanceof SleepError) || (error.code !== 'waking' && error.code !== 'gone'))
-        throw new WakeSendError('failed', (error as Error)?.message || String(error));
+      // Being woken already (that wake is shared), or awake just now (waited for below).
+      if (error instanceof SleepError && error.code === 'waking') await join();
+      else if (!(error instanceof SleepError && error.code === 'gone')) throw failed(error);
     }
+  else await join();
   const deadline = Math.min(now() + (deps.readyMs ?? WAKE_SEND_READY_MS), endsBy);
   const check = () => {
     const why = stop();

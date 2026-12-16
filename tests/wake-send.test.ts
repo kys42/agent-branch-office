@@ -720,3 +720,71 @@ test('afterLooking (Codex): the slow look first, then the last word: a change me
   );
   await assert.rejects(off(), /enable first/);
 });
+
+test('sends that come during a wake share it: its failure ends them at once, with its reason (#536 review 6)', async () => {
+  clock = 30_000_000;
+  let fail!: (error: Error) => void;
+  let resumes = 0;
+  const sleeper = sleeperWith([record({ id: 'ao-7', officeId: 's7' })], () => {
+    resumes++;
+    return new Promise((_ok, no) => (fail = no));
+  });
+  // Tracked apart from the asleep record: under way now.
+  assert.equal(sleeper.wakingFor('s7'), undefined);
+  const sendWith = (r: SleptSession | null) => {
+    const w = world({
+      wake: (rec, stillWanted) => sleeper.wake(rec.id, { stillWanted }),
+      waking: () => sleeper.wakingFor('s7'),
+      // Never ready (a joined send must not wait its whole minute out).
+      ready: async () => false,
+    });
+    return { w, run: wakeAndSend(r, w.deps) };
+  };
+  const first = sendWith(record({ id: 'ao-7', officeId: 's7' }));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(sleeper.wakingFor('s7'), 'under way');
+  // A second send with the record (SleepError waking), a third with none (route 'wait').
+  const second = sendWith(record({ id: 'ao-7', officeId: 's7' }));
+  const third = sendWith(null);
+  await new Promise((r) => setImmediate(r));
+  fail(new Error('claude --resume failed'));
+  const why = (e: unknown) =>
+    e instanceof WakeSendError && e.code === 'failed' && /claude --resume failed/.test(e.message);
+  await assert.rejects(first.run, why);
+  await assert.rejects(second.run, why);
+  await assert.rejects(third.run, why);
+  // None of them waited a poll out; one session was asked for.
+  for (const s of [first, second, third]) assert.equal(s.w.events.includes('wait:1000'), false);
+  assert.equal(resumes, 1);
+  assert.equal(sleeper.wakingFor('s7'), undefined, 'over');
+});
+
+test('sends that come during a wake share it: started, they go on to the readiness wait (#536 review 6)', async () => {
+  clock = 31_000_000;
+  let finish!: (id: string) => void;
+  const sleeper = sleeperWith(
+    [record({ id: 'ao-8', officeId: 's8' })],
+    () => new Promise((ok) => (finish = ok)),
+  );
+  const make = (r: SleptSession | null) =>
+    world({
+      wake: (rec, stillWanted) => sleeper.wake(rec.id, { stillWanted }),
+      waking: () => sleeper.wakingFor('s8'),
+      // Nothing listed asleep any more once it started: only its own wake counts.
+      coming: () => false,
+    });
+  const a = make(record({ id: 'ao-8', officeId: 's8' }));
+  const b = make(null);
+  const first = wakeAndSend(record({ id: 'ao-8', officeId: 's8' }), a.deps);
+  await new Promise((r) => setImmediate(r));
+  const second = wakeAndSend(null, b.deps);
+  await new Promise((r) => setImmediate(r));
+  finish('ao-12');
+  assert.equal((await first).status, 'sent');
+  // Joined, it counts as woken by it: not given up as 'gone' though nothing is coming any more.
+  assert.equal((await second).status, 'sent');
+  assert.deepEqual(
+    b.events.filter((e) => e === 'deliver'),
+    ['deliver'],
+  );
+});

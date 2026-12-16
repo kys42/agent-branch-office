@@ -626,6 +626,8 @@ let asleepSends:
       /** A session of it is on its way: asleep, being woken, or woken a moment ago. */
       coming: (officeId: string) => boolean;
       wake: (record: SleptSession, options?: WakeOptions) => Promise<string | null>;
+      /** The wake of it under way now (shared by the sends that come meanwhile). */
+      waking: (officeId: string) => Promise<unknown> | undefined;
       hidden: () => boolean;
       enabled: () => boolean;
     }
@@ -1639,7 +1641,10 @@ function setupBuiltinViews(
       agentTimers(c.provider).pending(
         {
           nativeId: c.nativeId,
-          sourcePath: delivery.latest?.sessions.find((s) => s.id === c.id)?.sourcePath,
+          // Every part of the conversation (#536 review 6): one not read is not known.
+          sourcePaths: ((s) => s?.sourcePaths ?? (s?.sourcePath ? [s.sourcePath] : undefined))(
+            delivery.latest?.sessions.find((s) => s.id === c.id),
+          ),
         },
         Date.now(),
       ),
@@ -1946,7 +1951,9 @@ function setupBuiltinViews(
     // Asleep as listed (an excluded restored one is not on its way), or woken a moment ago.
     coming: (officeId) =>
       !!asleepFor(shownAsleep(sleeper.asleep(), excludedFromOffice), officeId) ||
+      !!sleeper.wakingFor(officeId) ||
       sleeper.wokenWithin(officeId, WOKEN_HOLD_MS),
+    waking: (officeId) => sleeper.wakingFor(officeId),
     // Nothing is shown: the person is writing in a card (the manager's list shows the new row).
     wake: (record, options) => sleeper.wake(record.id, options),
     hidden: () => !!delivery.latest?.preferences?.privacy,
@@ -3937,6 +3944,7 @@ function setupIPC() {
           cancelled: () => !!signal?.aborted,
           stillAsleep: (record) => sends.stillAsleep(record),
           coming: () => sends.coming(known.id),
+          waking: () => sends.waking(known.id),
           wake: async (record, stillWanted) => {
             await authorized?.();
             return sends.wake(record, {
