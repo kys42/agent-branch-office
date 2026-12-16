@@ -37,7 +37,11 @@ async function serve(
     if (method === 'artifacts') return route.fulfill({ json: { result: [] } });
     return route.fulfill({ json: { result: snapshot } });
   });
-  return { veils, prefs };
+  // A change on the service's side, seen at the next poll.
+  const set = (change: (s: typeof snapshot) => typeof snapshot) => {
+    snapshot = change(snapshot);
+  };
+  return { veils, prefs, set };
 }
 
 const sign = (page: Page, name: string) =>
@@ -209,4 +213,20 @@ test('The dock row eye says a waiting colleague goes too (#540)', async ({ page 
   await other.hover();
   await expect(other.locator('.veil-tip')).toBeVisible();
   await expect(other.locator('.veil-tip-waiting')).toHaveCount(0);
+});
+
+test('Sharing the screen while the exclude question is open closes it without excluding', async ({
+  page,
+}) => {
+  const { prefs, set } = await serve(page);
+  await page.goto('/');
+  await sign(page, 'api-server').click();
+  const panel = panelOf(page, 'api-server');
+  await panel.getByRole('button', { name: /프로젝트 제외/ }).click();
+  await expect(panel).toContainText('api-server 제외할까요?');
+  // The screen is shared now (another window, the shortcut): folders may no longer be named.
+  set((s) => ({ ...s, preferences: { ...s.preferences, privacy: true } }));
+  await expect(page.locator('.project-panel-confirm')).toHaveCount(0, { timeout: 12_000 });
+  await expect(page.locator('.project-panel [data-action="exclude"]')).toHaveCount(0);
+  expect(prefs).toEqual([]);
 });
