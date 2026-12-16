@@ -902,7 +902,23 @@ try {
       palette.evaluate(() => window.office.quickSwitch.select('claude:claude-test')),
     ]);
     await cold.locator('.inspector-card').waitFor();
-    await expect(cold.locator('.card-composer textarea')).toBeFocused();
+    await expect(cold.locator('.card-composer textarea'))
+      .toBeFocused()
+      .catch(async (error) => {
+        // What the app and the card focus log said, so the cause is in the run's output.
+        const state = await app.evaluate(({ app, BrowserWindow }) => ({
+          active: app.isActive(),
+          key: BrowserWindow.getFocusedWindow()?.webContents.getURL().split('#')[1] ?? null,
+        }));
+        console.log('cold card focus failed:', JSON.stringify(state));
+        if (await app.evaluate(({ app }) => app.isPackaged)) {
+          const log = await app.evaluate(({ app }) => app.getPath('logs'));
+          const { readFile } = await import('node:fs/promises');
+          const text = await readFile(path.join(log, 'card-focus.log'), 'utf8').catch(() => '');
+          console.log('card focus log at failure:\n' + text.split('\n').slice(-15).join('\n'));
+        }
+        throw error;
+      });
     await expect.poll(() => pw.evaluate((w) => w.isVisible())).toBe(false);
     const cw = await app.browserWindow(cold);
     await expect.poll(() => cw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
