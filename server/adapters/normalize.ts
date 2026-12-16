@@ -605,8 +605,8 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         const typed = slash?.text ?? text;
         // Redacted whole first: clipping could leave a secret too short for redact to match.
         if (!title) title = redact(typed, 100_000).slice(0, 140);
-        // The command is kept apart only as the redacted text shows it: never a hidden secret.
-        const command = slash && redact(slash.command) === slash.command ? slash.command : '';
+        // The command is kept as the redacted text shows it: never a hidden secret.
+        const command = slash ? redact(slash.command) : '';
         // Identified by the record's own words, as before it was read as typed.
         add(r, at, 'user', typed, undefined, '', command ? { command } : {}, text);
         set('think', t.reason.afterUser);

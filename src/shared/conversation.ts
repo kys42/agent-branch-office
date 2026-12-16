@@ -1,7 +1,7 @@
 import { messageExcerpt } from './activity';
 import type { OfficeEvent, OfficeNotice } from './types';
 import { liveLabels } from './labels';
-import { CODEX_SKILL_EXCERPT } from './codex-records';
+import { CODEX_SKILL_EXCERPT, CODEX_SKILL_FILE } from './codex-records';
 import { typedEvents } from './claude-commands';
 
 export type ConversationKind = 'request' | 'progress' | 'reply' | 'message' | 'work';
@@ -45,8 +45,14 @@ export function retainedConversation(
   const result = [...events];
   for (const n of notices) {
     if (!['request', 'progress', 'reply', 'message'].includes(n.kind)) continue;
-    // Kept by an older version for a record that is not the person's words (a Codex skill file).
-    if (provider === 'codex' && n.kind === 'request' && CODEX_SKILL_EXCERPT.test(n.text)) continue;
+    // Kept by an older version for a record that is not the person's words (a Codex skill file):
+    // the whole record when the excerpt holds all of it, its start when it was cut.
+    if (
+      provider === 'codex' &&
+      n.kind === 'request' &&
+      (n.text.endsWith('…') ? CODEX_SKILL_EXCERPT : CODEX_SKILL_FILE).test(n.text)
+    )
+      continue;
     const kind = n.kind === 'request' ? 'user' : 'assistant';
     const phase = n.phase ?? (n.kind === 'progress' ? 'commentary' : undefined);
     if (

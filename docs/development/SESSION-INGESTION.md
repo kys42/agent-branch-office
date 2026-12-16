@@ -241,8 +241,8 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 ## 슬래시 명령을 입력한 그대로 (#533, office-v15)
 
 - **기록 모양**: 모델에게 가는 Claude Code 명령(사용자 정의 명령·스킬)은 `<command-message>name</command-message> <command-name>/name</command-name> <command-args>…</command-args>`처럼 명령 태그만으로 된 user 레코드이고, 펼친 프롬프트(`Base directory for this skill: …`)가 `isMeta` user 레코드로 이어진다.
-- **정규화(`src/shared/claude-commands.ts`)**: 레코드가 명령 태그만으로 되어 있을 때만 `{command, args, text}`로 읽는다. 태그 앞뒤나 사이에 다른 글·태그가 있으면 사람이 쓴 글 그대로 둔다. 수집은 요청을 `/name args`로 넣고 `OfficeEvent.command`에 명령을 남긴다(제목·활동·알림·브리핑도 같은 글). 가린(`redact`) 글에서 명령이 그대로일 때만 남기고, 기록에 id가 없을 때의 대체 id는 원래 태그 글로 만든다.
-- **이전 기록**: 이전 버전이 태그로 저장한 요청 알림은 새 글로 바꾸고 읽음·닫음을 유지한다(새 소식이 아님). 대화 발췌·보낸 말풍선 짝짓기는 Claude 세션의 태그 기록도 같은 함수로 읽는다(`typedEvents`).
+- **정규화(`src/shared/claude-commands.ts`)**: 레코드가 명령 태그만으로 되어 있을 때만 `{command, args, text}`로 읽는다. 태그 앞뒤나 사이에 다른 글·태그가 있으면 사람이 쓴 글 그대로 둔다. 수집은 요청을 `/name args`로 넣고 `OfficeEvent.command`에 명령을 남긴다(제목·활동·알림·브리핑도 같은 글). 명령도 가린(`redact`) 모양으로만 남기고, 기록에 id가 없을 때의 대체 id는 원래 태그 글로 만든다.
+- **이전 기록**: 이전 버전이 태그로 저장한 요청 알림은 새 글로 바꾸고 읽음·닫음을 유지한다(새 소식이 아님). 대화(발췌·복사·공유·책갈피)와 보낸 말풍선 짝짓기는 Claude 세션의 태그 기록도 같은 함수로 읽는다(`typedEvents`). 800자로 잘린 알림 발췌도 명령 머리가 온전하면 명령으로 읽는다.
 - **Codex 스킬 파일**: `<skill><name>…</name><path>…</path>…</skill>` user 레코드는 요청이 아니다(`src/shared/codex-records.ts`). 이전 버전이 남긴 같은 알림은 Codex 대화 발췌로 되살리지 않는다.
 - **피어**: 대화 상세를 요청하는 쪽이 `X-Agent-Office-Commands: 1`을 보내면 `command`를 함께 보낸다. strict 스키마를 쓰는 이전 버전에는 보내지 않는다.
 - **파서 의미 변경**: 서비스 JSONL·hot path 파싱 캐시 stamp를 `office-v14` → `office-v15`로 올렸다. 업그레이드 후 첫 수집에서 Claude·Codex 기록을 다시 파싱한다.

@@ -58,6 +58,20 @@ export function claudeSlashCommand(text: string): SlashCommand | undefined {
 }
 
 /**
+ * A notice excerpt (`messageExcerpt`, 800 characters) of a long command still in its tags: the
+ * header whole, the arguments cut short with `…` before their closing tag.
+ */
+function cutCommand(text: string): SlashCommand | undefined {
+  if (!text.endsWith('…')) return undefined;
+  const open = text.lastIndexOf('<command-args>');
+  if (open < 0 || text.includes('</command-args>', open)) return undefined;
+  const head = claudeSlashCommand(`${text.slice(0, open)}<command-args></command-args>`);
+  if (!head || head.local) return undefined;
+  const args = text.slice(open + '<command-args>'.length).trim();
+  return { ...head, args, text: `${head.command} ${args}` };
+}
+
+/**
  * A request's text as the person typed it: a prompt command's tags read back to `/name args`.
  * Anything else, a local command's record included, is returned unchanged.
  */
@@ -71,15 +85,14 @@ export function typedRequest(text: string): string {
  * sent) still in its command tags reads as `/name args`, with its `command`, as the ingest now
  * records it. Other agents' words, and everything else, stay as they are.
  */
-export function typedEvents<T extends { kind: string; text: string; command?: string }>(
-  events: T[],
-  provider: string | undefined,
-): T[] {
+export function typedEvents<
+  T extends { kind: string; text: string; command?: string; excerpt?: boolean },
+>(events: T[], provider: string | undefined): T[] {
   if (provider !== 'claude') return events;
   let changed = false;
   const out = events.map((e) => {
     if (e.kind !== 'user' || e.command) return e;
-    const slash = claudeSlashCommand(e.text);
+    const slash = claudeSlashCommand(e.text) ?? (e.excerpt ? cutCommand(e.text) : undefined);
     if (!slash || slash.local) return e;
     changed = true;
     return { ...e, text: slash.text, command: slash.command };

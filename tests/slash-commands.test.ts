@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hash, parseRecords } from '../server/adapters/normalize.js';
+import { hash, parseRecords, redact } from '../server/adapters/normalize.js';
 import {
   claudeSlashCommand,
   requestCommand,
@@ -9,6 +9,7 @@ import {
 } from '../src/shared/claude-commands.js';
 import { settleSends, typedRecords, type PendingSend } from '../src/lib/pendingSends.js';
 import { retainedConversation } from '../src/shared/conversation.js';
+import { messageExcerpt } from '../src/shared/activity.js';
 import { OfficeStore } from '../server/store.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -20,7 +21,8 @@ import type { Session } from '../src/shared/types.js';
 // Synthetic records in the shapes Claude Code and Codex write (no real transcript): a slash
 // command that expands into a prompt is a user record of command tags, followed by the expanded
 // prompt as an `isMeta` user record; a local command starts with `<command-name>` instead.
-const now = Date.parse('2026-12-16T00:00:00Z');
+// Relative to the run: the store judges notices by the real clock (old ones are history).
+const now = Math.floor(Date.now() / 1000) * 1000;
 const at = (n: number) => new Date(now - 60_000 + n * 1000).toISOString();
 const base = { sessionId: 'slash-1', cwd: '/tmp/project' };
 const claude = {
@@ -321,13 +323,13 @@ test('A skill file Codex expands into the turn is not a request', () => {
   }
 });
 
-test('A command name holding a secret is redacted and never kept apart', () => {
+test('A command name holding a secret is kept only as redacted', () => {
   const secret = 'ghp_abcdefghijklmnop1234567890';
   const s = parseRecords([user('u1', 0, invoked(secret, 'go'))], claude);
   const [asked] = requests(s);
-  assert.equal(asked.command, undefined);
+  assert.equal(asked.command, redact(`/${secret}`));
   assert.doesNotMatch(JSON.stringify(s.events), new RegExp(secret));
-  assert.equal(requestCommand(asked), undefined);
+  assert.deepEqual(requestCommand(asked), { command: redact(`/${secret}`), args: 'go' });
 });
 
 test('A long command title is redacted whole before it is cut', () => {
@@ -365,44 +367,58 @@ test('A retained notice an older version kept for a Codex skill file is not a re
   );
   // Another agent's person may paste a skill file: theirs stays.
   assert.equal(retainedConversation([], kept, 'claude').length, 2);
+  // A whole excerpt is dropped only when it is the whole record, words after it are a request.
+  const asking = notice('ask', '<skill><name>x</name><path>y</path></skill> followed by this text');
+  assert.equal(retainedConversation([], [asking], 'codex').length, 1);
+  assert.equal(
+    retainedConversation(
+      [],
+      [notice('whole', '<skill> <name>x</name> <path>y</path> body </skill>')],
+      'codex',
+    ).length,
+    0,
+  );
 });
 
-test('Reading a command as typed after an upgrade keeps its receipts and is not news again', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'office-slash-receipts-'));
-  const store = new OfficeStore(dir);
-  try {
-    const records = [
-      user('u1', 0, 'Fix the flaky test'),
-      reply('a1', 1, 'Fixed it.'),
-      user('u2', 30, invoked('work-manager', ARGS)),
-      skillBody('u3', 30),
-    ];
-    const current = parseRecords(records, claude);
-    // What an older version stored: the same record, still in its tags.
-    const previous = {
-      ...current,
-      events: current.events.map((e) =>
-        e.command ? { ...e, text: invoked('work-manager', ARGS), command: undefined } : e,
-      ),
-    };
-    store.upsert([previous], 'claude');
-    const before = store.noticeList().find((n) => n.eventId === 'u2');
-    assert.ok(before && TAGS.test(before.text));
-    store.noticeReceipt([before], 'read');
-    store.noticeReceipt([before], 'dismiss');
-    // The session moved on since (a new revision), read by the upgraded collector.
-    store.upsert([{ ...current, revision: `${current.revision}:next` }], 'claude');
-    const after = store.noticeList().filter((n) => n.eventId === 'u2');
-    assert.equal(after.length, 1);
-    assert.equal(after[0].text, `/work-manager ${ARGS}`);
-    assert.ok(after[0].seenAt);
-    assert.ok(after[0].dismissedAt);
-    assert.equal(after[0].receivedAt, before.receivedAt);
-  } finally {
-    store.close();
-    rmSync(dir, { recursive: true });
-  }
-});
+for (const name of ['work-manager', 'ghp_abcdefghijklmnop1234567890'])
+  test(`Reading /${name.slice(0, 6)}… as typed after an upgrade keeps its receipts, not news again`, () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'office-slash-receipts-'));
+    const store = new OfficeStore(dir);
+    try {
+      const records = [
+        user('u1', 0, 'Fix the flaky test'),
+        reply('a1', 1, 'Fixed it.'),
+        user('u2', 30, invoked(name, ARGS)),
+        skillBody('u3', 30),
+      ];
+      const current = parseRecords(records, claude);
+      // What an older version stored: the same record, still in its tags (and redacted).
+      const previous = {
+        ...current,
+        events: current.events.map((e) =>
+          e.command ? { ...e, text: redact(invoked(name, ARGS)), command: undefined } : e,
+        ),
+      };
+      store.upsert([previous], 'claude');
+      const before = store.noticeList().find((n) => n.eventId === 'u2');
+      assert.ok(before && TAGS.test(before.text));
+      store.noticeReceipt([before], 'read');
+      store.noticeReceipt([before], 'dismiss');
+      // The session moved on since (a new revision), read by the upgraded collector.
+      store.upsert([{ ...current, revision: `${current.revision}:next` }], 'claude');
+      const after = store.noticeList().filter((n) => n.eventId === 'u2');
+      assert.equal(after.length, 1);
+      // As typed (a hidden name is localized on read), never in tags or with the secret.
+      assert.ok(after[0].text.startsWith('/') && after[0].text.endsWith(` ${ARGS}`));
+      assert.doesNotMatch(after[0].text, /ghp_|<command-/);
+      assert.ok(after[0].seenAt);
+      assert.ok(after[0].dismissedAt);
+      assert.equal(after[0].receivedAt, before.receivedAt);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true });
+    }
+  });
 
 test('A record without a native id keeps its id when read as typed', () => {
   const tagged = invoked('work-manager', ARGS);
@@ -412,4 +428,32 @@ test('A record without a native id keeps its id when read as typed', () => {
   assert.equal(asked.text, `/work-manager ${ARGS}`);
   // The id an older version gave it: from the record's own words.
   assert.equal(asked.id, hash(`${Date.parse(at(30))}:user:${tagged}`));
+});
+
+test('A long command an older version kept as a cut excerpt still reads as typed', () => {
+  const long = `${ARGS} ${'자세히 '.repeat(200)}`;
+  const text = messageExcerpt(invoked('work-manager', long), 800);
+  assert.ok(text.endsWith('…') && !text.includes('</command-args>'));
+  const notice = {
+    id: 's::cut',
+    sessionId: 's',
+    eventId: 'cut',
+    kind: 'request' as const,
+    text,
+    at: now,
+    receivedAt: now,
+    version: 'v',
+    seenAt: null,
+    viewedAt: null,
+    dismissedAt: null,
+    resolvedAt: null,
+    bootstrap: false,
+  };
+  const [e] = retainedConversation([], [notice], 'claude');
+  assert.equal(e.command, '/work-manager');
+  assert.ok(e.text.startsWith(`/work-manager ${ARGS}`) && e.text.endsWith('…'));
+  assert.doesNotMatch(e.text, TAGS);
+  // Only an excerpt: a whole message with an unclosed tag stays as written.
+  const [typed] = typedEvents([{ kind: 'user', text }], 'claude');
+  assert.equal(typed.text, text);
 });
