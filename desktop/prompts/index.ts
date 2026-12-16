@@ -10,7 +10,21 @@ export {
   callShows,
   withoutSidePane,
 } from './claude-code.js';
-export { claudeTarget, openCallsIn, resultIn, type ClaudeTargetDeps } from './claude-target.js';
+export {
+  claudeTarget,
+  openCallsIn,
+  recordIn,
+  resultIn,
+  type ClaudeTargetDeps,
+} from './claude-target.js';
+export {
+  formShows,
+  readForm,
+  recordedAnswers,
+  reviewShows,
+  shownQuestion,
+  squash,
+} from './claude-question.js';
 export * from './types.js';
 
 const ALL: ReadonlySet<InputRequest['kind']> = new Set(['question', 'plan', 'permission']);

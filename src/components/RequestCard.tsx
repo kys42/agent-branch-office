@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckSquare,
   ClipboardList,
@@ -23,6 +23,7 @@ import { openRequest } from '../shared/requests';
 import { useI18n } from '../lib/i18n';
 import { api, isDesktop } from '../lib/api';
 import { answerPrompt, usePrompt } from '../lib/usePrompt';
+import { cardAnswers } from '../lib/terminalTargetText';
 import { BubbleMarkdown } from './BubbleMarkdown';
 
 const OTHER_LIMIT = 2000;
@@ -46,14 +47,20 @@ export function RequestCard({
   target,
   notify,
   demo = false,
+  onAnswerable,
 }: {
   session: Session;
   /** The live terminal as last seen; null when none was found. */
   target: TerminalTarget | null;
   notify: (message: string) => void;
   demo?: boolean;
+  /** Told whether the card shows answer controls now (the chat box below says so). */
+  onAnswerable?: (answerable: boolean) => void;
 }) {
   const asking = openRequest(session);
+  useEffect(() => {
+    if (!asking) onAnswerable?.(false);
+  }, [!asking, onAnswerable]);
   if (!asking) return null;
   // A new request starts with nothing picked.
   return (
@@ -65,6 +72,7 @@ export function RequestCard({
       target={target}
       notify={notify}
       demo={demo}
+      onAnswerable={onAnswerable}
     />
   );
 }
@@ -76,6 +84,7 @@ function RequestBody({
   target,
   notify,
   demo,
+  onAnswerable,
 }: {
   sessionId: string;
   eventId: string;
@@ -83,6 +92,7 @@ function RequestBody({
   target: TerminalTarget | null;
   notify: (message: string) => void;
   demo: boolean;
+  onAnswerable?: (answerable: boolean) => void;
 }) {
   const { t } = useI18n();
   const c = t.prompts.card;
@@ -99,6 +109,13 @@ function RequestBody({
       : null;
   const answered = !!shown && sent.includes(shown.callId);
   const ready = shown && !answered ? shown : null;
+  // The card shows controls that answer it: a question's options, or at least one one-time choice
+  // (a plan or prompt with none left offers no button, see `noChoice`).
+  const answerable = cardAnswers(ready, request.kind);
+  useEffect(() => {
+    onAnswerable?.(answerable);
+  }, [answerable, onAnswerable]);
+  useEffect(() => () => onAnswerable?.(false), [onAnswerable]);
   const send = async (picked: Picked) => {
     // Once per call, and one at a time (a double click never sends twice).
     if (!ready || busy.current || sent.includes(ready.callId)) return;
@@ -131,6 +148,8 @@ function RequestBody({
               : view.status === 'unavailable'
                 ? view.message
                 : t.prompts.unavailable.mismatch;
+  // Still reading the screen, or already sent: shown plainly, not as unanswerable.
+  const blocked = why && why !== c.checking && why !== c.sent ? why : null;
   return (
     <div className={`request-card kind-${request.kind}`} role="group" aria-label={c.region}>
       {request.kind === 'question' ? (
@@ -142,7 +161,10 @@ function RequestBody({
           noText={ready?.noText ?? []}
           chat={!!ready?.chat}
           sending={sending}
+          why={blocked}
           onAnswer={send}
+          // The toast is a status region: it reads the reason out.
+          onBlocked={(message) => notify(message)}
         />
       ) : request.kind === 'plan' ? (
         <Plan request={request} />
@@ -194,7 +216,9 @@ function Questions({
   noText,
   chat,
   sending,
+  why,
   onAnswer,
+  onBlocked,
 }: {
   request: Extract<InputRequest, { kind: 'question' }>;
   eventId: string;
@@ -206,7 +230,11 @@ function Questions({
   /** The dialog offers "Chat about this": leave the questions and talk instead. */
   chat: boolean;
   sending: boolean;
+  /** Why the options cannot be answered from here (null when they can, or nothing to say). */
+  why: string | null;
   onAnswer: (choice: Picked) => Promise<void>;
+  /** An option was pressed while it cannot be answered from here: say why, never nothing. */
+  onBlocked: (message: string) => void;
 }) {
   const { t } = useI18n();
   const c = t.prompts.card;
@@ -284,6 +312,27 @@ function Questions({
                       >
                         {body}
                       </button>
+                    ) : why ? (
+                      // Not offered (nothing is sent), yet a press is never silent: it says why.
+                      // A disabled-looking control rather than a button, so no option reads as
+                      // answerable. One Tab stop per question (its first option), where Enter or
+                      // Space say why as a click does.
+                      <div
+                        className="request-option static blocked"
+                        role="button"
+                        tabIndex={oi === 0 ? 0 : -1}
+                        aria-disabled="true"
+                        aria-description={why}
+                        title={why}
+                        onClick={() => onBlocked(why)}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter' && e.key !== ' ') return;
+                          e.preventDefault();
+                          onBlocked(why);
+                        }}
+                      >
+                        {body}
+                      </div>
                     ) : (
                       <div className="request-option static">{body}</div>
                     )}
