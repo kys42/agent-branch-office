@@ -1,6 +1,6 @@
 import { PetAppearanceContext } from './PetAppearanceContext';
 import { DeskAppearanceContext } from './DeskAppearanceContext';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useOffice } from '../lib/useOffice';
 import { useTerminalSend } from '../lib/useTerminalSend';
@@ -20,6 +20,7 @@ import {
   type CardPinAction,
 } from '../shared/card-windows';
 import { sessionName } from '../shared/office';
+import { veilFacts } from '../shared/session-actions';
 import { isPaletteKey } from '../shared/quick-switch';
 import { isMac } from '../lib/platform';
 
@@ -38,8 +39,18 @@ export function DockCard() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setToast(''), 3600);
   }, []);
-  const { snapshot, model, setPrefs, patch, pin, receipt, returnToOffice, bookmark, unbookmark } =
-    useOffice(false, notify);
+  const {
+    snapshot,
+    model,
+    setPrefs,
+    patch,
+    pin,
+    veil,
+    receipt,
+    returnToOffice,
+    bookmark,
+    unbookmark,
+  } = useOffice(false, notify);
   const send = useTerminalSend(false, notify);
   const [target, setTarget] = useState<CardTarget | null>(null);
   const targetRef = useRef<CardTarget | null>(null);
@@ -203,6 +214,11 @@ export function DockCard() {
     };
   }, [compose, target?.id]);
   const prefs = snapshot?.preferences;
+  // What hiding offers for this colleague, as its desk's eye and its project's sign hide.
+  const hiding = useMemo(
+    () => (session ? veilFacts(model, session.id) : undefined),
+    [model, session?.id],
+  );
   const cardPin = readCardPin(windowState);
   const ownWindow = cardOwnWindow(cardPin);
   // In its own app window the card fills the system's frame and its header moves the window.
@@ -302,6 +318,12 @@ export function DockCard() {
                 .catch((e) => notify((e as Error).message))
             }
             onReturn={returnToOffice}
+            veil={hiding}
+            onVeil={(ids, on) =>
+              void veil(ids, on).then((saved) => {
+                if (saved) notify(on ? t.app.toast.hidden : t.app.toast.shown);
+              })
+            }
             notify={notify}
             demo={false}
             privacy={prefs?.privacy ?? false}

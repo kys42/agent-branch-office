@@ -892,6 +892,111 @@ body.card-mode:not(.is-mac) .dock-card {
   line-height: 1.3;
   color: var(--text-3);
 }
+/* The card's session actions: a search over everything the session can do, grouped; the list
+   scrolls once it would pass the window's bottom edge (CardMenu sets its max height). */
+.card-menu-list.session-actions {
+  width: min(272px, calc(100vw - 16px));
+  padding: 0;
+  overflow: hidden;
+}
+.card-menu-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 6px 2px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--control-line);
+  color: var(--text-3);
+}
+.card-menu-search:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.card-menu-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(12.5px * var(--read-scale));
+}
+.card-menu-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.card-menu-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 2px 4px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.card-menu-group {
+  display: flex;
+  flex-direction: column;
+}
+.card-menu-group + .card-menu-group {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--line);
+}
+.card-menu-heading {
+  padding: 4px 10px 2px;
+  font-size: calc(10.5px * var(--read-scale));
+  font-weight: 600;
+  color: var(--text-3);
+}
+.session-actions .card-menu-group button,
+.session-actions .card-menu-group button.has-note {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: none;
+}
+.card-menu-icon {
+  flex: none;
+  margin-top: 2px;
+  opacity: 0.7;
+}
+.card-menu-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.card-menu-check {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.session-actions button:is(:hover, :focus-visible):not(:disabled) .card-menu-check,
+.session-actions button:is(:hover, :focus-visible):not(:disabled) .card-menu-note {
+  color: inherit;
+}
+.session-actions button:disabled .card-menu-icon {
+  opacity: 0.3;
+}
+.session-actions button.is-danger:not(:disabled) {
+  color: var(--st-error);
+}
+.session-actions button.is-danger:is(:hover, :focus-visible):not(:disabled) {
+  color: #fff;
+  background: var(--st-error);
+}
+.card-menu-empty {
+  margin: 0;
+  padding: 10px;
+  font-size: calc(12px * var(--read-scale));
+  color: var(--text-3);
+}
 /* Recent issues and PRs: two lines, the rest behind "n more". */
 .card-recent {
   flex: none;

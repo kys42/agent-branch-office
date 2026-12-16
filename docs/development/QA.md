@@ -243,7 +243,7 @@ AGENT_OFFICE_UI_PORT=5212 AGENT_OFFICE_API_PORT=4412 npx playwright test tests/u
 # 팝업 업무 카드를 채팅형으로 · 2026-10-12 (Issue #86)
 - 2차(사용자 시안 선택: 글래스 + C 배치): 머리줄 인수인계·원본 아이콘, 최근 작업 2줄 + 더 보기, 탭 4개 + 진행 소식 스위치(기억), 아래 버튼 줄(이동·고정·큰 사무실) + 입력창, 말풍선 색 띠 제거, macOS vibrancy. UI 8건(시안 구성·스위치 기억·Enter·메뉴 키보드·터미널 없음·기다림이면 이동이 주 버튼·개인정보·필터) 2회 반복 통과
 - 시안: https://claude.ai/artifact/VD16PfkCGeVMB1TCYDiawP (D·E·F)
-- UI(`tests/ui/card.spec.ts`, 브라우저에서 데스크톱 브리지로 `#card`를 연다): 머리줄 한 줄·지금 카드/아래 버튼 줄 없음·작업 정보 기본 접힘·탭 3개(대화 기본)·입력창이 카드 맨 아래 / Enter 보내기·Shift+Enter 줄바꿈 / 카드 메뉴의 인수인계·이동·꾸미기·이름 바꾸기, Esc는 메뉴만 닫음, 인수인계 대화상자 열림 / 터미널이 없으면 이유 안내
+- UI(`tests/ui/card.spec.ts`, 브라우저에서 데스크톱 브리지로 `#card`를 연다): 머리줄 한 줄·지금 카드/아래 버튼 줄 없음·작업 정보 기본 접힘·탭 3개(대화 기본)·입력창이 카드 맨 아래 / Enter 보내기·Shift+Enter 줄바꿈 / 카드 메뉴는 검색칸에서 열리고 ↓로 목록, Esc는 메뉴만 닫고 입력칸으로 포커스 복귀(`tests/ui/card-session-actions.spec.ts`: 묶음·검색·Enter로 가리기·내장 터미널 종료·다른 사무실 동료 이유·좁은 다크 화면·큰 사무실 메뉴), 단위 `tests/session-actions.test.ts`, 인수인계 대화상자 열림 / 터미널이 없으면 이유 안내
 - 큰 사무실 패널은 그대로(기존 ux·paging·office·usage-life·i18n 통과). `Inspector`는 조각으로 나눠 패널과 카드가 순서만 달리 조립
 - 단위: `readCardSize`(정상·이상한 값), 기억한 크기로 열림
 - desktop: 카드 창이 크기 조절되고, 바꾼 크기(560)로 다시 열림. 기억 메모 키보드 입력 유지

@@ -86,6 +86,16 @@ import { OUTPUT_PAGE_MAX } from '../shared/outputs';
 import { sessionName, parentSession } from '../shared/office';
 import { nowState } from '../shared/now-state';
 import { CardMenu } from './CardMenu';
+import { SessionActionsMenu } from './SessionActionsMenu';
+import {
+  resumeKind,
+  resumeLabel as resumeWords,
+  sessionActions,
+  type SessionActionFacts,
+  type SessionActionId,
+} from '../shared/session-actions';
+import { useBriefPanel } from '../lib/useBriefPanel';
+import { briefSettings } from '../shared/brief';
 import { presentSession, PHASE_LABELS } from '../shared/presentation';
 import { zoneLabel } from '../shared/zones';
 import { ZoneEditor } from './ZoneEditor';
@@ -142,6 +152,8 @@ export function Inspector({
   showChatOutputs = true,
   onOutputs,
   sessionBrief,
+  veil,
+  onVeil,
 }: {
   session: Session;
   sessions: Session[];
@@ -224,6 +236,9 @@ export function Inspector({
   showChatOutputs?: boolean;
   /** Open the Outputs page (the big office only). */
   onOutputs?: () => void;
+  /** What hiding offers for this session (`veilFacts`); the menu hides with `onVeil`. */
+  veil?: Pick<SessionActionFacts, 'veil' | 'needsPerson' | 'projectVeil'>;
+  onVeil?: (ids: string[], on: boolean) => void;
 }) {
   const { t } = useI18n();
   // The pages of the conversation read so far, with the office's live view of the colleague.
@@ -577,15 +592,9 @@ export function Inspector({
     };
   }, [s.id, asksSleeping]);
   const inOrca = asksSleeping && sleeping?.id === s.id ? sleeping : null;
-  const resumeLabel = codexApp
-    ? t.inspector.openInCodex
-    : live?.canFocus
-      ? t.terminal.jumpTo(focusName(live))
-      : inOrca
-        ? t.terminal.jumpTo(t.tmux.place.orca)
-        : sheetFallback
-          ? t.launchSheet.cardContinue
-          : t.inspector.copyResume;
+  // How the main button continues the conversation, per agent and place (shared with the menu).
+  const howResume = resumeKind({ codexApp, target: live, inOrca: !!inOrca, sheetFallback });
+  const resumeLabel = resumeWords(t, howResume, live);
   const resume = async () => {
     try {
       if (codexApp) {
@@ -1036,27 +1045,131 @@ export function Inspector({
     moving.current = false;
     void api.card?.('drag-end');
   };
-  /** `note`: why the item is off, shown under it (an item that is simply off has none). */
-  const item = (
-    label: string,
-    run: () => void,
-    close: () => void,
-    disabled = false,
-    note?: string,
-  ) => (
-    <button
-      role="menuitem"
-      disabled={disabled}
-      className={note ? 'has-note' : undefined}
-      onClick={() => {
-        close();
-        run();
-      }}
-    >
-      {note ? <span className="card-menu-label">{label}</span> : label}
-      {note && <small className="card-menu-note">{note}</small>}
-    </button>
+  // Everything this session can do, from the shared list (the menu draws it, searchable).
+  const briefOn = briefShown(sessionBrief, s, privacy);
+  const briefPanel = useBriefPanel(
+    movable ? 'drawer' : 'beside',
+    !movable && !briefSettings(sessionBrief).startCollapsed,
+    false,
   );
+  const ownVeil = onVeil ? veil : undefined;
+  const actions = sessionActions(t, {
+    session: s,
+    privacy,
+    demo,
+    desktop: isDesktop,
+    pinned: colleague.pinned,
+    ...ownVeil,
+    target: locatable ? live : undefined,
+    resume: howResume,
+    tab,
+    offers: {
+      jump: !!api.jump,
+      launch: canLaunch,
+      retitle: retitleShown ? retitleBlock : false,
+      expand: !!onExpand,
+      brief: briefOn && { open: briefPanel.open },
+      outputs: outputsOn,
+      zones: !!onZoneRules,
+      card: onCardPin
+        ? {
+            pin: cardPin,
+            position: !!onPositionRemember,
+            positionRemembered,
+          }
+        : undefined,
+      end: !!api.builtinTerminals && !demo,
+    },
+  });
+  /** The built-in terminal's session this run's agent is in, ended after main asks. */
+  const endTerminal = async () => {
+    const terminals = api.builtinTerminals;
+    if (!terminals) return;
+    try {
+      const listing = await terminals.list();
+      const row = listing.sessions.find(
+        (r) => !r.exit && !r.asleep && r.agents.some((x) => x.id === s.id),
+      );
+      if (!row) return notify(t.sessionActions.endMissing);
+      const said = await terminals.act(row.id, 'kill');
+      if (typeof said === 'string' && said) notify(said);
+      refreshTargets();
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
+  const runAction = (id: SessionActionId) => {
+    const fail = (e: unknown) => notify((e as Error).message);
+    switch (id) {
+      case 'resume':
+        return void resume();
+      case 'jump':
+        return void jumpOrCopy(s.id, notify).catch(fail);
+      case 'continue':
+        return setLaunching('resume');
+      case 'fork':
+        return setLaunching('fork');
+      case 'expand':
+        return onExpand?.();
+      case 'brief':
+        return briefPanel.toggle();
+      case 'tab-history':
+        return setTab('history');
+      case 'tab-overview':
+        return setTab('overview');
+      case 'tab-notes':
+        return setTab('notes');
+      case 'tab-outputs':
+        return setTab('outputs');
+      case 'reveal':
+        return void api.reveal(s.id).catch(fail);
+      case 'veil':
+        if (ownVeil?.veil) onVeil!(ownVeil.veil.ids, !ownVeil.veil.veiled);
+        return;
+      case 'veil-project':
+        if (ownVeil?.projectVeil?.length) onVeil!([...ownVeil.projectVeil], true);
+        return;
+      case 'pin':
+        return onPin(colleague);
+      case 'return':
+        return onReturn(s.id);
+      case 'archive':
+        return void patch({ archived: !s.archived });
+      case 'zone':
+        return setZoneOpen(true);
+      case 'rename':
+        setRetitling(false);
+        return setEditing(true);
+      case 'retitle':
+        return openRetitle();
+      case 'pet':
+        return setPetOpen(true);
+      case 'desk':
+        return setDeskOpen(true);
+      case 'handoff':
+        return void handoff();
+      case 'copy-resume':
+        return void api
+          .resume(s.id)
+          .then((value) => copy(value))
+          .catch(fail);
+      case 'copy-path':
+        return void copy(s.cwd ?? '');
+      case 'card-position':
+        return onPositionRemember?.(!positionRemembered);
+      case 'card-pin':
+        return changeCardPin(nextCardPin(cardPin));
+      case 'card-window':
+        return changeCardPin(cardWindowToggle(cardPin));
+      case 'end':
+        return void endTerminal();
+    }
+  };
+  /** The chat box the keys go back to once the menu closes (else the menu's button). */
+  const composerBox = () => {
+    const box = panelRef.current?.querySelector<HTMLTextAreaElement>('.card-composer textarea');
+    return box && !box.disabled ? box : null;
+  };
   const calling = state === 'attention';
   // Who picked bubbles can go to: another office colleague whose card has a chat box.
   const shareTargets = range ? handTargets(colleagues, [...members, s.id], demo) : [];
@@ -1261,55 +1374,13 @@ export function Inspector({
                 <Maximize2 size={15} />
               </button>
             )}
-            {!s.remote && (
-              <CardMenu label={t.inspector.card.more}>
-                {(close) => (
-                  <>
-                    {movable &&
-                      item(
-                        colleague.pinned ? t.inspector.unpin : t.inspector.pin,
-                        () => onPin(colleague),
-                        close,
-                      )}
-                    {s.zone &&
-                      s.zone !== 'office' &&
-                      item(t.inspector.returnToOffice, () => onReturn(s.id), close)}
-                    {item(
-                      t.inspector.rename,
-                      () => {
-                        setRetitling(false);
-                        setEditing(true);
-                      },
-                      close,
-                    )}
-                    {retitleShown &&
-                      item(
-                        t.inspector.sessionTitle.menu,
-                        openRetitle,
-                        close,
-                        !!retitleBlock,
-                        retitleBlock ? t.inspector.sessionTitle.blocks[retitleBlock] : undefined,
-                      )}
-                    {item(t.pets.individualTitle, () => setPetOpen(true), close)}
-                    {!s.attachedTo && item(t.desks.menuItem, () => setDeskOpen(true), close)}
-                    {!privacy &&
-                      onZoneRules &&
-                      item(t.inspector.zone, () => setZoneOpen(true), close)}
-                    {item(
-                      t.inspector.revealSource,
-                      () => void api.reveal(s.id).catch((e) => notify(e.message)),
-                      close,
-                      demo || !isDesktop || privacy,
-                    )}
-                    {item(
-                      s.archived ? t.inspector.unarchive : t.inspector.archive,
-                      () => void patch({ archived: !s.archived }),
-                      close,
-                    )}
-                  </>
-                )}
-              </CardMenu>
-            )}
+            <CardMenu
+              label={t.inspector.card.more}
+              className="session-actions"
+              returnFocus={composerBox}
+            >
+              {(close) => <SessionActionsMenu actions={actions} onRun={runAction} close={close} />}
+            </CardMenu>
             <button
               className="icon-btn"
               aria-label={t.inspector.close}

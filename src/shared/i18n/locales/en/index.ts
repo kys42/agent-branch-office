@@ -31,6 +31,7 @@ import { launchSheet } from './launchSheet';
 import { launch } from './launch';
 import { termDaemon } from './termDaemon';
 import { brief } from './brief';
+import { sessionActions } from './sessionActions';
 
 /** English is the source catalog: every other language must match its shape. */
 export const en = {
@@ -67,6 +68,7 @@ export const en = {
   launch,
   termDaemon,
   brief,
+  sessionActions,
 };
 
 export type Messages = typeof en;

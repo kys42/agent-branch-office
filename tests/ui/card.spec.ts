@@ -378,6 +378,9 @@ test('The card menu holds the rest, and works from the keyboard', async ({ page 
   const menu = aside.getByRole('menu');
   for (const name of ['사무실에 고정', '사무실 별명 바꾸기', '이 동료 꾸미기', '원본 위치 열기'])
     await expect(menu.getByRole('menuitem', { name })).toBeVisible();
+  // It opens on its search; ↓ goes into the list.
+  await expect(menu.getByRole('searchbox')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem').first()).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem').nth(1)).toBeFocused();
@@ -385,9 +388,13 @@ test('The card menu holds the rest, and works from the keyboard', async ({ page 
   await expect(menu.getByRole('menuitem').last()).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(more).toBeFocused();
+  // The keys go back to the chat box.
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
   expect(await page.evaluate(() => (window as any).cardCalls)).toEqual([]);
-  // A second Esc is for the card.
+  // Then Esc leaves the chat box as in any field, and the next one is for the card.
+  await page.keyboard.press('Escape');
+  await expect(aside.locator('.card-composer textarea')).not.toBeFocused();
+  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect.poll(() => page.evaluate(() => (window as any).cardCalls)).toEqual(['close']);
   await expect(aside.getByRole('button', { name: '인수인계 꾸리기' })).toHaveCount(0);

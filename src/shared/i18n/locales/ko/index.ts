@@ -32,6 +32,7 @@ import { launchSheet } from './launchSheet';
 import { launch } from './launch';
 import { termDaemon } from './termDaemon';
 import { brief } from './brief';
+import { sessionActions } from './sessionActions';
 
 export const ko: Messages = {
   tmux,
@@ -67,4 +68,5 @@ export const ko: Messages = {
   launch,
   termDaemon,
   brief,
+  sessionActions,
 };

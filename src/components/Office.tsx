@@ -58,6 +58,7 @@ import type { ReceiptHandler } from '../lib/useOffice';
 import { useSendTargets } from '../lib/useSendTargets';
 import { QuickReply } from './QuickReply';
 import { api } from '../lib/api';
+import { canJumpTo } from '../shared/session-actions';
 import { jumpOrCopy } from '../lib/resume';
 import { targetLine } from './TerminalSend';
 import { useI18n } from '../lib/i18n';
@@ -711,7 +712,7 @@ export function Office({
                             onPin={() => onPin(s)}
                           />
                         )}
-                        {deskJump && replyTargets[s.id]?.canFocus && (
+                        {canJumpTo(replyTargets[s.id], { jump: deskJump }) && (
                           <DeskActionButton
                             className="jump-button"
                             label={t.terminal.jumpToTerminal(sessionName(s))}
