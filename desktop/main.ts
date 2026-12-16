@@ -633,6 +633,8 @@ let asleepSends:
       wake: (record: SleptSession, options?: WakeOptions) => Promise<string | null>;
       /** The wake of it under way now (shared by the sends that come meanwhile). */
       waking: (officeId: string) => Promise<unknown> | undefined;
+      /** A wake of it under way, or one that started its session a moment ago (not live yet). */
+      settling: (officeId: string) => boolean;
       hidden: () => boolean;
       enabled: () => boolean;
     }
@@ -1973,6 +1975,8 @@ function setupBuiltinViews(
       !!sleeper.wakingFor(officeId) ||
       sleeper.wokenWithin(officeId, WOKEN_HOLD_MS),
     waking: (officeId) => sleeper.wakingFor(officeId),
+    settling: (officeId) =>
+      !!sleeper.wakingFor(officeId) || sleeper.wokenWithin(officeId, WOKEN_HOLD_MS),
     // Nothing is shown: the person is writing in a card (the manager's list shows the new row).
     wake: (record, options) => sleeper.wake(record.id, options),
     hidden: () => !!delivery.latest?.preferences?.privacy,
@@ -3866,7 +3870,11 @@ function setupIPC() {
      * terminal on, request still open), looked at again after these lookups and by the
      * transport right before typing and before Enter. Nothing is typed once they fail.
      */
-    const deliver = async (wake: boolean, guard?: () => void): Promise<SendResult> => {
+    const deliver = async (
+      wake: boolean,
+      guard?: () => void,
+      left?: () => number,
+    ): Promise<SendResult> => {
       const thread = delivery === 'queue' ? await codex(known, true) : null;
       const terminal = delivery === 'terminal' ? await live(known, true) : null;
       guard?.();
@@ -3874,6 +3882,18 @@ function setupIPC() {
         await mayType();
         guard?.();
       };
+      /**
+       * Every transport's last word (#536 review 10): sending still on (looked at first, it may
+       * take a moment), then the request and the wake's own conditions. Off: nothing sent.
+       */
+      const lastLook = afterLooking(
+        terminalSendEnabled,
+        () =>
+          Object.assign(new TerminalInputError(m().desktop.terminal.enableFirst), {
+            nothingSent: true,
+          }),
+        lastWord,
+      );
       // Where it runs now, else asleep (woken first), else being woken a moment ago (waited for).
       const route = sendRoute({
         live: !!thread || !!terminal,
@@ -3882,11 +3902,13 @@ function setupIPC() {
         coming: () => !!asleepSends?.coming(known.id),
         // Just woken, its process already seen: waited for until its input box is ready
         // (#536 review 9), only while a wake would be allowed (else sent as usual).
+        // Only a wake under way or one that ended a moment ago: an asleep record still listed
+        // beside a live session (resumed by other means) is sent to at once (#536 review 10).
         settling: () =>
           !!asleepSends &&
           asleepSends.enabled() &&
           !asleepSends.hidden() &&
-          asleepSends.coming(known.id),
+          asleepSends.settling(known.id),
       });
       if (route === 'wake') return wakeThenDeliver(asleepSends!.recordFor(known.id) ?? null);
       if (route === 'wait') return wakeThenDeliver(null);
@@ -3898,17 +3920,7 @@ function setupIPC() {
         try {
           return {
             status: 'sent',
-            message: await sendToCodex(
-              thread,
-              text,
-              undefined,
-              afterLooking(
-                terminalSendEnabled,
-                () => new TerminalInputError(m().desktop.terminal.enableFirst),
-                lastWord,
-              ),
-              images,
-            ),
+            message: await sendToCodex(thread, text, undefined, lastLook, images, left),
             ...(!codexRecordsRequest(thread, text, images) && { unrecorded: true }),
           };
         } catch (error) {
@@ -3924,7 +3936,7 @@ function setupIPC() {
           replaceDraft,
           allowPartialDraft: allowPartialDraft === true,
           exactDraft: exactDraft === true,
-          beforeSend: lastWord,
+          beforeSend: lastLook,
           // The main process writes the clipboard: no permission prompt, nothing in the renderer.
           backup: async (draft) => clipboard.writeText(draft),
           clipboardText: () => clipboard.readText(),
@@ -3991,16 +4003,20 @@ function setupIPC() {
             });
           },
           ready: () => inputReady(known),
-          deliver: async (guard) => {
+          deliver: async (guard, left) => {
             await mayType();
             if (!(await terminalSendEnabled())) throw new TerminalInputError(t.enableFirst);
-            return deliver(false, () => {
-              try {
-                guard();
-              } catch (error) {
-                throw error instanceof WakeSendError ? refusal(error) : error;
-              }
-            });
+            return deliver(
+              false,
+              () => {
+                try {
+                  guard();
+                } catch (error) {
+                  throw error instanceof WakeSendError ? refusal(error) : error;
+                }
+              },
+              left,
+            );
           },
           wait: (ms) => new Promise((done) => setTimeout(done, ms)),
           ...(authorized && { totalMs: WAKE_SEND_UNATTENDED_MS }),

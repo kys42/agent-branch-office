@@ -1010,3 +1010,58 @@ test('a second send right after a wake: its process is seen but its box is not r
     ['look', 'look', 'look', 'deliver'],
   );
 });
+
+test('settling: only a wake under way or one that ended a moment ago; an asleep record left beside a live session is sent to at once (#536 review 10)', async () => {
+  clock = 40_000_000;
+  let finish!: (id: string) => void;
+  const sleeper = sleeperWith(
+    [record({ id: 'ao-5', officeId: 's5' })],
+    () => new Promise((ok) => (finish = ok)),
+  );
+  const settling = () => !!sleeper.wakingFor('s5') || sleeper.wokenWithin('s5', WOKEN_HOLD_MS);
+  const route = () =>
+    sendRoute({
+      live: true,
+      canWake: true,
+      asleep: () => !!asleepFor(sleeper.asleep(), 's5'),
+      coming: () => sleeper.coming('s5', WOKEN_HOLD_MS),
+      settling,
+    });
+  // Its conversation was resumed in another terminal by hand: the record is still listed (it
+  // is on its way, as `coming` has it), but nothing is being woken: straight to the live one.
+  assert.equal(sleeper.coming('s5', WOKEN_HOLD_MS), true);
+  assert.equal(route(), 'live');
+  // Being woken now: waited for.
+  const waking = sleeper.wake('ao-5');
+  assert.equal(route(), 'wait');
+  finish('ao-12');
+  await waking;
+  // Woken a moment ago: still waited for, until the hold ends.
+  assert.equal(route(), 'wait');
+  clock += WOKEN_HOLD_MS;
+  assert.equal(route(), 'live');
+});
+
+test('the time an unattended send has left reaches its transport (#536 review 10)', async () => {
+  const lefts: number[] = [];
+  const w = world({
+    totalMs: WAKE_SEND_UNATTENDED_MS,
+    readyAfter: 3,
+    deliver: async (_guard, left) => {
+      lefts.push(left());
+      return SENT;
+    },
+  });
+  await wakeAndSend(record(), w.deps);
+  assert.equal(lefts[0], WAKE_SEND_UNATTENDED_MS - w.elapsed());
+  assert.ok(lefts[0] < WAKE_SEND_UNATTENDED_MS && lefts[0] > 0);
+  // Attended (this Mac): no end of its own.
+  const mac = world({
+    deliver: async (_guard, left) => {
+      lefts.push(left());
+      return SENT;
+    },
+  });
+  await wakeAndSend(record(), mac.deps);
+  assert.equal(lefts[1], Infinity);
+});

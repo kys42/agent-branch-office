@@ -209,6 +209,9 @@ export function codexTarget(host?: TerminalHost | null, canSend = true): Termina
   };
 }
 
+/** How long `codex queue` may take, at most. */
+export const QUEUE_MS = 20_000;
+
 /**
  * `images`: absolute paths main saved. `codex queue` takes text only (it refuses `--image`), so
  * they go as paths after the message, one per line, for Codex to open itself.
@@ -218,13 +221,15 @@ export async function queueToCodex(
   input: unknown,
   deps = defaultTerminalDeps(),
   images: readonly string[] = [],
+  /** How long the command may take (a send with a deadline gives what it has left). */
+  timeoutMs = QUEUE_MS,
 ): Promise<string> {
   const text = withImagePaths(cleanInput(input, { allowEmpty: images.length > 0 }), images);
   // `--flag=value` keeps a message that starts with `-` from being read as an option.
   const out = await deps.run(
     deps.bin('codex'),
     ['queue', `--thread=${thread.threadId}`, `--message=${text}`],
-    { timeout: 20_000 },
+    { timeout: timeoutMs },
   );
   // Thread ids are matched case-insensitively everywhere; the daemon may echo another case.
   if (!out.toLowerCase().includes(`for thread ${thread.threadId.toLowerCase()}`))

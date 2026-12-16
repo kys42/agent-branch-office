@@ -2,6 +2,7 @@ import {
   codexOriginCache,
   codexTarget,
   findCodexThread,
+  QUEUE_MS,
   queueToCodex,
   readCodexOrigin,
 } from './codex-queue.js';
@@ -87,20 +88,27 @@ export async function sendToCodex(
   deps = defaultTerminalDeps(),
   beforeSend: () => void | Promise<void> = () => {},
   images: readonly string[] = [],
+  /**
+   * The time this send has left (an unattended send after a wake, #536 review 10): its waits
+   * never outlast it. Missing: their usual limits.
+   */
+  left?: () => number,
 ) {
+  /** A wait's own limit, cut to the time left (never below a moment). */
+  const within = (cap: number) => Math.max(1, Math.min(cap, left?.() ?? cap));
   if (destination.transport === 'desktop')
     return sendToCodexDesktop(
       deps.codexHome,
       destination.threadId,
       text,
-      15000,
+      within(15000),
       beforeSend,
       undefined,
       images,
     );
   try {
     await beforeSend();
-    return await queueToCodex(destination, text, deps, images);
+    return await queueToCodex(destination, text, deps, images, within(QUEUE_MS));
   } catch (error) {
     if (error instanceof TerminalInputError) throw error;
     throw new TerminalInputError(

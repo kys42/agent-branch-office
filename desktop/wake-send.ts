@@ -146,7 +146,7 @@ export interface WakeSendDeps {
    * request given up): looked at after the send's own lookups and by its transport right before
    * typing and before Enter.
    */
-  deliver(guard: () => void): Promise<SendResult>;
+  deliver(guard: () => void, left: () => number): Promise<SendResult>;
   wait(ms: number): Promise<void>;
   now?(): number;
   /** How long its agent may take to take input once woken (`WAKE_SEND_READY_MS`). */
@@ -274,7 +274,10 @@ export async function wakeAndSend(
     if (!woke && !deps.coming()) throw new WakeSendError('gone');
     await deps.wait(pollMs);
   }
-  return deps.deliver(check);
+  // The time it has left, to its transport's own waits (#536 review 10): one that cannot
+  // dispatch in it refuses (guard: nothing sent); one dispatched and not answered in it is not
+  // known (uncertain). Attended: no end.
+  return deps.deliver(check, () => endsBy - now());
 }
 
 /** A timer that never keeps the app running by itself. */
