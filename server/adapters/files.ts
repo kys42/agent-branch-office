@@ -8,7 +8,11 @@ export interface SourceFile {
   size: number;
 }
 /** Follow relocated session folders without revisiting aliases or directory cycles. */
-export async function discover(root: string, depth = 5): Promise<SourceFile[]> {
+export async function discover(
+  root: string,
+  depth = 5,
+  onError?: () => void,
+): Promise<SourceFile[]> {
   const result: SourceFile[] = [];
   const seenDirectories = new Set<string>();
   const seenFiles = new Set<string>();
@@ -32,6 +36,7 @@ export async function discover(root: string, depth = 5): Promise<SourceFile[]> {
       seenDirectories.add(physical);
     } catch (e) {
       if (dir === root) throw e;
+      onError?.();
       continue;
     }
     // Stable alias selection; prefer ordinary entries at the same level.
@@ -56,7 +61,7 @@ export async function discover(root: string, depth = 5): Promise<SourceFile[]> {
           result.push({ path: file, mtime: s.mtimeMs, size: s.size });
         }
       } catch {
-        /* broken link, disconnected volume, or rotating file; other sources remain readable */
+        onError?.(); /* broken link, disconnected volume, or rotating file; other sources remain readable */
       }
     }
   }

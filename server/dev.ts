@@ -13,7 +13,7 @@ const allowed = new Set([
   'http://localhost:4319',
 ]);
 /** Calls only the desktop's main process makes (they reach the files outputs name). */
-const DESKTOP_ONLY = new Set(['outputTarget', 'outputPreview']);
+const DESKTOP_ONLY = new Set(['storage', 'outputTarget', 'outputPreview']);
 // An explicit private preview origin, e.g. Tailscale Serve. No wildcard origins.
 const webOrigin = process.env.AGENT_OFFICE_WEB_ORIGIN;
 if (webOrigin) allowed.add(new URL(webOrigin).origin);

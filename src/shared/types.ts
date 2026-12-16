@@ -149,6 +149,8 @@ export interface BookmarkLine {
  * The session's own record is never touched: the copy stays when the record moves on or goes.
  */
 export interface Bookmark extends BookmarkLine {
+  /** Read-side availability of a session outside the resident snapshot. */
+  sourceAvailable?: boolean;
   id: string;
   sessionId: string;
   /** When it was bookmarked. */
@@ -425,6 +427,18 @@ export interface ProviderQuota {
   source: string;
   message: string;
 }
+export interface ArchiveReport {
+  restoreFailed: boolean;
+  dir: string;
+  files: string[];
+  backupBytes: number;
+  bytes: number;
+  sizes: number[];
+  missing: number;
+  detached: number[];
+  duplicates: number;
+  usage: { key: string; tokens: number }[];
+}
 export interface Session {
   /** Beta view only; never stored by the local collector. */
   remote?: import('./federation').RemoteSource;
@@ -475,6 +489,8 @@ export interface Session {
   /** Only the head and tail of the source were read (a large file): evidence in between is unseen. */
   windowed?: boolean;
   archived: boolean;
+  favorite?: boolean;
+  sourceMissing?: boolean;
   pinned: boolean;
   parentId: string | null;
   relation?: SessionRelation;
@@ -726,6 +742,8 @@ export interface NotifyPreferences {
   sound: boolean;
 }
 export interface Snapshot {
+  archiveCount?: number;
+  archiveStamp?: string;
   federation?: import('./federation').FederationState;
   sessions: Session[];
   connectors: Connector[];
@@ -770,7 +788,7 @@ export interface Handoff {
 /** Who a session is natively: enough for the desktop app to find its terminal. */
 export type SessionIdentity = Pick<Session, 'id' | 'provider' | 'nativeId' | 'sourcePath'>;
 export type SessionPatch = Partial<
-  Pick<Session, 'alias' | 'notes' | 'pinned' | 'archived' | 'completed'>
+  Pick<Session, 'alias' | 'notes' | 'pinned' | 'archived' | 'favorite' | 'completed'>
 >;
 /**
  * Where a follow-up can go, observed by the desktop app only. Never carries a handle.
@@ -1182,7 +1200,19 @@ export interface OfficeAPI {
   pin: (ids: string[], on: boolean) => Promise<Snapshot>;
   /** Desks of one zone in this order (ids of any of a persona's runs), for every presentation. */
   reorderSeats: (ids: string[]) => Promise<Snapshot>;
-  search: (query: string, provider?: Provider) => Promise<SearchHit[]>;
+  archivePage?: (
+    query: import('./archive-query').ArchiveQuery,
+  ) => Promise<import('./archive-query').ArchivePage>;
+  storage?: (
+    action: 'report' | 'backup' | 'restore' | 'clean' | 'rescan',
+    group: 'day' | 'month' | 'project',
+    name?: string,
+  ) => Promise<ArchiveReport>;
+  search: (
+    query: string,
+    provider?: Provider,
+    options?: { offset?: number; notesOnly?: boolean; lookahead?: boolean },
+  ) => Promise<SearchHit[]>;
   /** A page of the person's bookmarks. */
   bookmarks: (query?: BookmarkQuery) => Promise<BookmarkPage>;
   /** Bookmark a message (again: the same bookmark, `note` replacing its note when given). */

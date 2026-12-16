@@ -1,3 +1,4 @@
+import { useSelectedRecord } from './lib/useSelectedRecord';
 import { ReleaseNotice } from './components/ReleaseNotice';
 import { wantsPreviewUpdates, wantsReleaseCheck } from './shared/release-check';
 import { MiniShellDemoRelease } from './components/MiniShell';
@@ -250,7 +251,7 @@ export default function App() {
   useEffect(() => {
     if (roomsEnabled) localStorage.setItem('office:beta-room', activeRoom);
   }, [roomsEnabled, activeRoom]);
-  const chosenSession = snapshot?.sessions.find((s) => s.id === selected);
+  const chosenSession = useSelectedRecord(snapshot, selected);
   const chosenRoom = chosenSession ? sessionRoom(chosenSession) : undefined;
   useEffect(() => {
     if (chosenRoom && roomsEnabled && room !== ALL_ROOMS) setRoom(chosenRoom);
@@ -333,7 +334,7 @@ export default function App() {
   const sessions = snapshot?.sessions ?? [];
   // J/K walks what the office shows: hidden colleagues stay out until they talk again.
   const ordered = model.scene;
-  const current = sessions.find((s) => s.id === selected);
+  const current = chosenSession;
   // The card's menu hides as the desks do: the colleague's own toggle and its project's.
   const currentVeil = useMemo(
     () => (current ? veilFacts(allModel, current.id) : undefined),
@@ -685,7 +686,10 @@ export default function App() {
                   <Icon size={13} strokeWidth={2.2} />
                 </span>
                 <span className="source-label">{t.office.zones[zone]}</span>
-                <em>{model.zones[zone].length}</em>
+                <em>
+                  {(zone === 'archive' ? snapshot?.archiveCount : undefined) ??
+                    model.zones[zone].length}
+                </em>
               </button>
             ))}
           </div>
@@ -872,7 +876,10 @@ export default function App() {
               </h1>
               <small>
                 {view === 'office' && officeZoneNow !== 'office'
-                  ? t.app.toolbar.zoneCount(model.zones[officeZoneNow].length)
+                  ? t.app.toolbar.zoneCount(
+                      (officeZoneNow === 'archive' ? snapshot?.archiveCount : undefined) ??
+                        model.zones[officeZoneNow].length,
+                    )
                   : view === 'office'
                     ? t.app.toolbar.officeSubtitle(
                         projectList.length,
@@ -1038,6 +1045,7 @@ export default function App() {
             </div>
           ) : view === 'office' ? (
             <OfficeWorkspace
+              onFavorite={(s) => onPatch(s.id, { favorite: !s.favorite })}
               key={demo ? 'demo' : `live:${activeRoom}`}
               snapshot={snapshot}
               model={model}

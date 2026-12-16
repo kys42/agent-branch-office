@@ -10,6 +10,9 @@ export async function readOpenClawDatabases(
   root: string,
   limit: number,
   cache: Map<string, Session>,
+  historyOffset?: number,
+  onMore?: () => void,
+  unchanged?: (key: string, revision: string) => boolean,
 ): Promise<{ sessions: Session[]; errors: number }> {
   const agents = await readdir(root, { withFileTypes: true });
   const sessions: Session[] = [];
@@ -42,11 +45,14 @@ export async function readOpenClawDatabases(
       const optional = ['session_key', 'created_via', 'created_actor_type'].filter((c) =>
         columns.has(c),
       );
-      const nodes = db
-        .prepare(
-          `SELECT current_session_id, entry_json, updated_at, status, label, display_name, parent_session_key, archived_at${optional.length ? ',' + optional.join(',') : ''} FROM session_nodes ORDER BY updated_at DESC LIMIT ?`,
-        )
-        .all(limit) as Record<string, any>[];
+      const select = db.prepare(
+        `SELECT current_session_id, entry_json, updated_at, status, label, display_name, parent_session_key, archived_at${optional.length ? ',' + optional.join(',') : ''} FROM session_nodes ORDER BY updated_at DESC,current_session_id DESC LIMIT ? OFFSET ?`,
+      );
+      const nodes = [
+        ...select.all(limit, 0),
+        ...(historyOffset === undefined ? [] : select.all(16, limit + historyOffset)),
+      ] as Record<string, any>[];
+      if (nodes.length > limit) onMore?.();
       const tail = db.prepare(
         'SELECT seq, event_json FROM transcript_events WHERE session_id=? ORDER BY seq DESC LIMIT 180',
       );
@@ -76,6 +82,7 @@ export async function readOpenClawDatabases(
           );
           const key = `${file}:${nativeId}`;
           seen.add(key);
+          if (unchanged?.(key, revision)) continue;
           const prior = cache.get(key);
           if (prior?.revision === revision) {
             sessions.push(prior);
@@ -185,5 +192,10 @@ export async function readOpenClawDatabases(
     }
   }
   for (const key of [...cache.keys()]) if (!seen.has(key)) cache.delete(key);
-  return { sessions: sessions.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit), errors };
+  return {
+    sessions: sessions
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, historyOffset === undefined ? limit : undefined),
+    errors,
+  };
 }

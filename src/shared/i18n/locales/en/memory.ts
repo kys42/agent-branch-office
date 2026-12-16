@@ -10,8 +10,9 @@ export const memory = {
   suggestLabel: 'Popular searches',
   suggestions: ['error', 'decision', 'test', 'refactor', 'PR'],
   searching: 'Searching records…',
-  results: (n: number) =>
-    `${n} ${n === 1 ? 'memory' : 'memories'}${n >= 50 ? ' · showing up to 50' : ''}`,
+  previous: 'Previous',
+  next: 'Next',
+  results: (n: number) => `${n} ${n === 1 ? 'memory' : 'memories'}`,
   sort: 'Most recent first',
   hiddenProject: 'Project',
   hiddenTitle: 'Hidden record',

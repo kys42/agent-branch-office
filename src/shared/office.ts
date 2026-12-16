@@ -69,7 +69,7 @@ export function attachSessions(sessions: Session[], hosts?: Map<string, string>)
   });
 }
 export function officeZone(
-  s: Session,
+  s: Pick<Session, 'updatedAt' | 'archived' | 'pinned' | 'returnedAt'>,
   prefs: Pick<Preferences, 'standbyHours' | 'archiveDays' | 'autoArchive'>,
   now = Date.now(),
 ): OfficeZone {

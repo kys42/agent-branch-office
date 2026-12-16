@@ -378,9 +378,12 @@ test('A partial upsert keeps the provider’s other stored sessions', async () =
     assert.equal(store.get(a.id).title, '바뀜');
     store.upsert([a], 'claude');
     assert.deepEqual(
-      store.list().map((s) => s.id),
-      [a.id],
-      'a full pass still deletes what it no longer lists',
+      store
+        .list()
+        .map((s) => s.id)
+        .sort(),
+      [a.id, b.id].sort(),
+      'the full pass retains prior sessions too',
     );
   } finally {
     store.close();

@@ -1,3 +1,4 @@
+import { StoragePanel } from './ArchiveTools';
 import { durationLabel, officeSchedule } from '../shared/lifecycle';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ModePreview, usePreviewOffice } from './ModePreview';
@@ -1790,6 +1791,7 @@ export function Settings({
           ))}
         </select>
       </section>
+      {!demo && <StoragePanel privacy={p.privacy} />}
       <section
         className="settings-section scope-settings"
         data-guide-section="exclude"

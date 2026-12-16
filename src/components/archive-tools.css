@@ -1,0 +1,58 @@
+.archive-tools {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin: 8px 0 14px;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  font-size: 12px;
+}
+.archive-tools :is(select, input, button),
+.archive-nav button {
+  font: inherit;
+  color: inherit;
+  padding: 6px 9px;
+  background: var(--panel, transparent);
+  border: 1px solid var(--line, #8886);
+  border-radius: 8px;
+  max-width: min(240px, 100%);
+}
+.archive-tools button:hover,
+.archive-tools button[aria-pressed='true'],
+.archive-nav button:hover {
+  background: #409b8733;
+}
+.archive-tools button:disabled,
+.archive-nav button:disabled {
+  opacity: 0.45;
+}
+.storage-panel code {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.archive-usage {
+  max-height: 210px;
+  overflow: auto;
+}
+.archive-usage > div,
+.archive-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.archive-usage span {
+  overflow-wrap: anywhere;
+}
+.archive-room .room-session-bottom {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.archive-room .room-session-bottom button[aria-pressed='true'] {
+  color: #b97c13;
+}

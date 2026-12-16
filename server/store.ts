@@ -1,3 +1,9 @@
+import {
+  archiveMatches,
+  type ArchivePage,
+  type ArchiveQuery,
+} from '../src/shared/archive-query.js';
+import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
@@ -7,14 +13,10 @@ import {
   type UsagePeriod,
 } from '../src/shared/usage-period.js';
 import { RATE_VERSION, entryCost, entryTokens, summarizeCost } from './pricing.js';
-import {
-  recoverWorkspace,
-  recoverWorkspaces,
-  workspaceProof,
-} from '../src/shared/workspace-recovery.js';
+import { recoverWorkspace, workspaceProof } from '../src/shared/workspace-recovery.js';
 import { validOfficeSchedule } from '../src/shared/lifecycle.js';
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { officeDataDir } from './data-dir.js';
@@ -49,6 +51,7 @@ import { mergeOutputs } from './adapters/outputs.js';
 import { OUTPUT_PAGE, OUTPUT_PAGE_MAX, outputMatches, outputOrder } from '../src/shared/outputs.js';
 import { deriveState } from '../src/shared/runtime.js';
 import {
+  parentSession,
   allocateSeats,
   officeZone,
   attachSessions,
@@ -158,6 +161,8 @@ interface Staged {
 }
 export class OfficeStore {
   db: DatabaseSync;
+  readonly archive: Archive;
+  private hasArchive = false;
   private indexedNotices = false;
   private latestNotices: NoticeLatestCache = new Map();
   /**
@@ -187,6 +192,7 @@ export class OfficeStore {
     const file = path.join(dir, 'office.sqlite');
     this.db = new DatabaseSync(file, { readOnly });
     this.db.exec('PRAGMA busy_timeout=3000');
+    this.archive = new Archive(this.db, path.join(dir, 'backups'));
     if (!readOnly) {
       // Another Agent Office on the same data (a second window, a dev server) can hold the write
       // lock for a while. Wait it out at startup instead of leaving the collector dead.
@@ -219,6 +225,10 @@ export class OfficeStore {
       this.cached = new Map();
     } else this.db.exec('PRAGMA query_only=ON');
     this.indexedNotices = prepareNoticeIndex(this.db, readOnly);
+    if (!readOnly) this.archive.init();
+    this.hasArchive = !!this.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name='archive_events'")
+      .get();
     this.outputLog = new OutputLog(this.db);
   }
   /** Reprice retained ledgers even when their source files are archived or no longer present. */
@@ -302,13 +312,15 @@ export class OfficeStore {
     return prefs;
   }
   /**
-   * Stores one provider's collected sessions. A full pass (`partial` false) is the provider's
-   * whole list: stored sessions missing from it are deleted. A `partial` pass writes only the
-   * sessions it carries and leaves every other one as it is. Either way, what the hot path staged
-   * in memory for these sessions (all of the provider's, on a full pass) is written first, exactly
-   * as it was shown, then the sessions are taken in as always.
+   * A full pass also persists all staged updates for the provider. A partial pass
+   * flushes just the supplied sessions. Neither pass expires previously stored records.
    */
-  upsert(sessions: Session[], provider: Provider, partial = false) {
+  upsert(
+    sessions: Session[],
+    provider: Provider,
+    partial = false,
+    earlier?: Map<string, Session['events']>,
+  ) {
     const put = this.db.prepare('INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?)');
     const get = this.db.prepare('SELECT data FROM sessions WHERE id=?');
     const standbyHours = this.preferences().standbyHours ?? DEFAULT_PREFS.standbyHours!;
@@ -316,6 +328,7 @@ export class OfficeStore {
     const staged = [...this.staged].filter(([id, x]) =>
       partial ? ids.has(id) : x.provider === provider,
     );
+    sessions = [...sessions, ...staged.filter(([id]) => !ids.has(id)).map(([, x]) => x.row)];
     this.db.exec('BEGIN');
     try {
       // Mentioned files that were not there yet are asked about again (rate-limited), whether
@@ -323,8 +336,26 @@ export class OfficeStore {
       this.outputLog.retry();
       for (const [id, x] of staged) this.flushStaged(id, x);
       for (const s of sessions) {
+        const overflow = earlier?.get(s.id);
+        if (overflow?.length) this.archive.retain({ ...s, events: overflow }, s);
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
+        // Only a new conversation turn can undo an explicit archive. Metadata and
+        // file touches must never pull a quiet conversation back into the office.
+        if (
+          previous &&
+          !s.archived &&
+          s.updatedAt > previous.updatedAt &&
+          s.events.some(
+            (e) => e.at > previous.updatedAt && (e.kind === 'assistant' || e.kind === 'user'),
+          )
+        ) {
+          this.db
+            .prepare(
+              "UPDATE personal SET data=json_set(data,'$.archived',json('false')) WHERE id=? AND json_extract(data,'$.archived')=1",
+            )
+            .run(s.id);
+        }
         // What the stored form builds on: the staged row if the hot path showed one.
         const base = this.staged.get(s.id)?.row ?? previous;
         // Unchanged since this run took it in: nothing about its notices can become new with time
@@ -350,20 +381,10 @@ export class OfficeStore {
         if (previous?.revision === s.revision && !legacyPlace) continue;
         this.cached?.delete(s.id);
         const row = this.storedForm(s, base, this.ledgerOnDisk(s.id));
+        if (previous) this.archive.retain(previous, row);
         put.run(s.id, provider, row.project, s.updatedAt, JSON.stringify(row));
       }
-      const present = new Set(sessions.map((s) => s.id));
-      for (const row of (partial
-        ? []
-        : this.db.prepare('SELECT id FROM sessions WHERE provider=?').all(provider)) as {
-        id: string;
-      }[]) {
-        if (!present.has(row.id)) {
-          this.db.prepare('DELETE FROM sessions WHERE id=?').run(row.id);
-          this.cached?.delete(row.id);
-          this.ingested.delete(row.id);
-        }
-      }
+      // Discovery is a working set. Absence never expires an imported session.
       this.db.exec('COMMIT');
       for (const [id] of staged) this.staged.delete(id);
     } catch (e) {
@@ -863,9 +884,11 @@ export class OfficeStore {
     // newer collector recognizes for the first time. It is remembered below, never notified.
     const news = all.filter((n) => n.kind !== 'attention' || now - n.at < standbyHours * 3600_000);
     const recent =
-      cursor !== undefined || born
-        ? news.filter((n) => versions.get(n.eventId) !== n.version)
-        : news.filter((n) => now - n.at <= 3 * 3600_000).slice(-1);
+      now - s.updatedAt > 3 * 3600000
+        ? []
+        : cursor !== undefined || born
+          ? news.filter((n) => versions.get(n.eventId) !== n.version)
+          : news.filter((n) => now - n.at <= 3 * 3600_000).slice(-1);
     for (const n of all) observe(n.eventId, n.version);
     for (const n of recent) {
       const old = io.get(n.id);
@@ -1128,8 +1151,8 @@ export class OfficeStore {
    * just what the office shows of each (`snapshotEvents`, a few events), never the whole
    * conversation: `full` reads (search, recovery) go to the database every time.
    */
-  private rows(full = false): Session[] {
-    const rows = this.diskRows(full);
+  private rows(full = false, live?: Set<string>): Session[] {
+    const rows = this.diskRows(full, live);
     if (!this.staged.size) return rows;
     // Staged sessions in place of their rows, and in their place by time (a stable sort keeps
     // the database's order for everyone else).
@@ -1140,7 +1163,7 @@ export class OfficeStore {
       })
       .sort((a, b) => b.updatedAt - a.updatedAt || byIdDesc(a.id, b.id));
   }
-  private diskRows(full = false): Session[] {
+  private diskRows(full = false, live?: Set<string>): Session[] {
     const resident = (s: Session): Session => ({ ...s, events: snapshotEvents(s) });
     // Parse and trim each row before reading the next. A cold cache/read-only window must not
     // materialize every full session transcript at once, even transiently.
@@ -1162,17 +1185,12 @@ export class OfficeStore {
       this.cached.clear();
       this.dataVersion = version;
     }
-    if (!this.cached.size) {
-      const kept = read();
-      for (const s of kept) this.cached.set(s.id, s);
-      return kept;
-    }
     const rowById = this.db.prepare('SELECT data FROM sessions WHERE id=?');
-    const ids = this.db
-      .prepare('SELECT id FROM sessions ORDER BY updated_at DESC, id DESC')
-      .all() as {
-      id: string;
-    }[];
+    const ids = live
+      ? Array.from(live, (id) => ({ id }))
+      : (this.db.prepare('SELECT id FROM sessions ORDER BY updated_at DESC,id DESC').all() as {
+          id: string;
+        }[]);
     const result: Session[] = [];
     const present = new Set<string>();
     for (const { id } of ids) {
@@ -1191,14 +1209,26 @@ export class OfficeStore {
     return result;
   }
   /** Visible sessions decorated with the person's settings and desks, before grouping. */
-  private decorated(full: boolean, seats: Record<string, number>): Session[] {
-    const prefs = this.preferences();
+  private decorated(
+    full: boolean,
+    seats: Record<string, number>,
+    live?: Set<string>,
+    prefs = this.preferences(),
+  ): Session[] {
     const personal = new Map(
       (
         this.db.prepare('SELECT id, data FROM personal').all() as { id: string; data: string }[]
       ).map((r) => [r.id, r.data]),
     );
-    const rows = this.rows(full).filter((s) => this.visible(s, prefs));
+    if (this.hasArchive)
+      for (const row of this.db.prepare('SELECT id FROM source_state WHERE missing=1').iterate()) {
+        const id = String(row.id);
+        personal.set(
+          id,
+          JSON.stringify({ ...JSON.parse(personal.get(id) ?? '{}'), sourceMissing: true }),
+        );
+      }
+    const rows = this.rows(full, live).filter((s) => this.visible(s, prefs));
     this.workspacePeers = workspaceProof(rows);
     return rows
       .map((s) => recoverWorkspace(s, this.workspacePeers.get(s.workspace?.root ?? '')))
@@ -1237,12 +1267,100 @@ export class OfficeStore {
       localizeSession(s, locale),
     );
   }
+  /** A sweep only needs ids, clock values and flags. Never deserialize a cold transcript. */
+  partition(prefs = this.preferences()) {
+    const live = new Set<string>(),
+      waiting = new Set<string>(),
+      archived = new Set<string>(),
+      digest = createHash('sha256');
+    const now = Date.now();
+    for (const row of this.db
+      .prepare(
+        `SELECT s.id,s.provider,s.project,s.updated_at,c.archived,c.pinned,c.revision,p.data,m.missing
+     FROM sessions s JOIN session_catalog c ON s.id=c.id LEFT JOIN personal p ON p.id=s.id
+     LEFT JOIN source_state m ON m.id=s.id ORDER BY s.updated_at DESC,s.id DESC`,
+      )
+      .iterate()) {
+      const id = String(row.id),
+        staged = this.staged.get(id)?.resident;
+      if (
+        !this.visible(
+          staged ?? { provider: row.provider as Provider, project: String(row.project) },
+          prefs,
+        )
+      )
+        continue;
+      const personal = row.data ? JSON.parse(String(row.data)) : {};
+      const clock = {
+        updatedAt: staged?.updatedAt ?? Number(row.updated_at),
+        archived: personal.archived ?? staged?.archived ?? !!row.archived,
+        pinned: personal.pinned ?? staged?.pinned ?? !!row.pinned,
+        returnedAt: personal.returnedAt,
+      };
+      const zone = officeZone(clock, prefs, now);
+      if (zone === 'waiting') waiting.add(id);
+      if (zone === 'archive') {
+        this.ingested.delete(id);
+        archived.add(id);
+        digest.update(JSON.stringify([id, clock.updatedAt, row.revision, row.data, row.missing]));
+      } else live.add(id);
+    }
+    return { live, waiting, archived, stamp: digest.digest('hex') };
+  }
+  private *catalog(prefs: Preferences, locale: Locale, ids?: Set<string>) {
+    const query = this.db.prepare(
+      `SELECT s.id,c.summary,p.data,m.missing FROM sessions s JOIN session_catalog c ON s.id=c.id LEFT JOIN personal p ON p.id=s.id LEFT JOIN source_state m ON m.id=s.id ORDER BY s.updated_at DESC,s.id DESC`,
+    );
+    const personal = new Map<string, string>();
+    for (const r of query.iterate()) {
+      const id = String(r.id);
+      if (ids && !ids.has(id)) continue;
+      const raw = this.staged.get(id)?.resident ?? (JSON.parse(String(r.summary)) as Session);
+      if (!this.visible(raw, prefs)) continue;
+      personal.clear();
+      if (r.data) personal.set(id, String(r.data));
+      const s = this.decorate(raw, prefs, personal);
+      if (r.missing) s.sourceMissing = true;
+      yield localizeSession(s, locale);
+    }
+  }
+  archivePage(q: ArchiveQuery): ArchivePage {
+    const prefs = this.preferences(),
+      locale = getLocale(),
+      { archived } = this.partition(prefs);
+    const all = [...this.catalog(prefs, locale, archived)];
+    const matches = all
+      .filter((s) => archiveMatches(s, q))
+      .sort(
+        (a, b) =>
+          Number(!!b.favorite) - Number(!!a.favorite) ||
+          Number(b.pinned) - Number(a.pinned) ||
+          (q.sort === 'frequent' ? (b.openCount ?? 0) - (a.openCount ?? 0) : 0) ||
+          b.updatedAt - a.updatedAt,
+      );
+    const start = Math.min(q.page, Math.max(0, Math.ceil(matches.length / 40) - 1)) * 40;
+    const rows = matches.slice(start, start + 40),
+      parents: Record<string, string> = {};
+    for (const s of rows) {
+      const parent = parentSession(s, all);
+      if (parent) parents[s.id] = parent.id;
+    }
+    return {
+      rows,
+      count: matches.length,
+      projects: [...new Set(all.map((s) => s.project))].sort(),
+      parents,
+    };
+  }
   /**
    * What the office shows, from one read of the sessions: desks kept up to date, notices of the
    * same colleagues, all in `locale`. The same result as `assignSeats`, `noticeList` and `list`
    * called in turn, without reading and parsing every session three times.
    */
-  officeView(locale: Locale = getLocale()): {
+  officeView(
+    locale: Locale = getLocale(),
+    live?: Set<string>,
+  ): {
     sessions: Session[];
     notices: OfficeNotice[];
     noticeStats: { unread: number; total: number };
@@ -1250,7 +1368,7 @@ export class OfficeStore {
     all: OfficeNotice[];
   } {
     const stored = this.seats();
-    const base = this.decorated(false, stored);
+    const base = this.decorated(false, stored, live);
     const listed = attachSessions(base);
     const seats = this.assignSeats(listed);
     const sessions =
@@ -1259,7 +1377,9 @@ export class OfficeStore {
         : attachSessions(base.map((s) => ({ ...s, officeSeat: seats[seatKey(s)] ?? seats[s.id] })));
     const view = this.noticeView(locale, sessions);
     return {
-      sessions: sessions.map((s) => localizeSession(s, locale)),
+      sessions: sessions.map((s) =>
+        localizeSession(live && s.zone === 'waiting' ? { ...s, events: [] } : s, locale),
+      ),
       ...view,
       all: view.notices,
     };
@@ -1354,9 +1474,15 @@ export class OfficeStore {
     const stored = this.stored(id, prefs);
     const s =
       stored.workspace?.evidence === 'record-path'
-        ? recoverWorkspaces([stored, ...this.rows().filter((s) => this.visible(s, prefs))])[0]
+        ? recoverWorkspace(stored, this.workspacePeers.get(stored.workspace?.root ?? ''))
         : stored;
-    return localizeSession(this.decorate(s, prefs), locale);
+    const current = this.decorate(s, prefs);
+    if (
+      this.hasArchive &&
+      this.db.prepare('SELECT missing FROM source_state WHERE id=?').get(id)?.missing
+    )
+      current.sourceMissing = true;
+    return localizeSession(current, locale);
   }
   /**
    * One page of the conversation (the newest without `before`), with the same visibility as
@@ -1364,6 +1490,18 @@ export class OfficeStore {
    */
   detail(id: string, page: DetailPage = {}, locale: Locale = getLocale()): SessionDetail {
     const s = this.get(id, locale);
+    if (this.hasArchive) {
+      const older = this.archive.history(
+        id,
+        page.reach || page.reachAt ? undefined : (page.limit ?? 40) + 2,
+        page.beforeAt,
+        page.before,
+      );
+      if (older.length)
+        s.events = [...new Map([...older, ...s.events].map((e) => [e.id, e])).values()].sort(
+          (a, b) => a.at - b.at,
+        );
+    }
     if (this.indexedNotices) {
       const query = this.noticeIndex([s]);
       const native = page.before ? s.events.findIndex((e) => e.id === page.before) : -1;
@@ -1488,19 +1626,74 @@ export class OfficeStore {
     }
   }
   /** Matches what the reader sees: sessions are searched in `locale`. */
-  search(query: string, provider?: Provider, locale: Locale = getLocale()): SearchHit[] {
+  search(
+    query: string,
+    provider?: Provider,
+    locale: Locale = getLocale(),
+    options: { offset?: number; notesOnly?: boolean; lookahead?: boolean } = {},
+  ): SearchHit[] {
+    const size = options.lookahead ? 51 : 50;
+    let offset = options.offset ?? 0;
     const q = query.trim().slice(0, 200);
+    const summaries =
+      this.hasArchive &&
+      this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='session_catalog'").get()
+        ? this.catalog(this.preferences(), locale)
+        : this.list(false, locale);
     if (!q)
-      return this.list(false, locale)
-        .filter((s) => !provider || s.provider === provider)
-        .slice(0, 40)
+      return [...summaries]
+        .filter((s) => (!options.notesOnly || s.notes) && (!provider || s.provider === provider))
+        .slice(offset, offset + size)
         .map((session) => ({ session, snippet: session.action, eventId: null }));
-    // Literal substring matching also supports Korean partial words and punctuation. Bounded local corpus.
+    // Trigrams prune cold rows. Short words and punctuation still use literal matching.
     const terms = q.toLocaleLowerCase().split(/\s+/);
     const hits: SearchHit[] = [];
-    for (const s of this.list(true, locale)) {
-      if (provider && s.provider !== provider) continue;
-      const base = [s.title, s.alias, s.project, s.notes, s.cwd ?? '', s.model ?? '']
+    const long = terms.filter((t) => [...t].length >= 3);
+    const candidates =
+      this.hasArchive && long.length === terms.length
+        ? new Set(
+            this.db
+              .prepare(
+                'SELECT DISTINCT session_id FROM archive_events WHERE rowid IN (SELECT rowid FROM archive_fts WHERE archive_fts MATCH ?)',
+              )
+              .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+              .map((r) => r.session_id),
+          )
+        : null;
+    const skip = candidates
+      ? new Set(
+          this.db
+            .prepare(
+              'SELECT id FROM indexed_sessions WHERE rowid NOT IN (SELECT rowid FROM transcript_fts WHERE transcript_fts MATCH ?)',
+            )
+            .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+            .map((r) => r.id),
+        )
+      : null;
+    const read = this.db.prepare('SELECT data FROM sessions WHERE id=?');
+    for (const summary of summaries) {
+      if ((provider && summary.provider !== provider) || (options.notesOnly && !summary.notes))
+        continue;
+      const staged = this.staged.get(summary.id)?.row;
+      const disk = staged || skip?.has(summary.id) ? undefined : read.get(summary.id);
+      const stored = staged ?? (disk ? (JSON.parse(String(disk.data)) as Session) : summary);
+      const current = localizeSession(stored, locale);
+      const older =
+        this.hasArchive && (!candidates || candidates.has(summary.id))
+          ? this.archive.history(summary.id)
+          : [];
+      const s = { ...summary, events: [...current.events, ...older] };
+
+      const base = [
+        s.title,
+        s.alias,
+        s.project,
+        s.notes,
+        s.cwd ?? '',
+        s.model ?? '',
+        s.sourcePath,
+        ...s.artifacts,
+      ]
         .join(' ')
         .toLowerCase();
       const combined =
@@ -1511,15 +1704,24 @@ export class OfficeStore {
           .join(' ')
           .toLowerCase();
       if (!terms.every((t) => combined.includes(t))) continue;
+      if (offset > 0) {
+        offset--;
+        continue;
+      }
       const event = s.events.find((e) => terms.some((t) => e.text.toLowerCase().includes(t)));
-      const text = event?.text ?? s.notes ?? s.title;
+      const text =
+        event?.text ??
+        ([s.notes, s.sourcePath, s.title].find(
+          (x) => x && terms.some((t) => x.toLowerCase().includes(t)),
+        ) ||
+          s.title);
       const at = Math.max(0, text.toLowerCase().indexOf(terms[0]) - 70);
       hits.push({
-        session: { ...s, events: s.events.slice(-4) },
+        session: summary,
         snippet: text.slice(at, at + 280),
         eventId: event?.id ?? null,
       });
-      if (hits.length >= 50) break;
+      if (hits.length >= size) break;
     }
     return hits;
   }
@@ -1607,7 +1809,10 @@ export class OfficeStore {
     } catch {
       return null;
     }
-    return this.bookmarkShown(b, this.preferences(), this.placesOf([b.sessionId])) ? b : null;
+    const places = this.placesOf([b.sessionId]);
+    return this.bookmarkShown(b, this.preferences(), places)
+      ? { ...b, sourceAvailable: places.has(b.sessionId) }
+      : null;
   }
   unbookmark(id: string) {
     if (!this.bookmarkRow('id=?', id)) return;
@@ -1676,7 +1881,9 @@ export class OfficeStore {
     const from = start < 0 ? all.length : start;
     const limit = Math.max(1, Math.min(query.limit ?? BOOKMARK_PAGE, BOOKMARK_PAGE_MAX));
     return {
-      bookmarks: all.slice(from, from + limit),
+      bookmarks: all
+        .slice(from, from + limit)
+        .map((b) => ({ ...b, sourceAvailable: places.has(b.sessionId) })),
       more: from + limit < all.length,
       total: all.length,
     };

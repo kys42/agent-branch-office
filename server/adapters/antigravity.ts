@@ -641,6 +641,8 @@ export async function readAntigravity(
   limit: number,
   cache: Map<string, Session>,
   now = Date.now(),
+  historyOffset?: number,
+  unchanged?: (key: string, revision: string) => boolean,
 ): Promise<{ sessions: Session[]; errors: number }> {
   const surfaces: [AntigravitySurface, string][] = [];
   let unseen = 0;
@@ -671,7 +673,12 @@ export async function readAntigravity(
   all.sort((a, b) => b.at - a.at);
   const sessions: Session[] = [];
   const seen = new Set<string>();
-  for (const found of all.slice(0, limit)) {
+  for (const found of [
+    ...all.slice(0, limit),
+    ...(historyOffset === undefined
+      ? []
+      : all.slice(limit + historyOffset, limit + historyOffset + 16)),
+  ]) {
     const key = `${found.surface}:${found.id}`;
     seen.add(key);
     // Left out of this pass, so the collector keeps its last good record (errors were counted).
@@ -681,6 +688,7 @@ export async function readAntigravity(
     const revision = hash(
       `office-v14:antigravity:${JSON.stringify([found.row, found.transcript, found.encrypted, found.brain, found.artifacts, found.at])}`,
     );
+    if (unchanged?.(key, revision)) continue;
     const prior = cache.get(key);
     if (prior?.revision === revision) {
       sessions.push(prior);

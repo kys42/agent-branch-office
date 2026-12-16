@@ -352,9 +352,9 @@ test('A cursor that left the stored window pages on by its time, excerpts includ
     // The window slid on: e0..e29 are gone, the card still holds e20 as its oldest.
     store.upsert([{ ...session('claude:long', evs.slice(30)), revision: 'slid' }], 'claude');
     const gone = store.detail('claude:long', { before: 'e20', beforeAt: evs[20].at });
-    assert.deepEqual([gone.events.length, gone.olderEvents], [2, false]);
+    assert.deepEqual([gone.events.length, gone.olderEvents], [22, false]);
     assert.ok(
-      gone.events.every((e) => e.excerpt),
+      gone.events.filter((e) => e.excerpt).length === 2,
       'retained excerpts now participate in bounded cursor paging',
     );
     assert.deepEqual(
