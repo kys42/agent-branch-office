@@ -181,6 +181,8 @@ export const desktop = {
     imagesNotShown:
       "Pasted the images into the prompt, but couldn't confirm they were attached, so nothing was submitted. Check the terminal.",
     /** This destination takes no images (a remote office, OpenClaw). */
+    imagesNotSent:
+      'Only the images went into the prompt; the text did not (it could no longer be sent). Check the terminal.',
     imagesUnsupported: "Images can't be sent to this conversation from here.",
     /** [Send as is]: the box no longer held exactly the previewed text, so Enter wasn't pressed. */
     draftMoved: "The text in the input box changed, so it wasn't sent. Here's what it holds now.",

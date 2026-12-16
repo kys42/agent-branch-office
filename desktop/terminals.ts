@@ -1468,6 +1468,9 @@ async function deliver(
       return ask(state.text, false, false, suggestion);
   }
   const backup = options.backup;
+  // The last word before the first key that changes the box (the clearing): nothing deleted or
+  // typed once it refuses.
+  await options.beforeSend?.();
   try {
     const result = await composer.clear(
       io,
@@ -1630,6 +1633,14 @@ async function deliver(
       attached = shown === null ? null : readImages(shown, images);
     }
     if (attached?.rest !== '') throw new TerminalInputError(t.imagesNotShown);
+    // The last word again before the text goes in. The images are in the box already: a refusal
+    // now is a partial send (never "nothing sent"), said as such.
+    try {
+      await options.beforeSend?.();
+    } catch (error) {
+      if (error instanceof TerminalInputError) throw new TerminalInputError(t.imagesNotSent);
+      throw error;
+    }
     // A path Claude left as text would run into the text: a space between (checked on Enter).
     if (text) await typeText(host, attached.lastPath ? ` ${text}` : text, deps);
   }

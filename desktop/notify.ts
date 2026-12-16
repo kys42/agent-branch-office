@@ -1,4 +1,5 @@
 import { Notification } from 'electron';
+import { confirmShown } from './notice-shown.js';
 import type { Snapshot } from '../src/shared/types.js';
 import {
   notifyPreferences,
@@ -26,6 +27,11 @@ export interface AppNotice {
   title: string;
   body: string;
   click?: () => void;
+  /**
+   * Told once whether it really showed (#536 review 4): its `show` event; `failed`, or none in
+   * a while: not. Never told when `app` answers false (not put up at all).
+   */
+  seen?: (shown: boolean) => void;
 }
 
 /** The same app notice is not shown again within this long. */
@@ -124,18 +130,26 @@ export class Notifier {
         finals: 0,
       },
       notice.click,
+      notice.seen,
     );
     return true;
   }
 
-  private show(item: NotifyItem, onClick?: () => void) {
+  private show(item: NotifyItem, onClick?: () => void, seen?: (shown: boolean) => void) {
     const click = onClick ?? (() => this.options.open(item.sessionId));
     if (this.options.record) {
       this.recorded.push({ ...item, click });
+      // Recorded (quiet test runs): taken as shown.
+      seen?.(true);
       return;
     }
-    if (!Notification.isSupported()) return;
+    if (!Notification.isSupported()) {
+      seen?.(false);
+      return;
+    }
     const n = new Notification({ title: item.title, body: item.body, silent: item.silent });
+    // Before `show()`: its events may come right away.
+    if (seen) confirmShown(n, seen);
     const done = () => this.live.delete(n);
     n.on('click', () => {
       done();

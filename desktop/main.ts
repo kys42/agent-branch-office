@@ -73,6 +73,7 @@ import {
   asleepFor,
   asleepTarget,
   composerReady,
+  afterLooking,
   fallbackTarget,
   sendGate,
   sendRoute,
@@ -2070,7 +2071,7 @@ function setupBuiltinViews(
   const offerSleepNotice = () =>
     sleepNotice.offer(
       delivery.latest?.preferences,
-      () =>
+      (seen) =>
         !quiet &&
         // This snapshot's own notification settings: off, it is said in the manager instead.
         notifyPreferences(delivery.latest?.preferences).calls &&
@@ -2079,6 +2080,8 @@ function setupBuiltinViews(
           title: m().shell.term.sleepNoticeTitle,
           body: sleepNoticeText(),
           click: () => void showManager().catch(() => undefined),
+          // Said only once it really showed; else the manager says it when it opens.
+          seen,
         }),
     );
   const offerRestored = () => void restoreOffer.check().catch(() => undefined);
@@ -2345,9 +2348,7 @@ function setupBuiltinViews(
           return termManager.selected?.session ?? null;
         // Sleeping on by default (#535), said here once when no notification could say it.
         case 'notice':
-          return sleepNotice.offer(delivery.latest?.preferences, () => true)
-            ? sleepNoticeText()
-            : null;
+          return sleepNotice.say(delivery.latest?.preferences) ? sleepNoticeText() : null;
         case 'select': {
           const target = await managerSelect(managerDeps, arg).catch((error: Error) => {
             throw new Error(
@@ -3862,11 +3863,11 @@ function setupIPC() {
               thread,
               text,
               undefined,
-              async () => {
-                await lastWord();
-                if (!(await terminalSendEnabled()))
-                  throw new TerminalInputError(m().desktop.terminal.enableFirst);
-              },
+              afterLooking(
+                terminalSendEnabled,
+                () => new TerminalInputError(m().desktop.terminal.enableFirst),
+                lastWord,
+              ),
               images,
             ),
             ...(!codexRecordsRequest(thread, text, images) && { unrecorded: true }),

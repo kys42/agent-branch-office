@@ -150,6 +150,8 @@ export const desktop: Messages['desktop'] = {
     codexQueued: 'Codex 세션에 전달했어요',
     imagesNotShown:
       '입력창에 이미지를 붙였지만 첨부된 걸 확인하지 못해 제출하지 않았어요. 터미널을 확인해 주세요.',
+    imagesNotSent:
+      '입력창에 이미지만 붙이고 글은 넣지 않았어요(그사이 보낼 수 없게 됐어요). 터미널을 확인해 주세요.',
     imagesUnsupported: '이 대화에는 여기서 이미지를 보낼 수 없어요.',
     draftMoved: '그사이 입력창 글이 바뀌어 보내지 않았어요. 지금 들어 있는 글을 보여 드려요.',
     draftNotWhole: '입력창 글이 다 보이지 않아 여기서 보내지 않았어요. 터미널을 확인해 주세요.',

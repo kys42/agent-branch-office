@@ -211,6 +211,22 @@ export function sendGate(
 }
 
 /**
+ * A transport's last word when it has a slow look of its own (Codex: is sending on at all): that
+ * look first, then `lastWord` (the request, the wake's guard), so nothing that changed while it
+ * looked gets through (#536 review 4).
+ */
+export function afterLooking(
+  look: () => Promise<boolean>,
+  refused: () => Error,
+  lastWord: () => Promise<void>,
+): () => Promise<void> {
+  return async () => {
+    if (!(await look())) throw refused();
+    await lastWord();
+  };
+}
+
+/**
  * Where a send goes, in order (#535): where it runs now (its terminal or its agent's queue),
  * else, with nowhere live, its asleep built-in session (woken first), or one being woken a moment
  * ago (waited for). `asleep` and `coming` are asked only when nothing is live.

@@ -411,6 +411,30 @@ test('No text and no Enter unless every image shows up as attached', async () =>
   });
 });
 
+test('The last word again once the images are in, before the text: refused, the text never goes in (#536 review 4)', async () => {
+  for (const live of [tmuxLive(), orcaLive()])
+    await withRecord(async (dir) => {
+      const claude = fakeClaude(dir);
+      let checks = 0;
+      await assert.rejects(
+        sendToTerminal(live, '이 화면 봐줘', claude.deps, {
+          images: [P1],
+          beforeSend: () => {
+            // 1: before anything; 2: images in, before the text.
+            if (++checks === 2)
+              throw Object.assign(new TerminalInputError('cancelled'), { nothingSent: true });
+          },
+        }),
+        (e: unknown) =>
+          e instanceof TerminalInputError &&
+          /이미지만 붙이고/.test(e.message) &&
+          (e as { nothingSent?: boolean }).nothingSent !== true,
+      );
+      assert.deepEqual(claude.pastes, [P1], 'the images only');
+      assert.ok(!entered(claude.calls));
+    });
+});
+
 test('Images are refused before anything is typed where they cannot be pasted safely', async () => {
   await withRecord(async (dir) => {
     for (const images of [['relative/a.png'], ['/a b /c.png'], ['/a.png\n/b.png']]) {

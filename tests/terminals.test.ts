@@ -1733,6 +1733,27 @@ test('Optional mobile authority is checked before paste and again before Enter',
   }
 });
 
+test('The last word before the clearing: refused, not a key goes to the box (#536 review 4)', async () => {
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    const draft = 'half-written idea';
+    const { deps, calls } = fakeDeps(dir, { screen: (typed) => claudeScreen(typed || draft) });
+    const backups: string[] = [];
+    await assert.rejects(
+      sendToTerminal(tmuxLive(), 'hi', deps, {
+        backup: async (saved) => void backups.push(saved),
+        replaceDraft: draft,
+        beforeSend: () => {
+          throw Object.assign(new TerminalInputError('cancelled'), { nothingSent: true });
+        },
+      }),
+      (e: unknown) => (e as { nothingSent?: boolean }).nothingSent === true,
+    );
+    assert.ok(!calls.some((c) => clears(c.args)), 'nothing deleted');
+    assert.ok(!typedAny(calls) && !sent(calls));
+    assert.deepEqual(backups, []);
+  });
+});
+
 test('Partial replacement needs its own opt-in, then verifies empty and sends with a partial backup notice', async () => {
   await withSessions({ '4242.json': record(4242) }, async (dir) => {
     for (const live of [tmuxLive(), orcaLive()]) {

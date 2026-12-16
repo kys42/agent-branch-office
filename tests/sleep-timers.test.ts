@@ -4,8 +4,15 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { ListResult, SessionStats } from '../desktop/term-host/protocol.js';
-import { AGENT_TIMERS, agentTimers, claudeDue, dueNow } from '../desktop/agent-timers.js';
+import {
+  AGENT_TIMERS,
+  agentTimers,
+  claudeDue,
+  dueNow,
+  nextCronAt,
+} from '../desktop/agent-timers.js';
 import { planHandover } from '../desktop/term-handover.js';
+import { confirmShown } from '../desktop/notice-shown.js';
 import {
   SleepError,
   SleepNotice,
@@ -91,13 +98,19 @@ test('claude: a wakeup change counts only once taken; refused or unanswered, the
   // A first wakeup asked for and not answered yet: it may be set.
   const pending = [use(NOW - MIN, 'tu4', 'ScheduleWakeup', { delaySeconds: 600 })];
   assert.equal(dueNow(claudeDue(pending), NOW), true);
-  // A delay it cannot read: not known when it fires, so held (for a day).
+  // A delay it cannot read: not known when it fires, so held until another replaces it.
   const unreadable = [
     use(NOW - MIN, 'tu5', 'ScheduleWakeup', { delaySeconds: 'soon' }),
     result(NOW - MIN, 'tu5', 'Scheduled'),
   ];
   assert.equal(dueNow(claudeDue(unreadable), NOW), true);
-  assert.equal(dueNow(claudeDue(unreadable), NOW + 24 * 60 * MIN), false);
+  assert.equal(dueNow(claudeDue(unreadable), NOW + 30 * 24 * 60 * MIN), true);
+  const replaced = [
+    ...unreadable,
+    use(NOW, 'tu6', 'ScheduleWakeup', { stop: true }),
+    result(NOW, 'tu6', 'Loop stopped'),
+  ];
+  assert.equal(dueNow(claudeDue(replaced), NOW), false);
 });
 
 test('claude: not known is held for every kind (an unanswered call, an unread id) (#536 review 3)', () => {
@@ -130,14 +143,15 @@ test('claude: not known is held for every kind (an unanswered call, an unread id
   assert.equal(dueNow(claudeDue(cron), NOW), true);
 });
 
-test('claude: a cron job holds it until deleted; a one-shot for a day, a recurring one for its 7 days', () => {
+test('claude: a recurring cron job holds it until a deletion that worked; no 7-day limit (#536 review 4)', () => {
   const made = [
     use(NOW - 60 * MIN, 'tu1', 'CronCreate', { cron: '*/30 * * * *', prompt: 'check CI' }),
     result(NOW - 60 * MIN, 'tu1', 'Scheduled recurring job 5a1b2c3d (every 30 minutes).'),
   ];
   assert.equal(dueNow(claudeDue(made), NOW), true);
-  assert.equal(dueNow(claudeDue(made), NOW + 6 * 24 * 60 * MIN), true);
-  assert.equal(dueNow(claudeDue(made), NOW + 8 * 24 * 60 * MIN), false, 'expired by itself');
+  assert.equal(dueNow(claudeDue(made), NOW + 8 * 24 * 60 * MIN), true, 'not ended by a guess');
+  // Its prompt said again (it fired): a recurring one goes on.
+  assert.equal(dueNow(claudeDue([...made, said(NOW - 30 * MIN, 'check CI')]), NOW), true);
   // A deletion counts only once its own result says it worked (#536 review).
   const asked = [...made, use(NOW - 5 * MIN, 'tu2', 'CronDelete', { id: '5a1b2c3d' })];
   assert.equal(dueNow(claudeDue(asked), NOW), true, 'asked, no result yet: still there');
@@ -148,18 +162,106 @@ test('claude: a cron job holds it until deleted; a one-shot for a day, a recurri
   );
   const deleted = [...asked, result(NOW - 5 * MIN, 'tu2', 'Deleted job 5a1b2c3d.')];
   assert.equal(dueNow(claudeDue(deleted), NOW), false);
-  const once = [
-    use(NOW - 60 * MIN, 'tu3', 'CronCreate', { cron: '0 9 * * *', recurring: false }),
-    result(NOW - 60 * MIN, 'tu3', 'Scheduled one-shot job 77aa88bb.'),
-  ];
-  assert.equal(dueNow(claudeDue(once), NOW), true);
-  assert.equal(dueNow(claudeDue(once), NOW + 24 * 60 * MIN), false);
   // A cron call that failed never made a job.
   const failed = [
     use(NOW - 60 * MIN, 'tu4', 'CronCreate', { cron: 'bad' }),
     result(NOW - 60 * MIN, 'tu4', 'Invalid cron expression', true),
   ];
   assert.equal(dueNow(claudeDue(failed), NOW), false);
+});
+
+test('claude: a one-shot cron job holds it until its time (read from its expression) plus a grace (#536 review 4)', () => {
+  // Due in three hours, local time (Claude Code reads cron in local time).
+  const fire = new Date(NOW + 3 * 60 * MIN);
+  const expr = `${fire.getMinutes()} ${fire.getHours()} ${fire.getDate()} ${fire.getMonth() + 1} *`;
+  const once = [
+    use(NOW - 60 * MIN, 'tu3', 'CronCreate', { cron: expr, recurring: false, prompt: 'deploy' }),
+    result(NOW - 60 * MIN, 'tu3', 'Scheduled one-shot job 77aa88bb.'),
+  ];
+  assert.equal(dueNow(claudeDue(once), NOW), true);
+  assert.equal(dueNow(claudeDue(once), NOW + 3 * 60 * MIN + 4 * MIN), true, 'a little late');
+  assert.equal(dueNow(claudeDue(once), NOW + 3 * 60 * MIN + 6 * MIN), false, 'past its time');
+  // Seen fired (its prompt said after it was made): over before its grace ends.
+  assert.equal(
+    dueNow(claudeDue([...once, said(NOW + 3 * 60 * MIN, 'deploy')]), NOW + 3 * 60 * MIN),
+    false,
+  );
+  // More than a day off: not cut short at a day (#536 review 4).
+  const later = new Date(NOW + 3 * 24 * 60 * MIN);
+  const far = [
+    use(NOW, 'tu5', 'CronCreate', {
+      cron: `${later.getMinutes()} ${later.getHours()} ${later.getDate()} ${later.getMonth() + 1} *`,
+      recurring: false,
+    }),
+    result(NOW, 'tu5', 'Scheduled one-shot job 99cc00dd.'),
+  ];
+  assert.equal(dueNow(claudeDue(far), NOW + 2 * 24 * 60 * MIN), true);
+});
+
+test('claude: a one-shot job whose time cannot be read waits for its firing or a deletion (#536 review 4)', () => {
+  const once = [
+    use(NOW - 60 * MIN, 'tu3', 'CronCreate', {
+      cron: '0 9 * JAN MON',
+      recurring: false,
+      prompt: 'send the weekly note',
+    }),
+    result(NOW - 60 * MIN, 'tu3', 'Scheduled one-shot job 77aa88bb.'),
+  ];
+  assert.equal(dueNow(claudeDue(once), NOW), true);
+  assert.equal(dueNow(claudeDue(once), NOW + 30 * 24 * 60 * MIN), true, 'no day limit');
+  // Its prompt said before it was made, or only inside a tool's result: not a firing.
+  assert.equal(
+    dueNow(claudeDue([said(NOW - 90 * MIN, 'send the weekly note'), ...once, filler(NOW)]), NOW),
+    true,
+  );
+  // Fired: over.
+  assert.equal(
+    dueNow(claudeDue([...once, said(NOW - 5 * MIN, 'send the weekly note')]), NOW),
+    false,
+  );
+  // Deleted (and the deletion worked): over.
+  const deleted = [
+    ...once,
+    use(NOW - 5 * MIN, 'tu4', 'CronDelete', { id: '77aa88bb' }),
+    result(NOW - 5 * MIN, 'tu4', 'Deleted.'),
+  ];
+  assert.equal(dueNow(claudeDue(deleted), NOW), false);
+});
+
+test('nextCronAt: the next local time a cron expression fires; null when it cannot be read', () => {
+  const at = new Date(2026, 11, 16, 10, 7, 30).getTime(); // Wed 16 Dec 2026 10:07:30 local
+  const local = (...a: [number, number, number, number, number]) => new Date(...a).getTime();
+  assert.equal(nextCronAt('*/15 * * * *', at), local(2026, 11, 16, 10, 15));
+  assert.equal(nextCronAt('0 9 * * *', at), local(2026, 11, 17, 9, 0));
+  assert.equal(nextCronAt('30 8 1 1 *', at), local(2027, 0, 1, 8, 30));
+  assert.equal(nextCronAt('0 9 * * 1-5', local(2026, 11, 18, 12, 0)), local(2026, 11, 21, 9, 0));
+  assert.equal(nextCronAt('0 0 * * 7', at), local(2026, 11, 20, 0, 0), 'Sunday as 7');
+  assert.equal(nextCronAt('0,30 9-10/1 16 12 *', at), local(2026, 11, 16, 10, 30));
+  assert.equal(nextCronAt('0 9 * JAN MON', at), null, 'names: not read here');
+  assert.equal(nextCronAt('0 9 * *', at), null);
+  assert.equal(nextCronAt('99 * * * *', at), null);
+  assert.equal(nextCronAt('0 0 31 2 *', at), null, 'never');
+});
+
+test('claude: a line about these tools that cannot be read: not known (null), never asleep (#536 review 4)', () => {
+  const made = [
+    use(NOW - 10 * MIN, 'tu1', 'ScheduleWakeup', { delaySeconds: 60 }),
+    result(NOW - 10 * MIN, 'tu1', 'Scheduled'),
+  ];
+  assert.equal(dueNow(claudeDue(made), NOW), false);
+  // Cut short (a write still under way, or broken).
+  const cut = use(NOW - MIN, 'tu2', 'ScheduleWakeup', { stop: true }).slice(0, -12);
+  assert.equal(dueNow(claudeDue([...made, cut]), NOW), null);
+  // A call with no time on it.
+  const timeless = JSON.stringify({
+    type: 'assistant',
+    message: {
+      content: [{ type: 'tool_use', id: 'tu3', name: 'CronCreate', input: { cron: '* * * * *' } }],
+    },
+  });
+  assert.equal(dueNow(claudeDue([...made, timeless]), NOW), null);
+  // Other unreadable lines (nothing of these tools in them) change nothing.
+  assert.equal(dueNow(claudeDue([...made, 'not json', '{"type":"summary"']), NOW), false);
 });
 
 test('claude: background work is due until its notification says it is over, or it is stopped', () => {
@@ -211,13 +313,13 @@ test('claude: background work is due until its notification says it is over, or 
     result(NOW - 30 * MIN, 'tu4', 'Monitor started with ID: m55'),
   ];
   assert.equal(dueNow(claudeDue(monitor), NOW), true);
-  // Its result names no id: held for a day, then let go. An error never started.
+  // Its result names no id: never seen over, so held. An error never started.
   const unnamed = [
     use(NOW - 30 * MIN, 'tu5', 'Bash', { command: 'x', run_in_background: true }),
     result(NOW - 30 * MIN, 'tu5', 'started'),
   ];
   assert.equal(dueNow(claudeDue(unnamed), NOW), true);
-  assert.equal(dueNow(claudeDue(unnamed), NOW + 24 * 60 * MIN), false);
+  assert.equal(dueNow(claudeDue(unnamed), NOW + 30 * 24 * 60 * MIN), true);
   const refused = [
     use(NOW - 30 * MIN, 'tu6', 'Bash', { command: 'x', run_in_background: true }),
     result(NOW - 30 * MIN, 'tu6', 'denied', true),
@@ -426,25 +528,99 @@ test('the one-time notice: due while built-in is on and sleeping was never chose
   const file = memory();
   const notice = new SleepNotice(file);
   const prefs = { builtinTerminal: true };
-  // Notifications off: not said, so still due (the manager says it when it opens).
+  // Notifications off: not put up, so still due (the manager says it when it opens).
   assert.equal(
     notice.offer(prefs, () => false),
     false,
   );
   assert.equal(file.text, null);
+  // Put up, but not known to have shown yet: not said, and not put up twice meanwhile.
+  let seen!: (shown: boolean) => void;
   let shown = 0;
   assert.equal(
-    notice.offer(prefs, () => ++shown > 0),
+    notice.offer(prefs, (s) => {
+      seen = s;
+      return ++shown > 0;
+    }),
     true,
   );
+  assert.equal(file.text, null, 'not said until it showed');
   assert.equal(
     notice.offer(prefs, () => ++shown > 0),
     false,
   );
   assert.equal(shown, 1);
+  // It showed: said, once.
+  seen(true);
+  assert.notEqual(file.text, null);
+  assert.equal(
+    notice.offer(prefs, () => ++shown > 0),
+    false,
+  );
+  assert.equal(notice.say(prefs), false, 'the manager does not say it again');
   // Kept across a restart of the app.
   assert.equal(
     new SleepNotice(file).offer(prefs, () => true),
     false,
   );
+});
+
+test('the one-time notice: a notification that never showed leaves it to the manager (#536 review 4)', () => {
+  const prefs = { builtinTerminal: true };
+  const file = memory();
+  const notice = new SleepNotice(file);
+  let seen!: (shown: boolean) => void;
+  let shown = 0;
+  assert.equal(
+    notice.offer(prefs, (s) => {
+      seen = s;
+      return ++shown > 0;
+    }),
+    true,
+  );
+  // Failed, or no show event in time.
+  seen(false);
+  assert.equal(file.text, null);
+  // Not tried again this run (no notification every few minutes)…
+  assert.equal(
+    notice.offer(prefs, () => ++shown > 0),
+    false,
+  );
+  assert.equal(shown, 1);
+  // …the manager's own line says it when it opens, once.
+  assert.equal(notice.say(prefs), true);
+  assert.notEqual(file.text, null);
+  assert.equal(notice.say(prefs), false);
+});
+
+test('confirmShown: its show event says shown; failed, a close first, or none in time say not (#536 review 4)', () => {
+  const emitter = () => {
+    const on = new Map<string, () => void>();
+    return {
+      once: (event: string, fn: () => void) => void on.set(event, fn),
+      fire: (event: string) => on.get(event)?.(),
+    };
+  };
+  const timer = () => {
+    let fn: (() => void) | null = null;
+    return {
+      set: (f: () => void) => ((fn = f), 1),
+      clear: () => void (fn = null),
+      run: () => fn?.(),
+    };
+  };
+  for (const [events, expected] of [
+    [['show'], [true]],
+    [['failed'], [false]],
+    [['close', 'show'], [false]],
+    [['timeout'], [false]],
+    [['show', 'timeout', 'failed'], [true]],
+  ] as const) {
+    const n = emitter();
+    const t = timer();
+    const told: boolean[] = [];
+    confirmShown(n, (s) => told.push(s), 10_000, t);
+    for (const e of events) e === 'timeout' ? t.run() : n.fire(e);
+    assert.deepEqual(told, expected, events.join(','));
+  }
 });

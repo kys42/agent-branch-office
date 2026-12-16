@@ -13,6 +13,7 @@ import {
   asleepFor,
   asleepTarget,
   composerReady,
+  afterLooking,
   fallbackTarget,
   sendGate,
   sendRoute,
@@ -687,4 +688,35 @@ test('coming, as a send sees it: an excluded restored record is not on its way; 
   assert.equal(coming('s7'), true);
   clock += WOKEN_HOLD_MS;
   assert.equal(coming('s7'), false);
+});
+
+test('afterLooking (Codex): the slow look first, then the last word: a change meanwhile gets nothing through (#536 review 4)', async () => {
+  const page = new AbortController();
+  const order: string[] = [];
+  const check = afterLooking(
+    async () => {
+      order.push('enabled?');
+      // The page gives up while this looks.
+      page.abort();
+      return true;
+    },
+    () => new Error('enable first'),
+    sendGate(
+      async () => void order.push('authorized'),
+      page.signal,
+      () => new Error('cancelled'),
+    ),
+  );
+  await assert.rejects(
+    check(),
+    (e: unknown) => (e as { nothingSent?: boolean }).nothingSent === true,
+  );
+  assert.deepEqual(order, ['enabled?', 'authorized']);
+  // Off: refused as off, the rest not asked.
+  const off = afterLooking(
+    async () => false,
+    () => new Error('enable first'),
+    async () => assert.fail('not asked'),
+  );
+  await assert.rejects(off(), /enable first/);
 });

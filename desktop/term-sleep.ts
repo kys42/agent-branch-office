@@ -410,6 +410,10 @@ export const sleepNoticeDue = (
  */
 export class SleepNotice {
   private said: boolean | null = null;
+  /** An app notification put up, not yet known to have shown: not put up again meanwhile. */
+  private waiting = false;
+  /** One did not show this run (blocked, failed, never appeared): the manager says it instead. */
+  private missed = false;
 
   constructor(private readonly file: SleepFile) {}
 
@@ -418,18 +422,53 @@ export class SleepNotice {
     return this.said;
   }
 
-  /**
-   * `show` says it (false: could not, e.g. notifications are off); remembered once said.
-   * Answers whether it was said now.
-   */
-  offer(prefs: Parameters<typeof sleepNoticeDue>[0], show: () => boolean): boolean {
-    if (!sleepNoticeDue(prefs, this.told()) || !show()) return false;
+  private remember() {
+    if (this.said === true) return;
     this.said = true;
     try {
       this.file.write(JSON.stringify({ at: Date.now() }));
     } catch {
       /* said for this run at least */
     }
+  }
+
+  /**
+   * By an app notification: `show` puts it up (false: could not, e.g. notifications are off) and
+   * hands `seen` on, told later whether it really showed (#536 review 4). Remembered as said only
+   * once it showed; one that did not leaves it to the manager (`say`), never tried again this
+   * run. Answers whether it was put up now.
+   */
+  offer(
+    prefs: Parameters<typeof sleepNoticeDue>[0],
+    show: (seen: (shown: boolean) => void) => boolean,
+  ): boolean {
+    if (this.waiting || this.missed || !sleepNoticeDue(prefs, this.told())) return false;
+    this.waiting = true;
+    let told = false;
+    const seen = (shown: boolean) => {
+      if (told) return;
+      told = true;
+      this.waiting = false;
+      if (shown) this.remember();
+      else this.missed = true;
+    };
+    let up = false;
+    try {
+      up = show(seen);
+    } finally {
+      // Not put up at all (off in Settings): not tried in vain, just not said yet.
+      if (!up && !told) {
+        told = true;
+        this.waiting = false;
+      }
+    }
+    return up;
+  }
+
+  /** In the manager's own line (it surely shows): said now, if still due. */
+  say(prefs: Parameters<typeof sleepNoticeDue>[0]): boolean {
+    if (!sleepNoticeDue(prefs, this.told())) return false;
+    this.remember();
     return true;
   }
 }
