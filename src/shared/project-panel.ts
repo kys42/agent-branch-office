@@ -1,7 +1,8 @@
-import type { Preferences } from './types';
-import { projectKey } from './office';
+import type { Preferences, Session } from './types';
+import { nativeProjectKey, projectKey } from './office';
+import { canonicalProject } from './canonical';
 import { isCustomZone } from './zones';
-import { zoneVeilIds, type OfficeModel, type ResidentView } from './office-model';
+import { waitingAmong, zoneVeilIds, type OfficeModel } from './office-model';
 
 /** What the project panel (the big office's zone sign, #540) can do, in its order. */
 export type ProjectPanelAction = 'focus' | 'veil' | 'show' | 'desks' | 'zones' | 'exclude';
@@ -26,6 +27,56 @@ export interface ProjectPanelFacts {
   /** A user-defined area (custom zone, #6): its rules live in Settings › 구역. */
   custom: boolean;
   remote: boolean;
+  /** Every folder excluding these names takes (exclusion goes by name), as shown to the person. */
+  reach: ExcludeReach;
+}
+
+/**
+ * Excluding goes by project name (Settings › 기록에서 제외할 프로젝트), so every folder of that
+ * name goes: /work/client-a/api and /work/client-b/api both leave for "api".
+ */
+export interface ExcludeReach {
+  /** Each folder by that name, short ("client-a/api"); longer where two would read the same. */
+  folders: string[];
+  /** Of those, the ones sitting in another zone of the office right now: they leave too. */
+  others: string[];
+}
+
+const segments = (folder: string) => folder.split(/[\\/]+/).filter(Boolean);
+/** "client-a/api" for /work/client-a/api: enough to tell same-named folders apart. */
+function folderLabels(folders: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const f of folders) {
+    const parts = segments(f);
+    let n = Math.min(2, parts.length);
+    const label = (k: number) => parts.slice(-k).join('/') || f;
+    // Two folders reading the same: show more of the path until they differ.
+    while (
+      n < parts.length &&
+      folders.some((o) => o !== f && segments(o).slice(-n).join('/') === label(n))
+    )
+      n++;
+    out.set(f, f.startsWith('unknown:') ? f : label(n));
+  }
+  return out;
+}
+
+/**
+ * Which folders excluding these project names takes, from every local colleague the office
+ * knows (any zone, hidden or not), and which of them sit in another zone than `key`.
+ */
+export function excludeReach(sessions: Session[], projects: string[], key: string): ExcludeReach {
+  const names = new Set(projects.map(canonicalProject));
+  const taken = sessions.filter((s) => !s.remote && names.has(canonicalProject(s.project)));
+  const folders = unique(taken.map(nativeProjectKey)).sort();
+  const labels = folderLabels(folders);
+  const elsewhere = new Set(
+    taken.filter((s) => projectKey(s) !== key && s.zone !== 'archive').map(nativeProjectKey),
+  );
+  return {
+    folders: folders.map((f) => labels.get(f)!),
+    others: folders.filter((f) => elsewhere.has(f)).map((f) => labels.get(f)!),
+  };
 }
 
 const unique = <T>(xs: T[]) => [...new Set(xs)];
@@ -40,9 +91,6 @@ export function projectPanelFacts(
   key: string,
   stationIds: string[],
 ): ProjectPanelFacts {
-  const shown = stationIds
-    .map((id) => model.view(id))
-    .filter((v): v is ResidentView => !!v && !v.veiled);
   const members = model.zones.office.filter((s) => projectKey(s) === key);
   const remote = members.some((s) => !!s.remote);
   const stamped = new Set(model.hiddenSessionIds);
@@ -55,16 +103,19 @@ export function projectPanelFacts(
     const ids = (s.resident?.sessionIds ?? [s.id]).filter((id) => stamped.has(id));
     return ids.length ? [ids] : [];
   });
+  const veilIds = zoneVeilIds(model, stationIds);
+  const projects = remote ? [] : unique(members.map((s) => s.project).filter(Boolean)).sort();
   return {
     key,
     count: stationIds.length,
-    veilIds: zoneVeilIds(model, stationIds),
-    waiting: shown.filter((v) => v.needsPerson).length,
+    veilIds,
+    waiting: waitingAmong(model, veilIds),
     showIds: unique(back.flat()),
     hidden: back.length,
-    projects: remote ? [] : unique(members.map((s) => s.project).filter(Boolean)).sort(),
+    projects,
     custom: isCustomZone(key),
     remote,
+    reach: excludeReach(Object.values(model.zones).flat(), projects, key),
   };
 }
 
@@ -103,13 +154,16 @@ export const excludeProjects = (
  * it closes rather than be answered for something the person was not asked about.
  */
 export function excludeStillAsked(
-  asked: readonly string[],
-  f: Pick<ProjectPanelFacts, 'projects'>,
+  asked: Pick<ProjectPanelFacts, 'projects' | 'reach'>,
+  f: Pick<ProjectPanelFacts, 'projects' | 'reach'>,
   actions: readonly ProjectPanelAction[],
 ): boolean {
+  const same = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((x, i) => x === b[i]);
   return (
     actions.includes('exclude') &&
-    asked.length === f.projects.length &&
-    asked.every((p, i) => p === f.projects[i])
+    same(asked.projects, f.projects) &&
+    same(asked.reach.folders, f.reach.folders) &&
+    same(asked.reach.others, f.reach.others)
   );
 }

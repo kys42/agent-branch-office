@@ -56,7 +56,7 @@ export function ProjectPanel({
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   // The folders the question names, kept as asked: "제외" excludes exactly these.
-  const [asking, setAsking] = useState<string[] | null>(null);
+  const [asking, setAsking] = useState<Pick<ProjectPanelFacts, 'projects' | 'reach'> | null>(null);
   const confirming = !!asking;
   const actions = projectPanelActions(facts, {
     desks: !!tools.onDesks,
@@ -128,6 +128,13 @@ export function ProjectPanel({
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const list = buttons();
     const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    // Tab past the last item (Shift+Tab before the first) leaves the panel like a menu: it
+    // closes and the keys go back to the zone sign.
+    if (e.key === 'Tab' && list.length && (e.shiftKey ? i === 0 : i === list.length - 1)) {
+      e.preventDefault();
+      onClose();
+      return;
+    }
     const to =
       e.key === 'ArrowDown'
         ? (i + 1) % list.length
@@ -143,7 +150,7 @@ export function ProjectPanel({
     list[to].focus();
   };
   const run = (action: ProjectPanelAction) => {
-    if (action === 'exclude') return setAsking([...facts.projects]);
+    if (action === 'exclude') return setAsking({ projects: facts.projects, reach: facts.reach });
     if (action === 'focus') onFocus();
     if (action === 'veil') tools.onVeil(facts.veilIds, true);
     if (action === 'show') tools.onVeil(facts.showIds, false);
@@ -180,7 +187,7 @@ export function ProjectPanel({
       </button>
     );
   };
-  const folders = privacy ? name : (asking ?? facts.projects).join(', ');
+  const folders = privacy ? name : (asking ?? facts).projects.join(', ');
   return createPortal(
     <div
       ref={box}
@@ -202,6 +209,20 @@ export function ProjectPanel({
       {asking ? (
         <div className="project-panel-confirm" role="group" aria-label={p.confirmTitle(name)}>
           <b>{p.confirmTitle(name === folders ? name : `${name} (${folders})`)}</b>
+          {asking.reach.folders.length > 1 && (
+            <p className="project-panel-reach">
+              {p.confirmReach(
+                asking.projects.join(', '),
+                asking.reach.folders.length,
+                asking.reach.folders.join(', '),
+              )}
+            </p>
+          )}
+          {asking.reach.others.length > 0 && (
+            <p className="project-panel-others" role="alert">
+              {p.confirmOthers(asking.reach.others.join(', '))}
+            </p>
+          )}
           <p>{p.confirmBody}</p>
           <div>
             <button
@@ -209,7 +230,8 @@ export function ProjectPanel({
               className="project-panel-danger"
               onClick={() => {
                 // Only what was asked, and only while it still stands.
-                if (excludeStillAsked(asking, facts, actions)) tools.onExclude?.(asking, name);
+                if (excludeStillAsked(asking, facts, actions))
+                  tools.onExclude?.(asking.projects, name);
                 onClose();
               }}
             >

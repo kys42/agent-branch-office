@@ -4,10 +4,12 @@ import { demoSnapshot } from '../src/lib/demo.js';
 import { buildOfficeModel } from '../src/shared/office-model.js';
 import {
   excludeProjects,
+  excludeReach,
+  excludeStillAsked,
   projectPanelActions,
   projectPanelFacts,
 } from '../src/shared/project-panel.js';
-import { excludeStillAsked } from '../src/shared/project-panel.js';
+import { waitingAmong } from '../src/shared/office-model.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
 
 const now = Date.now();
@@ -186,8 +188,76 @@ test("showing a project's hidden colleagues again never touches another project'
 });
 
 test('an open exclude question closes when the zone changes under it (#540)', () => {
-  const asked = ['w3'];
-  assert.equal(excludeStillAsked(asked, { projects: ['w3'] }, ['veil', 'exclude']), true);
-  assert.equal(excludeStillAsked(asked, { projects: ['w3', 'w3-api'] }, ['exclude']), false);
-  assert.equal(excludeStillAsked(asked, { projects: ['w3'] }, ['veil', 'zones']), false);
+  const reach = { folders: ['w3'], others: [] };
+  const asked = { projects: ['w3'], reach };
+  assert.equal(excludeStillAsked(asked, { projects: ['w3'], reach }, ['veil', 'exclude']), true);
+  assert.equal(excludeStillAsked(asked, { projects: ['w3', 'w3-api'], reach }, ['exclude']), false);
+  assert.equal(excludeStillAsked(asked, { projects: ['w3'], reach }, ['veil', 'zones']), false);
+  // Another folder of that name turned up in the office: the question no longer says it all.
+  const more = { folders: ['a/w3', 'b/w3'], others: ['b/w3'] };
+  assert.equal(excludeStillAsked(asked, { projects: ['w3'], reach: more }, ['exclude']), false);
+});
+
+test('excluding by name names every folder it takes, and the other zones among them (#540)', () => {
+  const at = (id: string, cwd: string, patch: Partial<Session> = {}) =>
+    make(id, {
+      project: 'api',
+      cwd,
+      workspace: undefined,
+      area: undefined,
+      officeSeat: Number(id.replace(/\D/g, '')) || 0,
+      ...patch,
+    });
+  const sessions = [
+    at('a1', '/work/client-a/api'),
+    at('a2', '/work/client-a/api'),
+    at('b1', '/work/client-b/api'),
+    at('w1', '/work/client-a/web', { project: 'web' }),
+    at('r1', '/elsewhere/api', { remote: { officeId: 'x' } as Session['remote'] }),
+  ];
+  const reach = excludeReach(sessions, ['api'], '/work/client-a/api');
+  assert.deepEqual(reach.folders, ['client-a/api', 'client-b/api'], 'a remote office is not');
+  assert.deepEqual(reach.others, ['client-b/api'], 'in the office in another zone');
+  // Only one folder of the name: nothing more to say.
+  assert.deepEqual(excludeReach(sessions, ['web'], '/work/client-a/web'), {
+    folders: ['client-a/web'],
+    others: [],
+  });
+  // Two folders that end the same: enough of the path to tell them apart.
+  const deep = excludeReach(
+    [at('x1', '/a/team/api'), at('x2', '/b/team/api', { zone: 'archive' })],
+    ['api'],
+    '/a/team/api',
+  );
+  assert.deepEqual(deep.folders, ['a/team/api', 'b/team/api']);
+  assert.deepEqual(deep.others, [], 'an archived one is not in the office now');
+  // The panel's facts carry it.
+  const model = buildOfficeModel(snap(sessions.slice(0, 4)), now);
+  const facts = projectPanelFacts(model, '/work/client-a/api', ['a1', 'a2']);
+  assert.deepEqual(facts.reach.others, ['client-b/api']);
+});
+
+test('the waiting count takes every waiting one the hide takes, helpers with their host (#540)', () => {
+  const helper = (id: string, patch: Partial<Session> = {}) =>
+    make(id, {
+      relation: { kind: 'subagent', parentNativeId: 'h', source: 'fixture' },
+      parentId: 'h',
+      status: 'call',
+      updatedAt: now - 5_000,
+      ...patch,
+    });
+  const model = buildOfficeModel(
+    snap([
+      make('h', { officeSeat: 0, status: 'call', updatedAt: now - 5_000 }),
+      helper('x'),
+      helper('y', { status: 'work', activity: { text: '조사', kind: 'progress', at: now } }),
+      helper('z', { hiddenAt, updatedAt: hiddenAt - 1_000 }),
+    ]),
+    now,
+  );
+  // The host and its asking helper; not the working one, not the one hidden on its own.
+  assert.equal(waitingAmong(model, ['h']), 2);
+  assert.equal(waitingAmong(model, ['h', 'x', 'x']), 2, 'each once');
+  const facts = projectPanelFacts(model, 'w3', ['h']);
+  assert.equal(facts.waiting, 2, 'the panel says the same');
 });

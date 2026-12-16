@@ -2589,3 +2589,10 @@
 .bubble-reply.open {
   opacity: 1;
 }
+.project-panel-confirm .project-panel-reach {
+  color: var(--text);
+}
+.project-panel-confirm .project-panel-others {
+  font-weight: 600;
+  color: var(--st-error);
+}

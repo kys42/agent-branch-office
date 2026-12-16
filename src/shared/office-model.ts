@@ -253,14 +253,18 @@ export function zoneVeilIds(model: OfficeModel, stationIds: string[]): string[] 
 /**
  * How many colleagues hiding these sessions takes while they wait for the person: what every
  * one-shot hide (zone eye, list, card menu, project panel) says before it hides them (#540).
+ * Each shown one waiting (attention) once, the helpers that go with a hidden colleague too; a
+ * helper hidden on its own is not taken again.
  */
 export function waitingAmong(model: OfficeModel, ids: readonly string[]): number {
-  const seen = new Set<ResidentView>();
+  const taken = new Set<ResidentView>();
   for (const id of ids) {
     const v = model.view(id);
-    if (v?.needsPerson && !v.veiled) seen.add(v);
+    if (!v || v.veiled) continue;
+    taken.add(v);
+    for (const h of v.helpers) if (!h.veiled) taken.add(h);
   }
-  return seen.size;
+  return [...taken].filter((v) => v.group === 'attention').length;
 }
 
 /**

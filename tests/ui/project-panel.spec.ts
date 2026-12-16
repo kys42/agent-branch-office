@@ -230,3 +230,50 @@ test('Sharing the screen while the exclude question is open closes it without ex
   await expect(page.locator('.project-panel [data-action="exclude"]')).toHaveCount(0);
   expect(prefs).toEqual([]);
 });
+
+test('Tab past the last item, or Shift+Tab before the first, closes the panel onto its sign', async ({
+  page,
+}) => {
+  await serve(page);
+  await page.goto('/');
+  const button = sign(page, 'api-server');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  const panel = panelOf(page, 'api-server');
+  const items = panel.locator('.project-panel-item');
+  await expect(items.first()).toBeFocused();
+  // Tab moves inside; past the last it leaves.
+  await page.keyboard.press('Tab');
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Tab');
+  await expect(panel).toHaveCount(0);
+  await expect(button).toBeFocused();
+  // Shift+Tab before the first.
+  await page.keyboard.press('Enter');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(panel).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+test('Excluding a name used by another folder says every folder it takes (#540)', async ({
+  page,
+}) => {
+  // Another client's folder of the same name sits in its own zone.
+  const { prefs } = await serve(page, {
+    'demo:5': { project: 'api-server', cwd: '~/Clients/acme/api-server' },
+  });
+  await page.goto('/');
+  await sign(page, 'api-server').first().click();
+  const panel = page.locator('.project-panel');
+  await panel.getByRole('button', { name: /프로젝트 제외/ }).click();
+  await expect(panel).toContainText('api-server 이름을 쓰는 폴더 2곳이 모두 빠져요');
+  await expect(panel).toContainText('acme/api-server');
+  await expect(panel).toContainText('Projects/api-server');
+  const others = panel.locator('.project-panel-others');
+  await expect(others).toContainText('사무실의 다른 구역도 함께 빠져요');
+  await expect(others).toHaveAttribute('role', 'alert');
+  await panel.getByRole('button', { name: '제외', exact: true }).click();
+  await expect.poll(() => prefs.at(-1)).toEqual({ excludedProjects: ['api-server'] });
+});

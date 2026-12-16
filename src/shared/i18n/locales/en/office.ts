@@ -91,6 +91,9 @@ export const office = {
     confirmTitle: (names: string) => `Exclude ${names}?`,
     confirmBody:
       'Its sessions leave the office, search, hand-offs and MCP. Undo any time in Settings › Projects to exclude.',
+    confirmReach: (name: string, n: number, folders: string) =>
+      `All ${n} folders named ${name} leave: ${folders}`,
+    confirmOthers: (folders: string) => `Other zones in the office leave too: ${folders}`,
     confirm: 'Exclude',
     cancel: 'Cancel',
     excluded: (names: string) => `Excluded ${names} · undo in Settings`,
