@@ -159,7 +159,8 @@ export async function activateAnchored(
   const token = ++owner;
   const space = spaceGeneration();
   const number = placed ? mediaSourceWindow(placed.anchor.getMediaSourceId()) : null;
-  const listed = placed ? await readSpaces(process.platform, true) : null;
+  // Read even with no anchor placed: the reading alone may show nothing elsewhere (`clear`).
+  const listed = await readSpaces(process.platform, !!placed);
   const holds = () =>
     owner === token &&
     !window.isDestroyed() &&

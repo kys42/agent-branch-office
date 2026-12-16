@@ -266,6 +266,8 @@ export class QuickSwitchWindow {
       }
     }
     w.webContents.send('office:quick-switch', this.options.context());
+    // A panel: `show()` and `focus()` make it key without activating the app (Electron skips
+    // `activateIgnoringOtherApps` for panels), so neither moves the screen before the anchor.
     w.show();
     w.focus();
     w.webContents.focus();

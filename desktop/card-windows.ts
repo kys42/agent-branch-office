@@ -736,12 +736,20 @@ export class CardWindows {
         e.window.webContents.focus();
         const after = this.focusState(e, attempt);
         writeCardFocusLog(cardFocusLine('retry', Date.now(), after, via));
-        // Activation lands a moment later (`did-become-active`): whether it did.
-        e.focusCheck = setTimeout(() => {
+        // Activation lands a moment later (`did-become-active`): whether it did. An anchor put
+        // there again for this retry is waited for first, as for the first try.
+        const recheck = () => {
           if (e.window.isDestroyed()) return;
           const again = this.focusState(e, attempt);
           writeCardFocusLog(cardFocusLine('recheck', Date.now(), again, via));
           this.countKeys(e, keys);
+        };
+        e.focusCheck = setTimeout(() => {
+          if (attempt.pending)
+            void attempt.pending.then(() => {
+              if (this.asked === attempt) recheck();
+            });
+          else recheck();
         }, 300);
         return;
       }
