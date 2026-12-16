@@ -71,7 +71,13 @@ import {
   TINY_SCALE,
   TINY_TOP,
 } from '../shared/dock-geometry';
-import { residentLabel, tallyCounts, zoneVeilIds, type OfficeModel } from '../shared/office-model';
+import {
+  residentLabel,
+  tallyCounts,
+  veilToggle,
+  zoneVeilIds,
+  type OfficeModel,
+} from '../shared/office-model';
 import { deskSpeech, hopping, shownSpeech, speechDot } from '../shared/speech';
 import { deskPapers, focusLevel } from '../shared/presentation';
 import { isInboxNotice } from '../shared/notices';
@@ -726,10 +732,10 @@ export function DeskRow({
                             </span>
                           </span>
                         )}
-                        {!tiny && !v.needsPerson && (
+                        {!tiny && !!veilToggle(model, s.id)?.ids.length && (
                           <VeilButton
                             name={label.name}
-                            onVeil={() => onVeil(s.resident?.sessionIds ?? [s.id], true)}
+                            onVeil={() => onVeil(veilToggle(model, s.id)!.ids, true)}
                           />
                         )}
                         {!tiny && (

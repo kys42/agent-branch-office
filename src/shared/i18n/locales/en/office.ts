@@ -5,6 +5,7 @@ export const office = {
     viewLabel: 'View',
     roomLabel: { waiting: 'Lounge list', archive: 'Archive list' },
     views: { graphic: 'Graphic', list: 'List' },
+    shownOf: (shown: number, total: number) => `${shown} of ${total}`,
     orderLabel: 'Office list order',
     byProject: 'Group by project',
     teammate: 'Teammate',

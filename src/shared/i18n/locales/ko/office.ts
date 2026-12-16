@@ -7,6 +7,7 @@ export const office: Messages['office'] = {
     viewLabel: '보기 방식',
     roomLabel: { waiting: '대기 라운지 리스트', archive: '보관 공간 리스트' },
     views: { graphic: '그래픽', list: '리스트' },
+    shownOf: (shown, total) => `${shown} / 전체 ${total}`,
     orderLabel: '사무실 리스트 정렬',
     byProject: '프로젝트별 묶기',
     teammate: '동료',

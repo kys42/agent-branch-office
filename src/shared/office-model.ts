@@ -7,7 +7,7 @@ import type {
   Snapshot,
 } from './types';
 import { officeResidents } from './residents';
-import { officeZone, sessionName } from './office';
+import { officeZone, projectKey, sessionName } from './office';
 import { presentSession } from './presentation';
 import { TRIAGE_ORDER, triageGroup, unreadInbox, type TriageGroup } from './triage';
 import { isAttentionNotice, isFinalNotice, isInboxNotice, unreadNoticeCount } from './notices';
@@ -218,6 +218,56 @@ export function zoneVeilIds(model: OfficeModel, stationIds: string[]): string[] 
     if (!v.needsPerson) return v.session.resident?.sessionIds ?? [v.session.id];
     return v.helpers.filter((h) => !h.veiled && !h.needsPerson).map((h) => h.session.id);
   });
+}
+
+/**
+ * The per-colleague hide toggle every view draws (desk eye, list row, roster row): whether this
+ * colleague is hidden now and which sessions hiding (or showing again) changes. A colleague is
+ * hidden with all its runs; a helper hidden with its colleague comes back with that colleague.
+ * `ids` is empty when nothing can change: someone waiting for the person is never hidden.
+ */
+export function veilToggle(
+  model: OfficeModel,
+  id: string,
+): { veiled: boolean; ids: string[] } | undefined {
+  const v = model.view(id);
+  if (!v) return undefined;
+  const own = v.session.resident?.sessionIds ?? [v.session.id];
+  if (!v.veiled) return { veiled: false, ids: v.needsPerson ? [] : own };
+  // Helper desks switched off: showing it again would bring back only its colleague.
+  if (v.session.attachedTo && !model.display.helperDesks) return { veiled: true, ids: [] };
+  const host = v.session.attachedTo ? model.view(v.session.attachedTo) : undefined;
+  const ids = host?.veiled ? [...(host.session.resident?.sessionIds ?? [host.session.id])] : [];
+  for (const x of own) if (!ids.includes(x)) ids.push(x);
+  return { veiled: true, ids };
+}
+
+/**
+ * What hiding a project from the office list hides, per project key, in one pass: everyone in
+ * the office filed under it (the rows a search leaves don't narrow it), a helper filed there
+ * while its colleague sits elsewhere included. The same hide as the zone sign's, kept to that
+ * project's own members. A project nobody there can be hidden in has no entry.
+ */
+export function projectVeilIds(model: OfficeModel): Map<string, string[]> {
+  const byProject = new Map<string, Session[]>();
+  for (const s of model.zones.office) {
+    const key = projectKey(s);
+    const bucket = byProject.get(key);
+    if (bucket) bucket.push(s);
+    else byProject.set(key, [s]);
+  }
+  const out = new Map<string, string[]>();
+  for (const [key, members] of byProject) {
+    const here = new Set(members.map((s) => s.id));
+    const own = new Set(members.flatMap((s) => s.resident?.sessionIds ?? [s.id]));
+    // A helper whose colleague is here goes with that colleague.
+    const ids = zoneVeilIds(
+      model,
+      members.filter((s) => !s.attachedTo || !here.has(s.attachedTo)).map((s) => s.id),
+    ).filter((id) => own.has(id));
+    if (ids.length) out.set(key, [...new Set(ids)]);
+  }
+  return out;
 }
 
 export const hasNews = (v: ResidentView) => v.unread.length + v.helperUnread.length > 0;
