@@ -77,6 +77,7 @@ import {
   fallbackTarget,
   sendGate,
   sendRoute,
+  throughLastWord,
   wakeAndSend,
   WAKE_SEND_UNATTENDED_MS,
   WakeSendError,
@@ -3823,13 +3824,29 @@ function setupIPC() {
       throw new Error(m().desktop.badRequest);
     if (!(await terminalSendEnabled())) throw new Error(m().desktop.terminal.enableFirst);
     await authorized?.();
+    /**
+     * The last word before anything is typed (and again before Enter): another device's authority
+     * still holds, and its request is still open (#535: a page that gave up, or a link that
+     * dropped, gets nothing typed after it). Refused before typing: nothing sent (`blocked`).
+     */
+    const mayType = sendGate(
+      authorized,
+      signal,
+      () => new TerminalInputError(m().desktop.terminal.wakeCancelled),
+    );
     if (isRemoteId(id)) {
       if (images.length) throw new Error(m().desktop.terminal.imagesUnsupported);
       if (replaceDraft !== undefined) throw new Error(m().federation.remoteDraft);
-      return bridge.call('remote-send', [id, text, randomUUID()], async () => {
-        await authorized?.();
-        if (!(await terminalSendEnabled())) throw new Error(m().desktop.terminal.enableFirst);
-      });
+      // Right before the other office dispatches: sending still on, then the request still
+      // open (#536 review 9).
+      return throughLastWord(
+        afterLooking(
+          terminalSendEnabled,
+          () => new Error(m().desktop.terminal.enableFirst),
+          mayType,
+        ),
+        (lastWord) => bridge.call('remote-send', [id, text, randomUUID()], lastWord),
+      );
     }
     const known = await identity(id);
     // Each agent's adapter says how a follow-up reaches it: its queue (Codex, no composer
@@ -3844,16 +3861,6 @@ function setupIPC() {
      * The usual send to where it runs now. `wake`: with nowhere to send, a conversation whose
      * built-in session sleeps is woken first and sent to once its agent takes input (#535).
      */
-    /**
-     * The last word before anything is typed (and again before Enter): another device's authority
-     * still holds, and its request is still open (#535: a page that gave up, or a link that
-     * dropped, gets nothing typed after it). Refused before typing: nothing sent (`blocked`).
-     */
-    const mayType = sendGate(
-      authorized,
-      signal,
-      () => new TerminalInputError(m().desktop.terminal.wakeCancelled),
-    );
     /**
      * `guard` (a send after a wake, #535): its own conditions (deadline, screen hidden, built-in
      * terminal on, request still open), looked at again after these lookups and by the
@@ -3873,6 +3880,13 @@ function setupIPC() {
         canWake: wake && !!asleepSends,
         asleep: () => !!asleepSends?.recordFor(known.id),
         coming: () => !!asleepSends?.coming(known.id),
+        // Just woken, its process already seen: waited for until its input box is ready
+        // (#536 review 9), only while a wake would be allowed (else sent as usual).
+        settling: () =>
+          !!asleepSends &&
+          asleepSends.enabled() &&
+          !asleepSends.hidden() &&
+          asleepSends.coming(known.id),
       });
       if (route === 'wake') return wakeThenDeliver(asleepSends!.recordFor(known.id) ?? null);
       if (route === 'wait') return wakeThenDeliver(null);

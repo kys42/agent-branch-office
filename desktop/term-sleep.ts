@@ -465,9 +465,12 @@ export class SleepNotice {
     return up;
   }
 
-  /** In the manager's own line (it surely shows): said now, if still due. */
+  /**
+   * In the manager's own line (it surely shows): said now, if still due. Not while an app
+   * notification of it waits to be seen (#536 review 9): only once that failed or never showed.
+   */
   say(prefs: Parameters<typeof sleepNoticeDue>[0]): boolean {
-    if (!sleepNoticeDue(prefs, this.told())) return false;
+    if (this.waiting || !sleepNoticeDue(prefs, this.told())) return false;
     this.remember();
     return true;
   }

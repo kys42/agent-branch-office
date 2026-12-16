@@ -318,9 +318,37 @@ export function afterLooking(
 }
 
 /**
+ * A send that goes through another process (the federation's `remote-send`): its last word
+ * (`lastWord`, e.g. `sendGate`) is called by that process right before it dispatches. A refusal
+ * there comes back as that process's own error, its `nothingSent` lost on the way: the refusal
+ * itself is what this answers with, so a request given up still reads as nothing sent
+ * (#536 review 9).
+ */
+export async function throughLastWord<T>(
+  lastWord: () => Promise<void>,
+  dispatch: (lastWord: () => Promise<void>) => Promise<T>,
+): Promise<T> {
+  let refused: unknown = null;
+  try {
+    return await dispatch(async () => {
+      try {
+        await lastWord();
+      } catch (error) {
+        refused = error;
+        throw error;
+      }
+    });
+  } catch (error) {
+    throw refused ?? error;
+  }
+}
+
+/**
  * Where a send goes, in order (#535): where it runs now (its terminal or its agent's queue),
  * else, with nowhere live, its asleep built-in session (woken first), or one being woken a moment
- * ago (waited for). `asleep` and `coming` are asked only when nothing is live.
+ * ago (waited for). A live one just woken (`settling`) is waited for too: its process shows
+ * before its input box is ready (#536 review 9); the wait never starts another session.
+ * `asleep` and `coming` are asked only when nothing is live.
  */
 export type SendRoute = 'live' | 'wake' | 'wait' | 'none';
 
@@ -330,8 +358,13 @@ export function sendRoute(look: {
   canWake: boolean;
   asleep: () => boolean;
   coming: () => boolean;
+  /**
+   * Live, but woken a moment ago or being woken (`coming`, while waking is possible): its agent
+   * may not take input yet. Asked only when live, and only for a send that may wake.
+   */
+  settling?: () => boolean;
 }): SendRoute {
-  if (look.live) return 'live';
+  if (look.live) return look.canWake && look.settling?.() ? 'wait' : 'live';
   if (!look.canWake) return 'none';
   if (look.asleep()) return 'wake';
   return look.coming() ? 'wait' : 'none';

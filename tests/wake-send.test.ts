@@ -17,6 +17,7 @@ import {
   fallbackTarget,
   sendGate,
   sendRoute,
+  throughLastWord,
   wakeAndSend,
   WAKE_SEND_POLL_MS,
   WAKE_SEND_READY_MS,
@@ -935,4 +936,77 @@ test('a wake given up on starts nothing later, even once the reason went away (#
   hidden = false;
   release();
   assert.equal(started, false);
+});
+
+test('remote send: the request given up before the other office dispatches: nothing sent, blocked (#536 review 9)', async () => {
+  const page = new AbortController();
+  const order: string[] = [];
+  let dispatched = false;
+  // The other office's process calls the last word right before it dispatches; a refusal comes
+  // back as its own error (the bridge keeps only a message).
+  const bridge = async (lastWord: () => Promise<void>) => {
+    try {
+      await lastWord();
+    } catch {
+      throw new Error('Remote send failed');
+    }
+    dispatched = true;
+    return { status: 'sent' as const, message: 'ok' };
+  };
+  const lastWord = afterLooking(
+    async () => {
+      order.push('enabled?');
+      return true;
+    },
+    () => new Error('enable first'),
+    sendGate(
+      async () => void order.push('authorized'),
+      page.signal,
+      () => new Error('보내기 요청이 끊겨 보내지 않았어요.'),
+    ),
+  );
+  page.abort();
+  await assert.rejects(
+    throughLastWord(lastWord, bridge),
+    (e: unknown) =>
+      /요청이 끊겨/.test((e as Error).message) &&
+      (e as { nothingSent?: boolean }).nothingSent === true,
+  );
+  assert.equal(dispatched, false);
+  assert.deepEqual(order, ['enabled?', 'authorized']);
+  // Still open: it goes; a failure of the dispatch itself comes back as it is.
+  const open = sendGate(undefined, new AbortController().signal, () => new Error('x'));
+  assert.equal((await throughLastWord(open, bridge)).status, 'sent');
+  await assert.rejects(
+    throughLastWord(open, async (word) => {
+      await word();
+      throw new Error('peer unreachable');
+    }),
+    /peer unreachable/,
+  );
+});
+
+test('a second send right after a wake: its process is seen but its box is not ready yet: it waits, never wakes again (#536 review 9)', async () => {
+  const look = (over: Partial<Parameters<typeof sendRoute>[0]>) =>
+    sendRoute({ live: true, canWake: true, asleep: () => false, coming: () => false, ...over });
+  assert.equal(look({ settling: () => true }), 'wait');
+  assert.equal(look({ settling: () => false }), 'live');
+  assert.equal(look({}), 'live');
+  // A send that may not wake (a retry, waking not possible now): sent as usual, not asked.
+  assert.equal(look({ canWake: false, settling: () => assert.fail('not asked') }), 'live');
+  // The wait itself (no record: nothing to wake): ready on the third look, then sent once.
+  let wakes = 0;
+  const w = world({
+    readyAfter: 2,
+    wake: async () => {
+      wakes++;
+      return 'ao-9';
+    },
+  });
+  assert.equal((await wakeAndSend(null, w.deps)).status, 'sent');
+  assert.equal(wakes, 0, 'no new session');
+  assert.deepEqual(
+    w.events.filter((e) => e === 'look' || e === 'deliver'),
+    ['look', 'look', 'look', 'deliver'],
+  );
 });

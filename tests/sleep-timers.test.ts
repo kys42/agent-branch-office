@@ -790,3 +790,32 @@ test('claude: one of these calls with no id (or an empty one): not known, never 
   // Other tools without an id change nothing.
   assert.equal(dueNow(claudeDue([noId('Read', { file_path: '/x' })]), NOW), false);
 });
+
+test('the one-time notice: the manager waits while the app notification is out, says it only if that failed (#536 review 9)', () => {
+  const prefs = { builtinTerminal: true };
+  const file = memory();
+  const notice = new SleepNotice(file);
+  let seen!: (shown: boolean) => void;
+  assert.equal(
+    notice.offer(prefs, (s) => {
+      seen = s;
+      return true;
+    }),
+    true,
+  );
+  // The manager opens while it waits to be seen: not said there (it may yet show).
+  assert.equal(notice.say(prefs), false);
+  seen(false);
+  // It failed (or never showed): now the manager says it.
+  assert.equal(notice.say(prefs), true);
+  // Shown after all: never in the manager.
+  const shown = new SleepNotice(memory());
+  let told!: (shown: boolean) => void;
+  shown.offer(prefs, (s) => {
+    told = s;
+    return true;
+  });
+  assert.equal(shown.say(prefs), false);
+  told(true);
+  assert.equal(shown.say(prefs), false);
+});
