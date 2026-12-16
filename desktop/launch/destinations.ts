@@ -27,7 +27,7 @@ import {
   agentWords,
   launchSignals,
   messageArgv,
-  shownArgv,
+  shownWords,
 } from './agents.js';
 import type { LaunchDestination, LaunchTarget } from './core.js';
 import type { StartContext } from './pipeline.js';
@@ -277,6 +277,8 @@ export interface BuiltinDestinationDeps {
 export interface BuiltinPlan {
   spec: SessionSpec & { id: string; env: Record<string, string> };
   command: string;
+  /** Its agent tells its dialogs through its own hooks: a signal file is made when it starts. */
+  signals?: true;
 }
 
 /** The terminal size a session starts at, as tmux's (a window attaching resizes it). */
@@ -385,7 +387,8 @@ export function builtinPlan(
       scrollback: BUILTIN_SCROLLBACK,
     },
     // Shown to the person (confirmation, tooltip): the session's own hooks named, not spelled out.
-    command: shownArgv(launch, argv).map(posixQuote).join(' '),
+    command: shownWords(argv).map(posixQuote).join(' '),
+    ...(launchSignals(launch) && { signals: true as const }),
   };
 }
 
@@ -411,11 +414,8 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
         if (!(await deps.directory(t.cwd))) throw new Error(m().tmux.folderMissing);
         const version = await deps.version?.(binary).catch(() => undefined);
         const id = (deps.newId ?? newBuiltinId)();
-        // A signal file only for an agent that writes one (its adapter's hooks, at its version).
-        const signals = launchSignals({ ...t, destination: 'builtin', version })
-          ? deps.signals?.(id)
-          : undefined;
-        const plan = builtinPlan(t, binary, version, deps.env ?? process.env, id, signals);
+        // Only looks: the signal file is made once the launch is allowed and starts (`start`).
+        const plan = builtinPlan(t, binary, version, deps.env ?? process.env, id);
         return { available: true, command: plan.command, detail: plan };
       } catch (error) {
         return { available: false, reason: (error as Error).message };
@@ -443,8 +443,13 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
       }
       let id: string;
       try {
+        // Its signal file, made now that it starts (allowed, checked); none if it cannot be.
+        const signals = plan.signals ? deps.signals?.(plan.spec.id) : undefined;
+        const spec = signals
+          ? { ...plan.spec, env: { ...plan.spec.env, [SIGNALS_ENV]: signals } }
+          : plan.spec;
         // Looked at again once connected (starting the daemon may take seconds).
-        id = (await deps.terminals.create(plan.spec, t.stillWanted)).id;
+        id = (await deps.terminals.create(spec, t.stillWanted)).id;
         // Which conversation runs in it, known right away (an ended session can resume it).
         deps.created?.(id, t);
       } catch (error) {

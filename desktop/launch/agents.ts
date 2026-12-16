@@ -288,19 +288,24 @@ function placedWords(agent: AgentLauncher, destination?: LaunchDestinationId, ve
 export const launchSignals = (l: AgentLaunch): boolean =>
   placedOptions(agentLauncher(l.provider), l.destination, l.version).some((o) => o.signals);
 
+/** Each word the app writes into a launch that is shown by another name (`PlacedOption.shown`). */
+const SHOWN_AS: ReadonlyMap<string, string> = new Map(
+  Object.values(AGENT_LAUNCH)
+    .flatMap((agent) => Object.values(agent.at ?? {}).flat())
+    .flatMap((o) =>
+      o.shown?.length === o.words.length
+        ? o.words.flatMap((word, i) => (word !== o.shown![i] ? [[word, o.shown![i]] as const] : []))
+        : [],
+    ),
+);
+
 /**
- * The words of a command as shown to the person: each placed option's `shown` words instead of
- * the ones passed (same count, same places), everything else as is.
+ * The words of a command as shown to the person (a confirmation, a tooltip, the end-session
+ * dialog): each word the app wrote for itself by its `shown` name, everything else as is. Exact
+ * words only, so a command from anywhere (a session's own argv) reads the same.
  */
-export function shownArgv(l: AgentLaunch, argv: readonly string[]): string[] {
-  const names = new Map<string, string>();
-  for (const o of placedOptions(agentLauncher(l.provider), l.destination, l.version))
-    if (o.shown?.length === o.words.length)
-      o.words.forEach((word, i) => {
-        if (word !== o.shown![i]) names.set(word, o.shown![i]);
-      });
-  return argv.map((word) => names.get(word) ?? word);
-}
+export const shownWords = (argv: readonly string[]): string[] =>
+  argv.map((word) => SHOWN_AS.get(word) ?? word);
 
 /** The agent's words for this launch. Throws (with the reason) what the agent cannot start. */
 export function agentWords(l: AgentLaunch): AgentWords {

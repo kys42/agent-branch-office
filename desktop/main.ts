@@ -81,6 +81,7 @@ import {
   agentRefusal,
   agentSkips,
   agentWords,
+  shownWords,
 } from './launch/agents.js';
 import { buildDetails } from '../src/shared/app-health.js';
 import { ReaderWindows } from './reader-windows.js';
@@ -1497,7 +1498,13 @@ function setupBuiltinViews(
         : [
             `${t.term.agent}: ${path.basename(stats.argv[0] ?? '')}`,
             `${t.folder}: ${stats.cwd}`,
-            `${t.term.command}: ${[path.basename(stats.argv[0] ?? ''), ...stats.argv.slice(1)].join(' ').slice(0, 300)}`,
+            // The session's own hooks named, not spelled out (#537), then cut.
+            `${t.term.command}: ${shownWords([
+              path.basename(stats.argv[0] ?? ''),
+              ...stats.argv.slice(1),
+            ])
+              .join(' ')
+              .slice(0, 300)}`,
             '',
             t.term.killDetail,
           ].join('\n'),

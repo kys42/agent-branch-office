@@ -795,6 +795,8 @@ interface Harness {
   status?: () => string;
   /** The open calls the transcript holds (the asked one is `toolu_q`). */
   calls?: Use[];
+  /** Bash calls of this turn the person denied: in the transcript with their error result. */
+  denied?: string[];
   /** The pane's height (tmux). */
   height?: number;
   /** Screen reads that fail. */
@@ -834,6 +836,10 @@ async function harness(sim: Claude, options: Harness = {}) {
       jsonl([
         prompt('please'),
         uses(options.calls ?? []),
+        ...(options.denied ?? []).flatMap((id) => [
+          uses([{ id, name: 'Bash', input: { command: 'rm -rf build' } }]),
+          result(id, 'The user doesn’t want to proceed with this tool use.'),
+        ]),
         ...(sim.closed && !options.noResult ? [result('toolu_q')] : []),
       ]),
     builtin: {
@@ -1789,6 +1795,79 @@ test('Hooks: plan approval and a permission answered while the record says busy 
   );
   assert.ok(plain.result instanceof Error);
   assert.equal(plain.sim.keys.length, 0);
+});
+
+test('Hooks: a lost line never makes another waiting call the dialog’s — the screen decides', async () => {
+  // Bash A was allowed and still runs (no PostToolUse yet); B's PreToolUse line was lost. B's
+  // dialog shows: the hooks alone would name A, the only call they know waiting. The transcript
+  // has B waiting too, which they never heard of: lines were lost, so the screen picks B.
+  const shown: Shown = { kind: 'bash', command: 'echo hi > hello.txt' };
+  const calls = [bashCall('sleep 600', 'toolu_a'), bashCall('echo hi > hello.txt')];
+  const yes = { number: 1, label: 'Yes' };
+  const lost = await answer(BASH, shown, calls, yes, () => {}, {
+    host: 'builtin',
+    status: () => 'busy',
+    hooks: () => [
+      hookLine('PreToolUse', 'Bash', 'toolu_a'),
+      hookLine('PermissionRequest', 'Bash'),
+      hookLine('PermissionRequest', 'Bash'),
+    ],
+  });
+  assert.equal((lost.result as { status?: string }).status, 'answered', failed(lost.result));
+  assert.deepEqual(lost.sim.answer, { choice: '1' });
+  // With every line there, the hooks know both: two candidates, the screen picks B as well.
+  const whole = await answer(BASH, shown, calls, yes, () => {}, {
+    host: 'builtin',
+    status: () => 'busy',
+    hooks: () => [
+      hookLine('PreToolUse', 'Bash', 'toolu_a'),
+      hookLine('PermissionRequest', 'Bash'),
+      hookLine('PreToolUse', 'Bash', 'toolu_q'),
+      hookLine('PermissionRequest', 'Bash'),
+    ],
+  });
+  assert.equal((whole.result as { status: string }).status, 'answered');
+  assert.deepEqual(whole.sim.answer, { choice: '1' });
+});
+
+test('Hooks: a denied call’s result takes it out of the dialog’s candidates', async () => {
+  // A was denied (no hook; the transcript has its error result), then B asks: B alone remains.
+  const shown: Shown = { kind: 'bash', command: 'ls' };
+  const yes = { number: 1, label: 'Yes' };
+  const r = await answer(BASH, shown, [bashCall('ls')], yes, () => {}, {
+    host: 'builtin',
+    status: () => 'busy',
+    denied: ['toolu_a'],
+    hooks: () => [
+      hookLine('PreToolUse', 'Bash', 'toolu_a'),
+      hookLine('PermissionRequest', 'Bash'),
+      hookLine('PreToolUse', 'Bash', 'toolu_q'),
+      hookLine('PermissionRequest', 'Bash'),
+    ],
+  });
+  assert.equal((r.result as { status: string }).status, 'answered');
+  assert.deepEqual(r.sim.answer, { choice: '1' });
+  // What the target offers: B alone, named by the hooks once A's result took A out — even beside
+  // another tool's call still open in the transcript.
+  const h = await harness(new Claude(shown), {
+    host: 'builtin',
+    calls: [bashCall('ls'), { id: 'toolu_other', name: 'Read', input: { file_path: '/p/a' } }],
+    denied: ['toolu_a'],
+    hooks: () => [
+      hookLine('PreToolUse', 'Bash', 'toolu_a'),
+      hookLine('PermissionRequest', 'Bash'),
+      hookLine('PreToolUse', 'Bash', 'toolu_q'),
+      hookLine('PermissionRequest', 'Bash'),
+    ],
+  });
+  try {
+    assert.deepEqual(
+      (await h.target.openCalls())?.map((c) => c.id),
+      ['toolu_q'],
+    );
+  } finally {
+    await h.done();
+  }
 });
 
 test('Hooks: two open calls of the same command are told apart by which one already ran', async () => {

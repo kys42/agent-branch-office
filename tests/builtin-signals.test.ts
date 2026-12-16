@@ -12,7 +12,7 @@ import {
   parseClaudeSignals,
   parseDialog,
 } from '../desktop/prompts/index.js';
-import { agentWords } from '../desktop/launch/agents.js';
+import { agentWords, shownWords } from '../desktop/launch/agents.js';
 import { builtinDestination, builtinPlan } from '../desktop/launch/destinations.js';
 import { TermBuiltin } from '../desktop/term-builtin.js';
 import { HeadlessScreen } from '../desktop/term-host/screen.js';
@@ -273,39 +273,88 @@ test('Only the built-in terminal’s Claude gets the hooks, from the measured ve
   );
 });
 
-test('The built-in destination names a signal file only for an agent whose hooks write it', async () => {
+test('The signal file is made when the launch starts, never by a look; only for hooks that write it', async () => {
   const files: string[] = [];
+  const created: { id: string; env: Record<string, string> }[] = [];
+  const order: string[] = [];
   const destination = (version: string) =>
     builtinDestination({
       platform: 'darwin',
       enabled: () => true,
-      terminals: { create: async () => ({}) as never, sessions: async () => null },
+      terminals: {
+        create: async (spec) => {
+          order.push('create');
+          created.push(spec as never);
+          return { id: spec.id! } as never;
+        },
+        sessions: async () => ({
+          daemonPid: 1,
+          sessions: created.map((c) => ({ id: c.id }) as never),
+        }),
+      },
       binary: async () => '/bin/agent',
       version: async () => version,
       directory: async () => true,
       env: {},
-      newId: () => `ao-${files.length}`,
+      wait: async () => {},
+      newId: () => `ao-${created.length}`,
+      preflight: async () => {
+        order.push('preflight');
+      },
       signals: (id) => {
+        order.push('signals');
         files.push(id);
         return `/data/term-signals/${id}.log`;
       },
     });
-  type Plan = { detail: { spec: { id: string; env: Record<string, string> } } };
-  const probe = await destination('2.1.348').probe(target(), false);
+  type Plan = { spec: { id: string; env: Record<string, string> } };
+  const d = destination('2.1.348');
+  // The looks (the sheet's options, the probe before the confirmation) make nothing.
+  const probe = await d.probe(target(), false);
+  await d.probe(target(), true);
   assert.equal(probe.available, true);
-  const plan = (probe as Plan).detail;
-  assert.equal(plan.spec.env[SIGNALS_ENV], `/data/term-signals/${plan.spec.id}.log`);
-  assert.deepEqual(files, [plan.spec.id]);
-  // Codex (no such hooks), or a Claude older than them: no file made, none named.
+  assert.deepEqual(files, []);
+  assert.equal((probe.detail as Plan).spec.env[SIGNALS_ENV], undefined);
+  // Started (allowed, its preflight done): made for that session, given in its environment.
+  const r = await d.start(target(), {
+    probe,
+    hold: () => {},
+    authorized: () => order.push('authorized'),
+  });
+  assert.equal(r.state, 'launched');
+  const id = (probe.detail as Plan).spec.id;
+  assert.deepEqual(files, [id]);
+  assert.deepEqual(order, ['authorized', 'preflight', 'signals', 'create']);
+  assert.equal(created[0].env[SIGNALS_ENV], `/data/term-signals/${id}.log`);
+  // Codex (no such hooks), or a Claude older than them: none made, none named, when started too.
   for (const [t, version] of [
     [target({ provider: 'codex', sessionId: undefined }), '0.130.0'],
     [target(), '2.1.347'],
   ] as const) {
-    const other = await destination(version).probe(t, false);
-    assert.equal(other.available, true, JSON.stringify(other));
-    assert.equal((other as Plan).detail.spec.env[SIGNALS_ENV], undefined);
+    const other = destination(version);
+    const p = await other.probe(t, false);
+    assert.equal(p.available, true, JSON.stringify(p));
+    await other.start(t, { probe: p, hold: () => {} });
+    assert.equal(created.at(-1)!.env[SIGNALS_ENV], undefined);
   }
   assert.equal(files.length, 1);
+});
+
+test('The end-session dialog and the tooltips show the hooks by name, from any argv', () => {
+  const argv = ['claude', '--teammate-mode', 'in-process', '--settings', CLAUDE_SIGNAL_SETTINGS];
+  assert.deepEqual(shownWords(argv), [
+    'claude',
+    '--teammate-mode',
+    'in-process',
+    '--settings',
+    '<agent-office-hooks>',
+  ]);
+  // Another settings value (the person's own) is shown as is.
+  assert.deepEqual(shownWords(['claude', '--settings', '{"a":1}']), [
+    'claude',
+    '--settings',
+    '{"a":1}',
+  ]);
 });
 
 test('Signal files: a private folder, the file’s end read, old ones of ended sessions removed', async () => {
