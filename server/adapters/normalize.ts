@@ -19,6 +19,7 @@ import { runtimeObservation, deriveState } from '../../src/shared/runtime.js';
 import { messagesFor, type Locale } from '../../src/shared/i18n/index.js';
 import { CANONICAL, canonical } from '../../src/shared/canonical.js';
 import { inputRequest } from './requests.js';
+import { claudeSlashCommand } from '../../src/shared/claude-commands.js';
 export { deriveState } from '../../src/shared/runtime.js';
 
 type Obj = Record<string, any>;
@@ -29,6 +30,8 @@ type Obj = Record<string, any>;
  */
 export const REQUEST_INPUT_TOOL = /AskUserQuestion|request_user_input|ExitPlanMode/;
 export const PLAN_APPROVAL_TOOL = /ExitPlanMode/;
+/** A skill file Codex put into the turn as a user-role record: `<skill><name>…</name>…</skill>`. */
+const CODEX_SKILL = /^<skill>[\s\S]*<\/skill>$/;
 /** The native tool-call id that pairs a call with its result, when the source provides one. */
 const call = (value: unknown): Pick<OfficeEvent, 'callId'> =>
   typeof value === 'string' && value && value.length <= 200 ? { callId: value } : {};
@@ -310,7 +313,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
     text: string,
     tool?: string,
     suffix = '',
-    metadata: Pick<OfficeEvent, 'phase' | 'lifecycle' | 'callId'> = {},
+    metadata: Pick<OfficeEvent, 'phase' | 'lifecycle' | 'callId' | 'command'> = {},
   ): OfficeEvent | undefined => {
     if (!text.trim()) return;
     // An ordinal is local to a transport page, not a native event ID. Using it
@@ -516,6 +519,9 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
           continue;
         const text =
           p.role === 'user' ? cleanPrompt(contentText(p.content)) : contentText(p.content);
+        // A skill file Codex expanded into the turn, like Claude Code's `isMeta` skill body:
+        // the person's own words come as their own message.
+        if (p.role === 'user' && CODEX_SKILL.test(text)) continue;
         if (p.role === 'user' && !title && text) title = text.slice(0, 140);
         const e = add({ ...r, id: p.id ?? r.id }, at, p.role, text, undefined, '', {
           phase: publicPhase(p.phase ?? p.channel),
@@ -593,8 +599,11 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
       // Neither a local command nor a compaction summary (written by the model, not the person)
       // is a request: no turn opens, nothing waits for an answer.
       else if (!local && role === 'user' && !r.isMeta && !r.isCompactSummary && text) {
-        if (!title) title = text.slice(0, 140);
-        add(r, at, 'user', text);
+        // A custom command or skill is recorded as tags: shown and matched as typed (`/name args`).
+        const slash = r.type === 'user' ? claudeSlashCommand(text) : undefined;
+        const typed = slash?.text ?? text;
+        if (!title) title = typed.slice(0, 140);
+        add(r, at, 'user', typed, undefined, '', slash ? { command: slash.command } : {});
         set('think', t.reason.afterUser);
       }
       // Stopped by the person: the turn ended without a final answer, as Codex's turn_aborted.

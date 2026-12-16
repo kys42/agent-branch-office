@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { SAVED_IMAGE_PATH } from '../shared/attachments';
+import { typedRequest } from '../shared/claude-commands';
 
 /** A message the person sent that the session's record does not show yet. */
 export type PendingSend = {
@@ -179,8 +180,9 @@ export function dismissSend(id: string) {
 
 // A terminal may record a long paste inside its own paste markers; the words are still the send's.
 const PASTE_MARKER = /<\/?pasted_content(?:\s+id="[^"]*")?\s*>/g;
+// A slash command recorded as tags (an older record or a peer's) still is what was typed.
 const plain = (text: string) =>
-  text
+  typedRequest(text)
     .replace(PASTE_MARKER, ' ')
     .normalize('NFC')
     .replace(/[\u200b\u2060\ufeff]/g, '')

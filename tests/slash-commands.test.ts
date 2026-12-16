@@ -1,0 +1,279 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseRecords } from '../server/adapters/normalize.js';
+import { claudeSlashCommand, requestCommand, typedRequest } from '../src/shared/claude-commands.js';
+import { settleSends, type PendingSend } from '../src/lib/pendingSends.js';
+import { briefMessages } from '../src/shared/brief.js';
+import { noticeCandidates } from '../src/shared/notices.js';
+import type { Session } from '../src/shared/types.js';
+
+// Synthetic records in the shapes Claude Code and Codex write (no real transcript): a slash
+// command that expands into a prompt is a user record of command tags, followed by the expanded
+// prompt as an `isMeta` user record; a local command starts with `<command-name>` instead.
+const now = Date.parse('2026-12-16T00:00:00Z');
+const at = (n: number) => new Date(now - 60_000 + n * 1000).toISOString();
+const base = { sessionId: 'slash-1', cwd: '/tmp/project' };
+const claude = {
+  provider: 'claude' as const,
+  sourcePath: '/test/slash-1.jsonl',
+  mtime: now - 60_000,
+  now,
+};
+const user = (uuid: string, n: number, content: unknown, extra: object = {}) => ({
+  ...base,
+  type: 'user',
+  uuid,
+  timestamp: at(n),
+  message: { role: 'user', content },
+  ...extra,
+});
+const reply = (uuid: string, n: number, text: string) => ({
+  ...base,
+  type: 'assistant',
+  uuid,
+  timestamp: at(n),
+  message: {
+    id: `m-${uuid}`,
+    role: 'assistant',
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text }],
+  },
+});
+const ARGS =
+  'exp 관련 실험 노트 구조 만들어져있는데 이 점수도 추가할까? 하이브리드 1순위 이거만 넣으면될듯';
+const invoked = (name: string, args: string, sep = ' ') =>
+  `<command-message>${name}</command-message>${sep}<command-name>/${name}</command-name>${sep}<command-args>${args}</command-args>`;
+const skillBody = (uuid: string, n: number) =>
+  user(
+    uuid,
+    n,
+    [
+      {
+        type: 'text',
+        text: 'Base directory for this skill: /skills/work-manager\n\n# Work manager\nSteps …',
+      },
+    ],
+    { isMeta: true },
+  );
+const requests = (s: Session) => s.events.filter((e) => e.kind === 'user');
+const TAGS = /<\/?command-(?:message|name|args)>/;
+
+test('claudeSlashCommand reads a prompt command back to what was typed', () => {
+  assert.deepEqual(claudeSlashCommand(invoked('work-manager', ARGS)), {
+    command: '/work-manager',
+    args: ARGS,
+    text: `/work-manager ${ARGS}`,
+    local: false,
+  });
+  // Without arguments, on separate lines, an empty args tag or none at all.
+  for (const record of [
+    invoked('review', '', '\n'),
+    '<command-message>review</command-message>\n<command-name>/review</command-name>',
+  ])
+    assert.deepEqual(claudeSlashCommand(record), {
+      command: '/review',
+      args: '',
+      text: '/review',
+      local: false,
+    });
+  // An older record names the command in its message only.
+  assert.equal(
+    claudeSlashCommand('<command-message>review is running…</command-message>')?.text,
+    '/review',
+  );
+  // A plugin skill keeps its namespace; arguments spanning lines stay whole.
+  assert.equal(
+    claudeSlashCommand(invoked('codex:rescue', 'fix it\nplease'))?.text,
+    '/codex:rescue fix it\nplease',
+  );
+  // A local command is recognised as one (the ingest shows it as a line, not a request).
+  assert.equal(
+    claudeSlashCommand('<command-name>/model</command-name><command-args>opus</command-args>')
+      ?.local,
+    true,
+  );
+});
+
+test('Text that only mentions the tags is not a command and stays as written', () => {
+  for (const text of [
+    'Why does <command-name>/x</command-name> show up in my chat?',
+    `${invoked('review', '#1')} and also check the docs`,
+    '<command-message>review</command-message><b>bold</b>',
+    '<command-name></command-name>',
+    '<command-message>a</command-message><command-message>b</command-message>',
+    '<command-args>only args</command-args>',
+    'a < b and c > d',
+    '<command-name>/review',
+  ]) {
+    assert.equal(claudeSlashCommand(text), undefined, text);
+    assert.equal(typedRequest(text), text);
+  }
+  // A local command's record is left to the local-command path.
+  const local = '<command-name>/usage</command-name><command-args></command-args>';
+  assert.equal(typedRequest(local), local);
+});
+
+test('A skill invoked with arguments is one request shown as typed, with its command apart', () => {
+  const s = parseRecords(
+    [
+      user('u1', 0, 'Fix the flaky test'),
+      reply('a1', 1, 'Fixed it.'),
+      user('u2', 30, invoked('work-manager', ARGS)),
+      skillBody('u3', 30),
+    ],
+    claude,
+  );
+  const asked = requests(s);
+  assert.deepEqual(
+    asked.map((e) => e.text),
+    ['Fix the flaky test', `/work-manager ${ARGS}`],
+  );
+  assert.equal(asked[1].command, '/work-manager');
+  assert.equal(asked[0].command, undefined);
+  // The expanded skill body is never a request, and no tag reaches any text.
+  assert.ok(!s.events.some((e) => /Base directory for this skill/.test(e.text)));
+  assert.ok(!s.events.some((e) => TAGS.test(e.text)));
+  assert.equal(s.observedStatus, 'think');
+  assert.equal(s.activity?.text, `/work-manager ${ARGS}`);
+  // Notices and the brief read the same words.
+  const notices = noticeCandidates(s, now).filter((n) => n.kind === 'request');
+  assert.ok(notices.length > 0);
+  assert.ok(notices.every((n) => !TAGS.test(n.text)));
+  assert.ok(notices.some((n) => n.text.startsWith('/work-manager exp')));
+  assert.deepEqual(
+    briefMessages(s.events)
+      .filter((e) => e.kind === 'user')
+      .map((e) => e.text),
+    ['Fix the flaky test', `/work-manager ${ARGS}`],
+  );
+  // The conversation's chip: the command, then its words.
+  assert.deepEqual(requestCommand(asked[1]), { command: '/work-manager', args: ARGS });
+  assert.equal(requestCommand(asked[0]), undefined);
+});
+
+test('A command without arguments opening a session titles it as typed', () => {
+  const s = parseRecords([user('u1', 0, invoked('review', '', '\n')), skillBody('u2', 0)], claude);
+  assert.deepEqual(
+    requests(s).map((e) => [e.text, e.command]),
+    [['/review', '/review']],
+  );
+  assert.equal(s.title, '/review');
+  assert.deepEqual(requestCommand(requests(s)[0]), { command: '/review', args: '' });
+});
+
+test('A local command and its output still show as a line, never a request', () => {
+  const s = parseRecords(
+    [
+      user('u1', 0, 'Fix the flaky test'),
+      reply('a1', 1, 'Fixed it.'),
+      user('u2', 30, '<command-name>/usage</command-name>\n<command-args></command-args>'),
+      user('o1', 30, '<local-command-stdout>Session: 12%</local-command-stdout>'),
+    ],
+    claude,
+  );
+  assert.deepEqual(
+    requests(s).map((e) => e.text),
+    ['Fix the flaky test'],
+  );
+  assert.ok(!s.events.some((e) => /local-command|Session: 12%/.test(e.text) || TAGS.test(e.text)));
+  assert.ok(!s.events.some((e) => e.command));
+});
+
+test('A message that only mentions the tags stays the person’s words', () => {
+  const text = 'Why does <command-name>/x</command-name> show up in my chat?';
+  const s = parseRecords([user('u1', 0, text)], claude);
+  assert.deepEqual(
+    requests(s).map((e) => [e.text, e.command]),
+    [[text, undefined]],
+  );
+  assert.equal(requestCommand(requests(s)[0]), undefined);
+});
+
+const send = (id: string, text: string, sentAt: number): PendingSend => ({
+  id,
+  sessionId: 's1',
+  text,
+  at: sentAt,
+});
+
+test('A slash command sent from the card settles against its recorded request', () => {
+  const sent = Date.parse(at(29));
+  const s = parseRecords(
+    [user('u2', 30, invoked('work-manager', ARGS)), skillBody('u3', 30)],
+    claude,
+  );
+  const typed = `/work-manager  ${ARGS.replace(' 1순위', '\n1순위')}`;
+  assert.deepEqual(
+    settleSends([send('p', typed, sent)], 's1', s.events, new Set(), sent + 2000),
+    [],
+  );
+  // A record still in tags (stored by an older version, or a peer's) settles it too.
+  assert.deepEqual(
+    settleSends(
+      [send('p', `/work-manager ${ARGS}`, sent)],
+      's1',
+      [{ id: 'raw', kind: 'user', text: invoked('work-manager', ARGS, '\n'), at: sent + 1000 }],
+      new Set(),
+      sent + 2000,
+    ),
+    [],
+  );
+  // Another command or other arguments do not.
+  for (const other of [invoked('review', ARGS), invoked('work-manager', 'exp 다른 말')])
+    assert.equal(
+      settleSends(
+        [send('p', `/work-manager ${ARGS}`, sent)],
+        's1',
+        [{ id: 'other', kind: 'user', text: other, at: sent + 1000 }],
+        new Set(),
+        sent + 2000,
+      ).length,
+      1,
+    );
+});
+
+test('A record still in tags shows as a command chip in the conversation', () => {
+  assert.deepEqual(requestCommand({ kind: 'user', text: invoked('work-manager', ARGS, '\n') }), {
+    command: '/work-manager',
+    args: ARGS,
+  });
+  // Only a request; a recorded command must lead the text it belongs to.
+  assert.equal(requestCommand({ kind: 'assistant', text: invoked('review', '') }), undefined);
+  assert.equal(
+    requestCommand({ kind: 'user', text: 'see /review', command: '/review' }),
+    undefined,
+  );
+  assert.equal(
+    requestCommand({ kind: 'user', text: '/reviewer x', command: '/review' }),
+    undefined,
+  );
+});
+
+test('A skill file Codex expands into the turn is not a request', () => {
+  const codex = { provider: 'codex' as const, sourcePath: '/test/c.jsonl', mtime: now, now };
+  const record = (payload: object, offset: number) => ({
+    type: 'response_item',
+    payload,
+    timestamp: new Date(now - 10_000 + offset).toISOString(),
+  });
+  const said = (text: string, offset: number) =>
+    record({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }, offset);
+  const s = parseRecords(
+    [
+      said('Use the release skill for 1.2', 0),
+      said(
+        '<skill>\n<name>release</name>\n<path>/skills/release/SKILL.md</path>\nSteps …\n</skill>',
+        1,
+      ),
+    ],
+    codex,
+  );
+  assert.deepEqual(
+    requests(s).map((e) => e.text),
+    ['Use the release skill for 1.2'],
+  );
+  assert.equal(s.title, 'Use the release skill for 1.2');
+  // Words that merely start by naming the tag are still the person's.
+  const asked = parseRecords([said('<skill> 태그가 왜 대화에 보여?', 0)], codex);
+  assert.equal(requests(asked).length, 1);
+});

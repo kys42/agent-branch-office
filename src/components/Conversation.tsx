@@ -28,6 +28,7 @@ import { OutputChips } from './Outputs';
 import { BubbleMenu } from './BubbleMenu';
 import { isRemoteId } from '../shared/federation';
 import { clipMarkdown } from '../shared/activity';
+import { requestCommand } from '../shared/claude-commands';
 import { PROVIDERS } from '../shared/types';
 import {
   conversationKind,
@@ -92,9 +93,12 @@ function Message({
   const work = event.kind === 'tool' || event.kind === 'result';
   const limit = work ? 200 : 300;
   // Folded at about `limit` characters (never through a link); "more" only if anything is left.
-  const folded = clipMarkdown(event.text, limit);
-  const long = folded !== event.text;
-  const text = expanded || !long ? event.text : folded;
+  // A slash command the person typed: the command as a chip, its arguments as the words.
+  const slash = requestCommand(event);
+  const body = slash ? slash.args : event.text;
+  const folded = clipMarkdown(body, limit);
+  const long = folded !== body;
+  const text = expanded || !long ? body : folded;
   const label = bubbleSpeaker(event.kind, speakers);
   return (
     <article
@@ -192,15 +196,22 @@ function Message({
           </small>
         )}
         <div className="message-text">
-          <FilesHere.Provider value={!isRemoteId(event.id)}>
-            <MessageMarkdown text={text} notify={notify} />
-          </FilesHere.Provider>
+          {slash && (
+            <code className="message-command" title={slash.command}>
+              {slash.command}
+            </code>
+          )}
+          {text && (
+            <FilesHere.Provider value={!isRemoteId(event.id)}>
+              <MessageMarkdown text={text} notify={notify} />
+            </FilesHere.Provider>
+          )}
         </div>
         {long && (
           <button className="message-expand" aria-expanded={expanded} onClick={onExpand}>
             {expanded
               ? t.conversation.showLess
-              : t.conversation.showMore(event.text.length.toLocaleString(intlLocale()))}
+              : t.conversation.showMore(body.length.toLocaleString(intlLocale()))}
             <ChevronDown size={13} />
           </button>
         )}
