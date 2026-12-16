@@ -274,6 +274,20 @@ test('A skill file Codex expands into the turn is not a request', () => {
   );
   assert.equal(s.title, 'Use the release skill for 1.2');
   // Words that merely start by naming the tag are still the person's.
-  const asked = parseRecords([said('<skill> 태그가 왜 대화에 보여?', 0)], codex);
-  assert.equal(requests(asked).length, 1);
+  for (const text of ['<skill> 태그가 왜 대화에 보여?', '<skill>Summarize this report</skill>']) {
+    const asked = parseRecords([said(text, 0)], codex);
+    assert.deepEqual(
+      requests(asked).map((e) => e.text),
+      [text],
+    );
+  }
+});
+
+test('A command name holding a secret is redacted and never kept apart', () => {
+  const secret = 'ghp_abcdefghijklmnop1234567890';
+  const s = parseRecords([user('u1', 0, invoked(secret, 'go'))], claude);
+  const [asked] = requests(s);
+  assert.equal(asked.command, undefined);
+  assert.doesNotMatch(JSON.stringify(s.events), new RegExp(secret));
+  assert.equal(requestCommand(asked), undefined);
 });

@@ -30,8 +30,11 @@ type Obj = Record<string, any>;
  */
 export const REQUEST_INPUT_TOOL = /AskUserQuestion|request_user_input|ExitPlanMode/;
 export const PLAN_APPROVAL_TOOL = /ExitPlanMode/;
-/** A skill file Codex put into the turn as a user-role record: `<skill><name>…</name>…</skill>`. */
-const CODEX_SKILL = /^<skill>[\s\S]*<\/skill>$/;
+/**
+ * A skill file Codex put into the turn as a user-role record: `<skill><name>…</name><path>…</path>`
+ * then the file, as Codex writes it. Words that only sit inside a `<skill>` tag are the person's.
+ */
+const CODEX_SKILL = /^<skill>\s*<name>[^<>\n]+<\/name>\s*<path>[^<>\n]+<\/path>[\s\S]*<\/skill>$/;
 /** The native tool-call id that pairs a call with its result, when the source provides one. */
 const call = (value: unknown): Pick<OfficeEvent, 'callId'> =>
   typeof value === 'string' && value && value.length <= 200 ? { callId: value } : {};
@@ -603,7 +606,9 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         const slash = r.type === 'user' ? claudeSlashCommand(text) : undefined;
         const typed = slash?.text ?? text;
         if (!title) title = typed.slice(0, 140);
-        add(r, at, 'user', typed, undefined, '', slash ? { command: slash.command } : {});
+        // The command is kept apart only as the redacted text shows it: never a hidden secret.
+        const command = slash && redact(slash.command) === slash.command ? slash.command : '';
+        add(r, at, 'user', typed, undefined, '', command ? { command } : {});
         set('think', t.reason.afterUser);
       }
       // Stopped by the person: the turn ended without a final answer, as Codex's turn_aborted.
