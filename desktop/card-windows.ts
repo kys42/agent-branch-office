@@ -459,7 +459,7 @@ export class CardWindows {
    */
   private anchor(e: Entry, attempt: FocusAttempt) {
     // A keyboard choice put away meanwhile no longer stands either (as for `checkFocus`).
-    const stands = () => !this.mootReason(e, attempt) && !attempt.ask?.cancelled();
+    const stands = () => !this.mootReason(e, attempt) && !askGone(e, attempt);
     const clear = (listed: Set<number>) => cardActivatesApp(e.pin, otherWindows(e.window, listed));
     attempt.pending = activateAnchored(e.window, stands, clear).then(
       ({ outcome, activated, anchor }) => {
@@ -704,7 +704,7 @@ export class CardWindows {
       // The card took the focus and the person then went elsewhere, or asked again since: not a
       // focus that failed.
       // A keyboard choice the person put away meanwhile is never retried (on any platform).
-      const moot = this.moot(e, attempt) || !!attempt.ask?.cancelled();
+      const moot = this.moot(e, attempt) || askGone(e, attempt);
       const key = BrowserWindow.getFocusedWindow();
       if (cardFocusRetry(state, attempt.steal, quiet, moot, !!key && asker(attempt, key))) {
         // A key card in an app that is not active still sends the keys to the app in front: the
@@ -1410,6 +1410,14 @@ export interface KeyboardAsk {
   /** `window` is the switch window that asked. */
   owns: (window: BrowserWindow) => boolean;
 }
+
+/**
+ * A keyboard choice the person put away (`KeyboardAsk.cancelled`) — unless the chosen card is the
+ * key window: the switch window losing the keys to that very card counts as put away there (its
+ * blur comes before the card's focus), yet the person is where they asked to be.
+ */
+const askGone = (e: Entry, attempt: FocusAttempt) =>
+  !!attempt.ask?.cancelled() && !(!e.window.isDestroyed() && e.window.isFocused());
 
 /** What the person was doing when a card was asked for, to tell later whether they left. */
 interface AskMark {

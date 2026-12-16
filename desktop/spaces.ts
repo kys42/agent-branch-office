@@ -29,6 +29,8 @@ let watching = false;
 /** Counts Space changes: a reading started before the last one says nothing about this Space. */
 let generation = 0;
 let reading: { generation: number; done: Promise<Set<number> | null> } | null = null;
+/** The one fresh reading waiting for the reading under way to end (`readSpaces`). */
+let queued: Promise<Set<number> | null> | null = null;
 /** The last answer read (`readSpaces`), with when and on which Space. */
 let last: {
   generation: number;
@@ -228,10 +230,25 @@ const readOnScreen: OnScreenReader = () => {
  * Spaces while it was read (the answer is about the Space left). A reading already under way for
  * this Space is shared.
  */
-export function readSpaces(platform: NodeJS.Platform = process.platform, fresh = false) {
+export function readSpaces(
+  platform: NodeJS.Platform = process.platform,
+  fresh = false,
+): Promise<Set<number> | null> {
   if (platform !== 'darwin') return Promise.resolve(null);
   // `fresh`: a reading started before now may miss a window just ordered in (the card anchor).
   if (!fresh && reading?.generation === generation) return reading.done;
+  // Fresh while one is under way: one more reading once it ends, shared by every fresh ask made
+  // meanwhile (presses in a row never pile up readings).
+  if (fresh && reading) {
+    if (!queued) {
+      const next: Promise<Set<number> | null> = reading.done.then(() => {
+        queued = null;
+        return readSpaces(platform, true);
+      });
+      queued = next;
+    }
+    return queued;
+  }
   const asked = generation;
   const order = ++started;
   const done = readOnScreen().then((ids) => {
