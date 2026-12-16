@@ -502,6 +502,7 @@ export function Inspector({
             kind: 'user',
             text: n.text,
             at: n.at,
+            excerpt: true,
           })),
       ],
       view.session.provider,

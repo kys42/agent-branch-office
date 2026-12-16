@@ -21,7 +21,8 @@ export type PendingSend = {
    */
   wrapped?: boolean;
 };
-type Recorded = { id: string; kind: string; text: string; at: number };
+/** `excerpt`: a retained notice's words, cut at 800 characters (`messageExcerpt`). */
+type Recorded = { id: string; kind: string; text: string; at: number; excerpt?: boolean };
 
 // Lives outside the card's inspector, which is remounted on every open or colleague switch:
 // a busy Claude can take minutes to read queued input, and the bubble should wait that long.

@@ -141,8 +141,10 @@ function localizeEvent(e: OfficeEvent, locale: Locale): OfficeEvent {
     text = to.toolResult(e.tool ?? to.tool);
   text ??= localizeText(e.text, locale);
   const request = e.request && localizeRequest(e.request, locale);
-  if (text === e.text && request === e.request) return e;
-  return { ...e, text, ...(request ? { request } : {}) };
+  // A slash command's name shows inside its text: a hidden part reads the same in both.
+  const command = e.command && localizeText(e.command, locale);
+  if (text === e.text && request === e.request && command === e.command) return e;
+  return { ...e, text, ...(request ? { request } : {}), ...(command ? { command } : {}) };
 }
 /** Agent content stays as written; only the redaction placeholders in it are localized. */
 function localizeRequest(r: InputRequest, locale: Locale): InputRequest {

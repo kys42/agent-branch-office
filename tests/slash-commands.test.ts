@@ -10,6 +10,7 @@ import {
 import { settleSends, typedRecords, type PendingSend } from '../src/lib/pendingSends.js';
 import { retainedConversation } from '../src/shared/conversation.js';
 import { messageExcerpt } from '../src/shared/activity.js';
+import { localizeSession } from '../src/shared/canonical.js';
 import { OfficeStore } from '../server/store.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -367,6 +368,26 @@ test('A retained notice an older version kept for a Codex skill file is not a re
   );
   // Another agent's person may paste a skill file: theirs stays.
   assert.equal(retainedConversation([], kept, 'claude').length, 2);
+  // Words after a whole skill file are a request, cut short or not.
+  for (const text of [
+    '<skill><name>x</name><path>y</path></skill> please explain…',
+    `<skill><name>x</name><path>y</path></skill> ${'more '.repeat(10)}…`,
+  ])
+    assert.equal(retainedConversation([], [notice('after', text)], 'codex').length, 1);
+  // An older peer's event of the same file is not a request either; the person's words stay.
+  const skillEvent = {
+    id: 'peer',
+    kind: 'user' as const,
+    at: now,
+    sourceRef: '',
+    text: '<skill>\n<name>x</name>\n<path>/p/SKILL.md</path>\nbody\n</skill>',
+  };
+  const said = { ...skillEvent, id: 'said', text: 'Use x' };
+  assert.deepEqual(
+    retainedConversation([skillEvent, said], [], 'codex').map((e) => e.id),
+    ['said'],
+  );
+  assert.equal(retainedConversation([skillEvent, said], [], 'claude').length, 2);
   // A whole excerpt is dropped only when it is the whole record, words after it are a request.
   const asking = notice('ask', '<skill><name>x</name><path>y</path></skill> followed by this text');
   assert.equal(retainedConversation([], [asking], 'codex').length, 1);
@@ -456,4 +477,35 @@ test('A long command an older version kept as a cut excerpt still reads as typed
   // Only an excerpt: a whole message with an unclosed tag stays as written.
   const [typed] = typedEvents([{ kind: 'user', text }], 'claude');
   assert.equal(typed.text, text);
+});
+
+test('A cut notice is the only record of a send: it still settles the sent bubble', () => {
+  const long = `${ARGS} ${'자세히 '.repeat(200)}`;
+  const text = messageExcerpt(invoked('work-manager', long), 800);
+  const sent = now - 5000;
+  const recorded = [{ id: 'cut', kind: 'user', text, at: now, excerpt: true }];
+  const left = settleSends(
+    [send('p', `/work-manager ${long}`, sent)],
+    's1',
+    typedRecords(recorded, 'claude'),
+    new Set(),
+    now + 1000,
+  );
+  assert.deepEqual(left, []);
+});
+
+test('A hidden part of a command name reads the same in its chip and text, in any language', () => {
+  const secret = 'ghp_abcdefghijklmnop1234567890';
+  const s = parseRecords([user('u1', 0, invoked(secret, 'go'))], claude);
+  for (const locale of ['ko', 'en'] as const) {
+    const [asked] = requests(localizeSession(s, locale));
+    assert.deepEqual(requestCommand(asked), {
+      command: asked.text.slice(0, asked.text.length - ' go'.length),
+      args: 'go',
+    });
+  }
+  assert.notEqual(
+    requests(localizeSession(s, 'en'))[0].command,
+    requests(localizeSession(s, 'ko'))[0].command,
+  );
 });

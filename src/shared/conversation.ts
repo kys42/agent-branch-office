@@ -42,15 +42,22 @@ export function retainedConversation(
   notices: OfficeNotice[],
   provider?: string,
 ) {
-  const result = [...events];
+  // A Codex skill file an older version (or peer) kept as a request is not the person's words.
+  const result =
+    provider === 'codex'
+      ? events.filter((e) => e.kind !== 'user' || !CODEX_SKILL_FILE.test(e.text))
+      : [...events];
   for (const n of notices) {
     if (!['request', 'progress', 'reply', 'message'].includes(n.kind)) continue;
     // Kept by an older version for a record that is not the person's words (a Codex skill file):
-    // the whole record when the excerpt holds all of it, its start when it was cut.
+    // the whole record when the excerpt holds its end, its start when it was cut before that.
     if (
       provider === 'codex' &&
       n.kind === 'request' &&
-      (n.text.endsWith('…') ? CODEX_SKILL_EXCERPT : CODEX_SKILL_FILE).test(n.text)
+      (n.text.includes('</skill>') || !n.text.endsWith('…')
+        ? CODEX_SKILL_FILE
+        : CODEX_SKILL_EXCERPT
+      ).test(n.text)
     )
       continue;
     const kind = n.kind === 'request' ? 'user' : 'assistant';
