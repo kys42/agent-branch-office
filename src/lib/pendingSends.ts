@@ -180,9 +180,8 @@ export function dismissSend(id: string) {
 
 // A terminal may record a long paste inside its own paste markers; the words are still the send's.
 const PASTE_MARKER = /<\/?pasted_content(?:\s+id="[^"]*")?\s*>/g;
-// A slash command recorded as tags (an older record or a peer's) still is what was typed.
 const plain = (text: string) =>
-  typedRequest(text)
+  text
     .replace(PASTE_MARKER, ' ')
     .normalize('NFC')
     .replace(/[\u200b\u2060\ufeff]/g, '')
@@ -281,9 +280,22 @@ function recordForms(text: string, images: number): string[] {
   ];
 }
 
+/**
+ * A session's recorded requests as the person typed them: a Claude slash command still in its
+ * tags (stored by an older version, or a peer's) reads as `/name args`. Other agents' words stay.
+ */
+export function typedRecords<T extends Recorded>(events: T[], provider?: string): T[] {
+  if (provider !== 'claude') return events;
+  return events.map((e) => {
+    const text = e.kind === 'user' ? typedRequest(e.text) : e.text;
+    return text === e.text ? e : { ...e, text };
+  });
+}
+
 // Serializing settlement avoids two open inspectors consuming the same record in one renderer.
 let settlement = Promise.resolve();
-export function settlePending(sessionId: string, events: Recorded[]) {
+export function settlePending(sessionId: string, recorded: Recorded[], provider?: string) {
+  const events = typedRecords(recorded, provider);
   const reconcile = async () => {
     if (!pending.length) return;
     const stored = saved();

@@ -68,13 +68,13 @@ export function typedRequest(text: string): string {
 
 /**
  * The slash command a request starts with, for the conversation to show apart from its words:
- * the one the ingest recorded (`OfficeEvent.command`), or one read from a record still in tags.
+ * the one the ingest recorded (`OfficeEvent.command`), or, in a Claude session only, one read
+ * from a record still in tags.
  */
-export function requestCommand(e: {
-  kind: string;
-  text: string;
-  command?: string;
-}): { command: string; args: string } | undefined {
+export function requestCommand(
+  e: { kind: string; text: string; command?: string },
+  provider: string | undefined,
+): { command: string; args: string } | undefined {
   if (e.kind !== 'user') return undefined;
   if (e.command) {
     const t = e.text.trimStart();
@@ -82,6 +82,7 @@ export function requestCommand(e: {
       return { command: e.command, args: t.slice(e.command.length).trim() };
     return undefined;
   }
+  if (provider !== 'claude') return undefined;
   const slash = claudeSlashCommand(e.text);
   return slash && !slash.local ? { command: slash.command, args: slash.args } : undefined;
 }

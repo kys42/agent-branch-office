@@ -1,6 +1,7 @@
 import { messageExcerpt } from './activity';
 import type { OfficeEvent, OfficeNotice } from './types';
 import { liveLabels } from './labels';
+import { CODEX_SKILL_EXCERPT } from './codex-records';
 
 export type ConversationKind = 'request' | 'progress' | 'reply' | 'message' | 'work';
 export type ConversationFilter = 'all' | Exclude<ConversationKind, 'work'>;
@@ -35,6 +36,8 @@ export function retainedConversation(events: OfficeEvent[], notices: OfficeNotic
   const result = [...events];
   for (const n of notices) {
     if (!['request', 'progress', 'reply', 'message'].includes(n.kind)) continue;
+    // Kept by an older version for a record that is not the person's words (a Codex skill file).
+    if (n.kind === 'request' && CODEX_SKILL_EXCERPT.test(n.text)) continue;
     const kind = n.kind === 'request' ? 'user' : 'assistant';
     const phase = n.phase ?? (n.kind === 'progress' ? 'commentary' : undefined);
     if (

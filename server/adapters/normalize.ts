@@ -20,6 +20,7 @@ import { messagesFor, type Locale } from '../../src/shared/i18n/index.js';
 import { CANONICAL, canonical } from '../../src/shared/canonical.js';
 import { inputRequest } from './requests.js';
 import { claudeSlashCommand } from '../../src/shared/claude-commands.js';
+import { CODEX_SKILL_FILE } from '../../src/shared/codex-records.js';
 export { deriveState } from '../../src/shared/runtime.js';
 
 type Obj = Record<string, any>;
@@ -30,11 +31,6 @@ type Obj = Record<string, any>;
  */
 export const REQUEST_INPUT_TOOL = /AskUserQuestion|request_user_input|ExitPlanMode/;
 export const PLAN_APPROVAL_TOOL = /ExitPlanMode/;
-/**
- * A skill file Codex put into the turn as a user-role record: `<skill><name>…</name><path>…</path>`
- * then the file, as Codex writes it. Words that only sit inside a `<skill>` tag are the person's.
- */
-const CODEX_SKILL = /^<skill>\s*<name>[^<>\n]+<\/name>\s*<path>[^<>\n]+<\/path>[\s\S]*<\/skill>$/;
 /** The native tool-call id that pairs a call with its result, when the source provides one. */
 const call = (value: unknown): Pick<OfficeEvent, 'callId'> =>
   typeof value === 'string' && value && value.length <= 200 ? { callId: value } : {};
@@ -524,7 +520,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
           p.role === 'user' ? cleanPrompt(contentText(p.content)) : contentText(p.content);
         // A skill file Codex expanded into the turn, like Claude Code's `isMeta` skill body:
         // the person's own words come as their own message.
-        if (p.role === 'user' && CODEX_SKILL.test(text)) continue;
+        if (p.role === 'user' && CODEX_SKILL_FILE.test(text)) continue;
         if (p.role === 'user' && !title && text) title = text.slice(0, 140);
         const e = add({ ...r, id: p.id ?? r.id }, at, p.role, text, undefined, '', {
           phase: publicPhase(p.phase ?? p.channel),
@@ -605,7 +601,8 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         // A custom command or skill is recorded as tags: shown and matched as typed (`/name args`).
         const slash = r.type === 'user' ? claudeSlashCommand(text) : undefined;
         const typed = slash?.text ?? text;
-        if (!title) title = typed.slice(0, 140);
+        // Redacted whole first: clipping could leave a secret too short for redact to match.
+        if (!title) title = redact(typed, 100_000).slice(0, 140);
         // The command is kept apart only as the redacted text shows it: never a hidden secret.
         const command = slash && redact(slash.command) === slash.command ? slash.command : '';
         add(r, at, 'user', typed, undefined, '', command ? { command } : {});

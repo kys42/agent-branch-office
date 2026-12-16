@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRecords } from '../server/adapters/normalize.js';
 import { claudeSlashCommand, requestCommand, typedRequest } from '../src/shared/claude-commands.js';
-import { settleSends, type PendingSend } from '../src/lib/pendingSends.js';
+import { settleSends, typedRecords, type PendingSend } from '../src/lib/pendingSends.js';
+import { retainedConversation } from '../src/shared/conversation.js';
+import { OfficeStore } from '../server/store.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { briefMessages } from '../src/shared/brief.js';
 import { noticeCandidates } from '../src/shared/notices.js';
 import type { Session } from '../src/shared/types.js';
@@ -147,8 +152,8 @@ test('A skill invoked with arguments is one request shown as typed, with its com
     ['Fix the flaky test', `/work-manager ${ARGS}`],
   );
   // The conversation's chip: the command, then its words.
-  assert.deepEqual(requestCommand(asked[1]), { command: '/work-manager', args: ARGS });
-  assert.equal(requestCommand(asked[0]), undefined);
+  assert.deepEqual(requestCommand(asked[1], 'claude'), { command: '/work-manager', args: ARGS });
+  assert.equal(requestCommand(asked[0], 'claude'), undefined);
 });
 
 test('A command without arguments opening a session titles it as typed', () => {
@@ -158,7 +163,7 @@ test('A command without arguments opening a session titles it as typed', () => {
     [['/review', '/review']],
   );
   assert.equal(s.title, '/review');
-  assert.deepEqual(requestCommand(requests(s)[0]), { command: '/review', args: '' });
+  assert.deepEqual(requestCommand(requests(s)[0], 'claude'), { command: '/review', args: '' });
 });
 
 test('A local command and its output still show as a line, never a request', () => {
@@ -186,7 +191,7 @@ test('A message that only mentions the tags stays the person’s words', () => {
     requests(s).map((e) => [e.text, e.command]),
     [[text, undefined]],
   );
-  assert.equal(requestCommand(requests(s)[0]), undefined);
+  assert.equal(requestCommand(requests(s)[0], 'claude'), undefined);
 });
 
 const send = (id: string, text: string, sentAt: number): PendingSend => ({
@@ -207,45 +212,38 @@ test('A slash command sent from the card settles against its recorded request', 
     settleSends([send('p', typed, sent)], 's1', s.events, new Set(), sent + 2000),
     [],
   );
-  // A record still in tags (stored by an older version, or a peer's) settles it too.
-  assert.deepEqual(
-    settleSends(
-      [send('p', `/work-manager ${ARGS}`, sent)],
-      's1',
-      [{ id: 'raw', kind: 'user', text: invoked('work-manager', ARGS, '\n'), at: sent + 1000 }],
-      new Set(),
-      sent + 2000,
-    ),
-    [],
-  );
+  // A Claude record still in tags (stored by an older version, or a peer's) settles it too;
+  // another agent's words are never read as Claude's tags.
+  const raw = [
+    { id: 'raw', kind: 'user', text: invoked('work-manager', ARGS, '\n'), at: sent + 1000 },
+  ];
+  const settle = (events: typeof raw) =>
+    settleSends([send('p', `/work-manager ${ARGS}`, sent)], 's1', events, new Set(), sent + 2000)
+      .length;
+  assert.equal(settle(typedRecords(raw, 'claude')), 0);
+  assert.equal(settle(typedRecords(raw, 'codex')), 1);
+  assert.equal(settle(raw), 1);
   // Another command or other arguments do not.
   for (const other of [invoked('review', ARGS), invoked('work-manager', 'exp 다른 말')])
-    assert.equal(
-      settleSends(
-        [send('p', `/work-manager ${ARGS}`, sent)],
-        's1',
-        [{ id: 'other', kind: 'user', text: other, at: sent + 1000 }],
-        new Set(),
-        sent + 2000,
-      ).length,
-      1,
-    );
+    assert.equal(settle(typedRecords([{ ...raw[0], text: other }], 'claude')), 1);
 });
 
-test('A record still in tags shows as a command chip in the conversation', () => {
-  assert.deepEqual(requestCommand({ kind: 'user', text: invoked('work-manager', ARGS, '\n') }), {
-    command: '/work-manager',
-    args: ARGS,
-  });
+test('A Claude record still in tags shows as a command chip in the conversation', () => {
+  const tagged = { kind: 'user', text: invoked('work-manager', ARGS, '\n') };
+  assert.deepEqual(requestCommand(tagged, 'claude'), { command: '/work-manager', args: ARGS });
+  // Another agent's words stay as written.
+  assert.equal(requestCommand(tagged, 'codex'), undefined);
   // Only a request; a recorded command must lead the text it belongs to.
-  assert.equal(requestCommand({ kind: 'assistant', text: invoked('review', '') }), undefined);
   assert.equal(
-    requestCommand({ kind: 'user', text: 'see /review', command: '/review' }),
+    requestCommand({ kind: 'assistant', text: invoked('review', '') }, 'claude'),
     undefined,
   );
-  assert.equal(
-    requestCommand({ kind: 'user', text: '/reviewer x', command: '/review' }),
-    undefined,
+  for (const text of ['see /review', '/reviewer x'])
+    assert.equal(requestCommand({ kind: 'user', text, command: '/review' }, 'claude'), undefined);
+  // The ingest's own record shows its chip whatever reads it.
+  assert.deepEqual(
+    requestCommand({ kind: 'user', text: '/review #1', command: '/review' }, undefined),
+    { command: '/review', args: '#1' },
   );
 });
 
@@ -289,5 +287,80 @@ test('A command name holding a secret is redacted and never kept apart', () => {
   const [asked] = requests(s);
   assert.equal(asked.command, undefined);
   assert.doesNotMatch(JSON.stringify(s.events), new RegExp(secret));
-  assert.equal(requestCommand(asked), undefined);
+  assert.equal(requestCommand(asked, 'claude'), undefined);
+});
+
+test('A long command title is redacted whole before it is cut', () => {
+  // A token straddling the 140-character cut would leave a prefix too short to redact.
+  const token = 'ghp_abcdefghijklmnop1234567890';
+  const args = `${'x'.repeat(140 - '/deploy '.length - 6)} ${token}`;
+  const s = parseRecords([user('u1', 0, invoked('deploy', args))], claude);
+  assert.doesNotMatch(s.title, /ghp_/);
+  assert.ok(s.title.startsWith('/deploy x'));
+});
+
+test('A retained notice an older version kept for a Codex skill file is not a request', () => {
+  const notice = (id: string, text: string) => ({
+    id: `s::${id}`,
+    sessionId: 's',
+    eventId: id,
+    kind: 'request' as const,
+    text,
+    at: now,
+    receivedAt: now,
+    version: 'v',
+    seenAt: null,
+    viewedAt: null,
+    dismissedAt: null,
+    resolvedAt: null,
+    bootstrap: false,
+  });
+  const events = retainedConversation(
+    [],
+    [
+      notice('skill', '<skill> <name>release</name> <path>/skills/release/SKILL.md</path> Steps…'),
+      notice('asked', '<skill> 태그가 왜 대화에 보여?'),
+    ],
+  );
+  assert.deepEqual(
+    events.map((e) => e.text),
+    ['<skill> 태그가 왜 대화에 보여?'],
+  );
+});
+
+test('Reading a command as typed after an upgrade keeps its receipts and is not news again', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'office-slash-receipts-'));
+  const store = new OfficeStore(dir);
+  try {
+    const records = [
+      user('u1', 0, 'Fix the flaky test'),
+      reply('a1', 1, 'Fixed it.'),
+      user('u2', 30, invoked('work-manager', ARGS)),
+      skillBody('u3', 30),
+    ];
+    const current = parseRecords(records, claude);
+    // What an older version stored: the same record, still in its tags.
+    const previous = {
+      ...current,
+      events: current.events.map((e) =>
+        e.command ? { ...e, text: invoked('work-manager', ARGS), command: undefined } : e,
+      ),
+    };
+    store.upsert([previous], 'claude');
+    const before = store.noticeList().find((n) => n.eventId === 'u2');
+    assert.ok(before && TAGS.test(before.text));
+    store.noticeReceipt([before], 'read');
+    store.noticeReceipt([before], 'dismiss');
+    // The session moved on since (a new revision), read by the upgraded collector.
+    store.upsert([{ ...current, revision: `${current.revision}:next` }], 'claude');
+    const after = store.noticeList().filter((n) => n.eventId === 'u2');
+    assert.equal(after.length, 1);
+    assert.equal(after[0].text, `/work-manager ${ARGS}`);
+    assert.ok(after[0].seenAt);
+    assert.ok(after[0].dismissedAt);
+    assert.equal(after[0].receivedAt, before.receivedAt);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true });
+  }
 });
