@@ -9,12 +9,12 @@ import {
   claudeCodePrompts,
   claudeTarget,
   parseDialog,
-  chatOffered,
   formShows,
   labelShown,
-  notesEmpty,
+  questionShown,
   recordIn,
   recordedAnswers,
+  reviewEntries,
   reviewShows,
   shownQuestion,
   type ClaudeTargetDeps,
@@ -360,7 +360,7 @@ class Form348 {
   textTicked: boolean[] = [];
   /** Typed words drawn without their last character (a paste the row took only in part). */
   dropLast = false;
-  /** A lone question still goes through the review (as forms that draw one do). */
+  /** A lone question still goes through the review (as 2.1.296 does after `Submit`). */
   loneReview = false;
   private reads = 0;
   private q = 0;
@@ -463,7 +463,12 @@ class Form348 {
       return;
     }
     if (name === 'Enter') {
-      if (this.submitFocus) return this.close();
+      if (this.submitFocus) {
+        if (!this.loneReview) return this.close();
+        this.submitFocus = false;
+        this.review = true;
+        return;
+      }
       if (textRow) {
         if (!this.typed[this.q]) return;
         this.picked[this.q] = q.options.length;
@@ -1139,37 +1144,9 @@ test('The review: told by its Submit/Cancel rows, read whole, never from a cut t
   assert.equal(named.review, false);
 });
 
-test('Chat about this: its own row after the text row only, and only when no notes can hide', () => {
-  const color = {
-    question: 'Pick a color',
-    header: 'Color',
-    multiSelect: false,
-    options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
-  };
-  const size = {
-    question: 'Pick a size',
-    header: 'Size',
-    multiSelect: false,
-    options: [{ label: 'Small' }, { label: 'Medium' }, { label: 'Large' }],
-  };
-  const a2 = asForm(parseDialog(styled('a2-q-open')));
-  assert.equal(chatOffered(a2, request({ questions: [color] })), true);
-  const c1 = asForm(parseDialog(styled('c1-open')));
-  assert.equal(chatOffered(c1, request({ questions: [color, size] })), true);
-  // Another tab has previews: notes typed there would go along unseen.
-  const previews = request({
-    questions: [
-      color,
-      { ...size, options: size.options.map((o) => ({ ...o, preview: `${o.label} box` })) },
-    ],
-  });
-  assert.equal(chatOffered(c1, previews), false);
-  // 2.1.348 draws no chat row.
-  assert.equal(
-    chatOffered(asForm(parseDialog(plainScreen('q348-n1-q1-open-80'))), request(ONE)),
-    false,
-  );
-  // An option labelled "Chat about this" is an option, not the chat row.
+test('Chat about this is never offered; an option labelled so is an option', () => {
+  // Claude Code's adapter offers no chat: 2.1.296's numbered row, 2.1.322's unnumbered one.
+  assert.equal(claudeCodePrompts.chats, undefined);
   const named = asForm(
     parseDialog(variant('q348-n1-q1-open-80', [['2. 한 번에 배포', '2. Chat about this']])),
   );
@@ -1184,8 +1161,7 @@ test('Chat about this: its own row after the text row only, and only when no not
       },
     ],
   });
-  assert.equal(shownQuestion(named, asOption), 0);
-  assert.equal(chatOffered(named, asOption), false);
+  assert.equal(questionShown(named, asOption), 0);
 });
 
 const ALL = [{ options: [1] }, { options: [0] }, { options: [0] }, { options: [0] }];
@@ -1446,32 +1422,27 @@ test('A lone single-select question: a review that comes is checked and submitte
   assert.equal(other.form.closed, false);
 });
 
-test('Preview notes: only the notes field under the preview box, read whole across its lines', () => {
-  // The hint wrapped onto two lines in a narrow pane: no notes.
-  const narrow = asForm(parseDialog(plainScreen('q322-preview-narrow')));
-  assert.equal(narrow.notes, 'press n to add notes');
-  assert.ok(notesEmpty(narrow.notes));
-  assert.ok(notesEmpty(asForm(parseDialog(plainScreen('q322-preview-single'))).notes));
-  // Notes typed: all of them, the wrapped line too.
-  const typed = asForm(
-    parseDialog(
-      variant('q322-preview-narrow', [
-        [/Notes: press n to add\n( +)notes\n/, 'Notes: 제목은 굵게, 본문은\n$1보통으로\n'],
-      ]),
-    ),
-  );
-  assert.equal(typed.notes, '제목은 굵게, 본문은 보통으로');
-  assert.ok(!notesEmpty(typed.notes));
-  // An option's description saying "Notes:" is no notes field.
-  const described = asForm(
-    parseDialog(
-      variant('q348-n1-q1-open-80', [
-        ['     모든 서버에 동시에 반영해요.', '     Notes: 모든 서버에 동시에 반영해요.'],
-      ]),
-    ),
-  );
-  assert.equal(described.notes, undefined);
-  assert.ok(!notesEmpty(described.notes));
+test('Questions with previews: declined before any choice, and never a key', async () => {
+  const withPreview = (q: Question): Question => ({
+    ...q,
+    options: q.options.map((o, i) => (i ? o : { ...o, preview: '┌ 화면 ┐\n└──────┘' })),
+  });
+  // Any question of the call, single- or multi-select.
+  for (const input of [
+    { questions: [withPreview(ONE.questions[0])] },
+    { questions: [DEPLOY, withPreview(CHECKS), CHANNEL, OWNER] },
+  ]) {
+    assert.equal(claudeCodePrompts.declines?.(request(input)), 'preview');
+    const r = await answer(input, ALL.slice(0, input.questions.length) as never, () => {}, {
+      drawn: input.questions.map((q) => ({
+        ...q,
+        options: q.options.map((o) => ({ label: o.label, description: o.description })),
+      })),
+    });
+    assert.match(message(r.result), /미리보기가 있어 터미널에서 직접 답해 주세요/);
+    assert.deepEqual(r.form.keys, []);
+  }
+  assert.equal(claudeCodePrompts.declines?.(request(FOUR)), null);
 });
 
 test('The review is split where its entries start their lines, never where a header’s words recur', async () => {
@@ -1536,16 +1507,47 @@ test('An old screen with the options in another order: no key, not even with the
   assert.equal(later.form.closed, false);
 });
 
-test('A label is shown exactly: whole, wrapped on, or exactly the part before its cut', () => {
+test('A label is shown exactly: whole, wrapped on, or cut where what is left fits it alone', () => {
   const row = (text: string, below: string[] = []) => ({ number: 1, cursor: false, text, below });
-  assert.ok(labelShown(row('1. 한 번에 배포'.slice(3)), '한 번에 배포'));
-  assert.ok(labelShown(row('한 번에', ['배포', '모든 서버에 동시에']), '한 번에 배포'));
-  assert.ok(labelShown(row('단계적 배…'), '단계적 배포 (Recommended)'));
-  assert.ok(!labelShown(row('단계적 배포'), '한 번에 배포'));
-  assert.ok(!labelShown(row('단계적 배포 (Recommended)'), '단계적 배포'));
-  assert.ok(!labelShown(row('한 번…'), '단계적 배포'));
-  // A preview box drawn to the right is not the label's.
-  assert.ok(labelShown(row('왼쪽 정렬      ┌──────────┐'), '왼쪽 정렬'));
+  const deploy = ['단계적 배포 (Recommended)', '한 번에 배포'];
+  assert.ok(labelShown(row('한 번에 배포'), deploy, 1));
+  assert.ok(labelShown(row('한 번에', ['배포', '모든 서버에 동시에']), deploy, 1));
+  assert.ok(labelShown(row('단계적 배…'), deploy, 0));
+  assert.ok(!labelShown(row('단계적 배포'), deploy, 1));
+  assert.ok(!labelShown(row('단계적 배포 (Recommended)'), ['단계적 배포', '한 번에 배포'], 0));
+  assert.ok(!labelShown(row('한 번…'), deploy, 0));
+  // What is left of a cut label fits another option too: not told apart.
+  const targets = ['Deploy to staging', 'Deploy to prod'];
+  assert.ok(!labelShown(row('Deploy to…'), targets, 0));
+  assert.ok(!labelShown(row('Deploy to…'), targets, 1));
+  assert.ok(labelShown(row('Deploy to s…'), targets, 0));
+});
+
+test('Identifying the call: the option rows too, so the same question with other options is another call', () => {
+  const d = parseDialog(plainScreen('q348-n1-q1-open-80')) as Dialog;
+  const reversed = {
+    questions: [{ ...ONE.questions[0], options: [...ONE.questions[0].options].reverse() }],
+  };
+  const fewer = {
+    questions: [{ ...ONE.questions[0], options: ONE.questions[0].options.slice(0, 1) }],
+  };
+  const call = (id: string, input: object) => ({
+    id,
+    tool: 'AskUserQuestion',
+    input: input as Record<string, unknown>,
+  });
+  const one = claudeCodePrompts.identify(d, [
+    call('a', reversed),
+    call('b', ONE),
+    call('c', fewer),
+  ]);
+  assert.equal(one.status, 'one');
+  assert.equal(one.status === 'one' && one.asked.call.id, 'b');
+  // Only calls whose options differ: none (the card is held back from the start).
+  assert.equal(
+    claudeCodePrompts.identify(d, [call('a', reversed), call('c', fewer)]).status,
+    'none',
+  );
 });
 
 test('The text row: placeholder right before the paste, idle before every other key', async () => {
@@ -1594,45 +1596,37 @@ test('Boxes are decided on the screen read right then: one ticked meanwhile is n
   }
 });
 
-test('Chat is offered, and its digit pressed, only while nobody writes in the text row', () => {
-  const color = {
-    question: 'Pick a color',
-    header: 'Color',
-    multiSelect: false,
-    options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
-  };
-  const r = request({ questions: [color] });
-  assert.equal(chatOffered(asForm(parseDialog(styled('a2-q-open'))), r), true);
-  // The marker on the empty text row (about to type): not offered.
-  const focused = parseDialog(
-    variant('a2-q-open', [
-      ['❯ 1. Red', '  1. Red'],
-      ['  4. Type something.', '❯ 4. Type something.'],
-    ]),
-  );
-  assert.equal(chatOffered(asForm(focused), r), false);
-  // Words on it: not offered either.
-  assert.equal(chatOffered(asForm(parseDialog(plainScreen('a3-q-typed'))), r), false);
-});
+// ── PR #531 review, round 4 ──────────────────────────────────────────────────────────────────
 
-test('Notes: only an empty field or its exact hint is no notes; a "#" or no field at all is', () => {
-  const field = (text: string) =>
-    asForm(
-      parseDialog(
-        text === 'press n to add notes'
-          ? plainScreen('q322-preview-single')
-          : variant('q322-preview-single', [[/Notes: press n to add notes/, `Notes: ${text}`]]),
-      ),
-    ).notes;
-  assert.equal(field('#'), '#');
-  assert.ok(!notesEmpty(field('#')));
-  assert.ok(!notesEmpty(field('**')));
-  assert.ok(!notesEmpty(field('press n to add notes!')));
-  assert.ok(notesEmpty(field('press n to add notes')));
-  // No field drawn: not known to be empty.
-  const none = asForm(
-    parseDialog(variant('q322-preview-single', [[/ *Notes: press n to add notes\n/, '\n']])),
-  );
-  assert.equal(none.notes, undefined);
-  assert.ok(!notesEmpty(none.notes));
+test('A lone multi-select question whose Submit brings the review (2.1.296): checked, then submitted', async () => {
+  // As captured: the review after Enter on Submit lists the ticked options under the question.
+  const fruit = request({
+    questions: [
+      {
+        question: 'Pick fruits',
+        header: 'Fruit',
+        multiSelect: true,
+        options: [{ label: 'Apple' }, { label: 'Banana' }, { label: 'Cherry' }],
+      },
+    ],
+  });
+  const b6 = asForm(parseDialog(styled('b6-after-submit-enter')));
+  assert.equal(b6.review, true);
+  assert.deepEqual(reviewEntries(b6, fruit), ['Apple,Cherry']);
+  // End to end: ticks, →, Enter on Submit, then the review's 1.
+  const r = await answer(ONE_MULTI, [{ options: [1, 2] }], (f) => {
+    f.loneReview = true;
+  });
+  assert.match(message(r.result), /에서 답했어요/);
+  assert.deepEqual(typedKeys(r.form), ['2', '3', 'Right', 'Enter', '1']);
+  assert.ok(r.form.closed);
+  // The review shows another set (changed meanwhile): not submitted.
+  const other = await answer(ONE_MULTI, [{ options: [1, 2] }], (f) => {
+    f.loneReview = true;
+    f.onKey = (x) => {
+      if (x.keys.at(-1) === 'Enter') x.checked[0][0] = true;
+    };
+  });
+  assert.match(message(other.result), /제대로 반영되지 않아/);
+  assert.equal(other.form.closed, false);
 });

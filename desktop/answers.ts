@@ -119,6 +119,9 @@ export async function inspectPrompt(
   // Not turned on (never asked, or turned off): the choices are still offered, and the first
   // press asks natively before anything is sent (main). Reading the screen presses nothing.
   if (uncheckable(asking)) return no('unverifiable');
+  // A request this adapter leaves to the terminal whatever is drawn: said before any choice.
+  const declined = adapter.declines?.(asking.request);
+  if (declined) return no(declined);
   if (!target) return no('no-terminal');
   if (!adapter.answers(target.host.kind).has(asking.request.kind)) return no('unsupported');
   if (!target.waiting) return no('not-waiting');
@@ -233,6 +236,7 @@ export async function answerRequest(
   const choice = readChoice(asking, value);
   if (!adapter.answers(target.host.kind).has(asking.request.kind))
     throw new TerminalInputError(t.unsupported(adapter.agent));
+  if (adapter.declines?.(asking.request)) throw new TerminalInputError(t.preview);
   if (uncheckable(asking)) throw new TerminalInputError(t.unverifiable);
   if (!target.waiting) throw new TerminalInputError(t.notWaiting);
   if (!(await target.stillThere())) throw new TerminalInputError(t.notOwner);
@@ -274,7 +278,7 @@ export async function answerRequest(
       unreadable: t.unreadable(where),
       unverified: t.notVerified,
       unsupported: t.unsupported(adapter.agent),
-      notes: t.notes,
+      preview: t.preview,
       text: t.otherUnsendable,
     };
     const message = reasons[outcome.reason];

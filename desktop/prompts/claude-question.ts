@@ -61,9 +61,6 @@ const SUBMIT_ROW = /^\s*(❯\s*)?(?:Submit|Next)\s*$/;
 const SUBMIT_FOCUS = /^\s*❯\s*(?:Submit|Next)\b/;
 /** A tab bar's first line: 2.1.348 `Ask …`, 2.1.296/2.1.322 `☐ Color`, `←  ☐ Fruit  ✔ Submit  →`. */
 const TAB_BAR = /^\s*(?:Ask(?:\s|·|$)|←\s|[☐☒]\s)/;
-/** The notes field beside previews (2.1.322): `Notes:` right under the preview box. */
-const NOTES = /^(\s*)Notes:\s*(.*)$/;
-const NOTES_HINT = 'pressntoaddnotes';
 /** The empty text row's hint: "Type something." (2.1.296) or "Type something else" (2.1.348). */
 const typeHint = (text: string) => /^Typesomething(?:else)?\.?$/.test(squash(text));
 /** The review's two rows, exactly (an option merely starting so is not one). */
@@ -85,51 +82,6 @@ function withinCells(line: string, width: number): string {
     out += char;
   }
   return out;
-}
-
-/** The character drawn starting at cell `col` (wide characters take two cells). */
-function atCell(line: string, col: number): string | undefined {
-  let used = 0;
-  for (const char of line) {
-    if (used === col) return char;
-    used += cells(char);
-    if (used > col) return undefined;
-  }
-  return undefined;
-}
-
-/** The notes field shows nothing typed: empty, or exactly its hint (wrapped or not). */
-export const notesEmpty = (notes: string | undefined) =>
-  notes !== undefined && (notes === '' || bare(notes) === NOTES_HINT);
-
-/**
- * The preview layout's notes field (2.1.322): a `Notes:` line starting in the column of the
- * preview box's bottom edge (`└`) right above it, with the lines that wrap on in that column.
- * Read as drawn, all of it; a description holding "Notes:" is no field. undefined: none drawn.
- */
-function notesField(region: string[]): string | undefined {
-  for (let i = region.length - 1; i > 0; i--) {
-    const m = NOTES.exec(region[i]);
-    if (!m) continue;
-    const col = m[1].length;
-    const box = region.slice(0, i).findLast((line) => line.trim());
-    // `col` counts cells too: the notes line starts with spaces only.
-    if (col <= EDGE || box === undefined || atCell(box, col) !== '└') continue;
-    const parts = [m[2]];
-    for (let j = i + 1; j < region.length; j++) {
-      const line = region[j];
-      if (!line.trim() || RULE.test(line)) break;
-      const indent = line.length - line.trimStart().length;
-      if (indent !== col) break;
-      parts.push(line.trim());
-    }
-    // As drawn (the wrapped lines joined by a space): the person's words are never normalised.
-    return parts
-      .join(' ')
-      .split(/\s{3,}|│/)[0]
-      .trim();
-  }
-  return undefined;
 }
 
 /** The question form at the bottom of `lines` (prompt already ruled out), or null. */
@@ -203,7 +155,6 @@ export function readForm(lines: string[], height?: number): QuestionForm | null 
   if (rows.some((row, i) => row.number !== i + 1)) return null;
   const above = region.slice(0, own[0].i);
   const first = above.find((line) => line.trim());
-  const notes = notesField(region);
   return {
     lines: region,
     above,
@@ -221,7 +172,6 @@ export function readForm(lines: string[], height?: number): QuestionForm | null 
       .slice(footAt, (filled.at(-1) ?? footAt) + 1)
       .join(' ')
       .toLowerCase(),
-    ...(notes !== undefined ? { notes } : {}),
     ...(height ? { height } : {}),
   };
 }
@@ -380,13 +330,26 @@ export function reviewEntries(form: QuestionForm, r: QRequest): (string | null)[
 /** The form's review lists this request (its tab bar, and every entry under it readable). */
 export const reviewShows = (form: QuestionForm, r: QRequest) => reviewEntries(form, r) !== null;
 
-/** The form is about this request (a question of it, or its review). */
-export const formShows = (form: QuestionForm, r: QRequest) =>
-  shownQuestion(form, r) >= 0 || reviewShows(form, r);
+/**
+ * The question of this request the form shows, its option rows included (labels in order,
+ * exactly): -1 when none. Two calls asking the same question with other options are told apart.
+ */
+export function questionShown(form: QuestionForm, r: QRequest): number {
+  const qi = shownQuestion(form, r);
+  return qi >= 0 && shaped(form, r.questions[qi]) ? qi : -1;
+}
 
-/** Claude Code draws a single-select question with option previews side by side (2.1.322). */
-export const previewLayout = (q: RequestQuestion) =>
-  !q.multiSelect && q.options.some((o) => o.preview !== undefined || !!o.previewCut);
+/** The form is about this request (a question of it, rows and all, or its review). */
+export const formShows = (form: QuestionForm, r: QRequest) =>
+  questionShown(form, r) >= 0 || reviewShows(form, r);
+
+/**
+ * A question with option previews: not answered from here. 2.1.322 draws it beside a preview box
+ * with a notes field and an unnumbered "Chat about this" (keys there go to the notes or the chat),
+ * and 2.1.348 refuses previews in the call. The card says to answer it in the terminal.
+ */
+export const hasPreview = (q: RequestQuestion) =>
+  q.options.some((o) => o.preview !== undefined || !!o.previewCut);
 
 /**
  * The longest typed answer sent. Measured on 2.1.348: a one-line paste into the text row is drawn
@@ -574,7 +537,7 @@ class Steps {
   /**
    * The one guard every key of a question passes, on the screen read right before it (after
    * `proceed`: Claude at its terminal, this call still open): the form shows question `qi` with
-   * the call's labels in order (`shaped`), its notes field clear, its text row as `text` says,
+   * the call's labels in order (`shaped`), its text row as `text` says,
    * and whatever `also` asks of this very screen (a box still off, the marker on a row, …).
    */
   preKey(qi: number, text: TextRow, also: (form: QuestionForm) => boolean = () => true) {
@@ -582,7 +545,7 @@ class Steps {
     const here = this.question(qi);
     return (seen: Seen) => {
       const f = here(seen);
-      return f && notesClear(f, q) && textRowIs(f, q, text) && also(f) ? f : null;
+      return f && textRowIs(f, q, text) && also(f) ? f : null;
     };
   }
 
@@ -601,48 +564,48 @@ class Steps {
 
 const rowOf = (form: QuestionForm, n: number) => form.rows.find((row) => row.number === n);
 const cursorOn = (form: QuestionForm, n: number) => !!rowOf(form, n)?.cursor;
-/**
- * Notes typed beside previews go to Claude with the answer, so a preview question is answered
- * only once its notes field is seen empty (or showing exactly its hint). No field: refused.
- */
-const notesClear = (form: QuestionForm, q: RequestQuestion) =>
-  !previewLayout(q) || notesEmpty(form.notes);
 const isChat = (row?: FormRow) => !!row && squash(row.text) === 'Chataboutthis';
 
-/** What a row shows of itself: a preview box drawn to its right (2.1.322) is not its text. */
-const ownText = (line: string) => line.replace(/\s{2,}[┌│└┐┘─].*$/, '');
-
 /**
- * The row shows exactly this label: its first line and the lines that wrap on (a description
- * may follow), or, where it is drawn cut (`…`), exactly the part before the cut.
+ * How a row shows this label: `whole` (its first line and the lines that wrap on, a description
+ * may follow), `cut` exactly the part before a `…` (the rest not drawn), or null: not this label.
  */
-export function labelShown(row: FormRow, label: string): boolean {
+function labelOn(row: FormRow, label: string): { cut: string | null } | null {
   const want = bare(label);
-  let shown = bare(ownText(row.text));
+  let shown = bare(row.text);
   for (let k = 0; ; k++) {
-    if (shown === want) return true;
-    if (shown.length > 1 && shown.endsWith('…') && want.startsWith(shown.slice(0, -1))) return true;
-    if (k >= row.below.length || !want.startsWith(shown)) return false;
-    shown += bare(ownText(row.below[k]));
+    if (shown === want) return { cut: null };
+    const head = shown.slice(0, -1);
+    if (shown.length > 1 && shown.endsWith('…') && want.startsWith(head)) return { cut: head };
+    if (k >= row.below.length || !want.startsWith(shown)) return null;
+    shown += bare(row.below[k]);
   }
 }
 
 /**
+ * Row `i` shows option `i`'s label and no other: whole, or cut where what is left fits that
+ * label only (`Deploy to…` beside `Deploy to staging` and `Deploy to prod` tells nothing).
+ */
+export function labelShown(row: FormRow, labels: readonly string[], i: number): boolean {
+  const on = labelOn(row, labels[i]);
+  if (!on) return false;
+  const cut = on.cut;
+  return cut === null || labels.every((label, j) => j === i || !bare(label).startsWith(cut));
+}
+
+/**
  * The rows are this question's: one per option showing that option's label in the call's
- * order, then the text row (none beside previews), then at most 2.1.296's "Chat about this"; a
- * box on every option row exactly when it is multi-select.
+ * order, then the text row, then at most 2.1.296's "Chat about this" (never pressed); a box on
+ * every option row exactly when it is multi-select.
  */
 function shaped(form: QuestionForm, q: RequestQuestion): boolean {
   const n = q.options.length;
-  const own = previewLayout(q) ? n : n + 1;
   const rows = form.rows;
-  if (rows.length !== own && !(rows.length === own + 1 && isChat(rows[own]))) return false;
+  if (rows.length !== n + 1 && !(rows.length === n + 2 && isChat(rows[n + 1]))) return false;
+  const labels = q.options.map((o) => o.label);
   return rows
     .slice(0, n)
-    .every(
-      (row, i) =>
-        (row.checked !== undefined) === q.multiSelect && labelShown(row, q.options[i].label),
-    );
+    .every((row, i) => (row.checked !== undefined) === q.multiSelect && labelShown(row, labels, i));
 }
 
 /** What the question's text row must show at a key. */
@@ -655,7 +618,6 @@ type TextRow =
   | { words: string };
 
 function textRowIs(form: QuestionForm, q: RequestQuestion, want: TextRow): boolean {
-  if (previewLayout(q)) return want === 'idle';
   const row = rowOf(form, q.options.length + 1);
   if (!row) return false;
   if (want === 'idle') return !row.cursor && typeHint(row.text) && !row.below.length;
@@ -678,7 +640,7 @@ function checkChoice(r: QRequest, answers: QuestionAnswer[]) {
     if (q.options.length + 1 > DIGITS.length) throw new Stop('ambiguous');
     const a = answers[qi];
     if ('other' in a) {
-      if (q.multiSelect || previewLayout(q)) throw new Stop('bad-choice');
+      if (q.multiSelect) throw new Stop('bad-choice');
       if (!sendableText(a.other)) throw new Stop('text');
       return;
     }
@@ -724,32 +686,36 @@ async function moveOn(s: Steps, r: QRequest, answers: QuestionAnswer[], qi: numb
     return;
   }
   const lone = r.questions.length === 1;
-  // Only a lone single-select question's digit sends the form: no key follows it, and the
-  // closing is checked afterwards (answers.ts). Any other form is gone only through its review
-  // or Submit row: a frame without it (mid-redraw, unreadable) is waited out, never taken as done.
-  const straight = lone && !r.questions[0].multiSelect;
-  // A lone single-select form may still bring a review: it is gone only once nothing of it shows
-  // for GONE_READS reads in a row (a frame mid-redraw, or unreadable, is one read).
-  let gone = 0;
-  const next = await s.until((seen) => {
-    if (seen.kind !== 'form') {
-      gone++;
-      return straight && gone >= GONE_READS ? 'done' : null;
-    }
-    gone = 0;
-    if (seen.form.review) return 'review';
-    return lone && seen.form.submitFocus ? 'submit' : null;
-  });
-  if (next === 'review') await submitReview(s, r, answers);
-  else if (next === 'submit') {
-    // A lone multi-select question: the marker on `Submit`, and exactly the picks still ticked
-    // (the person may have changed a box meanwhile).
+  if (lone && r.questions[0].multiSelect) {
+    // A lone multi-select question: → put the marker on `Submit`; Enter there, while exactly the
+    // picks are still ticked (the person may have changed a box meanwhile), sends it.
     const a = answers[qi];
     const picks = 'options' in a ? [...new Set(a.options)] : [];
     const onSubmit = s.preKey(qi, 'idle', (f) => f.submitFocus && exactlyTicked(f, picks));
     await s.until(onSubmit);
     await s.press('Enter', onSubmit);
   }
+  await afterLast(s, r, answers);
+}
+
+/**
+ * After the last answer: several questions show their review (checked, then submitted). A lone
+ * question goes to Claude at once, or (2.1.296 after `Submit`, or a form that draws one) through
+ * its review: gone only once nothing of the form shows for GONE_READS reads in a row (a frame
+ * mid-redraw, or unreadable, is one read); a review that comes meanwhile is checked and submitted.
+ */
+async function afterLast(s: Steps, r: QRequest, answers: QuestionAnswer[]) {
+  const lone = r.questions.length === 1;
+  let gone = 0;
+  const next = await s.until((seen) => {
+    if (seen.kind !== 'form') {
+      gone++;
+      return lone && gone >= GONE_READS ? 'done' : null;
+    }
+    gone = 0;
+    return seen.form.review ? 'review' : null;
+  });
+  if (next === 'review') await submitReview(s, r, answers);
 }
 
 /**
@@ -767,6 +733,8 @@ export async function answerForm(
 ): Promise<AnswerOutcome> {
   const s = new Steps(host, parse, r, proceed);
   try {
+    // Previews: never from here (see hasPreview); the card says so before anything is chosen.
+    if (r.questions.some(hasPreview)) throw new Stop('preview');
     checkChoice(r, answers);
     // From the first question, as the form opens: elsewhere (another tab, the review, a tab
     // already answered) the person is answering in the terminal.
@@ -783,16 +751,10 @@ export async function answerForm(
       throw new Stop('ambiguous');
     if (start.form.review || shownQuestion(start.form, r) !== 0) throw new Stop('partial');
     if (answeredTabs(start.form, r)?.some(Boolean)) throw new Stop('partial');
-    // Preflight, before any key: notes on every preview tab must be seen clear. Only the open
-    // tab's show; another tab's cannot be seen without leaving this one, so such a form is left
-    // to the terminal rather than answered halfway.
-    if (r.questions.some((q, qi) => qi > 0 && previewLayout(q))) throw new Stop('notes');
-    if (!notesClear(start.form, r.questions[0])) throw new Stop('notes');
     for (let qi = 0; qi < r.questions.length; qi++) {
       const q = r.questions[qi];
       const a = answers[qi];
       const form = await s.until(s.question(qi));
-      if (!notesClear(form, q)) throw new Stop('notes');
       if (!textRowIs(form, q, 'idle')) throw new Stop('partial');
       if ('other' in a) {
         const n = q.options.length + 1;
@@ -809,14 +771,7 @@ export async function answerForm(
       }
       const picks = [...new Set(a.options)].sort((x, y) => x - y);
       if (!q.multiSelect) {
-        const n = picks[0] + 1;
-        if (previewLayout(q)) {
-          // Beside previews a digit only moves: Enter picks the row it moved to.
-          await s.press(digit(n), s.preKey(qi, 'idle'));
-          const moved = s.preKey(qi, 'idle', (f) => cursorOn(f, n));
-          await s.until(moved);
-          await s.press('Enter', moved);
-        } else await s.press(digit(n), s.preKey(qi, 'idle'));
+        await s.press(digit(picks[0] + 1), s.preKey(qi, 'idle'));
         await moveOn(s, r, answers, qi);
         continue;
       }
@@ -840,59 +795,6 @@ export async function answerForm(
       await s.press('Right', exact);
       await moveOn(s, r, answers, qi);
     }
-    return { status: 'submitted' };
-  } catch (e) {
-    if (e instanceof Stop) return { status: 'refused', reason: e.reason, pressed: s.pressed };
-    throw e;
-  }
-}
-
-/**
- * The shown question's own "Chat about this" row (2.1.296): numbered right after its text row,
- * below its options. 2.1.348 draws none; 2.1.322 previews draw it unnumbered: none then.
- */
-export function chatRow(form: QuestionForm, r: QRequest): FormRow | undefined {
-  const qi = shownQuestion(form, r);
-  if (qi < 0) return undefined;
-  const q = r.questions[qi];
-  const n = q.options.length;
-  if (previewLayout(q) || !shaped(form, q) || form.rows.length !== n + 2) return undefined;
-  return typeHint(form.rows[n].text) && isChat(form.rows[n + 1]) ? form.rows[n + 1] : undefined;
-}
-
-/**
- * Chat is offered from the first question of an untouched form with its own chat row, and
- * never when a question has previews: notes typed on another tab would go along unseen.
- */
-export const chatOffered = (form: QuestionForm, r: QRequest) =>
-  !form.review &&
-  !form.cutTop &&
-  shownQuestion(form, r) === 0 &&
-  !r.questions.some(previewLayout) &&
-  !answeredTabs(form, r)?.some(Boolean) &&
-  !form.rows.some((row) => row.checked) &&
-  textRowIs(form, r.questions[0], 'idle') &&
-  !!chatRow(form, r);
-
-/** "Chat about this": only from a form nothing was chosen on, by the row's own digit. */
-export async function answerChat(
-  host: PromptHost,
-  parse: (screen: Awaited<ReturnType<PromptHost['read']>>) => DialogState,
-  r: QRequest,
-  proceed: () => Promise<boolean>,
-): Promise<AnswerOutcome> {
-  const s = new Steps(host, parse, r, proceed);
-  try {
-    const start = await s.look();
-    if (start.kind === 'unreadable') throw new Stop('unreadable');
-    if (start.kind !== 'form' || start.form.review) throw new Stop('changed');
-    if (r.questions.some(previewLayout) || !chatRow(start.form, r)) throw new Stop('bad-choice');
-    if (!chatOffered(start.form, r)) throw new Stop('partial');
-    const row = chatRow(start.form, r)!;
-    await s.press(
-      digit(row.number),
-      s.preKey(0, 'idle', (f) => chatOffered(f, r) && chatRow(f, r)?.number === row.number),
-    );
     return { status: 'submitted' };
   } catch (e) {
     if (e instanceof Stop) return { status: 'refused', reason: e.reason, pressed: s.pressed };

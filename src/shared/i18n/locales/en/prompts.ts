@@ -63,6 +63,7 @@ export const prompts = {
     unverifiable: "This request can't be checked against the screen. Answer in the terminal.",
     unknown:
       "The prompt open on its terminal is drawn in a way the app can't read yet. Answer in the terminal.",
+    preview: 'This question has previews: answer it in the terminal.',
   },
   /** Desktop: results and refusals of an answer. */
   result: {
@@ -96,8 +97,7 @@ export const prompts = {
     stoppedBefore:
       'This app pressed some keys for this request earlier and stopped. It will not continue from there: finish answering in the terminal.',
     otherEmpty: 'Type your own answer first.',
-    notes:
-      "Notes were typed (or are being typed) in the terminal. They can't be sent from here: finish answering there.",
+    preview: 'This question has previews: answer it in the terminal.',
     chatted: (host: string) =>
       `Closed the questions in ${host} to chat instead. When Claude asks what, reply in the chat.`,
     unsupported: (agent: string) => `${agent} prompts can't be answered from here.`,

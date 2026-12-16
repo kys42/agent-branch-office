@@ -255,15 +255,21 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
   assert.equal(oneOf(dialog('b1-open'), [call('q2', 'AskUserQuestion', FRUITS_INPUT)]), 'q2');
   assert.equal(oneOf(dialog('c1-open'), [call('q3', 'AskUserQuestion', TWO_INPUT)]), 'q3');
   assert.equal(oneOf(dialog('c5-review'), [call('q3', 'AskUserQuestion', TWO_INPUT)]), 'q3');
-  // Other words: none. The tab bar (headers) and the whole question tell the call; options and
-  // kinds are never read off the screen to identify it (#513: keys follow the call's own order,
-  // the rows' shape is checked before each key).
+  // Other words: none. The tab bar (headers), the whole question and the option rows (labels in
+  // order, exactly; boxes exactly for multi-select) tell the call (#513).
   const variant = (q: Record<string, unknown>) =>
     call('v', 'AskUserQuestion', { questions: [{ ...COLOR_INPUT.questions[0], ...q }] });
   for (const q of [{ question: 'Pick a colour' }, { header: 'Colour' }, { question: 'Pick a' }])
     assert.equal(oneOf(dialog('a2-q-open'), [variant(q)]), 'none', JSON.stringify(q));
-  for (const q of [{ options: [{ label: 'Red' }, { label: 'Green' }] }, { multiSelect: true }])
-    assert.equal(oneOf(dialog('a2-q-open'), [variant(q)]), 'v', JSON.stringify(q));
+  const reordered = { options: [...COLOR_INPUT.questions[0].options].reverse() };
+  for (const q of [
+    { options: [{ label: 'Red' }, { label: 'Green' }] },
+    { multiSelect: true },
+    reordered,
+  ])
+    assert.equal(oneOf(dialog('a2-q-open'), [variant(q)]), 'none', JSON.stringify(q));
+  // The same question in two open calls, told apart by their options.
+  assert.equal(oneOf(dialog('a2-q-open'), [variant(reordered), color]), 'q1');
   assert.equal(oneOf(dialog('a2-q-open'), [color, { ...color, id: 'q9' }]), 'many');
   // A question cut at rest (too long) is never compared.
   const long = call('l', 'AskUserQuestion', {
@@ -295,7 +301,7 @@ test('Questions and plans: the open call whose input the dialog shows', () => {
     oneOf(dialog('d1-open'), [call('p', 'ExitPlanMode', { ...PLAN_INPUT, plan: edited })]),
     'none',
   );
-  // A long label wrapped in a narrow pane: labels are never compared, the question tells it.
+  // A long label wrapped in a narrow pane: read whole across its lines.
   assert.equal(
     oneOf(dialog('g1-narrow'), [
       call('n', 'AskUserQuestion', {
@@ -738,11 +744,6 @@ class Claude {
       if (name === 'Up') {
         if (this.chatFocus) this.chatFocus = false;
         else if (c > 0) this.cursor[this.q]--;
-      }
-      // A digit only moves the marker onto its option (Enter picks).
-      if (/^[1-9]$/.test(name) && Number(name) <= q.options.length) {
-        this.chatFocus = false;
-        this.cursor[this.q] = Number(name) - 1;
       }
       if (name === 'Right' && !this.chatFocus) this.next();
       if (name === 'Left' && !this.chatFocus) this.previous();
@@ -1632,7 +1633,7 @@ test('The plugin-pane cut leaves every earlier capture as it was', () => {
 
 const PREVIEW_SHOWN = shownQuestions(PREVIEW_INPUT as { questions: Question[] });
 
-test('The card hears why a question takes no typed answer; an unnumbered chat row is not offered', async () => {
+test('A question with previews: the card is told before any choice, and nothing is read or pressed', async () => {
   const sim = new Claude(PREVIEW_SHOWN);
   const h = await harness(sim, { calls: [ask(PREVIEW_INPUT)] });
   try {
@@ -1642,33 +1643,12 @@ test('The card hears why a question takes no typed answer; an unnumbered chat ro
       h.target,
       'on',
     );
-    assert.equal(view.status, 'ready');
-    if (view.status === 'ready') {
-      assert.deepEqual(view.other, [false, false, true]);
-      assert.deepEqual(view.noText, ['preview', 'multi', null]);
-      // "Chat about this" beside previews has no number: no digit reaches it, so not offered.
-      assert.equal(view.chat, undefined);
-    }
-    // Something odd beside the options (the preview box broken) no longer matters: only the
-    // left edge and the question's text are read (#513).
-    const odd = new Claude(PREVIEW_SHOWN);
-    odd.render = () =>
-      plainScreen('q322-preview-multi').text.replace(
-        /(\n {2}2\. 별도 폴더에 단독 예시 {8})│/,
-        '$1x',
-      );
-    const h2 = await harness(odd, { calls: [ask(PREVIEW_INPUT)] });
-    try {
-      const unknown = await inspectPrompt(
-        claudeCodePrompts,
-        asking(QUESTION(PREVIEW_INPUT)),
-        h2.target,
-        'on',
-      );
-      assert.equal(unknown.status, 'ready');
-    } finally {
-      await h2.done();
-    }
+    assert.equal(view.status, 'unavailable');
+    assert.equal(view.status === 'unavailable' && view.reason, 'preview');
+    assert.equal(
+      view.status === 'unavailable' && view.message,
+      '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.',
+    );
     assert.equal(sim.keys.length, 0);
   } finally {
     await h.done();
@@ -1705,58 +1685,20 @@ const TWO_PREVIEWS = {
 };
 const TWO_SHOWN = shownQuestions(TWO_PREVIEWS as { questions: Question[] });
 
-// ── PR #531 review, round 3: preview notes, seen clear before any key ─────────────────────────
+// ── PR #531 review, round 4: questions with previews are left to the terminal ──────────────
 
 const LONE_SHOWN = shownQuestions(LONE_INPUT as { questions: Question[] });
 const notice = (r: unknown) =>
   r instanceof Error ? r.message : String((r as { message?: unknown }).message ?? '');
 
-test('A preview question is answered only once its notes field shows nothing typed', async () => {
-  // Empty field (its hint): the digit moves, Enter picks.
-  const ok = await answer(QUESTION(LONE_INPUT), LONE_SHOWN, [ask(LONE_INPUT)], {
-    answers: [{ options: [1] }],
-  });
-  assert.equal((ok.result as { status: string }).status, 'answered', notice(ok.result));
-  assert.deepEqual(keysOf(ok.calls), ['2', 'Enter']);
-  // "#" typed (nothing once markdown marks are dropped): notes all the same, no key.
-  for (const typed of ['#', '**', 'press n to add notes!']) {
-    const r = await answer(
-      QUESTION(LONE_INPUT),
-      LONE_SHOWN,
-      [ask(LONE_INPUT)],
-      { answers: [{ options: [1] }] },
-      (sim) => {
-        sim.notes[0] = typed;
-      },
-    );
-    assert.match(notice(r.result), /노트/, typed);
-    assert.deepEqual(keysOf(r.calls), [], typed);
+test('Answering a question with previews: refused before any key, the notes field empty or not', async () => {
+  for (const [input, shown, answers] of [
+    [LONE_INPUT, LONE_SHOWN, [{ options: [1] }]],
+    [TWO_PREVIEWS, TWO_SHOWN, [{ options: [0] }, { options: [0] }, { options: [1] }]],
+  ] as const) {
+    const r = await answer(QUESTION(input), shown, [ask(input)], { answers });
+    assert.equal(notice(r.result), '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.');
+    assert.deepEqual(keysOf(r.calls), []);
+    assert.equal(r.sim.closed, false);
   }
-  // No notes field drawn: not known to be empty, no key.
-  const none = await answer(
-    QUESTION(LONE_INPUT),
-    LONE_SHOWN,
-    [ask(LONE_INPUT)],
-    { answers: [{ options: [1] }] },
-    (sim) => {
-      const draw = sim.render.bind(sim);
-      sim.render = () => draw().replace(/ *Notes: press n to add notes\n/, '\n');
-    },
-  );
-  assert.match(notice(none.result), /노트/);
-  assert.deepEqual(keysOf(none.calls), []);
-});
-
-test('Notes on a later preview tab cannot be seen first: no key, rather than half an answer', async () => {
-  const r = await answer(
-    QUESTION(TWO_PREVIEWS),
-    TWO_SHOWN,
-    [ask(TWO_PREVIEWS)],
-    { answers: [{ options: [0] }, { options: [0] }, { options: [1] }] },
-    (sim) => {
-      sim.notes[2] = '새 저장소는 비공개로';
-    },
-  );
-  assert.match(notice(r.result), /노트/);
-  assert.deepEqual(keysOf(r.calls), []);
 });

@@ -2,6 +2,7 @@ import type {
   DialogChoice,
   InputRequest,
   PromptSubject,
+  PromptUnavailable,
   QuestionAnswer,
   SessionIdentity,
 } from '../../src/shared/types.js';
@@ -151,8 +152,6 @@ export interface QuestionForm {
   submitFocus: boolean;
   /** The keyboard hints under the form, lowercased. */
   footer: string;
-  /** Beside previews (2.1.322): its notes field, as drawn ('' when only the hint shows). */
-  notes?: string;
   /** The pane's height, when the host reports it. */
   height?: number;
 }
@@ -228,7 +227,7 @@ export type NoText = 'preview' | 'multi' | 'none';
  * tell options or questions apart, `unverified` a key did not do what it should, `lost` the
  * agent stopped being the one at the terminal, `bad-choice` the choice is not a one-shot choice
  * on the dialog, `unreadable` the screen could not be read, `unsupported` no adapter answers here,
- * `notes` notes were typed (or are being typed) beside a preview in the terminal.
+ * `preview` the request is one this adapter leaves to the terminal (option previews).
  */
 export type AnswerOutcome =
   | { status: 'submitted' }
@@ -243,7 +242,7 @@ export type AnswerOutcome =
         | 'bad-choice'
         | 'unreadable'
         | 'unsupported'
-        | 'notes'
+        | 'preview'
         /** Typed words the screen cannot show back exactly (a break, a control, too long). */
         | 'text';
       /** Some keys were already pressed (the dialog may show a partial answer). */
@@ -270,6 +269,11 @@ export interface PromptAdapter {
   noText?(dialog: Dialog, request: InputRequest): (NoText | null)[];
   /** Questions: the dialog offers to leave the questions and talk instead (`chat`). */
   chats?(dialog: Dialog, request: InputRequest): boolean;
+  /**
+   * A request this adapter never answers from here, whatever the screen shows, and why (the
+   * card says so before anything is chosen): `preview` options with previews. null: it may.
+   */
+  declines?(request: InputRequest): Extract<PromptUnavailable, 'preview'> | null;
   /**
    * After the answer went in and its result is recorded: the record (`PromptTarget.resultOf`)
    * holds exactly this choice (true), something else (false), or does not say (null).

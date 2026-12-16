@@ -977,7 +977,9 @@ export type PromptUnavailable =
   /** The request cannot be checked against a screen (cut at rest, no call id, no transcript). */
   | 'unverifiable'
   /** A dialog is open, drawn in a way the app cannot read (a new layout): nothing is pressed. */
-  | 'unknown';
+  | 'unknown'
+  /** A question with option previews: left to the terminal (notes and chat sit beside them). */
+  | 'preview';
 /**
  * The dialog on the session's terminal, read by the desktop app and checked against the open
  * request it recorded. `ready` only when both say the same (same kind, same question and

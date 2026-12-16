@@ -55,6 +55,7 @@ export const prompts: Messages['prompts'] = {
     unverifiable: '이 요청은 화면과 맞춰 볼 수 없어요. 터미널에서 답해 주세요.',
     unknown:
       '터미널에 열린 창을 여기서 읽지 못했어요(처음 보는 모양이에요). 터미널에서 답해 주세요.',
+    preview: '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.',
   },
   result: {
     answered: (host) => `${host}에서 답했어요`,
@@ -84,8 +85,7 @@ export const prompts: Messages['prompts'] = {
     stoppedBefore:
       '앞서 이 앱이 이 요청에 키를 일부 누르다 멈췄어요. 그 상태에서는 이어서 보내지 않으니 터미널에서 마저 답해 주세요.',
     otherEmpty: '직접 쓸 답을 먼저 입력해 주세요.',
-    notes:
-      '터미널에서 노트를 썼거나 쓰는 중이에요. 노트는 여기서 보낼 수 없으니 터미널에서 마저 답해 주세요.',
+    preview: '이 질문은 미리보기가 있어 터미널에서 직접 답해 주세요.',
     chatted: (host) =>
       `${host}에서 질문 창을 닫고 채팅으로 넘겼어요. Claude가 무엇을 이야기할지 물으면 채팅으로 답해 주세요.`,
     unsupported: (agent) => `${agent}의 질문에는 여기서 답할 수 없어요.`,

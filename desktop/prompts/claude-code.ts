@@ -5,15 +5,7 @@ import { inputRequest } from '../../server/adapters/requests.js';
 import { cells, drawn, type Screen } from '../composer/screen.js';
 import { readPrompt } from '../composer/claude-code.js';
 import { drawnMarkdown } from './claude-markdown.js';
-import {
-  answerChat,
-  answerForm,
-  chatOffered,
-  formShows,
-  previewLayout,
-  readForm,
-  recordedAnswers,
-} from './claude-question.js';
+import { answerForm, formShows, hasPreview, readForm, recordedAnswers } from './claude-question.js';
 import type {
   AnswerOutcome,
   Asked,
@@ -89,11 +81,11 @@ import type {
  *
  *   Enter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions · Esc to cancel
  *
- * Its keys: a digit only moves the marker there, Enter picks the option (the next question, the
- * review after the last, or straight to Claude for a lone question), `n` opens the notes (every
- * key then types; never pressed here), Tab/→ and ← switch questions. "Chat about this" answers
- * the call with a refusal ("The user wants to clarify these questions") and the answers and notes
- * so far; unnumbered here, it is not offered. 2.1.348 refuses `preview` in the call's input.
+ * Its keys: a digit only moves the marker there, Enter picks the option, `n` opens the notes
+ * (every key then types), Tab/→ and ← switch questions; Enter on "Chat about this" answers the
+ * call with a refusal and the answers and notes so far. 2.1.348 refuses `preview` in the call's
+ * input. A question with previews is therefore never answered from here (`declines`): the card
+ * says to answer it in the terminal. 2.1.296's numbered "Chat about this" is not offered either.
  *
  * Claude Code may also draw a plugin pane at the right of the screen, behind a `│` divider in
  * one column on every row: it is cut off before anything is read (`withoutSidePane`).
@@ -681,15 +673,13 @@ async function answerChoice(
 }
 
 /**
- * Per question, why typed words cannot go in from here: multi-select (never typed from the app)
- * or the preview layout (notes instead of a text row: typed in the terminal). Read from the
- * request: every list question has its text row ("Type something", measured on every version).
+ * Per question, why typed words cannot go in from here: multi-select (never typed from the app).
+ * Read from the request: every list question has its text row ("Type something", measured on
+ * every version). Questions with previews are not answered from here at all (`declines`).
  */
 function noText(_d: Dialog, request: InputRequest): (NoText | null)[] {
   if (request.kind !== 'question') return [];
-  return request.questions.map((q) =>
-    q.multiSelect ? 'multi' : previewLayout(q) ? 'preview' : null,
-  );
+  return request.questions.map((q) => (q.multiSelect ? 'multi' : null));
 }
 
 /** Claude Code's dialogs without a live session: parsing, identifying and keys. */
@@ -702,10 +692,13 @@ export const claudeCodeDialogs = {
   takesText: (d: Dialog, request: InputRequest): boolean[] =>
     noText(d, request).map((why) => why === null),
   noText,
-  chats: (d: Dialog, request: InputRequest) =>
-    (d.kind === 'question' || d.kind === 'review') &&
-    request.kind === 'question' &&
-    chatOffered(d, request),
+  /**
+   * Option previews: left to the terminal. 2.1.322 draws them with a notes field and an
+   * unnumbered "Chat about this" (keys there type notes or leave the form); 2.1.348 refuses them.
+   * 2.1.296's numbered "Chat about this" is not offered either (no `chats`).
+   */
+  declines: (request: InputRequest) =>
+    request.kind === 'question' && request.questions.some(hasPreview) ? ('preview' as const) : null,
   /** The tool result Claude Code recorded holds exactly the answers sent (questions only). */
   recorded: (asked: Asked, choice: PromptChoice, result: unknown): boolean | null =>
     asked.request.kind === 'question' && choice.kind === 'question'
@@ -719,10 +712,7 @@ export const claudeCodeDialogs = {
   ): Promise<AnswerOutcome> {
     const request = asked.request;
     // Questions: keys in the call's own order, the screen only as a guard (claude-question.ts).
-    if (choice.kind === 'chat')
-      return request.kind === 'question'
-        ? answerChat(host, parseDialog, request, proceed)
-        : { status: 'refused', reason: 'bad-choice', pressed: false };
+    if (choice.kind === 'chat') return { status: 'refused', reason: 'bad-choice', pressed: false };
     if (choice.kind === 'question')
       return request.kind === 'question'
         ? answerForm(host, parseDialog, request, choice.answers, proceed)

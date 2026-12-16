@@ -19,11 +19,10 @@ export {
 } from './claude-target.js';
 export {
   answeredTabs,
-  chatOffered,
-  chatRow,
   formShows,
+  hasPreview,
   labelShown,
-  notesEmpty,
+  questionShown,
   OTHER_MAX,
   readForm,
   recordedAnswers,
