@@ -464,6 +464,25 @@ test('IPC scope: the manager window may make only its few service calls, from it
     assert.equal(managerMayCall(method), true);
   for (const method of ['patch', 'preferences', 'federation', 'outputTarget', 'search', '', 42])
     assert.equal(managerMayCall(method), false);
+  // Its ⚙ panel (#535): the built-in terminal's own options only, one plain patch.
+  assert.equal(managerMayCall('preferences', [{ builtinTerminalSleep: false }]), true);
+  assert.equal(
+    managerMayCall('preferences', [
+      { builtinTerminalSleepMinutes: 60, builtinTerminalOnTop: true },
+    ]),
+    true,
+  );
+  for (const args of [
+    [{ privacy: false }],
+    [{ builtinTerminalSleep: true, privacy: false }],
+    [{ builtinTerminal: false }],
+    [{}],
+    [[]],
+    [null],
+    [{ builtinTerminalSleep: true }, { privacy: true }],
+    'builtinTerminalSleep',
+  ])
+    assert.equal(managerMayCall('preferences', args), false, JSON.stringify(args));
   // Its own requests ("+" shell included) trust nothing else: another window, or a subframe.
   assert.equal(fromManagerFrame({ manager: true, mainFrame: true }), true);
   assert.equal(fromManagerFrame({ manager: false, mainFrame: true }), false);

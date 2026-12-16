@@ -6,6 +6,8 @@ export const terminal: Messages['terminal'] = {
   jumpToTerminal: (name) => `${name} 터미널로 이동`,
   jumpHint: (target) => `이 동료가 실행 중인 ${target} 터미널을 앞으로 가져와요.`,
   queueLine: (host) => `${host} · 세션 대기열`,
+  asleepLine: (host) => `${host} · 잠듦`,
+  waking: '깨우는 중… 준비되면 보내요',
   placeholder: {
     desktop: 'Codex Desktop의 이 대화로 보내요',
     queues: 'Codex 세션에 바로 전달돼요 · 작업 중이면 끝난 뒤 처리돼요',
@@ -13,6 +15,7 @@ export const terminal: Messages['terminal'] = {
     notWaiting: '지금은 입력을 기다리지 않아요',
     prompt: '터미널에 질문·확인 창이 열려 있어요 · 그 터미널에서 답해 주세요',
     promptCard: '터미널에 질문·확인 창이 열려 있어요 · 카드나 터미널에서 답해 주세요',
+    asleep: '잠든 세션이에요 · 보내면 내장 터미널에서 깨워서 전달해요',
     tabOnly: 'Orca에 이 대화의 탭이 남아 있지만 에이전트가 실행 중이 아니라 보낼 수 없어요',
     direct: (host) => `${host} 터미널에 바로 입력돼요`,
     unknown: '보낼 때 터미널을 다시 찾아요',

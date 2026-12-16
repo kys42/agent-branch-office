@@ -95,6 +95,12 @@ export const shell = {
     group: (name: string, count: number) => `${name}: ${count} session${count === 1 ? '' : 's'}`,
     keys: '⌘1–9 select · ⌘⇧[ ] move · ⌘W close',
     close: 'Close (the sessions keep running)',
+    /** The header's ⚙ (#535): the built-in terminal's options, changed right here. */
+    settings: 'Terminal settings',
+    settingsTitle: "Change the built-in terminal's settings right here",
+    settingsLoading: 'Reading the settings…',
+    settingsOff: 'The built-in terminal is off. Turn it on in Settings › Terminal.',
+    settingsAll: 'All terminal settings…',
   },
   /** The manager's "+" (#496): a new agent session (the launch sheet) or a plain shell. */
   managerAdd: {

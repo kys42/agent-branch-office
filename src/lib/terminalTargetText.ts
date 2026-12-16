@@ -22,6 +22,7 @@ export function targetLine(target: TerminalTarget, privacy: boolean) {
     return `${privacy ? m().federation.remoteOffice : target.remoteOffice} · ${host}`;
   if (target.desktop) return host;
   if (target.queues) return m().terminal.queueLine(host);
+  if (target.asleep) return m().terminal.asleepLine(host);
   return privacy || !target.label ? host : `${host} · ${target.label}`;
 }
 
@@ -35,6 +36,8 @@ export function targetPlaceholder(target: TerminalTarget, options: { answersHere
   if (target.desktop) return text.desktop;
   if (target.queues) return text.queues;
   if (target.tabOnly) return text.tabOnly;
+  // #535: asleep in the built-in terminal; a send wakes it there first.
+  if (target.asleep) return text.asleep;
   // A question or approval on its screen: answered there (or on the card), not by a message.
   if (!target.canSend)
     return target.status !== 'waiting'

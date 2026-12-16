@@ -59,6 +59,16 @@ export const desktop = {
     codexUnconfirmed:
       "Couldn't confirm it reached Codex. Check the Codex screen before sending again.",
     noTarget: "Couldn't find an Orca or tmux terminal, or a Codex session, to send to right now.",
+    /** #535: a send to an asleep built-in session wakes it first. */
+    wokeAndSent: (sent: string) => `Woke it and sent · ${sent}`,
+    wakeHidden:
+      "It's asleep, and asleep sessions aren't woken while screen content is hidden. Nothing was sent; your text is still here.",
+    wakeOff:
+      "It's asleep in the built-in terminal, which is off. Turn it on in Settings › Terminal to wake it. Nothing was sent; your text is still here.",
+    wakeNotReady:
+      "Woke it, but it didn't get ready for input in time, so nothing was sent. Your text is still here; send again in a moment.",
+    wakeFailed: (reason: string) =>
+      `Couldn't wake it, so nothing was sent: ${reason} Your text is still here.`,
     background: (command: string) =>
       `This Claude session runs in the background, and no terminal could be confirmed to show it. Open it with ${command} in a terminal, then send.`,
     parked: (job: string) =>

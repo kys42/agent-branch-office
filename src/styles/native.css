@@ -1411,6 +1411,7 @@ body.card-mode:not(.is-mac) .dock-card {
   border-radius: 12px;
 }
 .terminal-send-chat .terminal-send-error,
+.terminal-send-chat .terminal-send-waking,
 .terminal-send-chat .draft-confirm,
 .terminal-send-chat .composer-images {
   grid-column: 1 / -1;

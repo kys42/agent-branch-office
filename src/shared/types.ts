@@ -629,7 +629,8 @@ export interface Preferences {
    * Desktop: a built-in session left idle for `builtinTerminalSleepMinutes` (no output or
    * input, no window or manager view on it, its conversation neither working nor waiting) is put
    * to sleep: its agent ends to free memory and the session stays listed as asleep, resumed
-   * when opened. Only conversations that can be resumed sleep. Missing: off.
+   * when opened. Only conversations that can be resumed sleep. Missing: on (#535; an explicit
+   * false stays off). Read through `builtinSleepOn`/`builtinSleepChosen` (shared/term-list).
    */
   builtinTerminalSleep?: boolean;
   /** Minutes of quiet before a built-in session sleeps (`BUILTIN_SLEEP_MINUTES`). Missing: 30. */
@@ -825,6 +826,11 @@ export interface TerminalTarget {
    * never to type into (it may hold a bare shell).
    */
   tabOnly?: boolean;
+  /**
+   * #535: no live terminal or queue, but its conversation sleeps in the built-in terminal
+   * (잠듦): a send wakes it there first, then sends once its agent takes input. Never focused.
+   */
+  asleep?: boolean;
   /**
    * How images reach it, when they can: attached as images (Claude Code's own paste, Codex
    * Desktop) or as file paths in the text (Codex CLI queue). Absent: no images (see attachments).

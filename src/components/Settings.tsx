@@ -12,19 +12,13 @@ import { FederationSettings } from './FederationSettings';
 import { AppHealth } from './AppHealth';
 import { BriefSettings } from './BriefSettings';
 import { BuiltinTerminals } from './BuiltinTerminals';
-import {
-  BUILTIN_SLEEP_MINUTES,
-  builtinSleepMinutes,
-  RESTORE_RESUME_MODES,
-  restoreResumeMode,
-} from '../shared/term-list';
-import { daemonUpdateMode } from '../shared/term-daemon';
+import { BuiltinTerminalOptions } from './BuiltinTerminalOptions';
+import { Toggle } from './Toggle';
+import { builtinSleepOn } from '../shared/term-list';
 import { petLook, PET_CHARACTERS, PET_ACCESSORIES } from '../shared/pets';
 import {
   ShieldCheck,
   RotateCw,
-  ListRestart,
-  RefreshCcw,
   Check,
   Eye,
   Pause,
@@ -32,9 +26,6 @@ import {
   LayoutGrid,
   Terminal,
   SquareTerminal,
-  AppWindow,
-  Moon,
-  ALargeSmall,
   Languages,
   X,
   Pencil,
@@ -97,16 +88,6 @@ import { projectKey } from '../shared/office';
 import { LOCALES, type LocalePreference } from '../shared/i18n';
 import { useI18n } from '../lib/i18n';
 import { isWindows } from '../lib/platform';
-import { setTermFontSize, useTermFontSize } from '../lib/termFont';
-import { setTermTheme, useActiveTermTheme, useTermTheme } from '../lib/termTheme';
-import {
-  TERM_PALETTES,
-  TERM_THEME_CHOICES,
-  termThemeChoice,
-  type TermThemeChoice,
-} from '../shared/term-theme';
-import { TERM_FONT } from '../shared/term-keys';
-import { TERM_PREVIEW_MODES } from '../shared/term-list';
 import { api, isDesktop } from '../lib/api';
 import { QuickSwitchSettings } from './QuickSwitchSettings';
 import { notifyPreferences } from '../shared/notify-plan';
@@ -152,27 +133,6 @@ const CATEGORY_ICONS: Record<SettingsCategory, LucideIcon> = {
   connections: Plug,
   records: Database,
 };
-function Toggle({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      className={`toggle ${checked ? 'on' : ''}`}
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={onChange}
-    >
-      <span />
-    </button>
-  );
-}
 /** A switch row: icon, what it is and a line about it, the switch. */
 function SwitchRow({
   icon: Icon,
@@ -282,8 +242,6 @@ export function Settings({
   const { t } = useI18n();
   const s = t.settings;
   const p = snapshot.preferences;
-  const termFont = useTermFontSize();
-  const termThemeNow = useTermTheme();
   const view = viewPrefs(p);
   const text = textPrefs(p);
   const accent = accentColor(p);
@@ -720,265 +678,12 @@ export function Settings({
               />
             </div>
           )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true && (
-              <div className="setting-row" data-setting="builtin-terminal-window">
-                <AppWindow size={18} />
-                <div>
-                  <b>{s.builtinTerminalWindow}</b>
-                  <p>{s.builtinTerminalWindowHint}</p>
-                </div>
-                <Toggle
-                  checked={snapshot.preferences?.builtinTerminalWindow !== false}
-                  label={s.builtinTerminalWindow}
-                  onChange={() =>
-                    onPrefs({
-                      builtinTerminalWindow: snapshot.preferences?.builtinTerminalWindow === false,
-                    })
-                  }
-                />
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true && (
-              <div className="setting-row" data-setting="builtin-terminal-open-in">
-                <SquareTerminal size={18} />
-                <div>
-                  <b>{s.builtinOpenIn}</b>
-                  <p>{s.builtinOpenInHint}</p>
-                </div>
-                <select
-                  aria-label={s.builtinOpenIn}
-                  value={snapshot.preferences?.builtinTerminalOpenIn ?? 'manager'}
-                  onChange={(e) =>
-                    onPrefs({
-                      builtinTerminalOpenIn: e.target.value === 'window' ? 'window' : 'manager',
-                    })
-                  }
-                >
-                  <option value="manager">{s.builtinOpenInManager}</option>
-                  <option value="window">{s.builtinOpenInWindow}</option>
-                </select>
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true && (
-              <div className="setting-row" data-setting="builtin-terminal-on-top">
-                <Layers size={18} />
-                <div>
-                  <b>{s.builtinOnTop}</b>
-                  <p>{s.builtinOnTopHint}</p>
-                </div>
-                <Toggle
-                  checked={snapshot.preferences?.builtinTerminalOnTop === true}
-                  label={s.builtinOnTop}
-                  onChange={() =>
-                    onPrefs({
-                      builtinTerminalOnTop: snapshot.preferences?.builtinTerminalOnTop !== true,
-                    })
-                  }
-                />
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true && (
-              <div className="setting-row" data-setting="builtin-terminal-preview">
-                <SquareTerminal size={18} />
-                <div>
-                  <b>{s.builtinPreview}</b>
-                  <p>{s.builtinPreviewHint}</p>
-                </div>
-                <select
-                  aria-label={s.builtinPreview}
-                  value={snapshot.preferences?.builtinTerminalPreview ?? 'message'}
-                  onChange={(e) =>
-                    onPrefs({
-                      builtinTerminalPreview: TERM_PREVIEW_MODES.find((m) => m === e.target.value),
-                    })
-                  }
-                >
-                  <option value="message">{s.builtinPreviewMessage}</option>
-                  <option value="screen">{s.builtinPreviewScreen}</option>
-                  <option value="off">{s.builtinPreviewOff}</option>
-                </select>
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true && (
-              <div className="setting-row" data-setting="builtin-terminal-sleep">
-                <Moon size={18} />
-                <div>
-                  <b>{s.builtinSleep}</b>
-                  <p>{s.builtinSleepHint}</p>
-                </div>
-                <Toggle
-                  checked={snapshot.preferences?.builtinTerminalSleep === true}
-                  label={s.builtinSleep}
-                  onChange={() =>
-                    onPrefs({ builtinTerminalSleep: !snapshot.preferences?.builtinTerminalSleep })
-                  }
-                />
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true &&
-            snapshot.preferences?.builtinTerminalSleep === true && (
-              <div className="setting-row" data-setting="builtin-terminal-sleep-minutes">
-                <Timer size={18} />
-                <div>
-                  <b>{s.builtinSleepMinutes}</b>
-                  <p>{s.builtinSleepMinutesHint}</p>
-                </div>
-                <select
-                  aria-label={s.builtinSleepMinutes}
-                  value={builtinSleepMinutes(snapshot.preferences?.builtinTerminalSleepMinutes)}
-                  onChange={(e) =>
-                    onPrefs({
-                      builtinTerminalSleepMinutes: builtinSleepMinutes(Number(e.target.value)),
-                    })
-                  }
-                >
-                  {BUILTIN_SLEEP_MINUTES.map((minutes) => (
-                    <option key={minutes} value={minutes}>
-                      {s.builtinSleepAfter(minutes)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true && (
-              <div className="setting-row" data-setting="builtin-terminal-restore">
-                <RotateCw size={18} />
-                <div>
-                  <b>{s.builtinRestore}</b>
-                  <p>{s.builtinRestoreHint}</p>
-                </div>
-                <Toggle
-                  checked={snapshot.preferences?.builtinTerminalRestoreAfterRestart !== false}
-                  label={s.builtinRestore}
-                  onChange={() =>
-                    onPrefs({
-                      builtinTerminalRestoreAfterRestart:
-                        snapshot.preferences?.builtinTerminalRestoreAfterRestart === false,
-                    })
-                  }
-                />
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true &&
-            snapshot.preferences?.builtinTerminalRestoreAfterRestart !== false && (
-              <div className="setting-row" data-setting="builtin-terminal-restore-resume">
-                <ListRestart size={18} />
-                <div>
-                  <b>{s.builtinRestoreResume}</b>
-                  <p>{s.builtinRestoreResumeHint}</p>
-                </div>
-                <select
-                  aria-label={s.builtinRestoreResume}
-                  value={restoreResumeMode(snapshot.preferences?.builtinTerminalRestoreResume)}
-                  onChange={(e) =>
-                    onPrefs({ builtinTerminalRestoreResume: restoreResumeMode(e.target.value) })
-                  }
-                >
-                  {RESTORE_RESUME_MODES.map((mode) => (
-                    <option key={mode} value={mode}>
-                      {
-                        {
-                          ask: s.builtinRestoreResumeAsk,
-                          always: s.builtinRestoreResumeAlways,
-                          never: s.builtinRestoreResumeNever,
-                        }[mode]
-                      }
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          {terminalSend !== undefined &&
-            !isWindows &&
-            snapshot.preferences?.builtinTerminal === true && (
-              <div className="setting-row" data-setting="builtin-terminal-daemon-update">
-                <RefreshCcw size={18} />
-                <div>
-                  <b>{t.termDaemon.mode}</b>
-                  <p>{t.termDaemon.modeHint}</p>
-                </div>
-                <select
-                  aria-label={t.termDaemon.mode}
-                  value={daemonUpdateMode(snapshot.preferences?.builtinTerminalDaemonUpdate)}
-                  onChange={(e) =>
-                    onPrefs({ builtinTerminalDaemonUpdate: daemonUpdateMode(e.target.value) })
-                  }
-                >
-                  <option value="auto">{t.termDaemon.modeAuto}</option>
-                  <option value="ask">{t.termDaemon.modeAsk}</option>
-                </select>
-              </div>
-            )}
-          {terminalSend !== undefined && !isWindows && (
-            <div className="setting-row" data-setting="term-font-size">
-              <ALargeSmall size={18} />
-              <div>
-                <b>{s.termFontSize}</b>
-                <p>{s.termFontSizeHint}</p>
-              </div>
-              <select
-                aria-label={s.termFontSize}
-                value={termFont}
-                onChange={(e) => setTermFontSize(Number(e.target.value))}
-              >
-                {Array.from(
-                  { length: TERM_FONT.max - TERM_FONT.min + 1 },
-                  (_, i) => TERM_FONT.min + i,
-                ).map((px) => (
-                  <option key={px} value={px}>
-                    {px}px
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {terminalSend !== undefined && !isWindows && (
-            <div className="setting-row term-theme-row" data-setting="term-theme">
-              <Palette size={18} />
-              <div>
-                <b>{s.termTheme}</b>
-                <p>{s.termThemeHint}</p>
-              </div>
-              <div className="term-theme-pick">
-                <TermThemeSwatch choice={termThemeNow} label={s.termThemePreview} />
-                <select
-                  aria-label={s.termTheme}
-                  value={termThemeNow}
-                  onChange={(e) => setTermTheme(termThemeChoice(e.target.value))}
-                >
-                  {TERM_THEME_CHOICES.map((choice) => (
-                    <option key={choice} value={choice}>
-                      {s.termThemes[choice]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
+          <BuiltinTerminalOptions prefs={snapshot.preferences} onPrefs={onPrefs} />
           {terminalSend !== undefined && !isWindows && (
             <BuiltinTerminals
               enabled={snapshot.preferences?.builtinTerminal === true}
               privacy={!!snapshot.preferences?.privacy}
-              sleepOn={
-                snapshot.preferences?.builtinTerminal === true &&
-                snapshot.preferences?.builtinTerminalSleep === true
-              }
+              sleepOn={builtinSleepOn(snapshot.preferences)}
             />
           )}
         </section>
@@ -2006,30 +1711,5 @@ function GlassSetting({
         </div>
       )}
     </>
-  );
-}
-
-/**
- * A few cells of the chosen terminal theme: its background, text, prompt colours and the panel
- * beside it, so the choice reads without opening a terminal. `system` shows what it draws now.
- */
-function TermThemeSwatch({ choice, label }: { choice: TermThemeChoice; label: string }) {
-  const drawn = useActiveTermTheme();
-  const p = TERM_PALETTES[choice === 'system' ? drawn : choice];
-  const x = p.xterm;
-  return (
-    <span
-      className="term-theme-swatch"
-      role="img"
-      aria-label={label}
-      data-term-swatch={choice}
-      style={{ background: x.background, borderColor: p.chrome.bg1 }}
-    >
-      <i style={{ background: p.chrome.bg1 }} />
-      <b style={{ color: x.green }}>$</b>
-      <b style={{ color: x.foreground }}>ls</b>
-      <b style={{ color: x.blue }}>src</b>
-      <b style={{ color: x.red }}>!</b>
-    </span>
   );
 }

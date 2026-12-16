@@ -134,8 +134,20 @@ async function setup(page: Page, options: Options = {}) {
         });
       const masked = (r: any) =>
         privacy ? { ...r, program: '', cwd: '', agents: [], project: undefined } : r;
+      // The shared preferences the ⚙ panel reads and saves (#535): sleeping missing (on).
+      w.prefs = { builtinTerminal: true };
+      w.saved = [];
       w.office = {
-        snapshot: async () => ({}),
+        snapshot: async () => ({ preferences: structuredClone(w.prefs) }),
+        preferences: async (p: any) => {
+          w.saved.push(p);
+          w.prefs = { ...w.prefs, ...p };
+          return { preferences: structuredClone(w.prefs) };
+        },
+        settings: {
+          open: async (section: string) => void (w.openedSettings = section),
+          onOpen: () => () => {},
+        },
         subscribe: () => () => {},
         termManager: {
           list: async () => {
@@ -513,6 +525,88 @@ test('with the built-in terminal off, an asleep row says so instead of waking', 
   await list(page).locator('li[data-term-session="ao-4"]').hover();
   await expect(list(page).getByRole('button', { name: '지금 재우기' })).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).acts)).toEqual([]);
+});
+
+test('⚙ changes the built-in terminal settings in place, saved as Settings saves them (#535)', async ({
+  page,
+}) => {
+  await setup(page);
+  const gear = page.getByRole('button', { name: '터미널 설정' });
+  await expect(gear).toHaveAttribute('aria-expanded', 'false');
+  await gear.click();
+  const panel = page.getByRole('dialog', { name: '터미널 설정' });
+  await expect(panel).toBeVisible();
+  await expect(gear).toHaveAttribute('aria-expanded', 'true');
+  // Settings › 터미널's own rows, in its order.
+  expect(
+    await panel
+      .locator('[data-setting]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-setting'))),
+  ).toEqual([
+    'builtin-terminal-window',
+    'builtin-terminal-open-in',
+    'builtin-terminal-on-top',
+    'builtin-terminal-preview',
+    'builtin-terminal-sleep',
+    'builtin-terminal-sleep-minutes',
+    'builtin-terminal-restore',
+    'builtin-terminal-restore-resume',
+    'builtin-terminal-daemon-update',
+    'term-font-size',
+    'term-theme',
+  ]);
+  // Sleeping idle sessions is on by default.
+  const sleep = panel.getByRole('switch', { name: '쉬는 세션 재우기' });
+  await expect(sleep).toBeChecked();
+  await panel.getByLabel('재우기까지').selectOption('60');
+  await sleep.click();
+  await expect(sleep).not.toBeChecked();
+  await expect(panel.locator('[data-setting="builtin-terminal-sleep-minutes"]')).toHaveCount(0);
+  await panel.getByRole('switch', { name: '터미널 창을 다른 창 위에 띄우기' }).click();
+  await panel.getByLabel('재시작 뒤 이어 열기').selectOption('always');
+  await panel.getByRole('switch', { name: '데몬이 다시 켜지면 열려 있던 세션 복원' }).click();
+  await expect(panel.locator('[data-setting="builtin-terminal-restore-resume"]')).toHaveCount(0);
+  await panel.getByRole('switch', { name: '시작할 때 터미널 창 열기' }).click();
+  await panel.getByLabel('터미널로 이동 시').selectOption('window');
+  expect(await page.evaluate(() => (window as any).saved)).toEqual([
+    { builtinTerminalSleepMinutes: 60 },
+    { builtinTerminalSleep: false },
+    { builtinTerminalOnTop: true },
+    { builtinTerminalRestoreResume: 'always' },
+    { builtinTerminalRestoreAfterRestart: false },
+    { builtinTerminalWindow: false },
+    { builtinTerminalOpenIn: 'window' },
+  ]);
+  await panel.screenshot({ path: '.local/term-manager-settings.png' });
+  // Esc closes it; opened again, it reads what was saved.
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await gear.click();
+  await expect(panel.getByRole('switch', { name: '쉬는 세션 재우기' })).not.toBeChecked();
+  // The whole list is one link away.
+  await panel.getByRole('button', { name: '설정에서 모두 보기' }).click();
+  expect(await page.evaluate(() => (window as any).openedSettings)).toBe('builtin');
+  // A press outside closes it; ✕ too.
+  await page.locator('.term-manager-view').click({ position: { x: 20, y: 20 } });
+  await expect(panel).toBeHidden();
+  await gear.click();
+  await panel.getByRole('button', { name: '닫기' }).click();
+  await expect(panel).toBeHidden();
+});
+
+test('⚙ with the built-in terminal off: says so, only the text size and theme', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.evaluate(() => ((window as any).prefs = { builtinTerminal: false }));
+  await page.getByRole('button', { name: '터미널 설정' }).click();
+  const panel = page.getByRole('dialog', { name: '터미널 설정' });
+  await expect(panel).toContainText('내장 터미널이 꺼져 있어요');
+  expect(
+    await panel
+      .locator('[data-setting]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-setting'))),
+  ).toEqual(['term-font-size', 'term-theme']);
 });
 
 // Settings › 터미널 테마: the terminal and the list beside it take one theme together.

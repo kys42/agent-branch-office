@@ -262,7 +262,7 @@ export const settings = {
   terminalDesktopOnly: 'The built-in terminal is in the desktop app.',
   builtinSleep: 'Put idle sessions to sleep',
   builtinSleepHint:
-    "A built-in session left quiet (no output, no typing, no window on it, its conversation neither working nor waiting for you) has its agent ended to free memory, and stays listed as asleep. Opening it continues the same conversation in the same folder. Shells and sessions the office can't continue never sleep.",
+    "A built-in session left quiet (no output, no typing, no window on it, its conversation neither working nor waiting for you) has its agent ended to free memory, and stays listed as asleep. Opening it continues the same conversation in the same folder, and sending to it from a card wakes it and delivers. Shells and sessions the office can't continue never sleep. On by default.",
   builtinSleepMinutes: 'Sleep after',
   builtinSleepMinutesHint: 'How long a session stays quiet before it sleeps.',
   builtinSleepAfter: (minutes: number) =>

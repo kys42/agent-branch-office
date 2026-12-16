@@ -30,6 +30,7 @@ export function previewsTarget(target: TerminalTarget | null | undefined): boole
     !target.queues &&
     !target.desktop &&
     !target.tabOnly &&
+    !target.asleep &&
     !target.remoteOffice
   );
 }

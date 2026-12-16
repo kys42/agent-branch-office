@@ -58,6 +58,14 @@ export const desktop: Messages['desktop'] = {
     codexUnconfirmed:
       'Codex에 전달됐는지 확인하지 못했어요. 다시 보내기 전에 Codex 화면을 확인해 주세요.',
     noTarget: '지금 보낼 수 있는 Orca·tmux 터미널이나 Codex 세션을 찾지 못했어요.',
+    wokeAndSent: (sent) => `깨워서 보냈어요 · ${sent}`,
+    wakeHidden:
+      '잠든 세션이에요. 화면 내용을 숨기는 동안에는 깨우지 않아 보내지 않았어요. 쓴 글은 그대로 있어요.',
+    wakeOff:
+      '내장 터미널에서 잠든 세션인데 내장 터미널이 꺼져 있어요. 설정 › 터미널에서 켜면 깨울 수 있어요. 보내지 않았고 쓴 글은 그대로 있어요.',
+    wakeNotReady:
+      '깨웠지만 입력을 받을 준비가 제때 되지 않아 보내지 않았어요. 쓴 글은 그대로 있으니 잠시 뒤 다시 보내 주세요.',
+    wakeFailed: (reason) => `깨우지 못해 보내지 않았어요: ${reason} 쓴 글은 그대로 있어요.`,
     background: (command) =>
       `백그라운드에서 도는 Claude 세션이라 보여 주는 터미널을 확인하지 못했어요. 터미널에서 ${command}로 연 뒤 보내 주세요.`,
     parked: (job) =>

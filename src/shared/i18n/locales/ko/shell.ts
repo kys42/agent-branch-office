@@ -89,6 +89,11 @@ export const shell: Messages['shell'] = {
     group: (name, count) => `${name}: 세션 ${count}개`,
     keys: '⌘1–9 선택 · ⌘⇧[ ] 이동 · ⌘W 닫기',
     close: '닫기 (세션은 계속 실행돼요)',
+    settings: '터미널 설정',
+    settingsTitle: '내장 터미널 설정을 여기서 바로 바꿔요',
+    settingsLoading: '설정을 읽는 중…',
+    settingsOff: '내장 터미널이 꺼져 있어요. 설정 › 터미널에서 켤 수 있어요.',
+    settingsAll: '설정에서 모두 보기',
   },
   managerAdd: {
     add: '새 세션',

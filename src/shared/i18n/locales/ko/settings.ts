@@ -253,7 +253,7 @@ export const settings: Messages['settings'] = {
   terminalDesktopOnly: '내장 터미널은 데스크톱 앱에서 쓸 수 있어요.',
   builtinSleep: '쉬는 세션 재우기',
   builtinSleepHint:
-    '출력도 입력도 없고, 창으로 보고 있지 않고, 대화가 일하거나 답을 기다리지 않는 내장 터미널 세션은 에이전트를 끝내 메모리를 돌려주고 목록에 ‘잠듦’으로 남겨요. 열면 같은 폴더에서 같은 대화를 이어서 띄워요. 셸이나 사무실이 이어서 열 수 없는 세션은 재우지 않아요.',
+    '출력도 입력도 없고, 창으로 보고 있지 않고, 대화가 일하거나 답을 기다리지 않는 내장 터미널 세션은 에이전트를 끝내 메모리를 돌려주고 목록에 ‘잠듦’으로 남겨요. 열면 같은 폴더에서 같은 대화를 이어서 띄우고, 카드에서 글을 보내면 깨워서 전달해요. 셸이나 사무실이 이어서 열 수 없는 세션은 재우지 않아요. 기본으로 켜져 있어요.',
   builtinSleepMinutes: '재우기까지',
   builtinSleepMinutesHint: '세션이 이만큼 조용하면 재워요.',
   builtinSleepAfter: (minutes) => (minutes >= 60 ? `${minutes / 60}시간` : `${minutes}분`),
