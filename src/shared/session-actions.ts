@@ -3,7 +3,7 @@ import type { Session, TerminalTarget } from './types';
 import type { CardTab } from './card-handoff';
 import { cardOwnWindow, cardWindowToggle, nextCardPin, type CardPin } from './card-windows';
 import type { RenameBlock } from './session-rename';
-import { antigravityReadOnly, runsInTerminal } from './antigravity';
+import { antigravityReadOnly, forksConversation, runsInTerminal } from './antigravity';
 import { paletteNorm } from './palette';
 import { focusLocation, focusName } from './terminal-target';
 import { projectVeilIds, veilToggle, type OfficeModel } from './office-model';
@@ -29,7 +29,9 @@ export const SESSION_ACTION_GROUPS: readonly SessionActionGroup[] = [
 
 export type SessionActionId =
   | 'resume'
+  | 'wake'
   | 'jump'
+  | 'shell'
   | 'continue'
   | 'fork'
   | 'expand'
@@ -130,6 +132,34 @@ export function cardTabs(s: Pick<Session, 'remote'>, outputs: boolean): CardTab[
   );
 }
 
+/**
+ * Whether a remote office's Codex chat that cannot be reached here is woken on the office that
+ * exported it (the card's wake button in place of its resume button): a root or fork of an
+ * interactive conversation, sending on, the screen shown.
+ */
+export function remoteWakes(
+  s: Session,
+  o: {
+    locatable: boolean;
+    sendOn: boolean;
+    privacy: boolean;
+    remoteLaunch: boolean;
+    target: TerminalTarget | null | undefined;
+  },
+) {
+  return (
+    !!s.remote &&
+    o.locatable &&
+    o.sendOn &&
+    !o.privacy &&
+    o.remoteLaunch &&
+    s.provider === 'codex' &&
+    ['root', 'fork'].includes(s.relation?.kind ?? 'root') &&
+    ['unknown', 'interactive'].includes(s.origin?.kind ?? 'unknown') &&
+    (!o.target?.canSend || !!o.target.codexRemote)
+  );
+}
+
 /** What the session's view knows, and what the window it is drawn in can do. */
 export interface SessionActionFacts {
   session: Session;
@@ -171,6 +201,12 @@ export interface SessionActionFacts {
     card?: { pin: CardPin; positionRemembered?: boolean; position?: boolean };
     /** The built-in terminal can end the agent it runs (main asks first). */
     end?: boolean;
+    /** A remote office's Codex conversation can be woken there (`remoteWakes`). */
+    wake?: boolean;
+    /** A shell in its folder (the mini terminal) can open here. */
+    shell?: boolean;
+    /** A handoff packet is being gathered now. */
+    handoffBusy?: boolean;
   };
 }
 
@@ -191,22 +227,24 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
   const readOnly = s.provider === 'antigravity' && antigravityReadOnly(s.nativeId ?? '');
   const personal = remoteOff(t, s);
 
-  // Open, go, continue.
-  add({
-    id: 'resume',
-    group: 'go',
-    label: resumeLabel(t, f.resume, f.target),
-    keywords: k.resume,
-    off: f.demo
-      ? off.demo
-      : s.remote
-        ? off.remote
-        : f.resume === 'sheet' && f.privacy
-          ? off.privacy
-          : f.resume === 'copy' && readOnly
-            ? off.readOnly
-            : null,
-  });
+  // Open, go, continue. A remote Codex chat that can be woken there offers that instead.
+  if (f.offers.wake) add({ id: 'wake', group: 'go', label: t.tmux.wake, keywords: k.resume });
+  else
+    add({
+      id: 'resume',
+      group: 'go',
+      label: resumeLabel(t, f.resume, f.target),
+      keywords: k.resume,
+      off: f.demo
+        ? off.demo
+        : s.remote
+          ? off.remote
+          : f.resume === 'sheet' && f.privacy
+            ? off.privacy
+            : f.resume === 'copy' && readOnly
+              ? off.readOnly
+              : null,
+    });
   // Codex's app opens it; its terminal can still be brought forward on its own.
   if (f.resume === 'codex-app' && canJumpTo(f.target, { jump: !!f.offers.jump, demo: f.demo }))
     add({
@@ -225,14 +263,23 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
         keywords: k.resume,
         off: f.privacy && off.privacy,
       });
+    if (forksConversation(s))
+      add({
+        id: 'fork',
+        group: 'go',
+        label: t.launchSheet.cardFork,
+        keywords: k.fork,
+        off: f.privacy && off.privacy,
+      });
+  }
+  if (f.offers.shell)
     add({
-      id: 'fork',
+      id: 'shell',
       group: 'go',
-      label: t.launchSheet.cardFork,
-      keywords: k.fork,
+      label: t.shell.openHidden,
+      keywords: k.shell,
       off: f.privacy && off.privacy,
     });
-  }
   if (f.offers.expand)
     add({ id: 'expand', group: 'go', label: t.inspector.expand, keywords: k.expand });
   if (f.offers.brief)
@@ -349,7 +396,7 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
     group: 'copy',
     label: t.inspector.packHandoff,
     keywords: k.handoff,
-    off: personal ?? (f.privacy && off.privacy),
+    off: personal ?? (f.privacy ? off.privacy : f.offers.handoffBusy && t.inspector.gathering),
   });
   // The command itself, unless the main button already copies it or opens Codex's app instead.
   if (runsInTerminal(s) && f.resume !== 'copy' && f.resume !== 'codex-app')

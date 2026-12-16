@@ -42,6 +42,7 @@ export const sessionActions: Messages['sessionActions'] = {
       notes: '탭 기억 메모 북마크 notes',
       outputs: '탭 산출물 파일 outputs',
     },
+    shell: '셸 미니 터미널 폴더 shell',
     reveal: '원본 파일 폴더 finder',
     veil: '가리기 숨기기 숨김 다시 보기 hide',
     pin: '고정 핀 pin',

@@ -56,3 +56,6 @@ export const agyResumeCommand = (nativeId: string): string | null =>
  * (desktop/composer/antigravity.ts), so a hand-over, which is never one line, is not offered.
  */
 export const takesManyLines = (s: { provider: string }) => s.provider !== 'antigravity';
+
+/** Whether a conversation can be forked from the office: agy has no fork (desktop/launch/agents.ts). */
+export const forksConversation = (s: { provider: string }) => s.provider !== 'antigravity';

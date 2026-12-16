@@ -7,6 +7,7 @@ import {
   canJumpTo,
   filterSessionActions,
   firstRunnable,
+  remoteWakes,
   resumeKind,
   resumeLabel,
   sessionActions,
@@ -211,6 +212,45 @@ test('the main button continues per agent and place, and the menu says the same'
   // Nothing to go to: the main button opens the sheet, so 'continue' is not listed twice.
   assert.ok(!ids(facts({ resume: 'sheet', target: null })).includes('continue'));
   assert.ok(ids(facts({ resume: 'orca', target: null })).includes('continue'));
+});
+
+test('agent and place decide fork, wake, the folder shell and a handoff under way', () => {
+  // agy has no fork; its resume still opens the sheet.
+  const agy = facts({ session: make('g', { provider: 'antigravity', nativeId: 'abc' }) });
+  assert.ok(!ids(agy).includes('fork'));
+  assert.ok(ids(facts()).includes('fork'));
+  // A remote Codex chat that can be woken offers the wake in place of resume.
+  const wake = facts({ offers: { ...facts().offers, wake: true } });
+  assert.ok(ids(wake).includes('wake') && !ids(wake).includes('resume'));
+  assert.equal(find(wake, 'wake')?.label, ko.tmux.wake);
+  assert.ok(
+    remoteWakes(make('r', { provider: 'codex', remote: { label: 'x' } as never }), {
+      locatable: true,
+      sendOn: true,
+      privacy: false,
+      remoteLaunch: true,
+      target: null,
+    }),
+  );
+  assert.ok(
+    !remoteWakes(make('r', { provider: 'claude', remote: { label: 'x' } as never }), {
+      locatable: true,
+      sendOn: true,
+      privacy: false,
+      remoteLaunch: true,
+      target: null,
+    }),
+  );
+  // The folder's shell, off while the screen is hidden.
+  const shell = facts({ offers: { ...facts().offers, shell: true } });
+  assert.equal(find(shell, 'shell')?.label, ko.shell.openHidden);
+  assert.equal(find({ ...shell, privacy: true }, 'shell')?.off, ko.sessionActions.off.privacy);
+  assert.ok(!ids(facts()).includes('shell'));
+  // A handoff being gathered is not started twice.
+  assert.equal(
+    find(facts({ offers: { ...facts().offers, handoffBusy: true } }), 'handoff')?.off,
+    ko.inspector.gathering,
+  );
 });
 
 test('a desk offers its terminal only where the desktop app can bring one forward', () => {

@@ -19,8 +19,10 @@ import {
   Pencil,
   Pin,
   Power,
+  RotateCcw,
   Search,
   Sparkles,
+  SquareTerminal,
   Terminal,
   type LucideIcon,
 } from 'lucide-react';
@@ -36,6 +38,8 @@ import {
 
 const ICONS: Partial<Record<SessionActionId, LucideIcon>> = {
   resume: Terminal,
+  wake: RotateCcw,
+  shell: SquareTerminal,
   jump: Terminal,
   continue: Terminal,
   fork: GitFork,

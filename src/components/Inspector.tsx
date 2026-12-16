@@ -89,6 +89,7 @@ import { CardMenu } from './CardMenu';
 import { SessionActionsMenu } from './SessionActionsMenu';
 import {
   cardTabs,
+  remoteWakes,
   resumeKind,
   resumeLabel as resumeWords,
   sessionActions,
@@ -96,6 +97,9 @@ import {
   type SessionActionId,
 } from '../shared/session-actions';
 import { useBriefPanel } from '../lib/useBriefPanel';
+import { forksConversation } from '../shared/antigravity';
+import { canOpenMiniShell, openMiniShell } from '../lib/miniShell';
+import { canOpenShell } from '../shared/mini-shell';
 import { briefSettings } from '../shared/brief';
 import { presentSession, PHASE_LABELS } from '../shared/presentation';
 import { zoneLabel } from '../shared/zones';
@@ -478,6 +482,7 @@ export function Inspector({
     }
   };
   const handoff = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       const result = demo
@@ -1051,6 +1056,14 @@ export function Inspector({
     false,
   );
   const ownVeil = onVeil ? veil : undefined;
+  // A remote Codex chat that cannot be reached is woken on the office that exported it.
+  const wakes = remoteWakes(s, {
+    locatable,
+    sendOn: terminalSend,
+    privacy,
+    remoteLaunch: !!api.remoteLaunch,
+    target: live,
+  });
   const actions = sessionActions(t, {
     session: s,
     privacy,
@@ -1077,6 +1090,9 @@ export function Inspector({
           }
         : undefined,
       end: !!api.builtinTerminals && !demo,
+      wake: wakes,
+      shell: canOpenMiniShell() && !demo && canOpenShell(s),
+      handoffBusy: busy,
     },
   });
   /** The built-in terminal's session this run's agent is in, ended after main asks. */
@@ -1106,6 +1122,13 @@ export function Inspector({
     switch (id) {
       case 'resume':
         return void resume();
+      case 'wake':
+        // The card's own wake button: it asks where, beside the other card actions.
+        return panelRef.current
+          ?.querySelector<HTMLButtonElement>('.card-actions [data-remote-wake]')
+          ?.click();
+      case 'shell':
+        return void openMiniShell({ id: s.id, cwd: s.cwd! }).catch(fail);
       case 'jump':
         return void jumpOrCopy(s.id, notify).catch(fail);
       case 'continue':
@@ -1171,7 +1194,8 @@ export function Inspector({
   /** The chat box the keys go back to once the menu closes (else the menu's button). */
   const composerBox = () => {
     const box = panelRef.current?.querySelector<HTMLTextAreaElement>('.card-composer textarea');
-    return box && !box.disabled ? box : null;
+    // Not while bubbles are picked (the bar takes its place and the box is out of sight).
+    return box && !box.disabled && box.getClientRects().length > 0 ? box : null;
   };
   const calling = state === 'attention';
   // Who picked bubbles can go to: another office colleague whose card has a chat box.
@@ -1496,15 +1520,7 @@ export function Inspector({
           <div className="card-actions">
             {/* A remote Codex chat that cannot be reached can be woken on the office that exported
                 it; any other remote colleague keeps the disabled resume button (no local launch). */}
-            {s.remote &&
-            locatable &&
-            terminalSend &&
-            !privacy &&
-            api.remoteLaunch &&
-            s.provider === 'codex' &&
-            ['root', 'fork'].includes(s.relation?.kind ?? 'root') &&
-            ['unknown', 'interactive'].includes(s.origin?.kind ?? 'unknown') &&
-            (!live?.canSend || live.codexRemote) ? (
+            {wakes ? (
               <RemoteWake key={s.id} id={s.id} notify={notify} refresh={refreshTargets} />
             ) : (
               <button
@@ -1540,7 +1556,7 @@ export function Inspector({
                 {t.launchSheet.cardContinue}
               </button>
             )}
-            {canLaunch && (
+            {canLaunch && forksConversation(s) && (
               <button
                 className="card-action"
                 data-solid

@@ -44,6 +44,7 @@ export const sessionActions = {
       notes: 'tab notes memo memory bookmarks',
       outputs: 'tab outputs files',
     },
+    shell: 'shell terminal folder mini',
     reveal: 'file finder source folder',
     veil: 'hide hidden conceal show again',
     pin: 'pin keep',

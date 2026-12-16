@@ -87,7 +87,13 @@ export function RemoteWake({
           </button>
         </>
       ) : (
-        <button className="card-action" data-solid disabled={busy} onClick={() => void act()}>
+        <button
+          className="card-action"
+          data-solid
+          data-remote-wake
+          disabled={busy}
+          onClick={() => void act()}
+        >
           <RotateCcw size={13} />
           {busy ? t.loading : t.wake}
         </button>
