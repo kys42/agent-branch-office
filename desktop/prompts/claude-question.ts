@@ -46,8 +46,58 @@ type QRequest = Extract<InputRequest, { kind: 'question' }>;
 
 /** Agent text as drawn: markdown marks, gutters and spacing never decide a match. */
 export const squash = (text: string) => drawn(text.replace(/[*_`#>|~│]/g, ''));
-/** Only spacing and gutters out: answers compared character for character. */
+/** Only spacing and gutters out: question texts and headers found on screen. */
 const bare = (text: string) => drawn(text.replace(/│/g, ''));
+
+/** As drawn: NFC, characters that take no cell left out. Spaces and everything else kept. */
+const cellText = (text: string) =>
+  text.normalize('NFC').replace(/[\u200b-\u200d\u2060\ufe0e\ufe0f]/g, '');
+
+/**
+ * Lines of the screen as one text to compare answers and labels with: each line's own text
+ * (indentation and line ends are layout), `\n` where the renderer broke the line.
+ */
+export const screenText = (lines: readonly string[]) =>
+  lines
+    .map((line) => cellText(line).trim())
+    .filter(Boolean)
+    .join('\n');
+
+/**
+ * Walks `want` along the screen text from `from`: every character the same, spaces included,
+ * except where the line breaks (`\n`): the renderer wraps at spaces and drops them there, or cuts
+ * a word, so a break stands for the spaces of `want` at that point, or none. Returns how far
+ * both got: [screen index, want index].
+ */
+function walk(text: string, want: string, from = 0): [number, number] {
+  const w = cellText(want);
+  let ti = from;
+  let wi = 0;
+  while (ti < text.length && wi < w.length) {
+    if (text[ti] === '\n') {
+      ti++;
+      while (w[wi] === ' ') wi++;
+      continue;
+    }
+    if (text[ti] !== w[wi]) break;
+    ti++;
+    wi++;
+  }
+  return [ti, wi === w.length ? -1 : wi];
+}
+
+/** Where `want` ends on the screen text when it is drawn there from `from`, else -1. */
+const through = (text: string, want: string, from = 0) => {
+  const [ti, left] = walk(text, want, from);
+  return left === -1 ? ti : -1;
+};
+
+/** The screen text (from `from` to its end) is exactly `want`, wrapped or not. */
+export const showsExactly = (text: string, want: string, from = 0) =>
+  through(text, want, from) === text.length;
+
+/** The screen text is the start of `want` (all of it drawn there, `want` going on). */
+const startsWant = (text: string, want: string) => walk(text, want)[0] === text.length;
 
 /** A form's keyboard hints (wrapped onto two lines in a narrow pane, any case). */
 const FOOTER =
@@ -275,9 +325,12 @@ export const answeredTabs = (form: QuestionForm, r: QRequest) =>
  * `Ready to submit your answers?`. Null when the review is not this request's or not all of it
  * shows (its top cut off).
  */
-export function reviewEntries(form: QuestionForm, r: QRequest): (string | null)[] | null {
+export function reviewEntries(form: QuestionForm, r: QRequest): ReviewEntries | null {
   if (!form.review || form.cutTop) return null;
-  const lines = form.above.filter((line) => line.trim());
+  // A long question sits in a gutter (` │ `): layout, as the indentation is.
+  const lines = form.above
+    .filter((line) => line.trim())
+    .map((line) => line.replace(/^(\s*)│ ?/, '$1  '));
   const indent = (line: string) => line.length - line.trimStart().length;
   // The tab bar: the first lines (it may wrap), exactly this request's and nothing after it.
   const bar = [...lines.keys()].find(
@@ -290,17 +343,18 @@ export function reviewEntries(form: QuestionForm, r: QRequest): (string | null)[
     // 2.1.348: one entry per question in order, each starting its own line at the entries'
     // column with its header; a line further in wraps the entry above it.
     const col = indent(body[0]);
-    const entries: string[] = [];
+    const entries: string[][] = [];
     for (const line of body) {
       if (indent(line) > col && entries.length) {
-        entries[entries.length - 1] += bare(line);
+        entries[entries.length - 1].push(line);
         continue;
       }
       const tag = headers[entries.length];
       if (indent(line) !== col || !tag || !bare(line).startsWith(tag)) return null;
-      entries.push(bare(line).slice(tag.length));
+      entries.push([afterCells(line.trimStart(), tag.length)]);
     }
-    return entries.length === headers.length ? entries : null;
+    if (entries.length !== headers.length) return null;
+    return { layout: 'tabs', entries: entries.map(screenText) };
   }
   // 2.1.296: `Review your answers` (and a warning), then `● question` / `→ answer` blocks (the
   // answered ones, in order), then `Ready to submit your answers?`.
@@ -317,14 +371,35 @@ export function reviewEntries(form: QuestionForm, r: QRequest): (string | null)[
     while (at < end && !words[at].startsWith('→') && !words[at].startsWith('●'))
       question += words[at++];
     if (at >= end || !words[at].startsWith('→')) return null;
-    let answer = words[at++].slice(1);
-    while (at < end && !words[at].startsWith('●')) answer += words[at++];
+    const answer = [body[at++].trimStart().slice(1)];
+    while (at < end && !words[at].startsWith('●')) answer.push(body[at++]);
     const i = r.questions.findIndex((q, k) => k >= qi && bare(q.question) === question);
     if (i < 0) return null;
-    entries[i] = answer;
+    entries[i] = screenText(answer);
     qi = i + 1;
   }
-  return entries;
+  return { layout: 'list', entries };
+}
+
+/**
+ * A review's entries, each as drawn (`screenText`), by question; null where not listed. `tabs`:
+ * 2.1.348's `header: answer` lines; `list`: 2.1.296's `● question` / `→ answer` blocks.
+ */
+export interface ReviewEntries {
+  layout: 'tabs' | 'list';
+  entries: (string | null)[];
+}
+
+/** What follows the first `n` non-space characters of `line` (a header and its colon). */
+function afterCells(line: string, n: number): string {
+  let seen = 0;
+  let i = 0;
+  for (const char of line) {
+    if (seen === n) break;
+    if (!/\s/.test(char) && char !== '│') seen++;
+    i += char.length;
+  }
+  return line.slice(i).trim();
 }
 
 /** The form's review lists this request (its tab bar, and every entry under it readable). */
@@ -370,28 +445,41 @@ export function expectedAnswers(r: QRequest, answers: QuestionAnswer[]): string[
   });
 }
 
+/** Where `want` ends in `text` written from `from`, character for character, else -1. */
+const written = (text: string, want: string, from = 0) =>
+  text.startsWith(want, from) ? from + want.length : -1;
+
 /**
- * `text` is exactly these items joined by `sep`, each once, in any order (a set: none missing,
- * none extra). Each item may be drawn in more than one way (`forms`).
+ * `text` from `from` is exactly these items joined by `sep`, each once, in any order (a set: none
+ * missing, none extra). `match`: as written (records) or as drawn (`through`, the screen).
  */
-function joinsExactly(text: string, items: string[][], sep: string): boolean {
-  if (!items.length) return text === '';
-  return items.some((forms, i) =>
-    forms.some((f) => {
-      if (!text.startsWith(f)) return false;
-      const rest = text.slice(f.length);
-      const others = [...items.slice(0, i), ...items.slice(i + 1)];
-      if (!others.length) return rest === '';
-      return rest.startsWith(sep) && joinsExactly(rest.slice(sep.length), others, sep);
-    }),
-  );
+function joinsExactly(
+  text: string,
+  items: string[],
+  sep: string,
+  match: (text: string, want: string, from: number) => number = written,
+  from = 0,
+): boolean {
+  if (!items.length) return from === text.length;
+  return items.some((item, i) => {
+    const end = match(text, item, from);
+    if (end < 0) return false;
+    const others = [...items.slice(0, i), ...items.slice(i + 1)];
+    if (!others.length) return end === text.length;
+    const next = match(text, sep, end);
+    return next >= 0 && joinsExactly(text, others, sep, match, next);
+  });
 }
 
-/** A review entry (spacing out) shows exactly this answer: one label or words, or the set picked. */
-function entryShows(entry: string, want: string[]): boolean {
-  // 2.1.296 quotes a label holding `, ` or `"` as JSON.
-  const forms = want.map((label) => [...new Set([bare(label), bare(JSON.stringify(label))])]);
-  return joinsExactly(entry, forms, ',');
+/**
+ * A review entry shows exactly this answer, in the one way its renderer draws it: words and
+ * labels as written; the picks of a multi-select question joined by `, `, and on 2.1.296's list
+ * (only there) a label holding `, ` or `"` quoted as JSON.
+ */
+function entryShows(entry: string, want: string[], quoted: boolean): boolean {
+  const drawnAs = (label: string) =>
+    quoted && (label.includes(', ') || label.includes('"')) ? JSON.stringify(label) : label;
+  return joinsExactly(entry, want.map(drawnAs), ', ', through);
 }
 
 /**
@@ -415,14 +503,7 @@ export function recordedAnswers(
   const want = expectedAnswers(own, answers);
   return own.questions.every((q, qi) => {
     const value = map[q.question];
-    return (
-      typeof value === 'string' &&
-      joinsExactly(
-        value,
-        want[qi].map((w) => [w]),
-        ', ',
-      )
-    );
+    return typeof value === 'string' && joinsExactly(value, want[qi], ', ');
   });
 }
 
@@ -430,11 +511,11 @@ export function recordedAnswers(
  * The request with the call's own question texts and labels (`input.questions` as written), or
  * null when the input does not have the request's shape (questions and options, in order).
  */
-function asWritten(input: unknown, r: QRequest): QRequest | null {
+export function asWritten(input: unknown, r: QRequest): QRequest | null {
   const qs = (input as { questions?: unknown } | null)?.questions;
   if (!Array.isArray(qs) || qs.length !== r.questions.length) return null;
   const questions = r.questions.map((q, qi) => {
-    const raw = qs[qi] as { question?: unknown; options?: unknown } | null;
+    const raw = qs[qi] as { question?: unknown; header?: unknown; options?: unknown } | null;
     const options = raw?.options;
     if (
       typeof raw?.question !== 'string' ||
@@ -447,6 +528,7 @@ function asWritten(input: unknown, r: QRequest): QRequest | null {
     return {
       ...q,
       question: raw.question,
+      ...(typeof raw.header === 'string' ? { header: raw.header } : {}),
       options: q.options.map((o, oi) => ({ ...o, label: labels[oi] as string })),
     };
   });
@@ -567,30 +649,31 @@ const cursorOn = (form: QuestionForm, n: number) => !!rowOf(form, n)?.cursor;
 const isChat = (row?: FormRow) => !!row && squash(row.text) === 'Chataboutthis';
 
 /**
- * How a row shows this label: `whole` (its first line and the lines that wrap on, a description
- * may follow), `cut` exactly the part before a `…` (the rest not drawn), or null: not this label.
+ * How a row shows this label, spaces and all: `whole` (its first line and the lines that wrap on,
+ * a description may follow), `cut` the part before a `…` (the rest not drawn), with the lines
+ * read; null: not this label.
  */
-function labelOn(row: FormRow, label: string): { cut: string | null } | null {
-  const want = bare(label);
-  let shown = bare(row.text);
-  for (let k = 0; ; k++) {
-    if (shown === want) return { cut: null };
-    const head = shown.slice(0, -1);
-    if (shown.length > 1 && shown.endsWith('…') && want.startsWith(head)) return { cut: head };
-    if (k >= row.below.length || !want.startsWith(shown)) return null;
-    shown += bare(row.below[k]);
+function labelOn(row: FormRow, label: string): { cut: boolean; text: string } | null {
+  for (let k = 0; k <= row.below.length; k++) {
+    const text = screenText([row.text, ...row.below.slice(0, k)]);
+    if (showsExactly(text, label)) return { cut: false, text };
+    if (text.length > 1 && text.endsWith('…') && startsWant(text.slice(0, -1), label))
+      return { cut: true, text };
   }
+  return null;
 }
 
 /**
- * Row `i` shows option `i`'s label and no other: whole, or cut where what is left fits that
- * label only (`Deploy to…` beside `Deploy to staging` and `Deploy to prod` tells nothing).
+ * Row `i` shows option `i`'s label and no other: what it shows (whole, or the part left of a
+ * cut) fits no other option's label (`Deploy to…` beside `Deploy to staging` and `Deploy to
+ * prod`, or `Build` / `ID` wrapped beside `Build ID` and `BuildID`, tell nothing).
  */
 export function labelShown(row: FormRow, labels: readonly string[], i: number): boolean {
   const on = labelOn(row, labels[i]);
   if (!on) return false;
-  const cut = on.cut;
-  return cut === null || labels.every((label, j) => j === i || !bare(label).startsWith(cut));
+  const fits = (label: string) =>
+    on.cut ? startsWant(on.text.slice(0, -1), label) : showsExactly(on.text, label);
+  return labels.every((label, j) => j === i || !fits(label));
 }
 
 /**
@@ -622,7 +705,7 @@ function textRowIs(form: QuestionForm, q: RequestQuestion, want: TextRow): boole
   if (!row) return false;
   if (want === 'idle') return !row.cursor && typeHint(row.text) && !row.below.length;
   if (want === 'placeholder') return row.cursor && typeHint(row.text) && !row.below.length;
-  return row.cursor && bare([row.text, ...row.below].join('')) === bare(want.words);
+  return row.cursor && showsExactly(screenText([row.text, ...row.below]), want.words);
 }
 
 /** Exactly the picked rows ticked: none missing, none other (the text row included). */
@@ -665,12 +748,18 @@ async function submitReview(s: Steps, r: QRequest, answers: QuestionAnswer[]) {
   const isReview = (seen: Seen) => (seen.kind === 'form' && seen.form.review ? seen.form : null);
   const review = await s.until(isReview);
   // Whole: every question's whole answer under its own entry, nothing missing or extra.
-  const entries = reviewEntries(review, r);
-  if (!entries || entries.some((entry, qi) => entry === null || !entryShows(entry, want[qi])))
+  const shown = reviewEntries(review, r);
+  const entries = shown?.entries;
+  const quoted = (qi: number) =>
+    shown?.layout === 'list' && r.questions[qi].multiSelect && 'options' in answers[qi];
+  if (
+    !entries ||
+    entries.some((entry, qi) => entry === null || !entryShows(entry, want[qi], quoted(qi)))
+  )
     throw new Stop('unverified');
   await s.press(digit(review.rows[0].number), (seen) => {
     const again = isReview(seen);
-    return again && JSON.stringify(reviewEntries(again, r)) === JSON.stringify(entries);
+    return again && JSON.stringify(reviewEntries(again, r)?.entries) === JSON.stringify(entries);
   });
 }
 
@@ -701,19 +790,21 @@ async function moveOn(s: Steps, r: QRequest, answers: QuestionAnswer[], qi: numb
 /**
  * After the last answer: several questions show their review (checked, then submitted). A lone
  * question goes to Claude at once, or (2.1.296 after `Submit`, or a form that draws one) through
- * its review: gone only once nothing of the form shows for GONE_READS reads in a row (a frame
- * mid-redraw, or unreadable, is one read); a review that comes meanwhile is checked and submitted.
+ * its review: gone only once GONE_READS screens in a row are read without it (a frame mid-redraw
+ * is one; a screen not read breaks the run, and reading none ends `unverified`); a review that
+ * comes meanwhile is checked and submitted.
  */
 async function afterLast(s: Steps, r: QRequest, answers: QuestionAnswer[]) {
   const lone = r.questions.length === 1;
   let gone = 0;
   const next = await s.until((seen) => {
-    if (seen.kind !== 'form') {
+    // Only a screen read without the form counts; one not read says nothing (and ends the run).
+    if (seen.kind === 'gone') {
       gone++;
       return lone && gone >= GONE_READS ? 'done' : null;
     }
     gone = 0;
-    return seen.form.review ? 'review' : null;
+    return seen.kind === 'form' && seen.form.review ? 'review' : null;
   });
   if (next === 'review') await submitReview(s, r, answers);
 }

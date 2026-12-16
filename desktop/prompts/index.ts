@@ -28,6 +28,8 @@ export {
   recordedAnswers,
   reviewEntries,
   reviewShows,
+  screenText,
+  showsExactly,
   sendableText,
   shownQuestion,
   squash,

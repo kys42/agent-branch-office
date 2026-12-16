@@ -12,6 +12,8 @@ import {
   formShows,
   labelShown,
   questionShown,
+  screenText,
+  showsExactly,
   recordIn,
   recordedAnswers,
   reviewEntries,
@@ -110,6 +112,7 @@ const ONE = {
   questions: [{ ...DEPLOY, options: DEPLOY.options.slice(0, 2) }],
 };
 const ONE_MULTI = { questions: [CHECKS] };
+const ALL = [{ options: [1] }, { options: [0] }, { options: [0] }, { options: [0] }];
 const request = (input: { questions: unknown[] }) =>
   inputRequest('AskUserQuestion', input) as Extract<InputRequest, { kind: 'question' }>;
 const asForm = (d: unknown) => d as Extract<Dialog, { kind: 'question' | 'review' }>;
@@ -1044,7 +1047,13 @@ test('Not waiting, or an option that does not exist: nothing is pressed', async 
 });
 
 test('After the last key: an unreadable screen or a lagging record is said honestly', async () => {
-  const blind = await answer(ONE, [{ options: [0] }], () => {}, {
+  // A lone question: screens not read are no sign it went (it may still bring a review).
+  const lone = await answer(ONE, [{ options: [0] }], () => {}, {
+    unreadable: (form) => form.closed,
+  });
+  assert.match(message(lone.result), /제대로 반영되지 않아/);
+  // After the review's Submit (the last key): sent, but not seen to close.
+  const blind = await answer(FOUR, ALL, () => {}, {
     unreadable: (form) => form.closed,
   });
   assert.deepEqual(blind.result, {
@@ -1163,8 +1172,6 @@ test('Chat about this is never offered; an option labelled so is an option', () 
   });
   assert.equal(questionShown(named, asOption), 0);
 });
-
-const ALL = [{ options: [1] }, { options: [0] }, { options: [0] }, { options: [0] }];
 
 test('After the last pick: a frame without the form is waited out; the review never seen stops', async () => {
   // A redraw caught midway right after the last pick: not taken as sent, the review still comes.
@@ -1612,7 +1619,7 @@ test('A lone multi-select question whose Submit brings the review (2.1.296): che
   });
   const b6 = asForm(parseDialog(styled('b6-after-submit-enter')));
   assert.equal(b6.review, true);
-  assert.deepEqual(reviewEntries(b6, fruit), ['Apple,Cherry']);
+  assert.deepEqual(reviewEntries(b6, fruit), { layout: 'list', entries: ['Apple, Cherry'] });
   // End to end: ticks, →, Enter on Submit, then the review's 1.
   const r = await answer(ONE_MULTI, [{ options: [1, 2] }], (f) => {
     f.loneReview = true;
@@ -1629,4 +1636,76 @@ test('A lone multi-select question whose Submit brings the review (2.1.296): che
   });
   assert.match(message(other.result), /제대로 반영되지 않아/);
   assert.equal(other.form.closed, false);
+});
+
+// ── PR #531 review, round 5: spaces and characters kept; only line breaks and gutters are layout ──
+
+test('Typed words read back with their spaces and characters: only where the line breaks may differ', async () => {
+  assert.ok(showsExactly(screenText(['a b']), 'a b'));
+  assert.ok(showsExactly(screenText(['a', '   b']), 'a b'));
+  assert.ok(showsExactly(screenText(['ab', '   cd']), 'abcd'));
+  assert.ok(!showsExactly(screenText(['ab']), 'a b'));
+  assert.ok(!showsExactly(screenText(['a b']), 'ab'));
+  assert.ok(!showsExactly(screenText(['a│b']), 'ab'));
+  assert.ok(!showsExactly(screenText(['a  b']), 'a b'));
+  // End to end: the row shows the words with a space lost, or a bar in it: no Enter.
+  for (const [words, shown] of [
+    ['a b', 'ab'],
+    ['ab', 'a│b'],
+  ]) {
+    const r = await answer(ONE, [{ other: words }], (f) => {
+      f.onKey = (x) => {
+        if (x.keys.at(-1)?.startsWith('type:')) x.typed[0] = shown;
+      };
+    });
+    assert.match(message(r.result), /제대로 반영되지 않아/, words);
+    assert.ok(!typedKeys(r.form).includes('Enter'), words);
+    assert.equal(r.form.closed, false);
+  }
+});
+
+test('The review shows each answer one way only: `Yes` is not `"Yes"`', async () => {
+  const confirm: Question = {
+    header: '확인',
+    multiSelect: false,
+    question: '이대로 진행할까요?',
+    options: [{ label: 'Yes' }, { label: '"Yes"' }],
+  };
+  const input = { questions: [confirm, CHANNEL] };
+  const ok = await answer(input, [{ options: [1] }, { options: [0] }]);
+  assert.match(message(ok.result), /에서 답했어요/);
+  // Picked `Yes`, the review lists `"Yes"` (changed meanwhile): not submitted.
+  const other = await answer(input, [{ options: [0] }, { options: [0] }], (f) => {
+    f.onKey = (x) => {
+      if (x.current === -1) x.picked[0] = 1;
+    };
+  });
+  assert.match(message(other.result), /제대로 반영되지 않아/);
+  assert.equal(other.form.closed, false);
+});
+
+test('Labels told apart by their spaces too: `Build ID` is not `BuildID`, unless a line break hides it', async () => {
+  const row = (text: string, below: string[] = []) => ({ number: 1, cursor: false, text, below });
+  const ids = ['Build ID', 'BuildID'];
+  assert.ok(labelShown(row('Build ID'), ids, 0));
+  assert.ok(!labelShown(row('Build ID'), ids, 1));
+  assert.ok(labelShown(row('BuildID'), ids, 1));
+  assert.ok(!labelShown(row('BuildID'), ids, 0));
+  // Broken at the space: either label could be drawn so; no key.
+  assert.ok(!labelShown(row('Build', ['ID']), ids, 0));
+  assert.ok(!labelShown(row('Build', ['ID']), ids, 1));
+  // End to end, both labels on one line each: answered by the right digit.
+  const input = {
+    questions: [
+      {
+        header: '빌드',
+        multiSelect: false,
+        question: '어느 값을 쓸까요?',
+        options: [{ label: 'Build ID' }, { label: 'BuildID' }],
+      },
+    ],
+  };
+  const r = await answer(input, [{ options: [1] }]);
+  assert.match(message(r.result), /에서 답했어요/);
+  assert.deepEqual(typedKeys(r.form), ['2']);
 });

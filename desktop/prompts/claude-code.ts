@@ -5,7 +5,14 @@ import { inputRequest } from '../../server/adapters/requests.js';
 import { cells, drawn, type Screen } from '../composer/screen.js';
 import { readPrompt } from '../composer/claude-code.js';
 import { drawnMarkdown } from './claude-markdown.js';
-import { answerForm, formShows, hasPreview, readForm, recordedAnswers } from './claude-question.js';
+import {
+  answerForm,
+  asWritten,
+  formShows,
+  hasPreview,
+  readForm,
+  recordedAnswers,
+} from './claude-question.js';
 import type {
   AnswerOutcome,
   Asked,
@@ -517,7 +524,11 @@ function identify(d: Dialog, calls: readonly OpenCall[]): Identified {
       const request = inputRequest(call.tool, call.input);
       // A request a cap cut cannot be compared whole: never answered from here.
       if (!request || request.kind === 'permission' || request.truncated) continue;
-      if (asks(d, request, call)) found.push({ call, request });
+      // Questions are found on screen by the call's own words (spacing as written), not by the
+      // request as the card shows it (spacing folded, secrets masked).
+      const own =
+        request.kind === 'question' ? (asWritten(call.input, request) ?? request) : request;
+      if (asks(d, own, call)) found.push({ call, request });
     }
   if (found.length === 1) return { status: 'one', asked: found[0] };
   return { status: found.length ? 'many' : 'none' };
@@ -715,7 +726,13 @@ export const claudeCodeDialogs = {
     if (choice.kind === 'chat') return { status: 'refused', reason: 'bad-choice', pressed: false };
     if (choice.kind === 'question')
       return request.kind === 'question'
-        ? answerForm(host, parseDialog, request, choice.answers, proceed)
+        ? answerForm(
+            host,
+            parseDialog,
+            asWritten(asked.call.input, request) ?? request,
+            choice.answers,
+            proceed,
+          )
         : { status: 'refused', reason: 'bad-choice', pressed: false };
     const s = new Flow(host, asked, proceed);
     try {
