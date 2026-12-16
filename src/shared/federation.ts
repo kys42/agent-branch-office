@@ -20,6 +20,11 @@ export interface RemoteSource {
   stale: boolean;
   conversation: boolean;
   send: boolean;
+  /**
+   * When a waiting remote colleague's wait began, on the peer's clock: what the peer says (its
+   * live observation), or the poll that first saw it switch to waiting. Absent when unknown.
+   */
+  waitingSince?: number;
 }
 export interface PeerInput {
   officeId: string;

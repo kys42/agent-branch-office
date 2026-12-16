@@ -33,6 +33,7 @@ import type {
   SessionPatch,
   OfficeNotice,
   NoticeReceipt,
+  NoticeStats,
   DetailPage,
   SessionDetail,
   UsageEntry,
@@ -63,6 +64,7 @@ import { officeResidents, isBackground, isHelper } from '../src/shared/residents
 import { helperUnfinishedMs, mergeViews } from '../src/shared/view-prefs.js';
 import {
   isFinalNotice,
+  isInboxNotice,
   localizeNotice,
   noticeCandidates,
   noticeContentVersion,
@@ -974,12 +976,21 @@ export class OfficeStore {
   noticeView(
     locale: Locale = getLocale(),
     sessions: Session[] = this.list(false, CANONICAL),
-  ): { notices: OfficeNotice[]; noticeStats: { unread: number; total: number } } {
+  ): { notices: OfficeNotice[]; noticeStats: NoticeStats } {
     if (!this.indexedNotices) {
       const all = this.noticeList(locale, sessions);
+      const unreadBy: Record<string, number> = {};
+      for (const n of all)
+        if (!n.seenAt && isInboxNotice(n)) unreadBy[n.sessionId] = (unreadBy[n.sessionId] ?? 0) + 1;
       return {
         notices: residentNotices(all),
-        noticeStats: { unread: unreadNoticeCount(all), total: all.length },
+        noticeStats: {
+          unread: unreadNoticeCount(all),
+          total: all.length,
+          unreadBy: Object.fromEntries(
+            Object.entries(unreadBy).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+          ),
+        },
       };
     }
     const visible = new Set(sessions.map((s) => s.id));
@@ -988,7 +999,7 @@ export class OfficeStore {
     const counts = query.counts();
     return {
       notices: query.resident().map((n) => localizeNotice(n, locale)),
-      noticeStats: { unread: counts.inbox, total: counts.total },
+      noticeStats: { unread: counts.inbox, total: counts.total, unreadBy: counts.inboxBy },
     };
   }
   /**
@@ -1373,7 +1384,7 @@ export class OfficeStore {
   ): {
     sessions: Session[];
     notices: OfficeNotice[];
-    noticeStats: { unread: number; total: number };
+    noticeStats: NoticeStats;
     /** Every visible notice the carried ones were chosen from (`noticeList`). */
     all: OfficeNotice[];
   } {

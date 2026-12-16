@@ -190,6 +190,10 @@ test('Quick switch lets the list be used again when a choice is refused', async 
     };
   });
   const box = page.getByRole('combobox');
+  // The list loads after the window opens: Enter on an empty list chooses nothing.
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  await expect(box).toBeFocused();
   await page.keyboard.press('Enter');
   await expect.poll(() => calls(page)).toHaveLength(1);
   await expect(box).not.toHaveAttribute('readonly', '');

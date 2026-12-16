@@ -179,7 +179,11 @@ test('The snapshot carries what the office needs live; counts cover every notice
     for (const n of all.slice(0, RECENT_NOTICES)) assert.ok(carried.has(n.id));
     for (const id of ['claude:a::n500', 'claude:a::n501', 'claude:a::n502', 'claude:b::n900'])
       assert.ok(carried.has(id), id);
-    assert.deepEqual(view.noticeStats, { unread: unreadNoticeCount(all), total: all.length });
+    assert.deepEqual(view.noticeStats, {
+      unread: unreadNoticeCount(all),
+      total: all.length,
+      unreadBy: { 'claude:a': 2 },
+    });
     assert.equal(view.noticeStats.unread, 2);
     assert.deepEqual(view.notices, [...view.notices].sort(noticeOrder));
   });
@@ -197,6 +201,8 @@ test('Receipts reach notices the snapshot does not carry, and counts follow', as
     put(store, [...finals, ...progress]);
     const view = store.officeView();
     assert.equal(view.noticeStats.unread, UNREAD_FINALS + 5);
+    // Per session too, beyond what the snapshot carries (#540: hidden colleagues leave the title).
+    assert.deepEqual(view.noticeStats.unreadBy, { 'claude:a': UNREAD_FINALS + 5 });
     const oldest = finals.at(-1)!;
     assert.ok(!view.notices.some((n) => n.id === oldest.id), 'beyond the cap');
     store.noticeReceipt([{ id: oldest.id, version: oldest.version }], 'read');

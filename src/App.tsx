@@ -1053,6 +1053,8 @@ export default function App() {
               onVeil={hideSessions}
               onPin={onPin}
               onSettings={() => openSettings('office')}
+              onSettingsAt={openSettings}
+              onPrefs={onPrefs}
               selected={selected}
               onSelect={choose}
               onConversation={(id) => {

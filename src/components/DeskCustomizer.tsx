@@ -74,11 +74,14 @@ export function DeskCustomizer({
   session,
   zones = [],
   privacy = false,
+  start,
   onPrefs,
   onClose,
 }: {
   session?: Session;
   zones?: DeskZone[];
+  /** Where it opens: the project panel (#540) opens on its zone's own layer. */
+  start?: Scope;
   /** Screen sharing: project names stay hidden here as everywhere else. */
   privacy?: boolean;
   onPrefs: (patch: Partial<Preferences>) => Promise<boolean>;
@@ -90,7 +93,7 @@ export function DeskCustomizer({
   const choices: DeskZone[] = (
     session ? [{ key: projectKey(session), name: zoneLabel(session) }] : zones
   ).map((z, i) => (privacy ? { ...z, name: d.hiddenProject(i + 1) } : z));
-  const [scope, setScope] = useState<Scope>(session ? 'colleague' : 'office');
+  const [scope, setScope] = useState<Scope>(start ?? (session ? 'colleague' : 'office'));
   const [zone, setZone] = useState(choices[0]?.key);
   const zoneName = choices.find((z) => z.key === zone)?.name ?? '';
   const lookAt = (next: Scope, key = zone) =>

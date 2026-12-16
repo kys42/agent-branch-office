@@ -70,6 +70,25 @@ export const office: Messages['office'] = {
   settingsTitle: '퇴근·보관 기준 바꾸기',
   refreshLabel: '세션 새로고침',
   refreshTitle: '지금 다시 확인',
+  projectPanel: {
+    open: (zone) => `${zone} 프로젝트`,
+    openTitle: '프로젝트 · 가리기·꾸미기·크게 보기',
+    label: (zone) => `${zone} 프로젝트`,
+    focus: '이 구역 크게 보기',
+    unfocus: '사무실 모두 보기',
+    veil: '모두 가리기',
+    veilHint: (waiting) =>
+      waiting
+        ? `나를 기다리는 ${waiting}명도 함께 가려요. 새 대화·질문이 오면 돌아와요.`
+        : '각자 다음 대화가 오면 돌아와요.',
+    show: (n) => `가린 동료 ${n}명 다시 보기`,
+    desks: '책상 꾸미기',
+    desksHint: '이 구역 책상·모니터·의자',
+    zones: '구역 설정',
+    zonesHint: '이름·모이는 기준 바꾸기',
+    excludes: '설정에서 제외 관리',
+    excludesHint: '기록에서 제외할 프로젝트 고르기',
+  },
   veiled: {
     summary: '가린 동료',
     body: '다음 대화가 오면 저절로 돌아와요. 지금 다시 보려면 고르세요.',

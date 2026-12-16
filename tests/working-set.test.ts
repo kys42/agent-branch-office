@@ -18,7 +18,7 @@ import {
   prependPage,
   LOADED_EVENTS,
 } from '../src/shared/conversation-pages.js';
-import { unreadNoticeCount } from '../src/shared/notices.js';
+import { isInboxNotice, unreadNoticeCount } from '../src/shared/notices.js';
 import { summarizeCost } from '../server/pricing.js';
 const now = Date.now();
 const base = demoSnapshot().sessions[0];
@@ -103,7 +103,14 @@ test('Indexed live view and pages preserve counts, receipts, exclusions and back
     const all = store.noticeList();
     const view = store.noticeView();
     assert.deepEqual(view.notices, residentNotices(all));
-    assert.deepEqual(view.noticeStats, { unread: unreadNoticeCount(all), total: all.length });
+    const unreadBy: Record<string, number> = {};
+    for (const n of all)
+      if (!n.seenAt && isInboxNotice(n)) unreadBy[n.sessionId] = (unreadBy[n.sessionId] ?? 0) + 1;
+    assert.deepEqual(view.noticeStats, {
+      unread: unreadNoticeCount(all),
+      total: all.length,
+      unreadBy,
+    });
     const first = view.notices[0];
     store.noticeReceipt([first], 'read');
     assert.deepEqual(store.noticeView().notices, residentNotices(store.noticeList()));

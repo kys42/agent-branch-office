@@ -11,7 +11,7 @@ import {
 } from './antigravity';
 import { paletteNorm } from './palette';
 import { focusLocation, focusName } from './terminal-target';
-import { projectVeilIds, veilToggle, type OfficeModel } from './office-model';
+import { projectVeilIds, veilToggle, waitingAmong, type OfficeModel } from './office-model';
 import { projectKey } from './office';
 
 /**
@@ -74,6 +74,8 @@ export interface SessionAction {
   on?: boolean;
   /** Ends something: drawn apart; its own confirmation still asks. */
   danger?: boolean;
+  /** Said under it while it can run (e.g. who else hiding the project takes). */
+  note?: string;
   /** More words it is found by (the label and group are searched too). */
   keywords: string;
 }
@@ -180,6 +182,8 @@ export interface SessionActionFacts {
   needsPerson?: boolean;
   /** What hiding its whole project hides (`projectVeilIds`); none: not offered. */
   projectVeil?: readonly string[];
+  /** How many of those wait for the person: hiding the project takes them too (#540). */
+  projectWaiting?: number;
   /** Its terminal as found (`useSendTargets`): null none, undefined not looked up. */
   target?: TerminalTarget | null;
   /** How the main button continues it (`resumeKind`). */
@@ -340,6 +344,7 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
         group: 'tidy',
         label: t.desk.veil.zoneTitle,
         keywords: k.veil,
+        ...(f.projectWaiting ? { note: t.desk.veil.waiting(f.projectWaiting) } : {}),
       });
   }
   add({
@@ -485,7 +490,7 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
 export function veilFacts(
   model: OfficeModel,
   sessionId: string,
-): Pick<SessionActionFacts, 'veil' | 'needsPerson' | 'projectVeil'> {
+): Pick<SessionActionFacts, 'veil' | 'needsPerson' | 'projectVeil' | 'projectWaiting'> {
   const owner = model.view(sessionId);
   if (!owner) return {};
   // Only a colleague at a desk of the office (a helper by its colleague's desk).
@@ -493,10 +498,12 @@ export function veilFacts(
   if ((host ?? owner).zone !== 'office') return {};
   const veil = veilToggle(model, owner.session.id);
   if (!veil) return {};
+  const projectVeil = projectVeilIds(model).get(projectKey(owner.session));
   return {
     veil,
     needsPerson: !!owner.needsPerson,
-    projectVeil: projectVeilIds(model).get(projectKey(owner.session)),
+    projectVeil,
+    projectWaiting: projectVeil ? waitingAmong(model, projectVeil) : 0,
   };
 }
 

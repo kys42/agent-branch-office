@@ -81,10 +81,10 @@ test('A zone sign in the big office hides its whole project at once (#100)', asy
   await expect(page.locator('.project-area', { hasText: 'agent-office' })).toHaveCount(0);
   // Hiding does not zoom the room or open a card.
   await expect(page.locator('.office-card')).not.toHaveClass(/is-zone-focus/);
-  // A zone where everyone waits for the person has nothing to hide.
+  // A zone where everyone waits for the person still hides: the person chose the project (#540).
   await expect(
     page.locator('.project-area', { hasText: 'my-notes' }).locator('.zone-veil'),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
 });
 
 test('Remote colleagues disappear from row and floor flags and can be restored', async ({
@@ -163,17 +163,25 @@ test('A pending or failed hide never claims success in the office or floor flag'
   }
 });
 
-test('A zone sign zooms the big office onto that zone; again or Esc sees all', async ({ page }) => {
+test("A zone's panel zooms the big office onto that zone; again or Esc sees all", async ({
+  page,
+}) => {
   await serve(page);
   await page.goto('/');
   const card = page.locator('.office-card');
   const holder = page.locator('.map-holder');
   await expect(holder).toHaveClass(/is-fit/);
   const fitScale = Number(await holder.getAttribute('data-scale'));
-  const sign = page.getByRole('button', { name: 'api-server 확대해서 보기' });
-  await sign.click();
+  const sign = page.getByRole('button', { name: /^api-server 프로젝트/ });
+  const panel = page.getByRole('dialog', { name: 'api-server 프로젝트' });
+  // The sign opens the project's panel; zooming is its first item.
+  const zoomIn = async () => {
+    await sign.click();
+    await panel.getByRole('button', { name: /이 구역 크게 보기/ }).click();
+    await expect(panel).toHaveCount(0);
+  };
+  await zoomIn();
   await expect(card).toHaveClass(/is-zone-focus/);
-  await expect(sign).toHaveAttribute('aria-pressed', 'true');
   await expect(holder).not.toHaveClass(/is-fit/);
   expect(Number(await holder.getAttribute('data-scale'))).toBeGreaterThan(fitScale);
   // The zone is in view; the others step back.
@@ -193,12 +201,13 @@ test('A zone sign zooms the big office onto that zone; again or Esc sees all', a
   // bubble then covers the sign (#105). Step away first so no desk stays pointed at.
   await page.mouse.move(0, 0);
   await expect(page.locator('.speech-request-bubble')).toHaveCount(0);
-  // The sign toggles, and the back chip returns too.
-  await sign.click();
+  // The panel's item toggles, and the back chip returns too.
+  await zoomIn();
   await expect(card).toHaveClass(/is-zone-focus/);
   await sign.click();
+  await panel.getByRole('button', { name: /사무실 모두 보기/ }).click();
   await expect(holder).toHaveClass(/is-fit/);
-  await sign.click();
+  await zoomIn();
   await back.click();
   await expect(holder).toHaveClass(/is-fit/);
   await expect(back).toHaveCount(0);
@@ -267,7 +276,11 @@ test('Choosing a colleague in another zone leaves the zone zoom but keeps the zo
 }) => {
   await serve(page);
   await page.goto('/');
-  await page.getByRole('button', { name: 'api-server 확대해서 보기' }).click();
+  await page.getByRole('button', { name: /^api-server 프로젝트/ }).click();
+  await page
+    .getByRole('dialog', { name: 'api-server 프로젝트' })
+    .getByRole('button', { name: /이 구역 크게 보기/ })
+    .click();
   const card = page.locator('.office-card');
   await expect(card).toHaveClass(/is-zone-focus/);
   const scale = await page.locator('.map-holder').getAttribute('data-scale');

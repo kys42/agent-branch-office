@@ -1,5 +1,6 @@
 import { ProjectSummon, type BringBack } from './ProjectSummon';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -44,6 +45,7 @@ import { Sprite } from './Sprite';
 import { SpeechBubble } from './SpeechBubble';
 import { HelperDesk, HelperStack } from './HelperDesk';
 import { VeilButton } from './VeilButton';
+import { ProjectPanel, type ProjectPanelTools } from './ProjectPanel';
 import { PinButton } from './PinButton';
 import { DeskActionButton } from './DeskActionButton';
 import { focusLine, focusName } from '../shared/terminal-target';
@@ -92,6 +94,7 @@ export function Office({
   onVeil,
   canVeil = () => true,
   zoneVeilIds,
+  zoneWaiting,
   onVeilZone,
   onPin,
   onZoneDrop,
@@ -105,7 +108,10 @@ export function Office({
   bringBack,
   show = DEFAULT_DESK_VIEW,
   preview = false,
+  projectPanel,
 }: {
+  /** The zone sign opens its project's panel (#540); without it the sign only zooms. */
+  projectPanel?: ProjectPanelTools;
   showOffice?: boolean;
   /** What the person chose to see on the desks (#324). Missing: the look from before. */
   show?: DeskView;
@@ -137,6 +143,8 @@ export function Office({
   canVeil?: (s: Session) => boolean;
   /** Who hiding a whole zone would hide, from its station ids (empty: no zone hide button). */
   zoneVeilIds?: (stationIds: string[]) => string[];
+  /** Of those, how many wait for the person (the zone eye says so, #540). */
+  zoneWaiting?: (ids: string[]) => number;
   onVeilZone?: (ids: string[]) => void;
   /** Keep a colleague in the office however long it stays quiet (or let go). */
   onPin?: (s: Session) => void;
@@ -300,6 +308,21 @@ export function Office({
     setFocusKey(null);
   };
   const focusZone = (key: string) => (focusKey === key ? fit() : setFocusKey(key));
+  // One project's panel at a time, beside its zone sign.
+  const [panelKey, setPanelKey] = useState<string | null>(null);
+  const signs = useRef(new Map<string, HTMLButtonElement>());
+  const panelTools = preview ? undefined : projectPanel;
+  const card = useRef<HTMLElement>(null);
+  const openPanel = useRef<string | null>(null);
+  openPanel.current = panelKey;
+  const closePanel = useCallback((refocus = true) => {
+    const key = openPanel.current;
+    if (key && refocus) signs.current.get(key)?.focus({ preventScroll: true });
+    setPanelKey(null);
+  }, []);
+  // Hidden from its panel: once its zone leaves the room the keys go to the next zone's sign
+  // (or the office itself), never lost on a removed button. A hide still saving waits a while.
+  const leaving = useRef<{ key: string; index: number; at: number } | null>(null);
   useEffect(() => {
     if (preview) return;
     const command = (e: Event) => {
@@ -381,8 +404,60 @@ export function Office({
     return () => window.removeEventListener('keydown', key);
   }, [focusKey, selected]);
   const callers = primary.filter((s) => s.status === 'call' || s.status === 'error');
+  /** A zone's name on its sign: masked while sharing, with its office in the combined room. */
+  const zoneName = (area: (typeof layout.projects)[number]) => {
+    const source = byId.get(area.stations[0]?.id);
+    return privacy
+      ? t.desk.project
+      : showOffice && source
+        ? `${officeLabel(source)} · ${area.name}`
+        : area.name;
+  };
+  const panelArea = panelKey ? layout.projects.find((p) => p.key === panelKey) : undefined;
+  const panelAnchor = panelArea && signs.current.get(panelArea.key);
+  // Its zone left the room (everyone hidden, the last desk gone): the panel goes with it.
+  useEffect(() => {
+    if (panelKey && !panelArea) setPanelKey(null);
+  }, [panelKey, !panelArea]);
+  useEffect(() => {
+    const gone = leaving.current;
+    if (!gone) return;
+    if (Date.now() - gone.at > 10_000) {
+      leaving.current = null;
+      return;
+    }
+    if (layout.projects.some((p) => p.key === gone.key)) return;
+    leaving.current = null;
+    const next = layout.projects[Math.min(gone.index, layout.projects.length - 1)];
+    const sign = next && signs.current.get(next.key);
+    if (sign) return sign.focus({ preventScroll: true });
+    // No zone left: the office itself, focusable just for this (a click never lands on it).
+    const office = card.current;
+    if (!office) return;
+    office.tabIndex = -1;
+    office.addEventListener('blur', () => office.removeAttribute('tabindex'), { once: true });
+    office.focus({ preventScroll: true });
+  }, [layout.projects]);
+  // The panel's tools, hiding through here so the keys know where to go after.
+  const panelHooks: ProjectPanelTools | undefined = panelTools && {
+    ...panelTools,
+    onVeil: (ids: string[], on: boolean) => {
+      const key = openPanel.current;
+      if (on && key)
+        leaving.current = {
+          key,
+          index: Math.max(
+            0,
+            layout.projects.findIndex((p) => p.key === key),
+          ),
+          at: Date.now(),
+        };
+      panelTools.onVeil(ids, on);
+    },
+  };
   return (
     <section
+      ref={card}
       className={`office-card dynamic-office phase-${phase} ${reducedMotion || hidden ? 'motion-paused' : ''} ${dragging ? 'is-dragging' : ''} ${focused ? 'is-zone-focus' : ''}`}
       aria-label={t.office.region}
     >
@@ -467,11 +542,7 @@ export function Office({
             <i className="wall-plant plant-right" aria-hidden="true" />
             {layout.projects.map((area, index) => {
               const source = byId.get(area.stations[0]?.id);
-              const areaName = privacy
-                ? t.desk.project
-                : showOffice && source
-                  ? `${officeLabel(source)} · ${area.name}`
-                  : area.name;
+              const areaName = zoneName(area);
               const veilIds = zoneVeilIds?.(area.stations.map((s) => s.id)) ?? [];
               return (
                 <div
@@ -522,19 +593,36 @@ export function Office({
                     <button
                       type="button"
                       className="zone-mark-focus"
-                      aria-label={`${t.office.zoom.zoneLabel(areaName)}, ${t.desk.headcount(
+                      ref={(el) => {
+                        if (el) signs.current.set(area.key, el);
+                        else signs.current.delete(area.key);
+                      }}
+                      aria-label={`${
+                        panelTools
+                          ? t.office.projectPanel.open(areaName)
+                          : t.office.zoom.zoneLabel(areaName)
+                      }, ${t.desk.headcount(
                         area.stations.length,
                         area.stations.some((s) => s.children.length > 0),
                       )}`}
-                      aria-pressed={focusKey === area.key}
+                      {...(panelTools
+                        ? {
+                            'aria-haspopup': 'dialog' as const,
+                            'aria-expanded': panelKey === area.key,
+                          }
+                        : { 'aria-pressed': focusKey === area.key })}
                       title={`${
                         privacy
                           ? ''
                           : area.custom
                             ? `${areaName} · ${t.desk.customZone(area.custom.join(', '))}\n`
                             : `${areaName}\n`
-                      }${t.office.zoom.zoneTitle}`}
-                      onClick={() => focusZone(area.key)}
+                      }${panelTools ? t.office.projectPanel.openTitle : t.office.zoom.zoneTitle}`}
+                      onClick={() =>
+                        panelTools
+                          ? setPanelKey((key) => (key === area.key ? null : area.key))
+                          : focusZone(area.key)
+                      }
                     >
                       <span>{String(index + 1).padStart(2, '0')}</span>
                       <b>{areaName}</b>
@@ -555,7 +643,12 @@ export function Office({
                       bringBack={bringBack}
                     />
                     {onVeilZone && veilIds.length > 0 && (
-                      <VeilButton zone name={areaName} onVeil={() => onVeilZone(veilIds)} />
+                      <VeilButton
+                        zone
+                        name={areaName}
+                        waiting={zoneWaiting?.(veilIds)}
+                        onVeil={() => onVeilZone(veilIds)}
+                      />
                     )}
                   </div>
                   {area.benches.map((bench, i) => (
@@ -969,6 +1062,22 @@ export function Office({
           <Plus size={14} />
         </button>
       </div>
+      {panelHooks && panelArea && panelAnchor && (
+        <ProjectPanel
+          key={panelArea.key}
+          anchor={panelAnchor}
+          name={zoneName(panelArea)}
+          facts={panelHooks.facts(
+            panelArea.key,
+            panelArea.stations.map((st) => st.id),
+          )}
+          focused={focusKey === panelArea.key}
+          tools={panelHooks}
+          privacy={privacy}
+          onFocus={() => focusZone(panelArea.key)}
+          onClose={closePanel}
+        />
+      )}
     </section>
   );
 }

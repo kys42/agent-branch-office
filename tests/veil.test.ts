@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demoSnapshot } from '../src/lib/demo.js';
-import { isVeiled } from '../src/shared/veil.js';
+import { callsSince, isVeiled } from '../src/shared/veil.js';
 import {
   buildOfficeModel,
   petSummary,
   PET_FRESH_MS,
   projectVeilIds,
   veilToggle,
+  waitingAmong,
   zoneVeilIds,
 } from '../src/shared/office-model.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
@@ -88,9 +89,59 @@ test('the model takes hidden colleagues out of scenes and the pet, never the ros
   assert.equal(model.counts.resting, 1);
 });
 
-test('anyone who needs the person is shown even if hidden; helpers follow their host', () => {
-  const caller = make('c', { officeSeat: 0, hiddenAt, status: 'call' });
-  assert.equal(buildOfficeModel(snap([caller]), now).veiled.length, 0);
+test('only a question asked after the hiding brings a waiting colleague back (#540)', () => {
+  // A question already waiting when the person hid them (a stale dialog) stays hidden.
+  const stale = make('c', { officeSeat: 0, hiddenAt, status: 'call' });
+  const asked = notice('c', { kind: 'attention', phase: undefined, at: hiddenAt - 60_000 });
+  const old = buildOfficeModel(snap([stale], [asked]), now);
+  assert.deepEqual(
+    old.veiled.map((v) => v.session.id),
+    ['c'],
+  );
+  assert.equal(old.view('c')?.needsPerson, true, 'still waiting, just out of the scenes');
+  assert.deepEqual(old.scene, []);
+  assert.equal(old.counts.attention, 0, 'a hidden call is not counted');
+  assert.equal(old.lead, undefined);
+  // A new question after the hiding: back at once, through its notice…
+  const again = notice('c', { kind: 'attention', phase: undefined, at: hiddenAt + 1 });
+  assert.equal(buildOfficeModel(snap([stale], [asked, again]), now).veiled.length, 0);
+  // …or its waiting state recorded after the hiding, notice or not.
+  const fresh = { ...stale, updatedAt: hiddenAt + 1 };
+  assert.equal(buildOfficeModel(snap([fresh]), now).veiled.length, 0);
+  // A scheduled run's new question needs the person too.
+  const cron = make('cron', { hiddenAt, origin: { kind: 'scheduled', source: 'fixture' } });
+  assert.equal(
+    isVeiled(
+      [cron],
+      [notice('cron', { kind: 'error', phase: undefined, background: true, at: hiddenAt + 1 })],
+    ),
+    false,
+  );
+  assert.equal(callsSince([stale], [asked], hiddenAt), false);
+  assert.equal(callsSince([stale], [again], hiddenAt), true);
+});
+
+test('a permission prompt seen live after the hiding brings them back, record unchanged', () => {
+  // The record (updatedAt) is from before the hiding; the running process was seen waiting
+  // after it (applyLiveWait stamps runtime.at).
+  const live = make('p', {
+    officeSeat: 0,
+    hiddenAt,
+    status: 'call',
+    updatedAt: hiddenAt - 60_000,
+    runtime: { phase: 'needs-input', at: hiddenAt + 5_000, evidence: 'observed', reason: '권한' },
+  });
+  assert.equal(callsSince([live], [], hiddenAt), true);
+  assert.equal(buildOfficeModel(snap([live]), now).veiled.length, 0);
+  // Seen live before the hiding too: still the old question.
+  const old = { ...live, runtime: { ...live.runtime!, at: hiddenAt - 5_000 } };
+  assert.equal(buildOfficeModel(snap([old]), now).veiled.length, 1);
+  // Nobody knows when it began: shown, rather than a new question kept out of sight.
+  const unknown = { ...live, updatedAt: Number.NaN, runtime: undefined };
+  assert.equal(callsSince([unknown], [], hiddenAt), true);
+});
+
+test('a helper brings its hidden colleague back only with a question asked after the hiding', () => {
   const host = make('h', { officeSeat: 0, hiddenAt });
   const helper = make('x', {
     relation: { kind: 'subagent', parentNativeId: 'h', source: 'fixture' },
@@ -100,16 +151,61 @@ test('anyone who needs the person is shown even if hidden; helpers follow their 
   });
   const quiet = buildOfficeModel(snap([host, helper]), now);
   assert.deepEqual(quiet.scene, [], 'a hidden host takes its helper desks with it');
+  // Its error was there before the hiding: host and helper stay hidden.
+  const before = notice('x', {
+    kind: 'error',
+    phase: undefined,
+    background: true,
+    at: hiddenAt - 1,
+  });
+  const stale = buildOfficeModel(
+    snap([host, { ...helper, status: 'error', updatedAt: hiddenAt - 1 }], [before]),
+    now,
+  );
+  assert.deepEqual(stale.scene, []);
+  assert.equal(stale.view('h')?.needsPerson, true);
+  // A new error after the hiding brings both back.
   const asking = buildOfficeModel(
     snap(
       [host, { ...helper, status: 'error' }],
-      [notice('x', { kind: 'error', phase: undefined, background: true, at: hiddenAt - 1 })],
+      [notice('x', { kind: 'error', phase: undefined, background: true, at: hiddenAt + 1 })],
     ),
     now,
   );
   assert.deepEqual(asking.scene.map((s) => s.id).sort(), ['h', 'x']);
   assert.equal(asking.view('h')?.needsPerson, true, 'no hide button for a host whose helper asks');
   assert.equal(quiet.view('h')?.needsPerson, false);
+});
+
+test("the window title's unread count leaves out hidden colleagues' own news", () => {
+  const a = make('a', { officeSeat: 0, hiddenAt });
+  const b = make('b', { officeSeat: 1 });
+  const news = [
+    notice('a', { at: hiddenAt - 1000 }),
+    notice('b', { at: hiddenAt - 1000 }),
+    notice('b', { at: hiddenAt - 500 }),
+  ];
+  assert.equal(buildOfficeModel(snap([a, b], news), now).unread, 2);
+  const counted = { ...snap([a, b], news), noticeStats: { unread: 10, total: 40 } };
+  assert.equal(buildOfficeModel(counted, now).unread, 9, 'the exact count, minus the hidden');
+  assert.equal(buildOfficeModel(snap([{ ...a, hiddenAt: null }, b], news), now).unread, 3);
+  // The collector's exact per-session counts: a hidden colleague's 1000 unread are not carried
+  // (the snapshot holds a bounded part) but still leave the title whole.
+  const exact = {
+    ...snap([a, b], news),
+    noticeStats: { unread: 1002, total: 3000, unreadBy: { a: 1000, b: 2 } },
+  };
+  assert.equal(buildOfficeModel(exact, now).unread, 2);
+  const persona = make('p2', {
+    officeSeat: 2,
+    hiddenAt,
+    resident: { sessionIds: ['p2', 'p3'] } as Session['resident'],
+  });
+  const runs = {
+    ...snap([persona, b], news),
+    noticeStats: { unread: 1010, total: 3000, unreadBy: { p2: 4, p3: 1000, b: 6 } },
+  };
+  assert.equal(buildOfficeModel(runs, now).unread, 6, 'every run of a hidden persona');
 });
 
 test('a helper hidden on its own leaves its host and siblings in place (#35)', () => {
@@ -179,6 +275,24 @@ test('a helper hidden on its own leaves its host and siblings in place (#35)', (
   );
   // Bring-everyone-back includes helpers hidden on their own.
   assert.deepEqual(model.hiddenSessionIds, ['x']);
+  // Hidden on its own with a question from before the hiding: the host is not waiting for it,
+  // and hiding the project counts nobody waiting (#540).
+  const stale = buildOfficeModel(
+    snap([host, helper('x', { hiddenAt, status: 'call', updatedAt: hiddenAt - 1_000 })]),
+    now,
+  );
+  assert.equal(stale.view('x')?.veiled, true);
+  assert.equal(stale.view('h')?.needsPerson, false, 'no call from a helper hidden on its own');
+  assert.equal(stale.counts.attention, 0);
+  assert.equal(waitingAmong(stale, ['h', 'x']), 0);
+  assert.deepEqual(zoneVeilIds(stale, ['h']), ['h']);
+  // The same helper asking after the hiding is back, and its host waits through it.
+  const fresh = buildOfficeModel(
+    snap([host, helper('x', { hiddenAt, status: 'call', updatedAt: hiddenAt + 1_000 })]),
+    now,
+  );
+  assert.equal(fresh.view('h')?.needsPerson, true);
+  assert.ok(waitingAmong(fresh, ['h']) >= 1);
 });
 
 test('a just-arrived result turns the collapsed pet into its colleague', () => {
@@ -255,9 +369,10 @@ test('bring-everyone-back covers every hidden session, shown or not', () => {
   const caller = make('c', { officeSeat: 0, hiddenAt, status: 'call' });
   const quiet = make('q', { officeSeat: 1, hiddenAt });
   const model = buildOfficeModel(snap([caller, quiet]), now);
+  // The caller was already waiting when hidden (its record is older): it stays hidden too.
   assert.deepEqual(
     model.veiled.map((v) => v.session.id),
-    ['q'],
+    ['c', 'q'],
   );
   assert.deepEqual(model.hiddenSessionIds.sort(), ['c', 'q']);
 });
@@ -306,7 +421,7 @@ test('the pet prefers a question, skips opened news, and lets go once closed', (
   );
 });
 
-test('hiding a zone hides everyone shown there except who waits for the person (#100)', () => {
+test('hiding a zone hides everyone shown there, those waiting for the person too (#100, #540)', () => {
   const helper = (id: string, patch: Partial<Session> = {}) =>
     make(id, {
       relation: { kind: 'subagent', parentNativeId: 'w', source: 'fixture' },
@@ -320,20 +435,22 @@ test('hiding a zone hides everyone shown there except who waits for the person (
     make('a', { officeSeat: 0 }),
     make('c', { officeSeat: 1, status: 'call' }),
     make('gone', { officeSeat: 2, hiddenAt }),
-    // Waits for the person only through one helper: the host and that helper stay.
+    // Waits for the person only through one helper: the helper goes with its host.
     make('w', { officeSeat: 3 }),
     helper('ask', { status: 'error' }),
     helper('quiet'),
   ];
   const model = buildOfficeModel(snap(sessions), now);
-  assert.deepEqual(zoneVeilIds(model, ['a', 'c', 'gone', 'w']), ['a', 'quiet']);
-  assert.deepEqual(zoneVeilIds(model, ['c']), [], 'nothing to hide: no button');
-  // Hiding them is the desk hide: the zone empties of everyone it may hide.
+  assert.deepEqual(zoneVeilIds(model, ['a', 'c', 'gone', 'w']), ['a', 'c', 'w']);
+  assert.deepEqual(zoneVeilIds(model, ['c']), ['c'], 'a waiting colleague alone: still hidden');
+  assert.deepEqual(zoneVeilIds(model, ['gone']), [], 'nothing shown: no button');
+  // The zone empties: the questions waiting there were asked before the hiding.
   const after = buildOfficeModel(
-    snap(sessions.map((s) => (['a', 'quiet'].includes(s.id) ? { ...s, hiddenAt: now } : s))),
+    snap(sessions.map((s) => (['a', 'c', 'w'].includes(s.id) ? { ...s, hiddenAt: now } : s))),
     now,
   );
-  assert.deepEqual(after.scene.map((s) => s.id).sort(), ['ask', 'c', 'w']);
+  assert.deepEqual(after.scene, []);
+  assert.equal(after.counts.attention, 0);
 });
 
 test('one hide toggle for every view: hide, show again, or nothing for who waits', () => {
@@ -404,7 +521,7 @@ test('hiding a project from the list covers everyone filed under it, helpers mov
   const key = (id: string) => projectKey(model.view(id)!.session);
   const hides = projectVeilIds(model);
   assert.deepEqual(hides.get(key('h')), ['h']);
-  assert.deepEqual(hides.get(key('b'))?.sort(), ['b', 'y']);
+  assert.deepEqual(hides.get(key('b'))?.sort(), ['b', 'c', 'y']);
   assert.equal(hides.get('nowhere'), undefined);
   // A waiting colleague alone in its project never reaches a helper filed elsewhere.
   const waiting = projectVeilIds(
@@ -416,6 +533,6 @@ test('hiding a project from the list covers everyone filed under it, helpers mov
       now,
     ),
   );
-  assert.equal(waiting.get('alpha'), undefined, 'nothing to hide there: no button');
+  assert.deepEqual(waiting.get('alpha'), ['h'], 'a waiting colleague goes with its project');
   assert.deepEqual(waiting.get('beta'), ['y']);
 });

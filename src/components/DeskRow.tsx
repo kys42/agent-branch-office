@@ -77,6 +77,7 @@ import {
   tallyCounts,
   veilToggle,
   zoneVeilIds,
+  waitingAmong,
   type OfficeModel,
 } from '../shared/office-model';
 import { deskSpeech, hopping, shownSpeech, speechDot } from '../shared/speech';
@@ -457,7 +458,12 @@ export function DeskRow({
                 zone.stations.map((s) => s.id),
               );
               const zoneVeil = veilIds.length > 0 && (
-                <VeilButton zone name={zoneName} onVeil={() => onVeil(veilIds, true)} />
+                <VeilButton
+                  zone
+                  name={zoneName}
+                  waiting={waitingAmong(model, veilIds)}
+                  onVeil={() => onVeil(veilIds, true)}
+                />
               );
               return (
                 <div

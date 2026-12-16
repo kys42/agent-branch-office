@@ -256,3 +256,69 @@ export function demoSnapshot(): Snapshot {
     .sort((a, b) => b.at - a.at);
   return snapshot;
 }
+
+/**
+ * The demo rewritten in the active language, carrying over what the viewer did in it: preferences
+ * (the language choice lives there), pins, hides, archive/return, desk order and notice receipts —
+ * and its clock: every time stays as it was, so a colleague hidden before the switch is not
+ * "newer" than its hiding afterwards (#540).
+ */
+export function relocalizedDemo(prev: Snapshot): Snapshot {
+  const fresh = demoSnapshot();
+  const sessions = new Map(prev.sessions.map((s) => [s.id, s]));
+  const notices = new Map((prev.notices ?? []).map((n) => [n.id, n]));
+  return reconcileDemo({
+    ...fresh,
+    lastSync: prev.lastSync,
+    preferences: prev.preferences,
+    sessions: fresh.sessions.map((s) => {
+      const was = sessions.get(s.id);
+      if (!was) return s;
+      const {
+        pinned,
+        archived,
+        completed,
+        notes,
+        hiddenAt,
+        openCount,
+        lastViewedAt,
+        returnedAt,
+        officeSeat,
+        updatedAt,
+        startedAt,
+        observedAt,
+      } = was;
+      const eventAt = new Map(was.events.map((e) => [e.id, e.at]));
+      return {
+        ...s,
+        officeSeat,
+        pinned,
+        archived,
+        completed,
+        notes,
+        hiddenAt,
+        openCount,
+        lastViewedAt,
+        returnedAt,
+        updatedAt,
+        startedAt,
+        observedAt,
+        runtime: s.runtime && was.runtime ? { ...s.runtime, at: was.runtime.at } : s.runtime,
+        events: s.events.map((e) => ({ ...e, at: eventAt.get(e.id) ?? e.at })),
+      };
+    }),
+    notices: fresh.notices?.map((n) => {
+      const was = notices.get(n.id);
+      return was
+        ? {
+            ...n,
+            at: was.at,
+            receivedAt: was.receivedAt,
+            seenAt: was.seenAt,
+            viewedAt: was.viewedAt,
+            dismissedAt: was.dismissedAt,
+          }
+        : n;
+    }),
+  });
+}

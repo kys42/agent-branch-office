@@ -10,9 +10,9 @@ import { officeResidents } from './residents';
 import { officeZone, projectKey, sessionName } from './office';
 import { presentSession } from './presentation';
 import { TRIAGE_ORDER, triageGroup, unreadInbox, type TriageGroup } from './triage';
-import { isAttentionNotice, isFinalNotice, isInboxNotice, unreadNoticeCount } from './notices';
+import { isAttentionNotice, isFinalNotice, isInboxNotice } from './notices';
 import { activityLabel, sessionActivity } from './activity';
-import { isVeiled } from './veil';
+import { callsSince, hiddenSince, isVeiled } from './veil';
 import { freshRequest } from './speech';
 import { zoneLabel } from './zones';
 import { m } from './i18n';
@@ -40,7 +40,10 @@ export interface ResidentView {
   helpers: ResidentView[];
   /** Hidden by the person until the next conversation: on its own, or with its host (helpers). */
   veiled: boolean;
-  /** This colleague or one of its helpers waits for the person: never hidden, no hide button. */
+  /**
+   * This colleague or one of its helpers waits for the person: no hide button on its own desk.
+   * Hiding its whole project still hides it; only a question asked after that brings it back.
+   */
   needsPerson: boolean;
   /** Its tool's usage limit is used up right now (a fresh read), with what binds it. */
   quota?: QuotaExhaustion;
@@ -75,7 +78,7 @@ export interface OfficeModel {
   hiddenSessionIds: string[];
   /** Shown office colleagues per triage group, helpers included (same as the roster). */
   counts: Record<TriageGroup, number>;
-  /** Important unread notices across the whole office (window title), exact. */
+  /** Important unread notices across the office (window title), minus hidden colleagues' own. */
   unread: number;
   /** The colleague that most needs the person right now. */
   lead: ResidentView | undefined;
@@ -84,6 +87,30 @@ export interface OfficeModel {
 }
 
 const seatOrder = (a: Session, b: Session) => (a.officeSeat ?? 0) - (b.officeSeat ?? 0);
+
+/**
+ * The window title's number: important unread notices, minus hidden colleagues' own. Exact from
+ * the collector's per-session counts (it carries only a bounded part of the notices); from the
+ * carried notices only without them (the demo, which carries all).
+ */
+function unreadShown(
+  snapshot: Snapshot | null,
+  notices: OfficeNotice[],
+  views: ResidentView[],
+): number {
+  const hidden = new Set(
+    views.filter((v) => v.veiled).flatMap((v) => v.session.resident?.sessionIds ?? [v.session.id]),
+  );
+  const stats = snapshot?.noticeStats;
+  if (stats?.unreadBy) {
+    let n = stats.unread;
+    for (const id of hidden) n -= stats.unreadBy[id] ?? 0;
+    return Math.max(0, n);
+  }
+  const carried = notices.filter((n) => !n.seenAt && isInboxNotice(n));
+  const total = stats?.unread ?? carried.length;
+  return Math.max(0, total - carried.filter((n) => hidden.has(n.sessionId)).length);
+}
 
 export function buildOfficeModel(
   snapshot: Snapshot | null,
@@ -110,6 +137,8 @@ export function buildOfficeModel(
   const unreadOf = (ids: string[]) =>
     ids.flatMap((id) => unreadBy.get(id) ?? []).sort((a, b) => b.at - a.at);
   const canonical = new Map(sessions.map((s) => [s.id, s]));
+  const membersOf = (s: Session) =>
+    (s.resident?.sessionIds ?? [s.id]).map((id) => canonical.get(id) ?? s);
   const views = residents.map((s): ResidentView => {
     const ids = s.resident?.sessionIds ?? [s.id];
     const unread = unreadOf(ids);
@@ -122,13 +151,8 @@ export function buildOfficeModel(
       unread,
       helperUnread: [],
       helpers: [],
-      // Anyone who needs the person is never hidden.
-      veiled:
-        group !== 'attention' &&
-        isVeiled(
-          ids.map((id) => canonical.get(id) ?? s),
-          notices,
-        ),
+      // A question asked after the hiding brings them back; one already waiting does not.
+      veiled: isVeiled(membersOf(s), notices),
       needsPerson: group === 'attention',
       quota: !s.remote && quotas.length ? quotaExhaustion(s, quotas, now) : undefined,
     };
@@ -140,10 +164,16 @@ export function buildOfficeModel(
     host.helpers.push(v);
     host.helperUnread.push(...v.unread);
   }
+  // Hidden on its own (its stale question too): not the host's call, nor one more waiting.
+  const ownVeil = new Map(views.map((v) => [v, v.veiled]));
   for (const host of views) {
-    if (host.helpers.some((h) => h.group === 'attention')) {
+    const calling = host.helpers.filter((h) => h.group === 'attention' && !ownVeil.get(h));
+    if (calling.length) {
       host.needsPerson = true;
-      host.veiled = false;
+      // A helper's question brings its hidden colleague back only when asked after the hiding.
+      const since = hiddenSince(membersOf(host.session));
+      if (host.veiled && calling.some((h) => callsSince(membersOf(h.session), notices, since)))
+        host.veiled = false;
     }
     // Hiding a colleague hides its helpers; a helper can also be hidden on its own.
     for (const h of host.helpers) h.veiled = host.veiled || h.veiled;
@@ -187,8 +217,9 @@ export function buildOfficeModel(
       : [],
     hiddenSessionIds: sessions.filter((s) => s.hiddenAt).map((s) => s.id),
     counts,
-    // Counted over every notice by the collector; the carried ones are a bounded part.
-    unread: snapshot?.noticeStats?.unread ?? unreadNoticeCount(notices),
+    // Counted over every notice by the collector; the carried ones are a bounded part. A hidden
+    // colleague's own news waits with it, like its desk.
+    unread: unreadShown(snapshot, notices, views),
     lead,
     view,
     ownerOf: (id) => view(id)?.session,
@@ -206,18 +237,34 @@ export function residentLabel(s: Session, privacy: boolean) {
 }
 
 /**
- * What hiding a whole zone hides: each shown colleague at these stations (its helpers follow),
- * minus anyone waiting for the person. A colleague waiting only through one helper keeps its
- * desk, but its other helpers still go. Empty when nobody here can be hidden.
- * It is the same hide as one desk's: everyone comes back on their own next conversation.
+ * What hiding a whole zone hides: every shown colleague at these stations, its helpers
+ * following it — those waiting for the person too. The person chose the whole project, so a
+ * question left waiting there (a stale dialog, a plan nobody will approve) goes with it; a
+ * question asked after the hiding brings its colleague back. Empty when nobody here is shown.
  */
 export function zoneVeilIds(model: OfficeModel, stationIds: string[]): string[] {
   return stationIds.flatMap((id) => {
     const v = model.view(id);
     if (!v || v.veiled) return [];
-    if (!v.needsPerson) return v.session.resident?.sessionIds ?? [v.session.id];
-    return v.helpers.filter((h) => !h.veiled && !h.needsPerson).map((h) => h.session.id);
+    return v.session.resident?.sessionIds ?? [v.session.id];
   });
+}
+
+/**
+ * How many colleagues hiding these sessions takes while they wait for the person: what every
+ * one-shot hide (zone eye, list, card menu, project panel) says before it hides them (#540).
+ * Each shown one waiting (attention) once, the helpers that go with a hidden colleague too; a
+ * helper hidden on its own is not taken again.
+ */
+export function waitingAmong(model: OfficeModel, ids: readonly string[]): number {
+  const taken = new Set<ResidentView>();
+  for (const id of ids) {
+    const v = model.view(id);
+    if (!v || v.veiled) continue;
+    taken.add(v);
+    for (const h of v.helpers) if (!h.veiled) taken.add(h);
+  }
+  return [...taken].filter((v) => v.group === 'attention').length;
 }
 
 /**
