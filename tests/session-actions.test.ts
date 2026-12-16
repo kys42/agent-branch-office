@@ -322,6 +322,14 @@ test('hiding a run hides its colleague, and its project as the office list does'
   assert.deepEqual(f.veil, { veiled: false, ids: ['a'] });
   assert.equal(f.needsPerson, false);
   assert.deepEqual([...(f.projectVeil ?? [])].sort(), ['a', 'b']);
+  assert.equal(f.projectWaiting, 0);
+  assert.equal(find(facts(f), 'veil-project')?.note, undefined);
+  // A colleague of the project waits for the person: hiding the project says it takes it too.
+  const waiting = buildOfficeModel({ ...snap, sessions: [a, { ...b, status: 'call' }, c] }, now);
+  const w = veilFacts(waiting, 'a');
+  assert.deepEqual([...(w.projectVeil ?? [])].sort(), ['a', 'b']);
+  assert.equal(w.projectWaiting, 1);
+  assert.equal(find(facts(w), 'veil-project')?.note, '나를 기다리는 1명도 함께 가려요.');
   assert.deepEqual(veilFacts(model, 'missing'), {});
   // Not at a desk of the office (the archive, the lounge): no hiding from its card, not even its
   // project's, which would hide colleagues it does not sit with.

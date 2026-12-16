@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { demoDeriver, demoSnapshot, deriveDemo } from '../src/lib/demo.js';
+import { demoDeriver, demoSnapshot, deriveDemo, relocalizedDemo } from '../src/lib/demo.js';
 import { presentSession } from '../src/shared/presentation.js';
 import { buildOfficeModel } from '../src/shared/office-model.js';
 
@@ -60,4 +60,26 @@ test('on the clock the derived demo keeps its identity while nothing changes', (
   const next = derive(edited, now + 3 * 60_000 + 30_000);
   assert.notEqual(next, standing);
   assert.equal(next.sessions[0], standing.sessions[0]);
+});
+
+test('switching the language keeps the demo clock, so a hidden colleague stays hidden (#540)', async () => {
+  const before = demoSnapshot();
+  const hidden = {
+    ...before,
+    sessions: before.sessions.map((s) => ({ ...s, hiddenAt: Date.now() })),
+  };
+  assert.equal(buildOfficeModel(hidden).scene.length, 0);
+  // Later, the language changes and the demo is written again.
+  await new Promise((r) => setTimeout(r, 20));
+  const after = relocalizedDemo(hidden);
+  for (const s of after.sessions) {
+    const was = hidden.sessions.find((x) => x.id === s.id)!;
+    assert.equal(s.updatedAt, was.updatedAt, s.id);
+    assert.equal(s.runtime?.at, was.runtime?.at, s.id);
+    assert.deepEqual(
+      s.events.map((e) => e.at),
+      was.events.map((e) => e.at),
+    );
+  }
+  assert.equal(buildOfficeModel(after).scene.length, 0, 'nobody comes back for the switch');
 });

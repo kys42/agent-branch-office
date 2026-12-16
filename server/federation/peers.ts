@@ -22,7 +22,7 @@ import type { CodexRelay } from '../../desktop/codex-remote.js';
 import { RelayJournal } from './relay-journal.js';
 import { noticeCandidates } from '../../src/shared/notices.js';
 import { isVeiled } from '../../src/shared/veil.js';
-import { needsAttention, officeResidents } from '../../src/shared/residents.js';
+import { officeResidents } from '../../src/shared/residents.js';
 const hostSchema = z
   .string()
   .regex(/^(?:remote-control|ssh):[A-Za-z0-9._:-]{1,240}$/)
@@ -427,8 +427,9 @@ export class PeerManager extends EventEmitter {
       if (!members.some((s) => next[s.id])) continue;
       // Remote snapshots carry public events, not the source office's notice receipts.
       // Retire the marker once a conversation is observed: bounded events may later disappear.
+      // The office's own rule (#540): a question already waiting when hidden keeps it hidden;
+      // one asked after the hiding (its event, or a wait seen later) brings it back.
       if (
-        members.some(needsAttention) ||
         !isVeiled(
           members,
           members.flatMap((s) => noticeCandidates(s)),

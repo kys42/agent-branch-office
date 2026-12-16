@@ -132,11 +132,28 @@ export class NoticeIndex {
       FROM notice_meta n WHERE ${this.base}`,
       )
       .get(background, ...this.args) as { total: number; inbox: number };
+    // The same inbox per session, so a view can leave out the colleagues it hides (#540).
+    const inboxBy: Record<string, number> = {};
+    for (const r of this.db
+      .prepare(
+        `SELECT n.session_id id, COUNT(*) c FROM notice_meta n WHERE ${this.base}
+      AND n.seen_at IS NULL AND (n.attention=1 OR (n.final=1 AND n.session_id NOT IN (SELECT value FROM json_each(?))))
+      GROUP BY n.session_id`,
+      )
+      .all(...this.args, background) as { id: string; c: number }[])
+      inboxBy[r.id] = r.c;
     for (const n of this.staged) {
       row.total++;
-      if (!n.seenAt && (isAttentionNotice(n) || (isFinalNotice(n) && !n.background))) row.inbox++;
+      if (!n.seenAt && (isAttentionNotice(n) || (isFinalNotice(n) && !n.background))) {
+        row.inbox++;
+        inboxBy[n.sessionId] = (inboxBy[n.sessionId] ?? 0) + 1;
+      }
     }
-    return { total: row.total, inbox: row.inbox };
+    // Sorted, so the same counts always serialize the same (the snapshot patch compares JSON).
+    const sorted = Object.fromEntries(
+      Object.entries(inboxBy).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+    return { total: row.total, inbox: row.inbox, inboxBy: sorted };
   }
   /** Same product choices as residentNotices, with explicit bounds on calls/timestamp ties. */
   resident() {

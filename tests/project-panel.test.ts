@@ -122,7 +122,16 @@ test('the panel offers showing hidden ones again, and excluding only local folde
   );
   const zf = projectPanelFacts(custom, 'area:실험', ['z']);
   assert.equal(zf.custom, true);
-  assert.ok(projectPanelActions(zf, { zones: true }).includes('zones'));
+  // A user-defined area may hold part of a repository: excluding would take the whole folder,
+  // so it is not offered there; its zone rules are.
+  assert.deepEqual(projectPanelActions(zf, { desks: true, zones: true, exclude: true }), [
+    'focus',
+    'veil',
+    'desks',
+    'zones',
+  ]);
+  // While the screen is shared the folders cannot be named: no excluding either.
+  assert.ok(!projectPanelActions(facts, { exclude: true, privacy: true }).includes('exclude'));
   // A remote office's zone: hiding yes, excluding or zone rules no.
   const remote = buildOfficeModel(
     snap([
@@ -146,4 +155,31 @@ test('excluding adds the folders once, keeping what was excluded', () => {
   assert.deepEqual(excludeProjects({ excludedProjects: ['old', 'w3'] }, ['w3', 'w3-api']), {
     excludedProjects: ['old', 'w3', 'w3-api'],
   });
+});
+
+test("showing a project's hidden colleagues again never touches another project's", () => {
+  const area = (key: string) => ({ key, name: key }) as Session['area'];
+  const helper = (id: string, patch: Partial<Session> = {}) =>
+    make(id, {
+      relation: { kind: 'subagent', parentNativeId: 'h', source: 'fixture' },
+      parentId: 'h',
+      status: 'work',
+      updatedAt: now - 5_000,
+      activity: { text: '조사 중', kind: 'progress', at: now - 5_000 },
+      ...patch,
+    });
+  const model = buildOfficeModel(
+    snap([
+      // Another project's colleague, hidden, with a helper filed here.
+      make('h', { officeSeat: 0, area: area('alpha'), project: 'alpha', hiddenAt }),
+      helper('x', { area: area('w3'), hiddenAt }),
+      make('b', { officeSeat: 1, hiddenAt }),
+      make('c', { officeSeat: 2 }),
+    ]),
+    now,
+  );
+  const facts = projectPanelFacts(model, 'w3', ['c']);
+  assert.deepEqual(facts.showIds, ['b']);
+  assert.equal(facts.hidden, 1);
+  assert.deepEqual(projectPanelFacts(model, 'alpha', []).showIds, ['h']);
 });

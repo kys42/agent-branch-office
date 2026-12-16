@@ -636,6 +636,10 @@
   position: fixed;
   z-index: 60;
   width: min(248px, calc(100vw - 16px));
+  /* A short window: it scrolls inside rather than past the bottom edge. */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border-radius: 10px;
   background: var(--bg-1);

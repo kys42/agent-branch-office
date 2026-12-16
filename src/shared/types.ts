@@ -518,6 +518,13 @@ export interface Session {
   /** The person hid this colleague at this time; shown again on their next conversation. */
   hiddenAt?: number | null;
 }
+/** Exact notice counts over every visible notice (the snapshot carries a bounded part). */
+export interface NoticeStats {
+  unread: number;
+  total: number;
+  /** The unread count per session (only sessions with any), to leave hidden colleagues out. */
+  unreadBy?: Record<string, number>;
+}
 export interface Connector {
   provider: Provider;
   state: 'connected' | 'missing' | 'error' | 'paused';
@@ -765,7 +772,7 @@ export interface Snapshot {
    */
   notices?: OfficeNotice[];
   /** Exact over all visible notices, not only the ones carried in `notices`. */
-  noticeStats?: { unread: number; total: number };
+  noticeStats?: NoticeStats;
   /** Bookmarked messages of the listed colleagues: event ids by session id. */
   bookmarked?: Record<string, string[]>;
   /** Changes whenever any bookmark is added, removed or edited: lists read again. */

@@ -10,7 +10,7 @@ import { officeResidents } from './residents';
 import { officeZone, projectKey, sessionName } from './office';
 import { presentSession } from './presentation';
 import { TRIAGE_ORDER, triageGroup, unreadInbox, type TriageGroup } from './triage';
-import { isAttentionNotice, isFinalNotice, isInboxNotice, unreadNoticeCount } from './notices';
+import { isAttentionNotice, isFinalNotice, isInboxNotice } from './notices';
 import { activityLabel, sessionActivity } from './activity';
 import { callsSince, hiddenSince, isVeiled } from './veil';
 import { freshRequest } from './speech';
@@ -87,6 +87,30 @@ export interface OfficeModel {
 }
 
 const seatOrder = (a: Session, b: Session) => (a.officeSeat ?? 0) - (b.officeSeat ?? 0);
+
+/**
+ * The window title's number: important unread notices, minus hidden colleagues' own. Exact from
+ * the collector's per-session counts (it carries only a bounded part of the notices); from the
+ * carried notices only without them (the demo, which carries all).
+ */
+function unreadShown(
+  snapshot: Snapshot | null,
+  notices: OfficeNotice[],
+  views: ResidentView[],
+): number {
+  const hidden = new Set(
+    views.filter((v) => v.veiled).flatMap((v) => v.session.resident?.sessionIds ?? [v.session.id]),
+  );
+  const stats = snapshot?.noticeStats;
+  if (stats?.unreadBy) {
+    let n = stats.unread;
+    for (const id of hidden) n -= stats.unreadBy[id] ?? 0;
+    return Math.max(0, n);
+  }
+  const carried = notices.filter((n) => !n.seenAt && isInboxNotice(n));
+  const total = stats?.unread ?? carried.length;
+  return Math.max(0, total - carried.filter((n) => hidden.has(n.sessionId)).length);
+}
 
 export function buildOfficeModel(
   snapshot: Snapshot | null,
@@ -193,11 +217,7 @@ export function buildOfficeModel(
     counts,
     // Counted over every notice by the collector; the carried ones are a bounded part. A hidden
     // colleague's own news waits with it, like its desk.
-    unread: Math.max(
-      0,
-      (snapshot?.noticeStats?.unread ?? unreadNoticeCount(notices)) -
-        views.reduce((n, v) => n + (v.veiled ? v.unread.length : 0), 0),
-    ),
+    unread: unreadShown(snapshot, notices, views),
     lead,
     view,
     ownerOf: (id) => view(id)?.session,
@@ -226,6 +246,19 @@ export function zoneVeilIds(model: OfficeModel, stationIds: string[]): string[] 
     if (!v || v.veiled) return [];
     return v.session.resident?.sessionIds ?? [v.session.id];
   });
+}
+
+/**
+ * How many colleagues hiding these sessions takes while they wait for the person: what every
+ * one-shot hide (zone eye, list, card menu, project panel) says before it hides them (#540).
+ */
+export function waitingAmong(model: OfficeModel, ids: readonly string[]): number {
+  const seen = new Set<ResidentView>();
+  for (const id of ids) {
+    const v = model.view(id);
+    if (v?.needsPerson && !v.veiled) seen.add(v);
+  }
+  return seen.size;
 }
 
 /**

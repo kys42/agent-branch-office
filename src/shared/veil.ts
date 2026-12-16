@@ -12,17 +12,34 @@ export const hiddenSince = (members: Pick<Session, 'hiddenAt'>[]) =>
   Math.max(0, ...members.map((m) => m.hiddenAt ?? 0));
 
 /**
+ * When a waiting session's wait began, as far as anyone saw: its record, or the live
+ * observation (a permission prompt seen in the running process, `applyLiveWait`) when later.
+ * 0 when neither says.
+ */
+export const waitingSince = (m: Pick<Session, 'updatedAt' | 'runtime'>) =>
+  Math.max(
+    Number.isFinite(m.updatedAt) ? m.updatedAt : 0,
+    Number.isFinite(m.runtime?.at) ? m.runtime!.at : 0,
+  );
+
+/**
  * Someone here started waiting for the person after `since`: a question or error recorded
- * later, or a waiting state whose record is newer. A question already pending when the person
- * hid them does not count: hiding a stale dialog keeps it hidden. Scheduled runs count too —
- * a question needs the person whoever asks it.
+ * later, or a waiting state seen later (record or live observation). A question already
+ * pending when the person hid them does not count: hiding a stale dialog keeps it hidden. A
+ * wait whose start nobody knows counts as new — a hidden new question is worse than a stale
+ * one shown. Scheduled runs count too: a question needs the person whoever asks it.
  */
 export function callsSince(members: Session[], notices: OfficeNotice[], since: number): boolean {
   const ids = new Set(members.map((m) => m.id));
   return (
     notices.some(
       (n) => ids.has(n.sessionId) && n.at > since && (n.kind === 'attention' || n.kind === 'error'),
-    ) || members.some((m) => needsAttention(m) && m.updatedAt > since)
+    ) ||
+    members.some((m) => {
+      if (!needsAttention(m)) return false;
+      const at = waitingSince(m);
+      return !at || at > since;
+    })
   );
 }
 

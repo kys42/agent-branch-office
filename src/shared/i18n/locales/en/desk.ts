@@ -41,6 +41,7 @@ export const desk = {
     zoneTitle: 'Hide this project',
     zoneHint:
       'Hides everyone here now, anyone waiting for you too. Each comes back on a new conversation or question after this.',
+    waiting: (n: number) => `Including ${n} waiting for you.`,
     showLabel: (name: string) => `Show ${name} again`,
     showTitle: 'Show again',
     showHint: 'Back in the office now, without waiting for their next conversation.',

@@ -1,7 +1,7 @@
 import type { Preferences } from './types';
 import { projectKey } from './office';
 import { isCustomZone } from './zones';
-import { veilToggle, zoneVeilIds, type OfficeModel, type ResidentView } from './office-model';
+import { zoneVeilIds, type OfficeModel, type ResidentView } from './office-model';
 
 /** What the project panel (the big office's zone sign, #540) can do, in its order. */
 export type ProjectPanelAction = 'focus' | 'veil' | 'show' | 'desks' | 'zones' | 'exclude';
@@ -14,9 +14,12 @@ export interface ProjectPanelFacts {
   veilIds: string[];
   /** Of the desks shown here, how many wait for the person (they are hidden as well). */
   waiting: number;
-  /** This project's colleagues hidden earlier, all their sessions: showing them again. */
+  /**
+   * This project's colleagues hidden earlier: their own hidden sessions, to show again. Never
+   * another project's: a helper filed here whose colleague sits hidden elsewhere stays out.
+   */
   showIds: string[];
-  /** How many of this project's desks are hidden now. */
+  /** How many of this project's desks showing again brings back. */
   hidden: number;
   /** The local project folders behind the zone, for excluding (none: a remote zone). */
   projects: string[];
@@ -40,18 +43,25 @@ export function projectPanelFacts(
   const shown = stationIds
     .map((id) => model.view(id))
     .filter((v): v is ResidentView => !!v && !v.veiled);
-  const hidden = [...model.veiled, ...model.veiledHelpers].filter(
-    (v) => projectKey(v.session) === key,
-  );
   const members = model.zones.office.filter((s) => projectKey(s) === key);
   const remote = members.some((s) => !!s.remote);
+  const stamped = new Set(model.hiddenSessionIds);
+  const back = members.flatMap((s) => {
+    const v = model.view(s.id);
+    if (!v?.veiled || v.session.id !== s.id) return [];
+    // Hidden with a colleague in another project: only that project can bring it back.
+    const host = s.attachedTo ? model.view(s.attachedTo) : undefined;
+    if (host?.veiled && projectKey(host.session) !== key) return [];
+    const ids = (s.resident?.sessionIds ?? [s.id]).filter((id) => stamped.has(id));
+    return ids.length ? [ids] : [];
+  });
   return {
     key,
     count: stationIds.length,
     veilIds: zoneVeilIds(model, stationIds),
     waiting: shown.filter((v) => v.needsPerson).length,
-    showIds: unique(hidden.flatMap((v) => veilToggle(model, v.session.id)?.ids ?? [])),
-    hidden: hidden.length,
+    showIds: unique(back.flat()),
+    hidden: back.length,
     projects: remote ? [] : unique(members.map((s) => s.project).filter(Boolean)).sort(),
     custom: isCustomZone(key),
     remote,
@@ -61,17 +71,21 @@ export function projectPanelFacts(
 /**
  * The panel's items for these facts: zoom always; hide while anyone is shown; show again while
  * someone is hidden; desk looks, zone rules and excluding where the app can change them.
+ * Excluding takes whole project folders, so it is only offered for a project's own zone: a
+ * user-defined area (it may hold part of a repository) points to its zone rules instead, and
+ * while the screen is shared the folders it would take cannot be named, so it waits.
  */
 export function projectPanelActions(
   f: ProjectPanelFacts,
-  can: { desks?: boolean; zones?: boolean; exclude?: boolean },
+  can: { desks?: boolean; zones?: boolean; exclude?: boolean; privacy?: boolean },
 ): ProjectPanelAction[] {
   const out: ProjectPanelAction[] = ['focus'];
   if (f.veilIds.length) out.push('veil');
   if (f.showIds.length) out.push('show');
   if (can.desks) out.push('desks');
   if (can.zones && f.custom && !f.remote) out.push('zones');
-  if (can.exclude && !f.remote && f.projects.length) out.push('exclude');
+  if (can.exclude && !can.privacy && !f.custom && !f.remote && f.projects.length)
+    out.push('exclude');
   return out;
 }
 

@@ -120,6 +120,26 @@ test('only a question asked after the hiding brings a waiting colleague back (#5
   assert.equal(callsSince([stale], [again], hiddenAt), true);
 });
 
+test('a permission prompt seen live after the hiding brings them back, record unchanged', () => {
+  // The record (updatedAt) is from before the hiding; the running process was seen waiting
+  // after it (applyLiveWait stamps runtime.at).
+  const live = make('p', {
+    officeSeat: 0,
+    hiddenAt,
+    status: 'call',
+    updatedAt: hiddenAt - 60_000,
+    runtime: { phase: 'needs-input', at: hiddenAt + 5_000, evidence: 'observed', reason: '권한' },
+  });
+  assert.equal(callsSince([live], [], hiddenAt), true);
+  assert.equal(buildOfficeModel(snap([live]), now).veiled.length, 0);
+  // Seen live before the hiding too: still the old question.
+  const old = { ...live, runtime: { ...live.runtime!, at: hiddenAt - 5_000 } };
+  assert.equal(buildOfficeModel(snap([old]), now).veiled.length, 1);
+  // Nobody knows when it began: shown, rather than a new question kept out of sight.
+  const unknown = { ...live, updatedAt: Number.NaN, runtime: undefined };
+  assert.equal(callsSince([unknown], [], hiddenAt), true);
+});
+
 test('a helper brings its hidden colleague back only with a question asked after the hiding', () => {
   const host = make('h', { officeSeat: 0, hiddenAt });
   const helper = make('x', {
@@ -168,6 +188,23 @@ test("the window title's unread count leaves out hidden colleagues' own news", (
   const counted = { ...snap([a, b], news), noticeStats: { unread: 10, total: 40 } };
   assert.equal(buildOfficeModel(counted, now).unread, 9, 'the exact count, minus the hidden');
   assert.equal(buildOfficeModel(snap([{ ...a, hiddenAt: null }, b], news), now).unread, 3);
+  // The collector's exact per-session counts: a hidden colleague's 1000 unread are not carried
+  // (the snapshot holds a bounded part) but still leave the title whole.
+  const exact = {
+    ...snap([a, b], news),
+    noticeStats: { unread: 1002, total: 3000, unreadBy: { a: 1000, b: 2 } },
+  };
+  assert.equal(buildOfficeModel(exact, now).unread, 2);
+  const persona = make('p2', {
+    officeSeat: 2,
+    hiddenAt,
+    resident: { sessionIds: ['p2', 'p3'] } as Session['resident'],
+  });
+  const runs = {
+    ...snap([persona, b], news),
+    noticeStats: { unread: 1010, total: 3000, unreadBy: { p2: 4, p3: 1000, b: 6 } },
+  };
+  assert.equal(buildOfficeModel(runs, now).unread, 6, 'every run of a hidden persona');
 });
 
 test('a helper hidden on its own leaves its host and siblings in place (#35)', () => {

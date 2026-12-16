@@ -524,6 +524,38 @@ test('a new remote request followed by progress retires the marker beyond bounde
   }
 });
 
+test('a remote colleague waiting before the hide stays hidden; a wait seen after it returns (#540)', async () => {
+  const dir = temp(),
+    p = peer();
+  writeFileSync(path.join(dir, 'peers.json'), JSON.stringify({ enabled: true, peers: [p] }));
+  const source = packet(p);
+  source.sessions[0].status = 'call';
+  source.sessions[0].updatedAt = Date.now() - 60_000;
+  let manager = new PeerManager(dir, async () => source);
+  try {
+    await changed(manager, () => manager.start());
+    const id = manager.sessions()[0].id;
+    assert.equal(manager.sessions()[0].status, 'call');
+    manager.veil([id], true);
+    const hiddenAt = manager.sessions()[0].hiddenAt!;
+    assert.ok(hiddenAt >= source.sessions[0].updatedAt);
+    manager.close();
+    // The same stale question on the next answer: the person's hide stands.
+    manager = new PeerManager(dir, async () => ({ ...source, sampledAt: Date.now() }));
+    await changed(manager, () => manager.start());
+    assert.equal(manager.sessions()[0].hiddenAt, hiddenAt, 'an old wait does not undo the hide');
+    manager.close();
+    // It starts waiting again after the hide: back.
+    source.sessions[0].updatedAt = hiddenAt + 1000;
+    manager = new PeerManager(dir, async () => ({ ...source, sampledAt: hiddenAt + 2000 }));
+    await changed(manager, () => manager.start());
+    assert.equal(manager.sessions()[0].hiddenAt, null, 'a wait seen after the hide shows it');
+  } finally {
+    manager.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a new interactive persona run restores every hidden member, while scheduled and helper runs do not', async () => {
   const dir = temp(),
     p = peer();

@@ -161,7 +161,8 @@ export function SessionActionsMenu({
               {items.map((action) => {
                 const Icon =
                   action.id === 'veil' ? (action.on ? Eye : EyeOff) : (ICONS[action.id] ?? Check);
-                const note = action.off ?? (action.id === 'end' ? a.endHint : undefined);
+                const note =
+                  action.off ?? action.note ?? (action.id === 'end' ? a.endHint : undefined);
                 return (
                   <button
                     key={action.id}

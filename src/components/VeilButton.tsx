@@ -10,12 +10,15 @@ export function VeilButton({
   name,
   onVeil,
   zone = false,
+  waiting = 0,
   className = '',
   style,
 }: {
   name: string;
   onVeil: () => void;
   zone?: boolean;
+  /** A zone's hide: how many of those it hides wait for the person (said in its tip). */
+  waiting?: number;
   className?: string;
   style?: CSSProperties;
 }) {
@@ -40,6 +43,7 @@ export function VeilButton({
       <span className="veil-tip" role="tooltip" id={tip}>
         <b>{zone ? v.zoneTitle : v.title}</b>
         {zone ? v.zoneHint : v.hint}
+        {zone && waiting > 0 && <em className="veil-tip-waiting">{v.waiting(waiting)}</em>}
       </span>
     </button>
   );

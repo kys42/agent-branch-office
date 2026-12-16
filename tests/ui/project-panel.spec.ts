@@ -4,10 +4,15 @@ import { demoSnapshot } from '../../src/lib/demo';
 import type { Preferences, Session } from '../../src/shared/types';
 
 /** The web bridge, hiding and saving preferences like the service. Returns the calls. */
-async function serve(page: Page, patch: Record<string, Partial<Session>> = {}) {
+async function serve(
+  page: Page,
+  patch: Record<string, Partial<Session>> = {},
+  preferences: Partial<Preferences> = {},
+) {
   let snapshot = demoSnapshot();
   snapshot = {
     ...snapshot,
+    preferences: { ...snapshot.preferences, ...preferences },
     sessions: snapshot.sessions.map((x) => ({ ...x, ...patch[x.id] })),
   };
   const veils: [string[], boolean][] = [];
@@ -142,4 +147,66 @@ test("The panel decorates the zone's desks and excludes the project after asking
   await panel.getByRole('button', { name: '제외', exact: true }).click();
   await expect.poll(() => prefs.at(-1)).toEqual({ excludedProjects: ['api-server'] });
   await expect(page.locator('.toast')).toContainText('api-server 제외했어요');
+});
+
+test('Hiding from the panel by keys hands focus to the next zone sign (#540)', async ({ page }) => {
+  await serve(page);
+  await page.goto('/');
+  await sign(page, 'my-notes').focus();
+  await page.keyboard.press('Enter');
+  const panel = panelOf(page, 'my-notes');
+  await expect(panel).toBeVisible();
+  // Down to "모두 가리기" and press it with the keyboard.
+  const hide = panel.getByRole('button', { name: /모두 가리기/ });
+  while (!(await hide.evaluate((el) => el === document.activeElement)))
+    await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.project-area', { hasText: 'my-notes' })).toHaveCount(0);
+  // The keys are not lost on the removed sign: another zone's sign has them.
+  const focused = page.locator('.zone-mark-focus:focus');
+  await expect(focused).toHaveCount(1);
+  await expect(focused).not.toHaveAttribute('aria-label', /my-notes/);
+});
+
+test('A short window: the panel scrolls inside instead of leaving the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 220 });
+  await serve(page, { 'demo:1': { hiddenAt: Date.now() } });
+  await page.goto('/');
+  await sign(page, 'agent-office').click();
+  const panel = panelOf(page, 'agent-office');
+  await expect(panel).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(220);
+  await expect(panel).toHaveCSS('overflow-y', 'auto');
+  expect(await panel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+});
+
+test('While the screen is shared the panel does not offer excluding', async ({ page }) => {
+  await serve(page, {}, { privacy: true });
+  await page.goto('/');
+  const area = page.locator('.project-area').first();
+  await area.locator('.zone-mark-focus').click();
+  const panel = page.locator('.project-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button', { name: /모두 가리기/ })).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: /프로젝트 제외/ })).toHaveCount(0);
+});
+
+test('The dock row eye says a waiting colleague goes too (#540)', async ({ page }) => {
+  await serve(page);
+  await page.goto('/#mini=row');
+  await page.reload();
+  const zone = page.locator('.desk-row .row-zone', { hasText: 'my-notes' });
+  await zone.locator('.row-zone-mark').hover();
+  const eye = zone.getByRole('button', { name: 'my-notes 모두 가리기' });
+  await eye.hover();
+  await expect(eye.locator('.veil-tip')).toContainText('나를 기다리는 1명도 함께 가려요.');
+  // A zone where nobody waits says nothing of it.
+  const quiet = page.locator('.desk-row .row-zone', { hasText: 'daily-brief' });
+  await quiet.locator('.row-zone-mark').hover();
+  const other = quiet.getByRole('button', { name: 'daily-brief 모두 가리기' });
+  await other.hover();
+  await expect(other.locator('.veil-tip')).toBeVisible();
+  await expect(other.locator('.veil-tip-waiting')).toHaveCount(0);
 });

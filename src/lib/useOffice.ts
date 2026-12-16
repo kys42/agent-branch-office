@@ -4,7 +4,7 @@ import { api } from './api';
 import { isRemoteId } from '../shared/federation';
 import { savedLocalePreference, useI18n, useLocalePreference } from './i18n';
 import { getLocale, m } from '../shared/i18n';
-import { demoDeriver, demoSnapshot, reconcileDemo } from './demo';
+import { demoDeriver, demoSnapshot, reconcileDemo, relocalizedDemo } from './demo';
 import { applyNoticeReceipt, cardReadNotices } from '../shared/notices';
 import { adoptSnapshot, applyPatch, isPatch, type SnapshotMessage } from '../shared/snapshot-patch';
 import { officeResidents } from '../shared/residents';
@@ -24,52 +24,6 @@ import { onReached } from './reached';
 import { useGlass } from './useGlass';
 import { setMotionReduced } from './frame-clock';
 
-/**
- * The demo rewritten in the active language, carrying over what the viewer did in it: preferences
- * (the language choice lives there), pins, hides, archive/return, desk order and notice receipts.
- */
-function relocalizedDemo(prev: Snapshot): Snapshot {
-  const fresh = demoSnapshot();
-  const sessions = new Map(prev.sessions.map((s) => [s.id, s]));
-  const notices = new Map((prev.notices ?? []).map((n) => [n.id, n]));
-  return reconcileDemo({
-    ...fresh,
-    preferences: prev.preferences,
-    sessions: fresh.sessions.map((s) => {
-      const was = sessions.get(s.id);
-      if (!was) return s;
-      const {
-        pinned,
-        archived,
-        completed,
-        notes,
-        hiddenAt,
-        openCount,
-        lastViewedAt,
-        returnedAt,
-        officeSeat,
-      } = was;
-      return {
-        ...s,
-        officeSeat,
-        pinned,
-        archived,
-        completed,
-        notes,
-        hiddenAt,
-        openCount,
-        lastViewedAt,
-        returnedAt,
-      };
-    }),
-    notices: fresh.notices?.map((n) => {
-      const was = notices.get(n.id);
-      return was
-        ? { ...n, seenAt: was.seenAt, viewedAt: was.viewedAt, dismissedAt: was.dismissedAt }
-        : n;
-    }),
-  });
-}
 export type ReceiptAction = 'read' | 'dismiss' | 'unread' | 'view';
 export type ReceiptHandler = (receipts: NoticeReceipt[], action: ReceiptAction) => unknown;
 /** Decorative/derived time (working → resting after 2 minutes) refreshes at this pace. */

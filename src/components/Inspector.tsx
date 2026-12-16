@@ -242,7 +242,7 @@ export function Inspector({
   /** Open the Outputs page (the big office only). */
   onOutputs?: () => void;
   /** What hiding offers for this session (`veilFacts`); the menu hides with `onVeil`. */
-  veil?: Pick<SessionActionFacts, 'veil' | 'needsPerson' | 'projectVeil'>;
+  veil?: Pick<SessionActionFacts, 'veil' | 'needsPerson' | 'projectVeil' | 'projectWaiting'>;
   onVeil?: (ids: string[], on: boolean) => void;
 }) {
   const { t } = useI18n();

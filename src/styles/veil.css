@@ -73,6 +73,12 @@
   font-size: 11.5px;
   color: var(--text);
 }
+/* A zone's hide that takes colleagues waiting for the person says so (#540). */
+.veil-tip .veil-tip-waiting {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--st-error);
+}
 .desk-hover-btn:hover .veil-tip,
 .desk-hover-btn:focus-visible .veil-tip {
   opacity: 1;

@@ -59,6 +59,7 @@ export function ProjectPanel({
     desks: !!tools.onDesks,
     zones: !!tools.onZones,
     exclude: !!tools.onExclude,
+    privacy,
   });
   // Beside the sign, inside the window: to its right, else to its left; never past the bottom.
   useLayoutEffect(() => {

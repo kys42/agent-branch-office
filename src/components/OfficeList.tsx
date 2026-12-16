@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { Provider, Session } from '../shared/types';
 import { MOODS, PROVIDER_IDS, PROVIDERS } from '../shared/types';
-import { projectVeilIds, veilToggle, type OfficeModel } from '../shared/office-model';
+import { projectVeilIds, veilToggle, waitingAmong, type OfficeModel } from '../shared/office-model';
 import { officeListGroups, type OfficeListOrder } from '../shared/office-list';
 import { helperName, parentSession, projectKey, sessionName } from '../shared/office';
 import { isHelper } from '../shared/residents';
@@ -185,6 +185,7 @@ export function OfficeList({
                         zone
                         className="list-zone-veil"
                         name={heading}
+                        waiting={waitingAmong(model, ids)}
                         onVeil={() => tools.onVeil(ids, true)}
                       />
                     )}

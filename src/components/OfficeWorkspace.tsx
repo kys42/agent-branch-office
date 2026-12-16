@@ -35,7 +35,7 @@ import { excludeProjects, projectPanelFacts } from '../shared/project-panel';
 import type { SettingsSection } from '../shared/settings';
 import type { ProjectPanelTools } from './ProjectPanel';
 import { DeskCustomizer, type DeskZone } from './DeskCustomizer';
-import { veilToggle, zoneVeilIds, type OfficeModel } from '../shared/office-model';
+import { veilToggle, waitingAmong, zoneVeilIds, type OfficeModel } from '../shared/office-model';
 import { PROVIDERS } from '../shared/types';
 import { parentSession, helperName, projectKey, sessionName } from '../shared/office';
 import { ago } from '../lib/format';
@@ -542,6 +542,7 @@ export function OfficeWorkspace({
             onVeil={(s) => onVeil(veilToggle(model, s.id)?.ids ?? [s.id], true)}
             canVeil={(s) => !!veilToggle(model, s.id)?.ids.length}
             zoneVeilIds={(ids) => zoneVeilIds(model, ids)}
+            zoneWaiting={(ids) => waitingAmong(model, ids)}
             demo={demo}
             onVeilZone={(ids) => onVeil(ids, true)}
             quotaOf={(s) => model.view(s.id)?.quota}

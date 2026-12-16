@@ -38,6 +38,7 @@ export const desk: Messages['desk'] = {
     zoneTitle: '이 프로젝트 모두 가리기',
     zoneHint:
       '지금 이 구역 동료를 나를 기다리는 동료까지 한꺼번에 가려요. 가린 뒤 새 대화나 질문이 오면 각자 돌아와요.',
+    waiting: (n) => `나를 기다리는 ${n}명도 함께 가려요.`,
     showLabel: (name) => `${name} 다시 보기`,
     showTitle: '다시 보기',
     showHint: '다음 대화를 기다리지 않고 지금 사무실에 다시 보여요.',
