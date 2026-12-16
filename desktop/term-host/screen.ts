@@ -141,14 +141,18 @@ export class HeadlessScreen {
     const cell = buffer.getNullCell();
     const lines: string[] = [];
     const faint: [number, number][][] = [];
+    const spans: number[] = [];
     for (let y = 0; y < this.terminal.rows; y++) {
       const line = buffer.getLine(buffer.baseY + y);
       let text = '';
+      let span = 0;
       const ranges: [number, number][] = [];
       for (let x = 0; line && x < this.terminal.cols; x++) {
         line.getCell(x, cell);
         if (cell.getWidth() === 0) continue;
         const chars = cell.getChars() || ' ';
+        // The cells up to the last drawn character (the trimmed text's end).
+        if (chars !== ' ') span = x + cell.getWidth();
         const start = text.length;
         text += chars;
         if (!cell.isDim()) continue;
@@ -158,6 +162,7 @@ export class HeadlessScreen {
       }
       const trimmed = text.replace(/ +$/, '');
       lines.push(trimmed);
+      spans.push(trimmed ? span : 0);
       faint.push(
         ranges
           .map(([a, b]): [number, number] => [a, Math.min(b, trimmed.length)])
@@ -172,6 +177,7 @@ export class HeadlessScreen {
       cursor: { x: buffer.cursorX, y: buffer.cursorY },
       alternate: buffer.type === 'alternate',
       title: this.title,
+      spans,
     };
   }
 

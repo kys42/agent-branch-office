@@ -4,6 +4,7 @@ import { m } from '../../src/shared/i18n/index.js';
 import type { LaunchDestinationId, LaunchKind } from '../../src/shared/launch.js';
 import type { Provider } from '../../src/shared/types.js';
 import { antigravityReadOnly } from '../../src/shared/antigravity.js';
+import { CLAUDE_SIGNAL_SETTINGS, CLAUDE_SIGNALS_SINCE } from '../prompts/claude-signals.js';
 
 /**
  * How each agent is started, shared by every destination (tmux, Orca, Terminal.app, a copied
@@ -52,6 +53,12 @@ export interface PlacedOption {
    * unknown option") and never start, so a CLI older than this, or of unknown version, gets none.
    */
   since: string;
+  /**
+   * How these words read in a command shown to the person (a tooltip, a confirmation), when not
+   * as passed: a long value the app writes for itself (the session's own hooks) is named instead.
+   * Only for shown text: the session always gets `words`.
+   */
+  shown?: string[];
 }
 
 /** The agent's words after its executable: options, then the first prompt after `--`. */
@@ -157,7 +164,16 @@ export const AGENT_LAUNCH: Record<Provider, AgentLauncher> = {
     at: {
       tmux: [{ words: ['--teammate-mode', 'in-process'], since: '2.1.16' }],
       // The built-in terminal (#401) holds one conversation per session, like the app's tmux.
-      builtin: [{ words: ['--teammate-mode', 'in-process'], since: '2.1.16' }],
+      // Its sessions also get hooks of their own (#513, desktop/prompts/claude-signals.ts): which
+      // dialog is open and which call got its answer, told rather than guessed from the screen.
+      builtin: [
+        { words: ['--teammate-mode', 'in-process'], since: '2.1.16' },
+        {
+          words: ['--settings', CLAUDE_SIGNAL_SETTINGS],
+          shown: ['--settings', '<agent-office-hooks>'],
+          since: CLAUDE_SIGNALS_SINCE,
+        },
+      ],
     },
     newSessionId: () => randomUUID(),
     // Its updater: "Restart to update", "restart Claude Code to apply the update".
@@ -255,6 +271,23 @@ function placedWords(agent: AgentLauncher, destination?: LaunchDestinationId, ve
   const known = valid(version ?? '');
   const options = (destination && agent.at?.[destination]) || [];
   return options.filter((o) => known && gte(known, o.since)).flatMap((o) => o.words);
+}
+
+/**
+ * The words of a command as shown to the person: each placed option's `shown` words instead of
+ * the ones passed (same count, same places), everything else as is.
+ */
+export function shownArgv(l: AgentLaunch, argv: readonly string[]): string[] {
+  const agent = agentLauncher(l.provider);
+  const known = valid(l.version ?? '');
+  const options = (l.destination && agent.at?.[l.destination]) || [];
+  const names = new Map<string, string>();
+  for (const o of options)
+    if (known && gte(known, o.since) && o.shown?.length === o.words.length)
+      o.words.forEach((word, i) => {
+        if (word !== o.shown![i]) names.set(word, o.shown![i]);
+      });
+  return argv.map((word) => names.get(word) ?? word);
 }
 
 /** The agent's words for this launch. Throws (with the reason) what the agent cannot start. */

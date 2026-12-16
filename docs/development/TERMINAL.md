@@ -361,6 +361,42 @@ terminal_title = ["session-id", "thread-name", "project"]
   - 다시 시도: 이 앱이 같은 요청에 키를 누르다 멈춘 뒤 다시 누르면, "이미 고르던 답" 대신 "앞서 이 앱이 키를 일부 누르다 멈췄어요"로 알린다.
 - **결과 확인:** 대화상자가 닫히고 기록에 그 id의 결과가 생긴 뒤, `toolUseResult.answers`(질문 글 → 답, 복수 선택은 `, `로 이음)를 고른 답과 비교한다(`recordedAnswers`). 비교는 화면용으로 정리한 요청(공백 접기·가림)이 아니라 **호출 입력 원문**의 질문 글·라벨로 한다(`Build  locally`처럼 공백이 둘인 라벨도 그대로). 다르면 "보냈지만 기록된 답이 고른 답과 달라요"로 알린다. 기록에 `answers`가 없으면(거절 등) "보냈지만 기록에 아직 답이 보이지 않아요"로 알린다.
 
+### 내장 터미널: 세션이 직접 알려 주는 신호 (#513, #537)
+
+내장 터미널은 앱이 Claude를 띄우므로, 화면을 추측하지 않고 **Claude Code 자신의 hook**으로 대화상자 상태를 받는다. tmux·Orca 같은 바깥 세션에는 hook을 붙이지 않는다(사람의 설정 파일도 건드리지 않음).
+
+- **붙이는 곳:** 내장 터미널 실행 인수에만 `--settings '<hooks JSON>'`(`desktop/prompts/claude-signals.ts`의 `CLAUDE_SIGNAL_SETTINGS`, `AGENT_LAUNCH.claude.at.builtin`, 2.1.348부터). 사람의 `~/.claude/settings.json`·프로젝트 설정은 그대로이며 hook은 합쳐진다. 새 대화·포크·재시작 뒤 이어 열기(resume) 모두 같은 경로(`builtinPlan`)라 붙는다. 빈 터미널에서 사람이 직접 친 `claude`에는 없다. 사람에게 보이는 실행 명령(실행 확인 창, '명령 복사' 등 툴팁)에는 긴 JSON 대신 `--settings '<agent-office-hooks>'`로 이름만 보인다(`PlacedOption.shown`, `shownArgv`). 세션에는 언제나 전체 값이 간다.
+- **받는 곳:** hook은 `PreToolUse`·`PermissionRequest`·`PostToolUse`(matcher `*`)·`UserPromptSubmit`마다 셸 명령 하나를 돌려 `$AGENT_OFFICE_SIGNALS` 파일(`<userData>/term-signals/<세션 id>.log`, 폴더 0700)에 한 줄을 붙인다: `v1 "session_id":… "hook_event_name":… "tool_name":… "tool_use_id":…`. **도구 입력·명령·답·경로는 쓰지 않는다**(JSON 문자열 안의 따옴표는 이스케이프되므로 `grep -o`가 그 네 쌍만 뽑는다). 언제나 stdin을 끝까지 읽고 아무것도 출력하지 않으며 exit 0. 파일 경로는 세션 환경 변수로만 넘겨 실행 명령(`command`, 확인 두 번)이 세션 id와 무관하다. 앱은 터미널 id로 파일 끝 64KB를 읽는다(`TermBuiltin.signals`). 끝난 세션의 하루 지난 파일은 시작 1분 뒤 지운다.
+- **왜 http hook이 아닌가:** 실측에서 받는 쪽이 꺼져 있으면 Claude 대화에 `PostToolUse:Bash hook failed · connect ECONNREFUSED`·`Stop hook failed`가 찍혔다. 내장 세션은 데몬 안에서 앱 재시작 뒤에도 살아 있으므로 파일에 쓰는 command hook으로 했다(잡음 없음, 실측).
+- **읽기(`parseClaudeSignals`):** 그 대화(`session_id` = 프로세스 기록의 id)의 줄만, 서브에이전트(`agent_id`) 줄은 뺀다. `PermissionRequest`가 오면 같은 도구의 끝나지 않은 `PreToolUse` 하나가 열린 호출(둘이면 호출은 모름 → 도구만), `PostToolUse(id)`는 답이 들어감(`done`)이고 그 호출이 열려 있었으면 닫음, `UserPromptSubmit`은 모두 닫음. 거절(No·Esc)은 hook이 없으므로 기록에 그 id의 결과가 있으면 닫힌 것으로 본다.
+- **흐름에 쓰는 곳(`claudeTarget`, 공통 흐름은 그대로):** 대상이 `signals: 'hooks'`를 가지면 ① 열린 대화상자가 있으면 프로세스 기록이 `busy`여도(팀원 실행 중) 기다리는 중으로 본다 ② 식별에는 hook이 말한 호출만(기록에 아직 없으면 아무것도), 아무것도 열려 있지 않으면 아무것도 내지 않는다 ③ `PostToolUse`로 답이 들어간 것을 기록보다 먼저 안다. 다만 무엇이 기록됐는지는 hook이 말하지 않으므로, 기록의 `answers`가 생길 때까지(최대 3초) 다시 읽어 고른 답과 정확히 비교하고, 끝내 없으면 "기록에 아직 답이 보이지 않아요"로 알린다. 신호 줄에 같은 키가 두 번 나오면(도구 입력 안의 같은 이름 키) 어느 쌍이 이벤트의 것인지 추측하지 않고 그 줄을 읽지 않으며, 다음 프롬프트까지 열린 대화상자를 두지 않는다(화면·기록이 정함). 모든 세션에 공통으로, 키를 누르기 전에 그 호출에 이미 답이 있으면 "이미 답이 들어갔어요"로 거절하고, 키마다 그 호출이 아직 열려 있는지(hook이 말한 열린 호출) 다시 봐 같은 키를 두 번 보내지 않는다.
+- **화면(데몬 버퍼):** 내장 터미널은 데몬의 headless xterm 버퍼를 읽는다(`screen` 요청). 새로 행별 실제 칸 수(`spans`)를 받아 권한 명령·긴 선택지가 '폭을 채워 이어지는지'를 정확히 판단한다(✅ 같은 이모지는 글자별 추정이 1칸, xterm은 2칸). xterm의 `isWrapped`는 쓰지 않는다: Claude Code(Ink)는 줄을 스스로 끊어 쓰므로 터미널 자동 줄바꿈 표시가 생기지 않는다. 커서는 칸 단위로 이미 받고 있다. 질문 폼 가드는 공백을 빼고 비교하므로 줄바꿈·넓은 글자와 무관하다.
+
+| | 내장 세션(앱이 띄움) | 바깥 세션(tmux·Orca) |
+| --- | --- | --- |
+| 대화상자가 열렸다 | `PreToolUse`(tool_use_id) + `PermissionRequest`(화면과 같은 때), 화면 가드 | 프로세스 기록 `waiting` + 화면 |
+| 어느 호출인가 | hook이 말한 tool_use_id 하나(화면은 가드) | 기록의 열린 호출 중 화면과 맞는 하나 |
+| 기다리는 중인가 | 열린 대화상자 hook(기록이 `busy`여도) | 프로세스 기록 `waiting`만 |
+| 키 | 숫자·→·Enter(질문), 화살표+Enter(플랜·권한) — 같음 | 같음 |
+| 답이 들어갔다 | `PostToolUse(id)`, 기록의 결과 | 기록의 결과 |
+| 거절됐다 | 기록의 오류 결과(hook 없음) | 기록의 오류 결과 |
+| 기록된 답 비교 | 기록 `toolUseResult.answers` | 같음 |
+| 화면 폭 | 데몬 버퍼의 행별 실제 칸 수 | 글자별 추정 |
+
+**hook 실측 (Claude Code 2.1.348, 일회용 tmux, `--settings`로 붙임, 2026-12-16):**
+
+| 상황 | 이벤트 순서 | 화면과의 시점 |
+| --- | --- | --- |
+| AskUserQuestion | `PreToolUse`(id) → `PermissionRequest`(id 없음) → 답하면 `PostToolUse`(id, `tool_response.answers`) | Pre는 창보다 ~60ms 먼저, PermissionRequest는 창과 같은 때, Post는 창이 닫히기 ~50ms 전 |
+| ExitPlanMode | 같음, 승인하면 `PostToolUse`(id, `tool_response.plan`) | 같음 |
+| Bash 허락 | 같음, `PostToolUse`는 명령이 끝난 뒤 | Post는 창이 닫힌 뒤(명령 실행 시간만큼) |
+| Bash 거절(No) | Pre → PermissionRequest 뒤 **아무것도 없음**(`Stop`도 없음) | 기록에 오류 결과 |
+| `Notification`(`permission_prompt`) | 창 뜬 뒤 ~6초 | 쓰지 않음 |
+| hook 받는 http 서버가 꺼짐 | 대화에 `hook failed ECONNREFUSED` 표시 | http hook을 쓰지 않는 이유 |
+
+- 코드가 만드는 실행 인수 그대로(`agentWords(destination: 'builtin')`) 띄워 신호 파일을 읽은 결과, 열린 질문·Bash 호출 id가 기록의 `tool_use` id와 같았고, 답한 뒤 `done`에 들어갔으며, 거절 뒤에는 hook이 '열림'으로 남고 기록에 그 id의 결과가 있었다(코드가 기록으로 닫음). #531 머지 뒤 다시 잰 결과(같은 방식, 앱의 어댑터로 답함): 질문·Bash 허락·Bash 거절·플랜 승인 각 1건에서 hook이 말한 열린 호출 = 화면으로 식별한 호출 = 기록의 열린 호출이었고, 허락·답·승인 뒤 `done`에 그 id가 들어가고 기록 결과는 오류 아님(질문은 `answers`가 고른 답과 일치), 거절은 `done`에 없고 기록 결과가 오류였다. 신호 파일 줄에는 다섯 키의 쌍 말고는 아무것도 없었다.
+- hook이 답을 대신하는 방식(`PermissionRequest`/`PreToolUse`의 `updatedInput`·결정)은 쓰지 않았다: TUI 창이 열리지 않거나 다르게 닫혀 터미널에서 보는 것과 달라진다. 측정하지 않았으므로 제안만 남긴다(장점: 화면·키 없이 확실, 단점: 사람이 터미널에서 보는 흐름이 바뀜).
+
 **실측 (Claude Code 2.1.348, 일회용 tmux 서버, 2026-12-16):** 화면은 `tests/fixtures/prompts/q348-*`.
 
 | 상황 | 키 | 효과 |
@@ -376,7 +412,7 @@ terminal_title = ["session-id", "thread-name", "project"]
 - `preview`가 든 입력은 2.1.348이 거부한다("Invalid tool parameters"). "Chat about this" 줄도 없다.
 - **실제 답하기 확인:** 이 어댑터 코드(`inspect` → `identify` → `answer` → 기록 비교)로 실제 TUI(일회용 tmux)에 답했다. 4문항(단일·복수·직접 입력·단일, 100열) 두 번, 4문항(복수가 마지막) 한 번, 단독 복수 선택 한 번 — 모두 `submitted`, 기록 `answers`가 고른 답과 같았다(0.3~0.7초). 리뷰 반영 뒤 다시: 4문항 140열, 단독 질문에 `#` 직접 입력, 단독 복수 선택 80열, 4문항 50열(긴 직접 입력이 줄바꿈됨) — 모두 `submitted`, 기록 일치.
 - **기록 시점:** `--safe-mode`로 띄운 세션은 질문 창이 떠 있는 동안 기록에 그 `tool_use`가 없었다(답한 뒤에 함께 씀) — 그때는 '답할 요청이 없어요'로 남는다. PreToolUse 훅이 있는 세션(Agent Office 사용 환경)은 창이 뜨는 즉시 기록에 있었다.
-- **남는 위험:** Orca·내장 터미널은 시뮬레이터로만 확인했다. 실제 옆 칸 모양은 #514의 합성 화면으로만, 사용자 키 바인딩은 기본값으로만 확인했다.
+- **남는 위험:** Orca와 내장 터미널의 데몬 경로(실제 데몬 금지)는 시뮬레이터·임시 화면으로만 확인했다(hook 신호 자체는 실제 Claude에서 실측). 실제 옆 칸 모양은 #514의 합성 화면으로만, 사용자 키 바인딩은 기본값으로만 확인했다.
 
 ## 경계
 

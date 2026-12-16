@@ -14,9 +14,14 @@ import { shellEnv } from '../mini-shell.js';
 import { builtinSupported, type BuiltinTerminals } from '../term-builtin.js';
 import { TermHostError } from '../term-host/client.js';
 import { TERM_HOST_PROTOCOL, type SessionSpec } from '../term-host/protocol.js';
-import { openInTerminalApp, shellQuote as posixQuote, TERM_SESSION_ENV } from '../terminal-host.js';
+import {
+  openInTerminalApp,
+  shellQuote as posixQuote,
+  SIGNALS_ENV,
+  TERM_SESSION_ENV,
+} from '../terminal-host.js';
 import { TmuxResume, type SavedSession, type TmuxInspection } from '../tmux-resume.js';
-import { agentBin, agentLauncher, agentWords, messageArgv } from './agents.js';
+import { agentBin, agentLauncher, agentWords, messageArgv, shownArgv } from './agents.js';
 import type { LaunchDestination, LaunchTarget } from './core.js';
 import type { StartContext } from './pipeline.js';
 
@@ -237,6 +242,8 @@ export interface BuiltinDestinationDeps {
   env?: NodeJS.ProcessEnv;
   /** A new session's id (random when left out). */
   newId?: () => string;
+  /** The file a session's agent tells its dialogs in (`SIGNALS_ENV`, #513); none when left out. */
+  signals?: (sessionId: string) => string | undefined;
   wait?: (ms: number) => Promise<void>;
   /**
    * A session just started for someone at this computer: its window opens (a first run may
@@ -285,8 +292,11 @@ export function builtinEnv(
   binary: string,
   provider: LaunchTarget['provider'],
   id: string,
+  signals?: string,
 ): Record<string, string> {
   const env = builtinShellEnv(base, id);
+  // Where the agent's own hooks tell what it shows (#513); an agent without them ignores it.
+  if (signals) env[SIGNALS_ENV] = signals;
   env.PATH = [
     path.dirname(binary),
     '/opt/homebrew/bin',
@@ -353,19 +363,22 @@ export function builtinPlan(
   version: string | undefined,
   env: NodeJS.ProcessEnv,
   id: string,
+  signals?: string,
 ): BuiltinPlan {
-  const words = agentWords({ ...t, destination: 'builtin', version });
+  const launch = { ...t, destination: 'builtin' as const, version };
+  const words = agentWords(launch);
   const argv = [binary, ...words.args, ...messageArgv(words)];
   return {
     spec: {
       id,
       argv,
       cwd: t.cwd,
-      env: builtinEnv(env, binary, t.provider, id),
+      env: builtinEnv(env, binary, t.provider, id, signals),
       ...BUILTIN_SIZE,
       scrollback: BUILTIN_SCROLLBACK,
     },
-    command: argv.map(posixQuote).join(' '),
+    // Shown to the person (confirmation, tooltip): the session's own hooks named, not spelled out.
+    command: shownArgv(launch, argv).map(posixQuote).join(' '),
   };
 }
 
@@ -390,12 +403,14 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
             : await deps.binary(agentBin(t.provider));
         if (!(await deps.directory(t.cwd))) throw new Error(m().tmux.folderMissing);
         const version = await deps.version?.(binary).catch(() => undefined);
+        const id = (deps.newId ?? newBuiltinId)();
         const plan = builtinPlan(
           t,
           binary,
           version,
           deps.env ?? process.env,
-          (deps.newId ?? newBuiltinId)(),
+          id,
+          deps.signals?.(id),
         );
         return { available: true, command: plan.command, detail: plan };
       } catch (error) {
