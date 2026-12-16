@@ -57,6 +57,8 @@ export const prompts: Messages['prompts'] = {
   },
   result: {
     answered: (host) => `${host}에서 답했어요`,
+    answeredOther: (host) =>
+      `${host}에 보냈지만 기록된 답이 고른 답과 달라요. 터미널을 확인해 주세요.`,
     answeredUnconfirmed: (host) =>
       `${host}에 보냈지만 기록에 아직 답이 보이지 않아요. 터미널을 확인해 주세요.`,
     unconfirmedScreen: (host) =>

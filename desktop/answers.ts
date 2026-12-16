@@ -270,12 +270,13 @@ export async function answerRequest(
     recorded = await target.hasResult(asked.call.id);
     if (recorded === false) await target.host.wait(200);
   }
-  return {
-    status: 'answered',
-    message: recorded
-      ? chatted
-        ? t.chatted(where)
-        : t.answered(where)
-      : t.answeredUnconfirmed(where),
-  };
+  if (!recorded) return { status: 'answered', message: t.answeredUnconfirmed(where) };
+  if (chatted) return { status: 'answered', message: t.chatted(where) };
+  // What the agent recorded must be what was chosen: a different record is never reported as done.
+  const holds =
+    adapter.recorded && target.resultOf
+      ? adapter.recorded(asked, choice, await target.resultOf(asked.call.id))
+      : null;
+  if (holds === false) throw new TerminalInputError(t.answeredOther(where));
+  return { status: 'answered', message: t.answered(where) };
 }

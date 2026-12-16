@@ -255,6 +255,8 @@ export function Inspector({
   }, [tab, session.id]);
   const [alias, setAlias] = useState(session.alias);
   const [editing, setEditing] = useState(false);
+  // The request card beside the chat box answers the open request (its buttons are there).
+  const [answersHere, setAnswersHere] = useState(false);
   // The agent's own session title (#384), typed into its terminal: apart from the office nickname.
   const [retitling, setRetitling] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -1416,7 +1418,13 @@ export function Inspector({
           {/* What a calling colleague asks, answerable here where the desktop app sees it. */}
           {calling && !privacy && !s.remote && (
             <div className="card-request">
-              <RequestCard session={s} target={live} notify={notify} demo={demo} />
+              <RequestCard
+                session={s}
+                target={live}
+                notify={notify}
+                demo={demo}
+                onAnswerable={setAnswersHere}
+              />
             </div>
           )}
           <div className="card-actions">
@@ -1505,6 +1513,7 @@ export function Inspector({
               }
               enabled={terminalSend}
               privacy={privacy}
+              answersHere={answersHere && calling && !privacy && !s.remote}
               onJump={!s.remote && api.jump ? () => void resume() : undefined}
               // What sits in its terminal input box: shown here and sent as is on request.
               draftPreview={

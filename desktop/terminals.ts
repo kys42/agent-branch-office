@@ -1128,6 +1128,16 @@ const PROMPT_BYTES: Record<PromptKey, string> = {
   Right: '\x1b[C',
   Enter: '\r',
   Space: ' ',
+  // Question forms: a digit picks or toggles the row of that number (the same byte on every host).
+  '1': '1',
+  '2': '2',
+  '3': '3',
+  '4': '4',
+  '5': '5',
+  '6': '6',
+  '7': '7',
+  '8': '8',
+  '9': '9',
 };
 
 /** The terminal host as a prompt adapter sees it: read the screen, press dialog keys, type. */

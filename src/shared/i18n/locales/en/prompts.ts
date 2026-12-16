@@ -65,6 +65,9 @@ export const prompts = {
   /** Desktop: results and refusals of an answer. */
   result: {
     answered: (host: string) => `Answered in ${host}`,
+    /** The record shows a different answer from the one chosen (questions). */
+    answeredOther: (host: string) =>
+      `Sent to ${host}, but the answer it recorded differs from the one chosen. Check the terminal.`,
     answeredUnconfirmed: (host: string) =>
       `Sent to ${host}, but the record has not shown the answer yet. Check the terminal.`,
     unconfirmedScreen: (host: string) =>

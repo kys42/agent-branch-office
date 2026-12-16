@@ -12,17 +12,35 @@ import type { Screen } from '../composer/screen.js';
  * options, a plan to approve, or a permission prompt. Agents differ in how it is drawn, which
  * keys answer it, how their process and transcript are checked; each agent has an adapter behind
  * this one interface, and the flow around it (the opt-in, identifying the open call, verifying
- * the outcome) exists once, in desktop/answers.ts. The screen is the source of truth: a key is
- * pressed only when the dialog on it is unambiguous.
+ * the outcome) exists once, in desktop/answers.ts. Plans and permission prompts: the screen is the
+ * source of truth, a key is pressed only when the dialog on it is unambiguous. Questions: keys
+ * follow the call's own questions and options (the transcript), the screen only guards that this
+ * call's form is open at each step, and the recorded result confirms what was sent.
  */
 
 /**
  * Keys an adapter may press. Hosts translate them (tmux key names, raw bytes for Orca). Never
- * Esc, Tab, digits or control keys: each of those does something else in some dialog (cancel,
- * amend, pick-and-submit), measured on Claude Code 2.1.296 (docs/development/TERMINAL.md).
- * `Left` only moves between a question form's tabs (2.1.322 Tabs keybinding: tabs:previous).
+ * Esc, Tab or control keys: each of those does something else in some dialog (cancel, amend),
+ * measured on Claude Code 2.1.296 (docs/development/TERMINAL.md). Digits pick or toggle the row
+ * of that number in a question form (measured on 2.1.348): pressed only there, never in a plan or
+ * permission prompt, where a digit picks and submits at once. `Right` moves a question form on.
  */
-export type PromptKey = 'Up' | 'Down' | 'Left' | 'Right' | 'Enter' | 'Space';
+export type PromptKey =
+  | 'Up'
+  | 'Down'
+  | 'Left'
+  | 'Right'
+  | 'Enter'
+  | 'Space'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9';
 
 /** The terminal a dialog is drawn in: tmux, Orca or the built-in one, as an adapter sees it. */
 export interface PromptHost {
@@ -62,6 +80,11 @@ export interface PromptTarget {
   openCalls(): Promise<OpenCall[] | null>;
   /** The transcript holds a result for exactly this call id; null when unreadable. */
   hasResult(callId: string): Promise<boolean | null>;
+  /**
+   * What the agent recorded as this call's result (its own shape, read by its adapter's
+   * `recorded`); null when unreadable or not there.
+   */
+  resultOf?(callId: string): Promise<unknown>;
 }
 
 /** One numbered row of a dialog, as drawn. */
@@ -81,8 +104,6 @@ export interface DialogRow {
   input?: boolean;
   /** Below the dialog's inner rule ("Chat about this"): never an answer. */
   aside?: boolean;
-  /** Single-select: `✔` drawn after it (answered before, the dialog went back to it). */
-  picked?: boolean;
 }
 
 /**
@@ -92,34 +113,43 @@ export interface DialogRow {
  */
 export type PlanShows = 'all' | 'start' | 'end';
 
+/** A numbered row of a question form, read from the left edge of its line only. */
+export interface FormRow {
+  number: number;
+  /** The `❯` marker is on it. */
+  cursor: boolean;
+  /** Multi-select: `[✔]` (true) or `[ ]` (false) drawn before the label. */
+  checked?: boolean;
+  /** What follows the number: the label as drawn (a side pane's text may follow it). */
+  text: string;
+}
+
+/**
+ * A question form (AskUserQuestion) as far as answering needs it, read coarsely so that no
+ * layout (a side pane, wrapped lines, wide characters, a narrow pane) can break it: which
+ * question it shows is told by its text, never by option labels; keys follow the call's order.
+ */
+export interface QuestionForm {
+  /** The form's lines, from its top rule to its footer (a side pane's text included). */
+  lines: string[];
+  /** Everything above the rows (tab bar, question), whitespace, gutters and markdown marks out. */
+  head: string;
+  rows: FormRow[];
+  /** The review step: a `Submit answers` row. */
+  review: boolean;
+  /** A multi-select's unnumbered `Submit`/`Next` row has the marker. */
+  submitFocus: boolean;
+  /** The keyboard hints under the form, lowercased. */
+  footer: string;
+  /** Beside previews (2.1.322): the notes typed in the terminal ('' when none). */
+  notes?: string;
+  /** The pane's height, when the host reports it. */
+  height?: number;
+}
+
 export type Dialog =
-  | {
-      kind: 'question';
-      /** The tab bar (several questions, or a multi-select one): each header and whether answered. */
-      tabs: { label: string; done: boolean }[];
-      question: string;
-      multi: boolean;
-      rows: DialogRow[];
-      /** Multi-select: the unnumbered "Submit" row, and whether the cursor is on it. */
-      submit?: { cursor: boolean };
-      /** The pane's height, when the host reports it. */
-      height?: number;
-      /**
-       * `preview`: options on the left, the option's preview on the right, notes instead of a
-       * text row (Claude Code: a single-select question whose options have previews).
-       */
-      layout?: 'preview';
-      /** Preview layout: the notes typed in the terminal ('' when none). */
-      notes?: string;
-    }
-  | {
-      kind: 'review';
-      /** No "You have not answered all questions" warning. */
-      complete: boolean;
-      /** Each question and the answer the dialog will send, as drawn. */
-      answers: { question: string; answer: string }[];
-      rows: DialogRow[];
-    }
+  | ({ kind: 'question' } & QuestionForm)
+  | ({ kind: 'review' } & QuestionForm)
   | {
       kind: 'plan';
       /** The plan as far as it is on screen (see `shows`). */
@@ -228,6 +258,11 @@ export interface PromptAdapter {
   noText?(dialog: Dialog, request: InputRequest): (NoText | null)[];
   /** Questions: the dialog offers to leave the questions and talk instead (`chat`). */
   chats?(dialog: Dialog): boolean;
+  /**
+   * After the answer went in and its result is recorded: the record (`PromptTarget.resultOf`)
+   * holds exactly this choice (true), something else (false), or does not say (null).
+   */
+  recorded?(asked: Asked, choice: PromptChoice, result: unknown): boolean | null;
   /**
    * Presses the keys for `choice`, verifying the screen before and after every key. `proceed` is
    * asked before every key: false (paused, gone, no longer waiting) stops at once.
