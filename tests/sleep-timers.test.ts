@@ -52,13 +52,82 @@ const notification = (id: string, status: string) =>
   `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n</task-notification>`;
 
 test('claude: a scheduled wakeup is due until its delay has passed (plus a grace), not after', () => {
-  const lines = [use(NOW - 10 * MIN, 'tu1', 'ScheduleWakeup', { delaySeconds: 1200 })];
+  const lines = [
+    use(NOW - 10 * MIN, 'tu1', 'ScheduleWakeup', { delaySeconds: 1200 }),
+    result(NOW - 10 * MIN, 'tu1', 'Scheduled wakeup in 1200s'),
+  ];
   assert.equal(dueNow(claudeDue(lines), NOW), true, 'fires in 10 minutes');
   assert.equal(dueNow(claudeDue(lines), NOW + 14 * MIN), true, 'a little late: still due');
   assert.equal(dueNow(claudeDue(lines), NOW + 20 * MIN), false, 'long past: the loop ended');
-  // The latest one decides: a loop told to stop holds nothing.
-  const stopped = [...lines, use(NOW - 5 * MIN, 'tu2', 'ScheduleWakeup', { stop: true })];
+  // The latest one taken decides: a loop told to stop holds nothing.
+  const stopped = [
+    ...lines,
+    use(NOW - 5 * MIN, 'tu2', 'ScheduleWakeup', { stop: true }),
+    result(NOW - 5 * MIN, 'tu2', 'Loop stopped'),
+  ];
   assert.equal(dueNow(claudeDue(stopped), NOW), false);
+});
+
+test('claude: a wakeup change counts only once taken; refused or unanswered, the one before stays (#536 review 3)', () => {
+  const set = [
+    use(NOW - 10 * MIN, 'tu1', 'ScheduleWakeup', { delaySeconds: 1200 }),
+    result(NOW - 10 * MIN, 'tu1', 'Scheduled'),
+  ];
+  // A stop asked for, no answer yet: the earlier wakeup still stands.
+  const asked = [...set, use(NOW - 5 * MIN, 'tu2', 'ScheduleWakeup', { stop: true })];
+  assert.equal(dueNow(claudeDue(asked), NOW), true);
+  // Refused: still stands.
+  assert.equal(
+    dueNow(claudeDue([...asked, result(NOW - 5 * MIN, 'tu2', 'denied', true)]), NOW),
+    true,
+  );
+  // A shorter delay refused does not cut the earlier one short.
+  const shorter = [
+    ...set,
+    use(NOW - 5 * MIN, 'tu3', 'ScheduleWakeup', { delaySeconds: 60 }),
+    result(NOW - 5 * MIN, 'tu3', 'denied', true),
+  ];
+  assert.equal(dueNow(claudeDue(shorter), NOW + 10 * MIN), true);
+  // A first wakeup asked for and not answered yet: it may be set.
+  const pending = [use(NOW - MIN, 'tu4', 'ScheduleWakeup', { delaySeconds: 600 })];
+  assert.equal(dueNow(claudeDue(pending), NOW), true);
+  // A delay it cannot read: not known when it fires, so held (for a day).
+  const unreadable = [
+    use(NOW - MIN, 'tu5', 'ScheduleWakeup', { delaySeconds: 'soon' }),
+    result(NOW - MIN, 'tu5', 'Scheduled'),
+  ];
+  assert.equal(dueNow(claudeDue(unreadable), NOW), true);
+  assert.equal(dueNow(claudeDue(unreadable), NOW + 24 * 60 * MIN), false);
+});
+
+test('claude: not known is held for every kind (an unanswered call, an unread id) (#536 review 3)', () => {
+  // Each kind asked for with no answer yet: held.
+  for (const [name, input] of [
+    ['ScheduleWakeup', { delaySeconds: 300 }],
+    ['CronCreate', { cron: '*/5 * * * *' }],
+    ['Bash', { command: 'x', run_in_background: true }],
+    ['Agent', { prompt: 'x', run_in_background: true }],
+    ['Monitor', { command: 'tail -f log' }],
+  ] as const)
+    assert.equal(
+      dueNow(claudeDue([use(NOW - MIN, 'tq', name, input as Record<string, unknown>)]), NOW),
+      true,
+      name,
+    );
+  // A cron job whose answer names no id: held for its time (nothing can delete it by id).
+  const unnamedCron = [
+    use(NOW - MIN, 'tc', 'CronCreate', { cron: '*/5 * * * *' }),
+    result(NOW - MIN, 'tc', 'Scheduled.'),
+  ];
+  assert.equal(dueNow(claudeDue(unnamedCron), NOW), true);
+  // A delete or a stop without an id it can read changes nothing.
+  const cron = [
+    use(NOW - MIN, 'td', 'CronCreate', { cron: '*/5 * * * *' }),
+    result(NOW - MIN, 'td', 'Scheduled job 1234abcd.'),
+    use(NOW, 'te', 'CronDelete', {}),
+    result(NOW, 'te', 'Deleted'),
+  ];
+  assert.equal(dueNow(claudeDue(cron), NOW), true);
 });
 
 test('claude: a cron job holds it until deleted; a one-shot for a day, a recurring one for its 7 days', () => {

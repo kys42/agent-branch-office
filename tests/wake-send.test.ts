@@ -25,6 +25,7 @@ import {
   type WakeSendDeps,
 } from '../desktop/wake-send.js';
 import { LaunchWithdrawnError } from '../desktop/launch/attention.js';
+import { shownAsleep } from '../desktop/term-restore.js';
 import type { TerminalTarget } from '../src/shared/types.js';
 import { previewsTarget } from '../src/lib/terminalDraft.js';
 import { renameBlock, sessionRenameFor } from '../src/shared/session-rename.js';
@@ -599,4 +600,91 @@ test('sendGate: the request ended after the last look: nothing typed, blocked (#
   assert.equal(typed, false);
   // A send from this Mac (no signal) is never held by it.
   await sendGate(undefined, undefined, () => new Error('x'))();
+});
+
+test('the guard reaches the send: ready at 44 s, its lookups end past 45 s: nothing typed (#536 review 3)', async () => {
+  let typed = false;
+  const w = world({
+    totalMs: WAKE_SEND_UNATTENDED_MS,
+    ready: async () => {
+      // Ready just before the request's time is up.
+      if (w.elapsed() < 44_000) return false;
+      return true;
+    },
+    wait: async (ms) => w.pass(ms * 4),
+    deliver: async (guard) => {
+      // The send's own lookups (its terminal, its composer) take two seconds.
+      w.pass(2_000);
+      guard();
+      typed = true;
+      return SENT;
+    },
+  });
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('not-ready'));
+  assert.equal(typed, false);
+  assert.ok(w.elapsed() >= WAKE_SEND_UNATTENDED_MS);
+});
+
+test('the guard reaches the send: screen content hidden while it looks: nothing typed (#536 review 3)', async () => {
+  let hidden = false;
+  let typed = false;
+  const w = world({
+    hidden: () => hidden,
+    deliver: async (guard) => {
+      guard();
+      // Hidden while the send looks for its terminal, before it types.
+      hidden = true;
+      guard();
+      typed = true;
+      return SENT;
+    },
+  });
+  await assert.rejects(wakeAndSend(record(), w.deps), refused('hidden'));
+  assert.equal(typed, false);
+  // And the same for the built-in terminal turned off, or the request given up.
+  for (const [over, code] of [
+    ['enabled', 'off'],
+    ['cancelled', 'cancelled'],
+  ] as const) {
+    let changed = false;
+    const v = world({
+      ...(over === 'enabled' ? { enabled: () => !changed } : { cancelled: () => changed }),
+      deliver: async (guard) => {
+        changed = true;
+        guard();
+        return SENT;
+      },
+    });
+    await assert.rejects(wakeAndSend(record(), v.deps), refused(code), code);
+  }
+});
+
+test('coming, as a send sees it: an excluded restored record is not on its way; one woken a moment ago is (#536 review 3)', async () => {
+  clock = 20_000_000;
+  const restored = record({
+    id: 'ao-7',
+    officeId: 's7',
+    restored: { daemon: { pid: 1, startedAt: 1 } },
+  });
+  const sleeper = sleeperWith([restored], async () => 'ao-12');
+  // Excluded from the office now (its project, its agent off): not listed, so not on its way.
+  const excluded = () => true;
+  const coming = (officeId: string) =>
+    !!asleepFor(shownAsleep(sleeper.asleep(), excluded), officeId) ||
+    sleeper.wokenWithin(officeId, WOKEN_HOLD_MS);
+  assert.equal(coming('s7'), false);
+  assert.equal(sleeper.coming('s7', WOKEN_HOLD_MS), true, 'the raw store still has it');
+  // Not excluded: listed, on its way.
+  assert.equal(
+    !!asleepFor(
+      shownAsleep(sleeper.asleep(), () => false),
+      's7',
+    ),
+    true,
+  );
+  // Woken a moment ago: on its way whatever the filter says, until the hold ends.
+  await sleeper.wake('ao-7');
+  assert.equal(coming('s7'), true);
+  clock += WOKEN_HOLD_MS;
+  assert.equal(coming('s7'), false);
 });

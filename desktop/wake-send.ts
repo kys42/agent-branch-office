@@ -122,8 +122,13 @@ export interface WakeSendDeps {
   wake(record: SleptSession, stillWanted: () => boolean): Promise<string | null>;
   /** Its agent takes input now, as its adapter tells. A failed look counts as not yet. */
   ready(): Promise<boolean>;
-  /** The usual send, once it is ready. */
-  deliver(): Promise<SendResult>;
+  /**
+   * The usual send, once it is ready. `guard` throws (`WakeSendError`) once this wake-and-send
+   * may no longer type (past its deadline, screen content hidden, the built-in terminal off, the
+   * request given up): looked at after the send's own lookups and by its transport right before
+   * typing and before Enter.
+   */
+  deliver(guard: () => void): Promise<SendResult>;
   wait(ms: number): Promise<void>;
   now?(): number;
   /** How long its agent may take to take input once woken (`WAKE_SEND_READY_MS`). */
@@ -185,7 +190,7 @@ export async function wakeAndSend(
     if (!woke && !deps.coming()) throw new WakeSendError('gone');
     await deps.wait(deps.pollMs ?? WAKE_SEND_POLL_MS);
   }
-  return deps.deliver();
+  return deps.deliver(check);
 }
 
 /**

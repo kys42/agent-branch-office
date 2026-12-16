@@ -81,8 +81,10 @@ function finishedIn(text: string): string[] {
 
 /**
  * Pure: what is still due in a Claude Code record (its JSONL lines, oldest first).
- * - `ScheduleWakeup` (a self-paced `/loop`): the latest one, unless it stops the loop, is due
- *   until its delay has passed (plus a grace: it fires late when the machine slept).
+ * - `ScheduleWakeup` (a self-paced `/loop`): the latest one taken (its result not an error),
+ *   unless it stops the loop, is due until its delay has passed (plus a grace: it fires late when
+ *   the machine slept). One not answered yet leaves the one before in place and may be set too;
+ *   one refused changes nothing; one whose delay cannot be read is held for a day.
  * - `CronCreate` without a later `CronDelete` of its id: a recurring one for its 7 days, a
  *   one-shot one for a day (its firing is not in the record).
  * - Background work (`run_in_background`, `Monitor`): due until a task notification says it is
@@ -104,6 +106,12 @@ export function claudeParser() {
    * job or task is still there.
    */
   const stopCalls = new Map<string, { cron?: string; task?: string }>();
+  /**
+   * `ScheduleWakeup` calls by their tool-use id: until its result says it was taken, the wakeup
+   * set before stays (and this one may be set too). `until`: when it would be over, null for a
+   * stop of the loop.
+   */
+  const wakeCalls = new Map<string, number | null>();
   const tasks = new Map<string, number>();
   const done = new Set<string>();
   const unnamed: number[] = [];
@@ -111,6 +119,7 @@ export function claudeParser() {
     for (const id of cronCalls.keys()) if (line.includes(id)) return true;
     for (const id of backgroundCalls.keys()) if (line.includes(id)) return true;
     for (const id of stopCalls.keys()) if (line.includes(id)) return true;
+    for (const id of wakeCalls.keys()) if (line.includes(id)) return true;
     return false;
   };
   const line = (text: string) => {
@@ -131,10 +140,15 @@ export function claudeParser() {
         const input = b.input ?? {};
         if (b.name === 'ScheduleWakeup') {
           const delay = Number(input.delaySeconds);
-          wakeup =
-            input.stop === true || !Number.isFinite(delay)
+          // A delay it cannot read: not known when it fires, so held like unnamed work.
+          wakeCalls.set(
+            b.id,
+            input.stop === true
               ? null
-              : at + delay * 1000 + WAKEUP_GRACE_MS;
+              : Number.isFinite(delay) && delay >= 0
+                ? at + delay * 1000 + WAKEUP_GRACE_MS
+                : at + UNNAMED_MS,
+          );
         } else if (b.name === 'CronCreate')
           cronCalls.set(b.id, { at, recurring: input.recurring !== false });
         else if (b.name === 'CronDelete' && typeof input.id === 'string')
@@ -146,6 +160,12 @@ export function claudeParser() {
           backgroundCalls.set(b.id, at);
       } else if (b?.type === 'tool_result' && b.tool_use_id) {
         const result = textOf(b.content);
+        if (wakeCalls.has(b.tool_use_id)) {
+          const until = wakeCalls.get(b.tool_use_id)!;
+          wakeCalls.delete(b.tool_use_id);
+          // Taken: it replaces (or, a stop, ends) the wakeup set before. Refused: that one stays.
+          if (!b.is_error) wakeup = until;
+        }
         const stop = stopCalls.get(b.tool_use_id);
         if (stop) {
           stopCalls.delete(b.tool_use_id);
@@ -183,6 +203,8 @@ export function claudeParser() {
     // A call whose result is not written yet: it is still starting.
     for (const c of cronCalls.values()) until.push(c.at + UNNAMED_MS);
     for (const at of backgroundCalls.values()) until.push(at + UNNAMED_MS);
+    // A wakeup asked for, its result not written yet: it may be set.
+    for (const w of wakeCalls.values()) if (w !== null) until.push(w);
     return { until };
   };
   return { line, result };

@@ -82,6 +82,7 @@ import {
   WOKEN_HOLD_MS,
 } from './wake-send.js';
 import { agentTimers } from './agent-timers.js';
+import { notifyPreferences } from '../src/shared/notify-plan.js';
 import { BUILTIN_OPTION_KEYS } from '../src/shared/builtin-options.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
 import { RestoreOffer, restoreStep } from './term-restore-resume.js';
@@ -480,8 +481,10 @@ else {
       restorePinned(s);
       delivery.publish(s, windows());
       followTermLayer(s);
-      builtinPrefsChanged?.();
+      // The notifier hears the settings first: what the built-in hooks say next (#535's one-time
+      // notice) follows the notification settings of this very snapshot.
       notifier.observe(s);
+      builtinPrefsChanged?.();
     };
     bridge.on('snapshot', publish);
     bridge.on('patch', (patch: SnapshotPatch) => {
@@ -492,8 +495,8 @@ else {
         followGlass(delivery.latest!);
         restorePinned(delivery.latest!);
         followTermLayer(delivery.latest!);
-        builtinPrefsChanged?.();
         notifier.observe(delivery.latest!);
+        builtinPrefsChanged?.();
       }
       // A change that does not start from what is held here (e.g. the collector restarted).
       else void bridge.call('snapshot').then(publish, () => {});
@@ -1939,7 +1942,10 @@ function setupBuiltinViews(
     recordFor: (officeId) => asleepFor(shownAsleep(sleeper.asleep(), excludedFromOffice), officeId),
     stillAsleep: (record) =>
       shownAsleep(sleeper.asleep(), excludedFromOffice).some((r) => r.id === record.id),
-    coming: (officeId) => sleeper.coming(officeId, WOKEN_HOLD_MS),
+    // Asleep as listed (an excluded restored one is not on its way), or woken a moment ago.
+    coming: (officeId) =>
+      !!asleepFor(shownAsleep(sleeper.asleep(), excludedFromOffice), officeId) ||
+      sleeper.wokenWithin(officeId, WOKEN_HOLD_MS),
     // Nothing is shown: the person is writing in a card (the manager's list shows the new row).
     wake: (record, options) => sleeper.wake(record.id, options),
     hidden: () => !!delivery.latest?.preferences?.privacy,
@@ -2066,6 +2072,8 @@ function setupBuiltinViews(
       delivery.latest?.preferences,
       () =>
         !quiet &&
+        // This snapshot's own notification settings: off, it is said in the manager instead.
+        notifyPreferences(delivery.latest?.preferences).calls &&
         !!notifier?.app({
           key: 'sleep-default-on',
           title: m().shell.term.sleepNoticeTitle,
@@ -3820,9 +3828,19 @@ function setupIPC() {
       signal,
       () => new TerminalInputError(m().desktop.terminal.wakeCancelled),
     );
-    const deliver = async (wake: boolean): Promise<SendResult> => {
+    /**
+     * `guard` (a send after a wake, #535): its own conditions (deadline, screen hidden, built-in
+     * terminal on, request still open), looked at again after these lookups and by the
+     * transport right before typing and before Enter. Nothing is typed once they fail.
+     */
+    const deliver = async (wake: boolean, guard?: () => void): Promise<SendResult> => {
       const thread = delivery === 'queue' ? await codex(known, true) : null;
       const terminal = delivery === 'terminal' ? await live(known, true) : null;
+      guard?.();
+      const lastWord = async () => {
+        await mayType();
+        guard?.();
+      };
       // Where it runs now, else asleep (woken first), else being woken a moment ago (waited for).
       const route = sendRoute({
         live: !!thread || !!terminal,
@@ -3845,7 +3863,7 @@ function setupIPC() {
               text,
               undefined,
               async () => {
-                await mayType();
+                await lastWord();
                 if (!(await terminalSendEnabled()))
                   throw new TerminalInputError(m().desktop.terminal.enableFirst);
               },
@@ -3866,7 +3884,7 @@ function setupIPC() {
           replaceDraft,
           allowPartialDraft: allowPartialDraft === true,
           exactDraft: exactDraft === true,
-          beforeSend: mayType,
+          beforeSend: lastWord,
           // The main process writes the clipboard: no permission prompt, nothing in the renderer.
           backup: async (draft) => clipboard.writeText(draft),
           clipboardText: () => clipboard.readText(),
@@ -3891,6 +3909,26 @@ function setupIPC() {
     const wakeThenDeliver = async (asleep: SleptSession | null): Promise<SendResult> => {
       const t = m().desktop.terminal;
       const sends = asleepSends!;
+      /** Why it stopped before anything was typed, said as the card shows it. */
+      const said = (error: WakeSendError) => {
+        const why = {
+          hidden: t.wakeHidden,
+          off: t.wakeOff,
+          gone: t.wakeGone,
+          cancelled: t.wakeCancelled,
+          'not-ready': t.wakeNotReady,
+          failed: t.wakeFailed(error.message),
+        }[error.code];
+        // Called off before its session started: nothing was woken, and why.
+        return error.withdrawn ? t.wakeWithdrawn(t.withdrawnWhy[error.code]) : why;
+      };
+      /**
+       * A refusal as the transports take it: refused before typing, nothing was sent
+       * (`nothingSent`, blocked on another device); before Enter, the transport says the text is
+       * in the box and was not submitted.
+       */
+      const refusal = (error: WakeSendError) =>
+        Object.assign(new TerminalInputError(said(error)), { nothingSent: true });
       try {
         const sent = await wakeAndSend(asleep, {
           hidden: () => sends.hidden(),
@@ -3906,10 +3944,16 @@ function setupIPC() {
             });
           },
           ready: () => inputReady(known),
-          deliver: async () => {
+          deliver: async (guard) => {
             await mayType();
             if (!(await terminalSendEnabled())) throw new TerminalInputError(t.enableFirst);
-            return deliver(false);
+            return deliver(false, () => {
+              try {
+                guard();
+              } catch (error) {
+                throw error instanceof WakeSendError ? refusal(error) : error;
+              }
+            });
           },
           wait: (ms) => new Promise((done) => setTimeout(done, ms)),
           ...(authorized && { totalMs: WAKE_SEND_UNATTENDED_MS }),
@@ -3918,18 +3962,7 @@ function setupIPC() {
       } catch (error) {
         // Stopped before anything was typed: why. A failure of the send itself comes as is.
         if (!(error instanceof WakeSendError)) throw error;
-        const why = {
-          hidden: t.wakeHidden,
-          off: t.wakeOff,
-          gone: t.wakeGone,
-          cancelled: t.wakeCancelled,
-          'not-ready': t.wakeNotReady,
-          failed: t.wakeFailed(error.message),
-        }[error.code];
-        // Called off before its session started: nothing was woken, and why.
-        const message = error.withdrawn ? t.wakeWithdrawn(t.withdrawnWhy[error.code]) : why;
-        // Nothing typed: a send from another device reads it as blocked, not uncertain.
-        throw Object.assign(new TerminalInputError(message), { nothingSent: true });
+        throw refusal(error);
       }
     };
     return deliver(true);

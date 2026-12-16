@@ -353,7 +353,9 @@ export async function sendToCodexDesktop(
     )
       throw Error('unconfirmed');
     return m().desktop.terminal.codexDesktopSent;
-  } catch {
+  } catch (error) {
+    // Refused by the last word before sending (nothing dispatched): its own reason, as is.
+    if (!dispatched && error instanceof TerminalInputError) throw error;
     throw new TerminalInputError(
       dispatched
         ? m().desktop.terminal.codexDesktopUnconfirmed

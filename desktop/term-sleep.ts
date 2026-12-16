@@ -631,6 +631,11 @@ export class TermSleeper {
    */
   coming(officeId: string, withinMs: number): boolean {
     if (this.deps.store.list().some((r) => r.officeId === officeId)) return true;
+    return this.wokenWithin(officeId, withinMs);
+  }
+
+  /** A wake of this office conversation started a session less than `withinMs` ago. */
+  wokenWithin(officeId: string, withinMs: number): boolean {
     const at = this.woken.get(officeId);
     if (at === undefined) return false;
     if (this.now() - at < withinMs) return true;
