@@ -1111,7 +1111,7 @@ export function Inspector({
         await terminals.manager?.();
         return notify(t.sessionActions.endMissing);
       }
-      const said = await terminals.act(row.id, 'kill');
+      const said = await terminals.act(row.id, 'end');
       if (typeof said === 'string' && said) notify(said);
       refreshTargets();
     } catch (e) {

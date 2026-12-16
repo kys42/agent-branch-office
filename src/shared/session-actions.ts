@@ -244,14 +244,18 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
         ? off.demo
         : s.remote
           ? off.remote
-          : f.resume === 'sheet' && f.privacy
+          : // Bringing a terminal onto the screen is off while it is hidden, as on the desk.
+            ['sheet', 'jump', 'orca'].includes(f.resume) && f.privacy
             ? off.privacy
             : f.resume === 'copy' && readOnly
               ? off.readOnly
               : null,
     });
   // Codex's app opens it; its terminal can still be brought forward on its own.
-  if (f.resume === 'codex-app' && canJumpTo(f.target, { jump: !!f.offers.jump, demo: f.demo }))
+  if (
+    f.resume === 'codex-app' &&
+    canJumpTo(f.target, { jump: !!f.offers.jump, privacy: f.privacy, demo: f.demo })
+  )
     add({
       id: 'jump',
       group: 'go',
@@ -504,18 +508,28 @@ export function sessionActionMatches(t: Messages, action: SessionAction, q: stri
   ).includes(q);
 }
 
-/** The actions for `query`, the groups in order; an empty query lists them all. */
+/**
+ * The actions for `query`, in the order the menu shows them: an empty query lists them all in
+ * the menu's order; a search puts what has the words in its name first — the groups holding such
+ * an action, and such actions in their group — before what is found by its group or other names.
+ */
 export function filterSessionActions(t: Messages, actions: SessionAction[], query: string) {
   const q = paletteNorm(query);
-  return actions.filter((x) => sessionActionMatches(t, x, q));
+  const found = actions.filter((x) => sessionActionMatches(t, x, q));
+  if (!q) return found;
+  const rank = (x: SessionAction) => (paletteNorm(x.label).includes(q) ? 0 : 1);
+  const groupRank = new Map<SessionActionGroup, number>();
+  for (const x of found) groupRank.set(x.group, Math.min(groupRank.get(x.group) ?? 1, rank(x)));
+  const order = (g: SessionActionGroup) =>
+    groupRank.get(g)! * SESSION_ACTION_GROUPS.length + SESSION_ACTION_GROUPS.indexOf(g);
+  return found
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) => order(a.x.group) - order(b.x.group) || rank(a.x) - rank(b.x) || a.i - b.i)
+    .map(({ x }) => x);
 }
 
-/**
- * The action Enter runs from the search: the first that can run whose name has the words, else
- * the first that can run at all (found by its group or other names).
- */
-export function firstRunnable(actions: SessionAction[], query = '') {
-  const q = paletteNorm(query);
-  const runnable = actions.filter((x) => !x.off);
-  return (q && runnable.find((x) => paletteNorm(x.label).includes(q))) || runnable[0];
-}
+/** The groups of a filtered list, in the order it shows them. */
+export const shownGroups = (actions: SessionAction[]) => [...new Set(actions.map((x) => x.group))];
+
+/** The action Enter runs from the search: the first shown that can run. */
+export const firstRunnable = (actions: SessionAction[]) => actions.find((x) => !x.off);

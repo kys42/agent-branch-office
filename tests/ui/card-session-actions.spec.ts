@@ -225,7 +225,7 @@ test('An agent in the built-in terminal can be ended from the menu; main asks fi
   await expect(menu.getByRole('group', { name: '끝내기' })).toBeVisible();
   await end.click();
   // The built-in terminal's own action: main shows its confirmation before ending anything.
-  await expect.poll(() => page.evaluate(() => (window as any).acts)).toEqual([['term-1', 'kill']]);
+  await expect.poll(() => page.evaluate(() => (window as any).acts)).toEqual([['term-1', 'end']]);
 });
 
 test('A conversation the terminal list does not name opens the terminal manager instead', async ({

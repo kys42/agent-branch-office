@@ -286,8 +286,8 @@ test('the search finds an action by its words, its group or its other names', ()
   assert.ok(by('숨기').includes('veil'));
   assert.ok(by('hide').includes('veil'));
   assert.ok(by('복사').includes('copy-path'));
-  // The group's name lists the group.
-  assert.deepEqual(by('이 카드'), ['card-position', 'card-pin', 'card-window']);
+  // The group's name lists the group; the one with the words in its name comes first.
+  assert.deepEqual(by('이 카드'), ['card-pin', 'card-position', 'card-window']);
   assert.deepEqual(by('없는말'), []);
   assert.equal(filterSessionActions(ko, list, '').length, list.length);
   // Enter takes the first match that can run.
@@ -296,13 +296,20 @@ test('the search finds an action by its words, its group or its other names', ()
     facts({ session: make('r', { remote: { label: 'x' } as never }) }),
   );
   assert.equal(firstRunnable(filterSessionActions(ko, remote, '이 카드 고정'))?.id, 'card-pin');
-  // Enter prefers the action whose name has the words over one found by its other names.
+  // What has the words in its name is shown first, and Enter runs the first shown: the menu
+  // says which action Enter takes.
   const english = sessionActions(en, facts());
+  const shown = (q: string, from = english, t = en) =>
+    filterSessionActions(t, from, q).map((a) => a.id);
   const enter = (q: string, from = english, t = en) =>
-    firstRunnable(filterSessionActions(t, from, q), q)?.id;
+    firstRunnable(filterSessionActions(t, from, q))?.id;
   assert.equal(enter('notes'), 'tab-notes');
   assert.equal(enter('메모', list, ko), 'tab-notes');
   assert.equal(enter('outputs'), 'tab-outputs');
+  // 'copy' names the copy group's items; the fork, found by its other names, comes after.
+  assert.equal(enter('copy'), 'copy-resume');
+  assert.deepEqual(shown('copy').slice(0, 2), ['copy-resume', 'copy-path']);
+  assert.ok(shown('copy').indexOf('fork') > shown('copy').indexOf('copy-path'));
 });
 
 test('hiding a run hides its colleague, and its project as the office list does', () => {

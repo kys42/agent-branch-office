@@ -450,6 +450,9 @@ export async function builtinAction(
       // Nothing runs: ending it only forgets it.
       if (asleep) return deps.forget?.(session) ?? false;
       return deps.kill(session);
+    case 'end':
+      // Only what runs now: a session asleep since the list was read is left as it is.
+      return asleep ? false : deps.kill(session);
     case 'sleep':
       if (asleep || !deps.sleep) return false;
       return deps.sleep(session);

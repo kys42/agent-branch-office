@@ -31,7 +31,7 @@ import { menuItems } from './CardMenu';
 import {
   filterSessionActions,
   firstRunnable,
-  SESSION_ACTION_GROUPS,
+  shownGroups,
   type SessionAction,
   type SessionActionId,
 } from '../shared/session-actions';
@@ -105,7 +105,7 @@ export function SessionActionsMenu({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      const first = firstRunnable(shown, query);
+      const first = firstRunnable(shown);
       if (first) run(first);
     } else if (e.key === 'Home' || e.key === 'End') {
       // The caret's, not the list's.
@@ -145,7 +145,7 @@ export function SessionActionsMenu({
         />
       </label>
       <div className="card-menu-scroll" ref={list} onKeyDown={inList}>
-        {SESSION_ACTION_GROUPS.map((group) => {
+        {shownGroups(shown).map((group) => {
           const items = shown.filter((x) => x.group === group);
           if (!items.length) return null;
           return (
