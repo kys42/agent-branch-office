@@ -1,13 +1,16 @@
 /**
  * Claude Code's hooks as signals for sessions the app starts itself (the built-in terminal,
  * #513): which call's dialog is open, and which calls got their answer. A session elsewhere (tmux,
- * Orca) gets no hooks: the screen and the transcript tell it as before.
+ * Orca) gets no hooks: the screen and the transcript tell it as before. The signals only ever add
+ * to the screen and the transcript: what they cannot tell for sure, they leave out, and the
+ * common flow goes on as for any session (`claude-target.ts`).
  *
  * The hooks come in the session's own `--settings` (never the person's settings files): every
- * event runs one shell command that keeps only the event's name, the session, the tool and the
- * call id, one line each, in the file `$AGENT_OFFICE_SIGNALS` names (left alone when unset). No
- * input, command, answer or path is written. The command always exits 0 and prints nothing, so
- * Claude Code never shows it: an http hook was measured to print `hook failed ECONNREFUSED` in the
+ * event runs one shell command that keeps only the event's name, the session, the tool, the call
+ * id and a subagent's id — the event's own, never those inside a tool's input or response — one
+ * line each, in the file `$AGENT_OFFICE_SIGNALS` names (left alone when unset). No input,
+ * command, answer or path is written. The command always exits 0 and prints nothing, so Claude
+ * Code never shows it: an http hook was measured to print `hook failed ECONNREFUSED` in the
  * conversation once the app is gone, while the built-in session lives on in its daemon.
  *
  * Measured on Claude Code 2.1.348 (a disposable tmux server, 2026-12-16):
@@ -28,20 +31,51 @@ import { SIGNALS_ENV } from '../terminal-host.js';
 /** The first Claude Code these hooks were measured on; older ones get none (screen only). */
 export const CLAUDE_SIGNALS_SINCE = '2.1.348';
 
+/** Each line's start: the format of what follows (`v2`: the event's own pairs only). */
+const FORMAT = 'v2 ';
+
+/**
+ * The `awk` program that keeps the event's own pairs, in plain POSIX `awk` (macOS and Linux,
+ * nothing to install). A tool's input or response may hold the same keys (an MCP tool taking a
+ * `session_id`, an `agent_id` in a main-agent call): their values must never reach the disk.
+ *
+ * It drops every escape (`\x`), so each remaining `"` opens or closes a string; split on it, the
+ * pieces alternate between text outside strings (whose `{ [ } ]` set the depth) and strings. A
+ * listed key at depth 1, followed by `:` and a string, gives its value — kept only when it looks
+ * like an id (letters, digits, `_ . : -`, at most 200). Nothing else is printed.
+ */
+const AWK = [
+  '{ gsub(/\\\\./, ""); n = split($0, p, "\\""); d = 0; o = "";',
+  'for (i = 1; i <= n; i++) {',
+  'if (i % 2) { t = p[i]; d += gsub(/\\{/, "", t) + gsub(/\\[/, "", t);',
+  'd -= gsub(/\\}/, "", t) + gsub(/\\]/, "", t); continue }',
+  'if (d != 1 || i + 2 > n) continue;',
+  'if (p[i] !~ /^(hook_event_name|session_id|tool_use_id|tool_name|agent_id)$/) continue;',
+  'if (p[i + 1] !~ /^[ \\t]*:[ \\t]*$/) continue;',
+  'if (p[i + 2] !~ /^[A-Za-z0-9_.:-]+$/ || length(p[i + 2]) > 200) continue;',
+  'o = o " \\"" p[i] "\\":\\"" p[i + 2] "\\"" }',
+  'printf "%s", o }',
+].join(' ');
+
 /**
  * The hook command. It always reads the whole event, even with no file named: Claude Code writes
- * the event to its stdin, and a hook that stopped reading early would break that pipe. `grep -o`
- * keeps only `"key":"value"` pairs of the listed keys: inside a JSON string every quote is
- * escaped, so a command or an answer can never show such a pair. A nested object (a tool's input)
- * could: a line holding any key twice is never read (see `parseClaudeSignals`).
+ * the event to its stdin, and a hook that stopped reading early would break that pipe. A line
+ * with none of the pairs is not written. The file is the owner's alone (`umask 077`), errors are
+ * silenced, it exits 0 and prints nothing.
  */
 const COMMAND =
-  `f="$${SIGNALS_ENV}"; [ -n "$f" ] || { cat >/dev/null; exit 0; }; ` +
-  `s=$(tr -d '\\n' | grep -oE '"(hook_event_name|session_id|tool_use_id|tool_name|agent_id)":"[^"]*"' | tr '\\n' ' '); ` +
-  `printf 'v1 %s\\n' "$s" 2>/dev/null >> "$f"; exit 0`;
+  `{ umask 077; f="$${SIGNALS_ENV}"; ` +
+  `if [ -n "$f" ]; then s=$(tr -d '\\n\\r' | awk '${AWK}'); ` +
+  // `awk` puts a space before each pair: right after the format's name.
+  `[ -z "$s" ] || printf '${FORMAT.trim()}%s\\n' "$s" >> "$f"; ` +
+  `else cat >/dev/null; fi; } 2>/dev/null; exit 0`;
 
 const hook = (matcher?: string) => [
-  { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: COMMAND }] },
+  {
+    ...(matcher ? { matcher } : {}),
+    // Seconds: a hook that hangs never holds the session up for long.
+    hooks: [{ type: 'command', command: COMMAND, timeout: 5 }],
+  },
 ];
 
 /** The `--settings` value: hooks only, for this session only. */
@@ -57,10 +91,11 @@ export const CLAUDE_SIGNAL_SETTINGS = JSON.stringify({
 /** What the hooks said, read from the end of the session's file. */
 export interface ClaudeSignals {
   /**
-   * The dialog Claude Code drew last and nothing has closed since: its tool, and its call when
-   * exactly one call of that tool waits (two at once leave it unknown).
+   * The dialog Claude Code drew last (`PermissionRequest`) and nothing has closed since: its
+   * tool, and the calls of that tool it may be for (started, not answered when it was drawn). A
+   * denial sends no hook: the transcript closes those (`claude-target.ts` settles it).
    */
-  open: { tool: string; callId?: string } | null;
+  open: { tool: string; calls: string[] } | null;
   /** Calls that got their answer and ran (`PostToolUse`). */
   done: Set<string>;
 }
@@ -69,54 +104,49 @@ const PAIR = /"(hook_event_name|session_id|tool_use_id|tool_name|agent_id)":"([^
 
 /**
  * The signals of conversation `sessionId` (the process record's), null when the file says nothing
- * of it. Lines of a subagent (`agent_id`) are left out: its dialogs are not the conversation's.
+ * of it. A line is read only when whole (it ends in a newline: the last may still be written) and
+ * with each key once; a subagent's (`agent_id`, the event's own) is not the conversation's. A line
+ * not read changes nothing: what was open stays open, and the screen and transcript decide.
  */
 export function parseClaudeSignals(text: string, sessionId: string): ClaudeSignals | null {
   let seen = false;
   let open: ClaudeSignals['open'] = null;
   const done = new Set<string>();
-  const pending: { id: string; tool: string }[] = [];
-  for (const line of text.split('\n')) {
-    if (!line.startsWith('v1 ')) continue;
-    // Each key once, or the line is not read: a tool's input holding one of these keys would make
-    // it a guess which pair is the event's. Unread, it may hide a dialog or an answer: nothing
-    // is taken as open until the next prompt, and the transcript tells what was answered.
-    const first = new Map<string, string>();
+  let pending: { id: string; tool: string }[] = [];
+  for (const line of text.split('\n').slice(0, -1)) {
+    if (!line.startsWith(FORMAT)) continue;
+    const pairs = new Map<string, string>();
     let twice = false;
     for (const [, key, value] of line.matchAll(PAIR)) {
-      if (first.has(key)) twice = true;
-      first.set(key, value);
+      if (pairs.has(key)) twice = true;
+      pairs.set(key, value);
     }
-    if (twice) {
-      if (line.includes(`"session_id":"${sessionId}"`)) {
-        seen = true;
-        open = null;
-        pending.length = 0;
-      }
-      continue;
-    }
-    const callId = first.get('tool_use_id');
-    if (first.get('session_id') !== sessionId || first.has('agent_id')) continue;
+    if (pairs.has('agent_id') || twice) continue;
+    if (pairs.get('session_id') !== sessionId) continue;
+    const event = pairs.get('hook_event_name');
+    if (!event) continue;
     seen = true;
-    const tool = first.get('tool_name') ?? '';
-    switch (first.get('hook_event_name')) {
+    const callId = pairs.get('tool_use_id');
+    const tool = pairs.get('tool_name') ?? '';
+    switch (event) {
       case 'PreToolUse':
         if (callId) pending.push({ id: callId, tool });
         break;
-      case 'PermissionRequest': {
-        const waiting = pending.filter((p) => p.tool === tool && !done.has(p.id));
-        open = { tool, ...(waiting.length === 1 ? { callId: waiting[0].id } : {}) };
+      case 'PermissionRequest':
+        if (!tool) break;
+        open = { tool, calls: pending.filter((p) => p.tool === tool).map((p) => p.id) };
         break;
-      }
       case 'PostToolUse':
         if (!callId) break;
         done.add(callId);
-        if (open?.callId === callId) open = null;
+        pending = pending.filter((p) => p.id !== callId);
+        // The dialog was this call's, or may have been: which dialog shows is no longer told.
+        if (open?.calls.includes(callId)) open = null;
         break;
       case 'UserPromptSubmit':
         // A new prompt: whatever dialog there was is gone.
         open = null;
-        pending.length = 0;
+        pending = [];
         break;
     }
   }

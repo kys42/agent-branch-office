@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseStyledScreen } from '../desktop/composer/index.js';
+import { cells } from '../desktop/composer/screen.js';
 import {
   callShows,
   claudeCodePrompts,
@@ -841,6 +842,8 @@ async function harness(sim: Claude, options: Harness = {}) {
         const lines = screen().split('\n');
         return {
           lines,
+          // The daemon's exact widths, as its screen read gives them.
+          spans: lines.map((line) => cells(line)),
           faint: lines.map(() => []),
           cols: 120,
           rows: 40,
@@ -1739,7 +1742,7 @@ test('Answering a question with previews: refused before any key, the notes fiel
 
 /** A signal line as the hook command writes it (the measured order of the pairs). */
 const hookLine = (event: string, tool?: string, id?: string) =>
-  `v1 "session_id":"${SID}" "hook_event_name":"${event}"` +
+  `v2 "session_id":"${SID}" "hook_event_name":"${event}"` +
   (tool ? ` "tool_name":"${tool}"` : '') +
   (id ? ` "tool_use_id":"${id}"` : '') +
   ' ';
@@ -1804,6 +1807,17 @@ test('Hooks: two open calls of the same command are told apart by which one alre
   });
   assert.equal((told.result as { status: string }).status, 'answered');
   assert.deepEqual(told.sim.answer, { choice: '1' });
+  // No dialog line read yet (PermissionRequest not come, or not readable): the call that ran is
+  // still offered no more.
+  const early = await answer(BASH, shown, calls, yes, () => {}, {
+    host: 'builtin',
+    hooks: () => [
+      hookLine('PreToolUse', 'Bash', 'toolu_twin'),
+      hookLine('PostToolUse', 'Bash', 'toolu_twin'),
+    ],
+  });
+  assert.equal((early.result as { status: string }).status, 'answered');
+  assert.deepEqual(early.sim.answer, { choice: '1' });
   // Without hooks the screen alone cannot tell them: refused, nothing pressed.
   const plain = await answer(BASH, shown, calls, yes, () => {}, { host: 'builtin' });
   assert.ok(plain.result instanceof Error);

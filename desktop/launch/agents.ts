@@ -59,6 +59,11 @@ export interface PlacedOption {
    * Only for shown text: the session always gets `words`.
    */
   shown?: string[];
+  /**
+   * These words make the agent tell its dialogs in the file `SIGNALS_ENV` names (its own hooks,
+   * #513): only a launch with them gets that file.
+   */
+  signals?: true;
 }
 
 /** The agent's words after its executable: options, then the first prompt after `--`. */
@@ -171,6 +176,7 @@ export const AGENT_LAUNCH: Record<Provider, AgentLauncher> = {
         {
           words: ['--settings', CLAUDE_SIGNAL_SETTINGS],
           shown: ['--settings', '<agent-office-hooks>'],
+          signals: true,
           since: CLAUDE_SIGNALS_SINCE,
         },
       ],
@@ -267,23 +273,29 @@ export function validMessage(text: string | undefined): boolean {
 }
 
 /** The options `agent` takes at `destination` that a CLI of `version` knows (none when unknown). */
-function placedWords(agent: AgentLauncher, destination?: LaunchDestinationId, version?: string) {
+/** The options an agent takes at this destination, as far as its version is known to. */
+function placedOptions(agent: AgentLauncher, destination?: LaunchDestinationId, version?: string) {
   const known = valid(version ?? '');
   const options = (destination && agent.at?.[destination]) || [];
-  return options.filter((o) => known && gte(known, o.since)).flatMap((o) => o.words);
+  return options.filter((o) => known && gte(known, o.since));
 }
+
+function placedWords(agent: AgentLauncher, destination?: LaunchDestinationId, version?: string) {
+  return placedOptions(agent, destination, version).flatMap((o) => o.words);
+}
+
+/** This launch's agent tells its dialogs through its own hooks (`PlacedOption.signals`). */
+export const launchSignals = (l: AgentLaunch): boolean =>
+  placedOptions(agentLauncher(l.provider), l.destination, l.version).some((o) => o.signals);
 
 /**
  * The words of a command as shown to the person: each placed option's `shown` words instead of
  * the ones passed (same count, same places), everything else as is.
  */
 export function shownArgv(l: AgentLaunch, argv: readonly string[]): string[] {
-  const agent = agentLauncher(l.provider);
-  const known = valid(l.version ?? '');
-  const options = (l.destination && agent.at?.[l.destination]) || [];
   const names = new Map<string, string>();
-  for (const o of options)
-    if (known && gte(known, o.since) && o.shown?.length === o.words.length)
+  for (const o of placedOptions(agentLauncher(l.provider), l.destination, l.version))
+    if (o.shown?.length === o.words.length)
       o.words.forEach((word, i) => {
         if (word !== o.shown![i]) names.set(word, o.shown![i]);
       });

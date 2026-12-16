@@ -10,7 +10,8 @@ import {
   type TerminalDeps,
 } from '../terminals.js';
 import { hostWhere } from '../terminal-host.js';
-import { parseClaudeSignals, type ClaudeSignals } from './claude-signals.js';
+import { parseDialog } from './claude-code.js';
+import { parseClaudeSignals } from './claude-signals.js';
 import type { OpenCall, PromptTarget } from './types.js';
 
 /*
@@ -103,56 +104,80 @@ export const resultIn = (text: string, callId: string) =>
 
 /**
  * What Claude Code recorded beside that result (`toolUseResult`: for AskUserQuestion its
- * `questions` and `answers`, measured on 2.1.348); null when there is none.
+ * `questions` and `answers`, measured on 2.1.348); null when the result has none, undefined when
+ * there is no result yet.
  */
 export function recordIn(text: string, callId: string): unknown {
   const r = records(text).findLast((x) =>
     blocks(x).some((b) => isResult(b) && b.tool_use_id === callId),
   );
-  return r?.toolUseResult ?? null;
+  return r ? (r.toolUseResult ?? null) : undefined;
+}
+
+/** What the session's hooks tell for sure, settled against its transcript and screen. */
+export interface Told {
+  /** The dialog the hooks drew last, still open: its tool, and its call when only one fits. */
+  open: { tool: string; callId?: string } | null;
+  /** Calls that got their answer (`PostToolUse`). */
+  done: ReadonlySet<string>;
 }
 
 /**
  * What the session's own hooks told (#513), null when its host gives none (tmux, Orca, a built-in
- * session started before them). A dialog closed without a hook (denied, Esc) is closed by the
- * transcript's result for its call.
+ * session started before them). Only what they tell for sure: the calls a dialog may be for lose
+ * those the transcript has a result for (a denial or Esc sends no hook); with none left the
+ * dialog is closed, with one it is that call's. `screen`: also closed once the screen shows no
+ * dialog (an allowed command still running sends its `PostToolUse` only when it ends).
  */
 async function signalsOf(
   live: LiveTerminal,
   deps: TerminalDeps,
   transcript: () => Promise<string | null>,
-): Promise<ClaudeSignals | null> {
+  screen = false,
+): Promise<Told | null> {
   const text = await hostSignals(live.host, deps).catch(() => null);
   const told = text === null ? null : parseClaudeSignals(text, live.process.sessionId);
-  if (told?.open?.callId) {
-    const record = await transcript();
-    if (record !== null && resultIn(record, told.open.callId)) told.open = null;
+  if (!told) return null;
+  let open: Told['open'] = null;
+  if (told.open) {
+    const record = told.open.calls.length ? await transcript() : null;
+    const calls = told.open.calls.filter((id) => !(record !== null && resultIn(record, id)));
+    if (!told.open.calls.length || calls.length)
+      open = { tool: told.open.tool, ...(calls.length === 1 ? { callId: calls[0] } : {}) };
   }
-  return told;
+  if (open && screen) {
+    const now = await promptHost(live.host, deps)
+      .read()
+      .catch(() => null);
+    if (now && parseDialog(now).kind === 'closed') open = null;
+  }
+  return { open, done: told.done };
 }
 
 /**
- * The target. `told`: the session's signals when it was found (`signalsOf`). With signals, the
- * dialog the hooks call open decides: it is waiting even while its record says busy (a teammate
- * running), its call is the only one offered for identification, none is offered when the hooks
- * call nothing open, and a call is answered once its `PostToolUse` came.
+ * The target. `told`: the session's signals when it was found (`signalsOf`). They only ever add
+ * to what the screen and the transcript say, never stand in their way: a dialog the hooks call
+ * open is waiting even while the record says busy (a teammate running) and narrows the calls
+ * offered for identification to its own when the transcript has it; a call the hooks saw answered
+ * is offered no more and counts as answered. Whatever they do not tell (no line, a line not read,
+ * a dialog they cannot place), the screen and the transcript decide as for any session.
  */
 export function claudeTarget(
   live: LiveTerminal,
   transcript: string | undefined,
   deps: ClaudeTargetDeps = defaultTerminalDeps(),
-  told: ClaudeSignals | null = null,
+  told: Told | null = null,
 ): PromptTarget {
   const read = async () =>
     transcript ? await (deps.readTail ?? tail)(transcript).catch(() => null) : null;
-  const signals = () => (told ? signalsOf(live, deps, read) : Promise.resolve(null));
+  const signals = (screen = false) =>
+    told ? signalsOf(live, deps, read, screen) : Promise.resolve(null);
   return {
     host: promptHost(live.host, deps),
     where: hostWhere(live.host),
     waiting: live.process.status === 'waiting' || !!told?.open,
-    ...(told ? { signals: 'hooks' as const } : {}),
     async stillThere() {
-      const open = !!(await signals())?.open;
+      const open = !!(await signals(true))?.open;
       // A background session also needs its window still showing it (desktop/terminals.ts).
       return !!(await stillLive(live, deps, (status) => status === 'waiting' || open).catch(
         () => null,
@@ -161,13 +186,14 @@ export function claudeTarget(
     async openCalls() {
       const text = await read();
       if (text === null) return null;
-      const calls = openCallsIn(text);
       const now = await signals();
-      if (!now) return calls;
-      // Only the call the hooks name (none while the transcript has not written it yet); when
-      // two calls of that tool wait, either, as the screen tells.
-      const { tool, callId } = now.open ?? {};
-      return calls.filter((c) => (callId ? c.id === callId : c.tool === tool));
+      const calls = openCallsIn(text).filter((c) => !now?.done.has(c.id));
+      if (!now?.open) return calls;
+      // The call the hooks name; with two of that tool waiting, those (the screen tells which).
+      // None of them in the transcript yet: as without hooks.
+      const { tool, callId } = now.open;
+      const named = calls.filter((c) => (callId ? c.id === callId : c.tool === tool));
+      return named.length ? named : calls;
     },
     async hasResult(callId) {
       if ((await signals())?.done.has(callId)) return true;
@@ -176,7 +202,7 @@ export function claudeTarget(
     },
     async resultOf(callId) {
       const text = await read();
-      return text === null ? null : recordIn(text, callId);
+      return text === null ? undefined : recordIn(text, callId);
     },
   };
 }
@@ -189,7 +215,7 @@ export async function signalledTarget(
 ): Promise<PromptTarget> {
   const read = async () =>
     transcript ? await (deps.readTail ?? tail)(transcript).catch(() => null) : null;
-  return claudeTarget(live, transcript, deps, await signalsOf(live, deps, read));
+  return claudeTarget(live, transcript, deps, await signalsOf(live, deps, read, true));
 }
 
 /** The live Claude Code session for a stored one, or null when no terminal has it. */

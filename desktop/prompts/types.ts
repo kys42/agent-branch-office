@@ -83,15 +83,10 @@ export interface PromptTarget {
   hasResult(callId: string): Promise<boolean | null>;
   /**
    * What the agent recorded as this call's result (its own shape, read by its adapter's
-   * `recorded`); null when unreadable or not there.
+   * `recorded`); null when the result has none, undefined when the transcript has no result for
+   * it yet (or cannot be read).
    */
   resultOf?(callId: string): Promise<unknown>;
-  /**
-   * The kind of signal the session gives beyond its screen and record (#513): `hooks` when the
-   * agent itself tells which dialog is open and which call got its answer (sessions the app
-   * started, built-in terminal). Left out: screen and transcript only (tmux, Orca).
-   */
-  signals?: 'hooks';
 }
 
 /** One numbered row of a dialog, as drawn. */

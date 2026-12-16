@@ -21,7 +21,14 @@ import {
   TERM_SESSION_ENV,
 } from '../terminal-host.js';
 import { TmuxResume, type SavedSession, type TmuxInspection } from '../tmux-resume.js';
-import { agentBin, agentLauncher, agentWords, messageArgv, shownArgv } from './agents.js';
+import {
+  agentBin,
+  agentLauncher,
+  agentWords,
+  launchSignals,
+  messageArgv,
+  shownArgv,
+} from './agents.js';
 import type { LaunchDestination, LaunchTarget } from './core.js';
 import type { StartContext } from './pipeline.js';
 
@@ -404,14 +411,11 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
         if (!(await deps.directory(t.cwd))) throw new Error(m().tmux.folderMissing);
         const version = await deps.version?.(binary).catch(() => undefined);
         const id = (deps.newId ?? newBuiltinId)();
-        const plan = builtinPlan(
-          t,
-          binary,
-          version,
-          deps.env ?? process.env,
-          id,
-          deps.signals?.(id),
-        );
+        // A signal file only for an agent that writes one (its adapter's hooks, at its version).
+        const signals = launchSignals({ ...t, destination: 'builtin', version })
+          ? deps.signals?.(id)
+          : undefined;
+        const plan = builtinPlan(t, binary, version, deps.env ?? process.env, id, signals);
         return { available: true, command: plan.command, detail: plan };
       } catch (error) {
         return { available: false, reason: (error as Error).message };

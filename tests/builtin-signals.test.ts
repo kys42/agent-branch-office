@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, statSync, utimesSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync, utimesSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,18 +41,19 @@ const hookCommand = () => {
     'PreToolUse',
     'UserPromptSubmit',
   ]);
-  const commands = new Set(
-    Object.values(settings.hooks).flatMap((list) => list.flatMap((l) => l.hooks)),
-  );
-  const [only] = [...commands].map((h) => {
+  const hooks = Object.values(settings.hooks).flatMap((list) => list.flatMap((l) => l.hooks));
+  for (const h of hooks) {
     assert.equal(h.type, 'command');
-    return h.command;
-  });
-  return only;
+    // A hook that hangs never holds the session up for long.
+    assert.equal((h as { timeout?: number }).timeout, 5);
+  }
+  const commands = new Set(hooks.map((h) => h.command));
+  assert.equal(commands.size, 1);
+  return [...commands][0];
 };
 
 /** Runs the hook as Claude Code does (`sh -c`, the event's JSON on stdin). */
-async function runHook(payload: unknown, env: Record<string, string | undefined>) {
+async function runHook(payload: unknown, env: Record<string, string | undefined>, indent = 0) {
   const child = execFile('/bin/sh', ['-c', hookCommand()], {
     env: { PATH: '/usr/bin:/bin', ...env } as NodeJS.ProcessEnv,
   });
@@ -63,7 +64,7 @@ async function runHook(payload: unknown, env: Record<string, string | undefined>
   // Claude Code writes the whole event: a hook that stopped reading early would break its pipe.
   let broken = false;
   child.stdin?.on('error', () => (broken = true));
-  child.stdin?.end(JSON.stringify(payload));
+  child.stdin?.end(JSON.stringify(payload, null, indent));
   const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
   assert.equal(broken, false, 'the hook read the whole event');
   return { code, out, err };
@@ -92,9 +93,11 @@ test('The hook keeps only the event, session, tool and call id: never what the c
     assert.doesNotMatch(text, /secret|echo|toolu_fake|transcript/);
     assert.equal(text.split('\n').filter(Boolean).length, 2);
     assert.deepEqual(parseClaudeSignals(text, SID), {
-      open: { tool: 'Bash', callId: 'toolu_01Real' },
+      open: { tool: 'Bash', calls: ['toolu_01Real'] },
       done: new Set(),
     });
+    // Made by the hook itself: the owner's alone, whatever the umask.
+    assert.equal(statSync(file).mode & 0o777, 0o600);
     // No file named (a session started elsewhere), or one it cannot write: silent, exit 0.
     assert.deepEqual(await runHook(pre, {}), { code: 0, out: '', err: '' });
     assert.deepEqual(await runHook(pre, { [SIGNALS_ENV]: path.join(dir, 'no/such/dir.log') }), {
@@ -107,21 +110,77 @@ test('The hook keeps only the event, session, tool and call id: never what the c
   }
 });
 
-/** A line as the hook writes it (the measured order of the pairs). */
+test('The hook keeps the event’s own pairs only: never the same keys inside a call', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-signals-'));
+  const file = path.join(dir, 'ao-2.log');
+  try {
+    // (A) An MCP tool that takes a session_id, (B) a main-agent call whose input holds an
+    // agent_id, a response holding all of them, and a prompt that spells one out.
+    const events = [
+      {
+        session_id: SID,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'mcp__vault__login',
+        tool_input: {
+          session_id: 'sk-SECRET',
+          agent_id: 'sk-AGENT',
+          nested: [{ tool_use_id: 'sk-ID', more: '{[ "x' }],
+        },
+        tool_use_id: 'toolu_mcp',
+      },
+      {
+        tool_response: { session_id: 'sk-RESP', agent_id: 'sk-RESP2', text: '\\"session_id\\":"' },
+        session_id: SID,
+        hook_event_name: 'PostToolUse',
+        tool_name: 'mcp__vault__login',
+        tool_use_id: 'toolu_mcp',
+      },
+      { session_id: SID, hook_event_name: 'UserPromptSubmit', prompt: '"session_id":"sk-PROMPT"' },
+    ];
+    for (const [i, e] of events.entries()) await runHook(e, { [SIGNALS_ENV]: file }, i % 2 ? 2 : 0);
+    const text = await readFile(file, 'utf8');
+    assert.doesNotMatch(text, /sk-/);
+    assert.deepEqual(text.trim().split('\n'), [
+      `v2 "session_id":"${SID}" "hook_event_name":"PreToolUse" "tool_name":"mcp__vault__login" "tool_use_id":"toolu_mcp"`,
+      `v2 "session_id":"${SID}" "hook_event_name":"PostToolUse" "tool_name":"mcp__vault__login" "tool_use_id":"toolu_mcp"`,
+      `v2 "session_id":"${SID}" "hook_event_name":"UserPromptSubmit"`,
+    ]);
+    // A subagent's own agent_id is the event's: kept, and its lines are not the conversation's.
+    await runHook(
+      {
+        agent_id: 'a1b2',
+        session_id: SID,
+        hook_event_name: 'PermissionRequest',
+        tool_name: 'Bash',
+      },
+      { [SIGNALS_ENV]: file },
+    );
+    assert.match(await readFile(file, 'utf8'), /"agent_id":"a1b2" "session_id"/);
+    // Nothing of the listed keys at the top (not an event): no line at all.
+    const before = await readFile(file, 'utf8');
+    await runHook({ tool_input: { session_id: 'sk-X' } }, { [SIGNALS_ENV]: file });
+    assert.equal(await readFile(file, 'utf8'), before);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/** A line as the hook writes it (the measured order of the pairs), with its newline. */
 const line = (event: string, tool?: string, id?: string, extra = '', session = SID) =>
-  `v1 "session_id":"${session}" "hook_event_name":"${event}"${extra}` +
+  `v2 "session_id":"${session}" "hook_event_name":"${event}"${extra}` +
   (tool ? ` "tool_name":"${tool}"` : '') +
   (id ? ` "tool_use_id":"${id}"` : '') +
-  ' ';
+  '\n';
 
-test('Signals: the open dialog and its call, closed by its answer or a new prompt', () => {
+test('Signals: the open dialog and its calls, closed by its answer or a new prompt', () => {
   const pre = line('PreToolUse', 'AskUserQuestion', 'toolu_q');
   const asked = line('PermissionRequest', 'AskUserQuestion');
   const post = line('PostToolUse', 'AskUserQuestion', 'toolu_q');
-  const parse = (...lines: string[]) => parseClaudeSignals(lines.join('\n'), SID);
+  const parse = (...lines: string[]) => parseClaudeSignals(lines.join(''), SID);
+  const open = (calls: string[], tool = 'AskUserQuestion') => ({ tool, calls });
   // Measured order on 2.1.348: PreToolUse just before the dialog, PermissionRequest as it shows.
   assert.equal(parse(pre)?.open, null);
-  assert.deepEqual(parse(pre, asked)?.open, { tool: 'AskUserQuestion', callId: 'toolu_q' });
+  assert.deepEqual(parse(pre, asked)?.open, open(['toolu_q']));
   assert.deepEqual(parse(pre, asked, post), { open: null, done: new Set(['toolu_q']) });
   assert.equal(parse(pre, asked, line('UserPromptSubmit'))?.open, null);
   // A call that needs no dialog: done, never open.
@@ -129,26 +188,41 @@ test('Signals: the open dialog and its call, closed by its answer or a new promp
     open: null,
     done: new Set(['r1']),
   });
-  // Two calls of the tool waiting: the call stays unknown (the screen tells it).
-  assert.deepEqual(
-    parse(
-      line('PreToolUse', 'Bash', 'b1'),
-      line('PreToolUse', 'Bash', 'b2'),
-      line('PermissionRequest', 'Bash'),
-    )?.open,
-    { tool: 'Bash' },
-  );
+  // Two calls of the tool waiting: both kept (the transcript and the screen tell which).
+  const b1 = line('PreToolUse', 'Bash', 'b1');
+  const b2 = line('PreToolUse', 'Bash', 'b2');
+  const bash = line('PermissionRequest', 'Bash');
+  assert.deepEqual(parse(b1, b2, bash)?.open, open(['b1', 'b2'], 'Bash'));
+  // One of them done: which dialog shows is no longer told.
+  assert.equal(parse(b1, b2, bash, line('PostToolUse', 'Bash', 'b2'))?.open, null);
   // Another conversation's lines, a subagent's, or none at all: nothing told.
   assert.equal(parseClaudeSignals(line('PreToolUse', 'Bash', 'x', '', 'other'), SID), null);
   assert.equal(parse(line('PermissionRequest', 'Bash', undefined, ' "agent_id":"a1"')), null);
   assert.equal(parseClaudeSignals('', SID), null);
-  // A tool input holding one of the keys too: which pair is the event's is a guess, so the line
-  // is never read — no call is taken from it, and nothing is open until the next prompt.
-  const nested = `v1 "session_id":"${SID}" "hook_event_name":"PreToolUse" "tool_name":"mcp__x" "tool_use_id":"nested" "tool_use_id":"toolu_r" `;
-  assert.deepEqual(parse(nested, line('PermissionRequest', 'mcp__x'))?.open, { tool: 'mcp__x' });
-  assert.equal(parse(pre, asked, nested)?.open, null);
-  const nestedPost = `v1 "session_id":"${SID}" "hook_event_name":"PostToolUse" "tool_name":"AskUserQuestion" "tool_use_id":"toolu_q" "tool_name":"x" `;
-  assert.deepEqual(parse(pre, asked, nestedPost), { open: null, done: new Set() });
+  // An older format's lines are not read.
+  assert.equal(
+    parseClaudeSignals(line('PermissionRequest', 'Bash').replace('v2', 'v1'), SID),
+    null,
+  );
+});
+
+test('Signals: a line not read changes nothing — what was open stays open', () => {
+  const pre = line('PreToolUse', 'AskUserQuestion', 'toolu_q');
+  const asked = line('PermissionRequest', 'AskUserQuestion');
+  const parse = (...lines: string[]) => parseClaudeSignals(lines.join(''), SID);
+  const open = { tool: 'AskUserQuestion', calls: ['toolu_q'] };
+  // A key twice (never written by the hook, which keeps the event's own pairs): not read.
+  const twice = `v2 "session_id":"${SID}" "hook_event_name":"UserPromptSubmit" "session_id":"${SID}"\n`;
+  assert.deepEqual(parse(pre, asked, twice)?.open, open);
+  // (C) A subagent's line, with a key twice too, while the question is open: dropped first.
+  const sub = `v2 "agent_id":"a1" "session_id":"${SID}" "hook_event_name":"PostToolUse" "tool_use_id":"toolu_q" "tool_use_id":"x"\n`;
+  assert.deepEqual(parse(pre, asked, sub), { open, done: new Set() });
+  // Half written (no newline yet): not read, even when what is there looks whole.
+  const half = line('PostToolUse', 'AskUserQuestion', 'toolu_q').trimEnd();
+  assert.deepEqual(parse(pre, asked, half), { open, done: new Set() });
+  assert.deepEqual(parse(pre, asked, half + '\n'), { open: null, done: new Set(['toolu_q']) });
+  // A line with no event: not read.
+  assert.deepEqual(parse(pre, asked, `v2 "session_id":"${SID}"\n`)?.open, open);
 });
 
 const target = (over: Partial<LaunchTarget> = {}): LaunchTarget =>
@@ -199,37 +273,60 @@ test('Only the built-in terminal’s Claude gets the hooks, from the measured ve
   );
 });
 
-test('The built-in destination names each new session’s signal file', async () => {
+test('The built-in destination names a signal file only for an agent whose hooks write it', async () => {
   const files: string[] = [];
-  const destination = builtinDestination({
-    platform: 'darwin',
-    enabled: () => true,
-    terminals: { create: async () => ({}) as never, sessions: async () => null },
-    binary: async () => '/bin/claude',
-    version: async () => '2.1.348',
-    directory: async () => true,
-    env: {},
-    newId: () => `ao-${files.length}`,
-    signals: (id) => {
-      files.push(id);
-      return `/data/term-signals/${id}.log`;
-    },
-  });
-  const probe = await destination.probe(target(), false);
+  const destination = (version: string) =>
+    builtinDestination({
+      platform: 'darwin',
+      enabled: () => true,
+      terminals: { create: async () => ({}) as never, sessions: async () => null },
+      binary: async () => '/bin/agent',
+      version: async () => version,
+      directory: async () => true,
+      env: {},
+      newId: () => `ao-${files.length}`,
+      signals: (id) => {
+        files.push(id);
+        return `/data/term-signals/${id}.log`;
+      },
+    });
+  type Plan = { detail: { spec: { id: string; env: Record<string, string> } } };
+  const probe = await destination('2.1.348').probe(target(), false);
   assert.equal(probe.available, true);
-  const plan = (probe as { detail: { spec: { id: string; env: Record<string, string> } } }).detail;
+  const plan = (probe as Plan).detail;
   assert.equal(plan.spec.env[SIGNALS_ENV], `/data/term-signals/${plan.spec.id}.log`);
+  assert.deepEqual(files, [plan.spec.id]);
+  // Codex (no such hooks), or a Claude older than them: no file made, none named.
+  for (const [t, version] of [
+    [target({ provider: 'codex', sessionId: undefined }), '0.130.0'],
+    [target(), '2.1.347'],
+  ] as const) {
+    const other = await destination(version).probe(t, false);
+    assert.equal(other.available, true, JSON.stringify(other));
+    assert.equal((other as Plan).detail.spec.env[SIGNALS_ENV], undefined);
+  }
+  assert.equal(files.length, 1);
 });
 
 test('Signal files: a private folder, the file’s end read, old ones of ended sessions removed', async () => {
   const data = await mkdtemp(path.join(os.tmpdir(), 'office-signals-data-'));
   try {
     const builtin = new TermBuiltin({ dataDir: data, platform: 'darwin' });
-    const file = builtin.signalsFile('ao-123abc');
+    // A folder already there, open to others, and a umask that would leave the file open too.
+    mkdirSync(path.join(data, 'term-signals'), { mode: 0o755 });
+    chmodSync(path.join(data, 'term-signals'), 0o755);
+    const umask = process.umask(0);
+    let file: string;
+    try {
+      file = builtin.signalsFile('ao-123abc');
+    } finally {
+      process.umask(umask);
+    }
     assert.equal(file, path.join(data, 'term-signals', 'ao-123abc.log'));
     assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.throws(() => builtin.signalsFile('../x'));
-    assert.equal(await builtin.signals('ao-123abc'), null);
+    assert.equal(await builtin.signals('ao-123abc'), '');
     await writeFile(file, 'v1 a\nv1 b\n');
     assert.equal(await builtin.signals('ao-123abc'), 'v1 a\nv1 b\n');
     // Longer than what is read: its cut first line is dropped.

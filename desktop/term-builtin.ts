@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { open } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -191,10 +200,18 @@ export class TermBuiltin implements BuiltinTerminals {
     return path.join(this.options.dataDir, 'term-signals');
   }
 
+  /**
+   * The session's signal file, made here: the owner's alone whatever the umask (the folder 0700,
+   * also when it was already there; the file 0600), before the agent's hook appends to it.
+   */
   signalsFile(sessionId: string): string {
     if (!/^[\w-]{1,64}$/.test(sessionId)) throw new Error('bad session id');
     mkdirSync(this.signalsDir, { recursive: true, mode: 0o700 });
-    return path.join(this.signalsDir, `${sessionId}.log`);
+    chmodSync(this.signalsDir, 0o700);
+    const file = path.join(this.signalsDir, `${sessionId}.log`);
+    closeSync(openSync(file, 'a', 0o600));
+    chmodSync(file, 0o600);
+    return file;
   }
 
   async signals(sessionId: string): Promise<string | null> {
