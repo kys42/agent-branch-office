@@ -2,6 +2,7 @@ import { open } from 'node:fs/promises';
 import type { SessionIdentity } from '../../src/shared/types.js';
 import {
   defaultTerminalDeps,
+  hostSignals,
   locateTerminal,
   promptHost,
   stillLive,
@@ -9,6 +10,7 @@ import {
   type TerminalDeps,
 } from '../terminals.js';
 import { hostWhere } from '../terminal-host.js';
+import { parseClaudeSignals, type ClaudeSignals } from './claude-signals.js';
 import type { OpenCall, PromptTarget } from './types.js';
 
 /*
@@ -110,26 +112,65 @@ export function recordIn(text: string, callId: string): unknown {
   return r?.toolUseResult ?? null;
 }
 
+/**
+ * What the session's own hooks told (#513), null when its host gives none (tmux, Orca, a built-in
+ * session started before them). A dialog closed without a hook (denied, Esc) is closed by the
+ * transcript's result for its call.
+ */
+async function signalsOf(
+  live: LiveTerminal,
+  deps: TerminalDeps,
+  transcript: () => Promise<string | null>,
+): Promise<ClaudeSignals | null> {
+  const text = await hostSignals(live.host, deps).catch(() => null);
+  const told = text === null ? null : parseClaudeSignals(text, live.process.sessionId);
+  if (told?.open?.callId) {
+    const record = await transcript();
+    if (record !== null && resultIn(record, told.open.callId)) told.open = null;
+  }
+  return told;
+}
+
+/**
+ * The target. `told`: the session's signals when it was found (`signalsOf`). With signals, the
+ * dialog the hooks call open decides: it is waiting even while its record says busy (a teammate
+ * running), its call is the only one offered for identification, none is offered when the hooks
+ * call nothing open, and a call is answered once its `PostToolUse` came.
+ */
 export function claudeTarget(
   live: LiveTerminal,
   transcript: string | undefined,
   deps: ClaudeTargetDeps = defaultTerminalDeps(),
+  told: ClaudeSignals | null = null,
 ): PromptTarget {
   const read = async () =>
     transcript ? await (deps.readTail ?? tail)(transcript).catch(() => null) : null;
+  const signals = () => (told ? signalsOf(live, deps, read) : Promise.resolve(null));
   return {
     host: promptHost(live.host, deps),
     where: hostWhere(live.host),
-    waiting: live.process.status === 'waiting',
+    waiting: live.process.status === 'waiting' || !!told?.open,
+    ...(told ? { signals: 'hooks' as const } : {}),
     async stillThere() {
+      const open = !!(await signals())?.open;
       // A background session also needs its window still showing it (desktop/terminals.ts).
-      return !!(await stillLive(live, deps, (status) => status === 'waiting').catch(() => null));
+      return !!(await stillLive(live, deps, (status) => status === 'waiting' || open).catch(
+        () => null,
+      ));
     },
     async openCalls() {
       const text = await read();
-      return text === null ? null : openCallsIn(text);
+      if (text === null) return null;
+      const calls = openCallsIn(text);
+      const now = await signals();
+      if (!now) return calls;
+      // Only the call the hooks name (none while the transcript has not written it yet); when
+      // two calls of that tool wait, either, as the screen tells.
+      const { tool, callId } = now.open ?? {};
+      return calls.filter((c) => (callId ? c.id === callId : c.tool === tool));
     },
     async hasResult(callId) {
+      if ((await signals())?.done.has(callId)) return true;
       const text = await read();
       return text === null ? null : resultIn(text, callId);
     },
@@ -140,11 +181,22 @@ export function claudeTarget(
   };
 }
 
-/** The live Claude Code session for a stored one, or null when no Orca/tmux terminal has it. */
+/** `claudeTarget` with the session's signals as they are now (none for a host without them). */
+export async function signalledTarget(
+  live: LiveTerminal,
+  transcript: string | undefined,
+  deps: ClaudeTargetDeps = defaultTerminalDeps(),
+): Promise<PromptTarget> {
+  const read = async () =>
+    transcript ? await (deps.readTail ?? tail)(transcript).catch(() => null) : null;
+  return claudeTarget(live, transcript, deps, await signalsOf(live, deps, read));
+}
+
+/** The live Claude Code session for a stored one, or null when no terminal has it. */
 export async function findClaudeTarget(
   session: SessionIdentity,
   fresh: boolean,
 ): Promise<PromptTarget | null> {
   const live = await locateTerminal(session.nativeId, { fresh });
-  return live ? claudeTarget(live, session.sourcePath) : null;
+  return live ? signalledTarget(live, session.sourcePath) : null;
 }

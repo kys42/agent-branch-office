@@ -8,6 +8,7 @@ import { parseStyledScreen } from '../desktop/composer/index.js';
 import {
   claudeCodePrompts,
   claudeTarget,
+  signalledTarget,
   parseDialog,
   recordIn,
   recordedAnswers,
@@ -597,7 +598,26 @@ interface Options {
   unreadable?: (form: Form348) => boolean;
   /** The transcript never shows the result (a lagging record). */
   noResult?: boolean;
+  /**
+   * The session's hooks (#513): the lines its signal file holds, as Claude Code 2.1.348 writes
+   * them while the form is open and once it closed. Absent: a host without signals.
+   */
+  hooks?: (form: Form348) => string[];
 }
+
+/** A signal line as the hook command writes it (measured order of the pairs). */
+const hookLine = (event: string, tool?: string, id?: string, session = SID) =>
+  `v1 "session_id":"${session}" "hook_event_name":"${event}"` +
+  (tool ? ` "tool_name":"${tool}"` : '') +
+  (id ? ` "tool_use_id":"${id}"` : '') +
+  ' ';
+/** The hooks of the measured flow: PreToolUse, PermissionRequest, then PostToolUse once closed. */
+const askHooks = (form: Form348) => [
+  hookLine('UserPromptSubmit'),
+  hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q'),
+  hookLine('PermissionRequest', 'AskUserQuestion'),
+  ...(form.closed ? [hookLine('PostToolUse', 'AskUserQuestion', 'toolu_q')] : []),
+];
 
 const BYTES: Record<string, string> = {
   '\x1b[A': 'Up',
@@ -674,6 +694,9 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
         feed(form, data);
         await writeFile(path.join(dir, '4242.json'), record());
       },
+      ...(options.hooks && {
+        signals: async () => options.hooks!(form).join('\n') + '\n',
+      }),
     } as never,
     run: async (file: string, args: string[], run?: RunOptions) => {
       calls.push([file, ...args]);
@@ -715,7 +738,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
   };
   const host = options.host ?? 'tmux';
   const live: LiveTerminal = {
-    process: { pid: 4242, sessionId: SID, procStart: START, status: 'waiting', updatedAt: 1000 },
+    process: { pid: 4242, sessionId: SID, procStart: START, status: status(), updatedAt: 1000 },
     host:
       host === 'orca'
         ? { kind: 'orca', handle: ORCA, title: 'claude' }
@@ -728,7 +751,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
               label: 'work:1.0',
             },
   };
-  const target = claudeTarget(live, '/tmp/x.jsonl', deps);
+  const target = await signalledTarget(live, '/tmp/x.jsonl', deps);
   return { target, calls, done: () => rm(dir, { recursive: true, force: true }) };
 }
 
@@ -1002,4 +1025,74 @@ test('After the last key: an unreadable screen or a lagging record is said hones
     status: 'answered',
     message: 'tmux work:1.0에 보냈지만 기록에 아직 답이 보이지 않아요. 터미널을 확인해 주세요.',
   });
+});
+
+// ── Signals: the built-in terminal's own hooks (#513) ─────────────────────────────────────────
+
+test('Hooks: the open dialog is waiting even while the record says busy; tmux without them is not', async () => {
+  const busy = () => 'busy';
+  const told = await answer(ONE, [{ options: [1] }], () => {}, {
+    host: 'builtin',
+    hooks: askHooks,
+    status: busy,
+  });
+  assert.equal(told.view.status, 'ready');
+  assert.deepEqual(typedKeys(told.form), ['2']);
+  assert.match(message(told.result), /답했어요/);
+  const plain = await answer(ONE, [{ options: [1] }], () => {}, { host: 'tmux', status: busy });
+  assert.equal(plain.view.status === 'unavailable' && plain.view.reason, 'not-waiting');
+  assert.deepEqual(plain.form.keys, []);
+});
+
+test('Hooks: nothing open, or another call open, offers nothing and sends nothing', async () => {
+  const none = await answer(ONE, [{ options: [1] }], () => {}, {
+    host: 'builtin',
+    hooks: () => [hookLine('PreToolUse', 'Read', 'r1'), hookLine('PostToolUse', 'Read', 'r1')],
+  });
+  assert.notEqual(none.view.status, 'ready');
+  assert.ok(none.result instanceof Error);
+  assert.deepEqual(none.form.keys, []);
+  // The hooks name a call the transcript has not written yet: never taken for the one it has.
+  const other = await answer(ONE, [{ options: [1] }], () => {}, {
+    host: 'builtin',
+    hooks: () => [
+      hookLine('PreToolUse', 'AskUserQuestion', 'toolu_new'),
+      hookLine('PermissionRequest', 'AskUserQuestion'),
+    ],
+  });
+  assert.notEqual(other.view.status, 'ready');
+  assert.deepEqual(other.form.keys, []);
+});
+
+test('Hooks: the answer is known from PostToolUse even before the transcript writes it', async () => {
+  const told = await answer(ONE, [{ options: [0] }], () => {}, {
+    host: 'builtin',
+    hooks: askHooks,
+    noResult: true,
+  });
+  assert.match(message(told.result), /에서 답했어요/);
+  const plain = await answer(ONE, [{ options: [0] }], () => {}, {
+    host: 'builtin',
+    noResult: true,
+  });
+  assert.match(message(plain.result), /기록에 아직 답이 보이지 않아요/);
+});
+
+test('A call that already has its answer never gets the same keys again', async () => {
+  const form = new Form348(ONE.questions);
+  const h = await harness(form, ONE, { host: 'builtin', hooks: askHooks });
+  try {
+    const event = asking(request(ONE));
+    const target = { ...h.target, hasResult: async () => true };
+    const r = await answerRequest(claudeCodePrompts, event, target, {
+      eventId: event.id,
+      kind: 'question',
+      callId: 'toolu_q',
+      answers: [{ options: [0] }],
+    }).catch((e: Error) => e);
+    assert.match(message(r), /이미 답이 들어갔어요/);
+    assert.deepEqual(form.keys, []);
+  } finally {
+    await h.done();
+  }
 });

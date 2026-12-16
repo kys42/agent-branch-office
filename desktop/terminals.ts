@@ -929,6 +929,12 @@ interface HostIO {
   paste(text: string, delivering: () => void): Promise<unknown>;
   /** The submit key. */
   enter(): Promise<unknown>;
+  /**
+   * What the program's own hooks told (#513): the end of the session's signal file, null when
+   * there is none. Only sessions the app starts itself have one (the built-in terminal); a host
+   * without it leaves this out, and dialogs are then told from the screen and the transcript.
+   */
+  signals?(): Promise<string | null>;
 }
 
 /** Whether a host reports how characters are drawn (faint), by kind. */
@@ -1062,6 +1068,7 @@ const HOST_IO: HostIOs = {
         return write(`\x1b[200~${text}\x1b[201~`);
       },
       enter: () => write('\r'),
+      signals: async () => (await deps.builtin?.signals?.(host.session).catch(() => null)) ?? null,
     };
   },
 };
@@ -1087,8 +1094,13 @@ export function builtinScreen(read: ScreenRead): Screen {
     height: read.rows,
     alternate: read.alternate,
     cursor: read.cursor,
+    ...(read.spans && { spans: read.spans }),
   };
 }
+
+/** The session's own signals (`HostIO.signals`), null when its host gives none. */
+export const hostSignals = async (host: TerminalHost, deps: TerminalDeps = defaultTerminalDeps()) =>
+  (await hostIO(host, deps).signals?.()) ?? null;
 
 /** The rendered screen, or `null` when it cannot be read (see `HOST_IO`). */
 const readScreen = (host: TerminalHost, deps: TerminalDeps) => hostIO(host, deps).read();

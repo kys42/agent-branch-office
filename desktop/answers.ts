@@ -233,6 +233,9 @@ export async function answerRequest(
       ? sameCall(adapter.identify(state, calls), asking, (value as AnswerChoice).callId)
       : null;
   if (!asked) throw new TerminalInputError(t.changed);
+  // Answered already (in the terminal, or a send whose report was lost): the same keys never go
+  // twice. A session whose agent tells its answers (#513) knows at once; others from the record.
+  if (await target.hasResult(asked.call.id)) throw new TerminalInputError(t.alreadyAnswered);
   const outcome = await adapter.answer(target.host, asked, choice, () => target.stillThere());
   if (outcome.status === 'refused') {
     const reasons: Record<typeof outcome.reason, string> = {
