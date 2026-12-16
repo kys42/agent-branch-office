@@ -214,13 +214,19 @@ export class TermBuiltin implements BuiltinTerminals {
     return file;
   }
 
+  /**
+   * The end of a session's signal file; null when it has none (no such file). Any other failure
+   * (too many open files, an I/O error) throws: not read is not "nothing told", and what was
+   * confirmed from it is kept a while (desktop/live-dialogs.ts).
+   */
   async signals(sessionId: string): Promise<string | null> {
     if (!/^[\w-]{1,64}$/.test(sessionId)) return null;
     let handle;
     try {
       handle = await open(path.join(this.signalsDir, `${sessionId}.log`), 'r');
-    } catch {
-      return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
     }
     try {
       const { size } = await handle.stat();

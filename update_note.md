@@ -1,3 +1,9 @@
+## 2026-12-16 — 내장 터미널 확인된 창: 뒤따르는 설명 글·신호 파일 일시 오류에서도 카드 유지 (#542)
+
+- **확인된 호출은 자기 결과로만 닫힘:** 도구 호출 뒤에 설명 글이나 다른 호출이 이어져도, 확인된 호출(`openCall`)은 그 호출의 결과가 기록에 들어올 때까지 요청이다. `openRequest`·attention 후보·저장된 attention 알림 해소가 같은 기준(`isOpenRequest(s, e)`)을 쓴다. 확인되지 않은 요청은 예전처럼 뒤 메시지·턴 경계로 닫힌다.
+- **신호 파일 오류는 실패로:** `TermBuiltin.signals()`는 파일이 없을 때(ENOENT)만 null이고, 그 밖의 열기 오류(EMFILE·EIO·EACCES 등)는 던져 `LiveDialogs`의 10초 유지가 적용된다(카드가 사라졌다 다시 뜨지 않음).
+- **확인:** 단위 테스트로 재현(Bash·AskUserQuestion 각각 설명 글과 다른 호출이 뒤따르는 경우, 읽을 수 없는 신호 파일). 실제 에이전트 실행 없음.
+
 ## 2026-12-16 — 내장 터미널: 재우기 기본 켜짐, 관리 창 ⚙ 설정, 잠든 세션에 보내면 깨워서 전달 (#535)
 
 - **재우기 기본 켜짐**: '쉬는 세션 재우기'(`builtinTerminalSleep`)는 값이 없으면 켜짐, 명시적으로 끈 `false`만 꺼짐. 읽는 곳(main의 재우기 판단·'지금 재우기' 제공, 설정 화면, 목록의 `sleepOn`)을 모두 `builtinSleepOn`/`builtinSleepChosen`(`src/shared/term-list.ts`)으로 모아 기본값이 한 곳에만 있다. 설정 설명에 "기본으로 켜져 있어요"와 잠든 세션에 보내기를 더했다.
@@ -23,7 +29,6 @@
 - **4차 리뷰 반영(PR #536)**: 예약은 '확실히 끝났다고 알 수 없으면 재우지 않음'. 한 번짜리 cron은 cron 식으로 다음 실행 시각을 계산(`nextCronAt`, 로컬 시간)해 그 시각 + 5분까지, 계산 못 하면 성공한 `CronDelete`나 실행 흔적(prompt가 사용자 턴에 나옴)까지. 반복 cron 7일 상한 제거. 결과 id를 못 읽은 백그라운드 작업·답 없는 호출·읽을 수 없는 지연도 끝을 모르니 유지. 예약 도구가 든 줄이 깨졌거나 시간이 없으면 '모름'(null). Codex는 `terminalSendEnabled` 조회 뒤에 마지막 가드(`afterLooking`). 터미널은 입력창을 지우는 키 전과 이미지 뒤 글 전에도 가드(이미지 뒤 거절은 부분 전송 `imagesNotSent`). 재우기 안내는 알림의 `show` 이벤트가 와야 말한 것으로 기록(`confirmShown`, 실패·10초 무응답은 관리 창에 맡기고 이번 실행엔 재시도 안 함), 관리 창은 `SleepNotice.say`.
 - **3차 리뷰 반영(PR #536)**: `ScheduleWakeup`도 tool_use id로 추적해 성공 결과 뒤에만 이전 예약을 바꾸거나 지움(실패·결과 없음은 이전 예약 유지, 답 없는 새 예약·읽을 수 없는 지연도 '남음'). 깨우기 가드(마감·화면 숨김·내장 터미널·요청 끊김)를 `deliver(guard)`로 넘겨 보내기의 조회 뒤와 타이핑 전·Enter 전까지 확인. Codex Desktop은 보내기 전 승인 거절 이유를 그대로 전달. 재우기 안내는 `notifier.observe`를 먼저 한 뒤 판단하고, 현재 스냅샷의 알림 설정이 꺼져 있으면 앱 알림 대신 관리 창. `coming`도 `shownAsleep` 필터를 거침. 테스트: `sleep-timers`(예약 종류별 '모르면 남음'), `wake-send`(44초 준비·45초 넘긴 조회, 조회 중 숨김/꺼짐/끊김, 제외된 복원 기록).
 - 테스트: `tests/wake-send.test.ts`(기록 고르기·준비 판단·대상 모양·깨우고 기다려 보내기·숨김/꺼짐·깨우기 거절·보내기 실패는 그대로·이미 깨우는 중·시간 초과·조회 실패·입력창 글 질문, 실제 `TermSleeper`로 수동 깨우기 대기·한 번만 resume), `tests/builtin-options.test.ts`(기본 켜짐·행 규칙·관리 창 패치), `tests/term-add.test.ts`(관리 창 IPC 범위), UI `tests/ui/term-manager.spec.ts`(⚙ 패널 행·저장·닫기·꺼짐), `tests/ui/asleep-send.spec.ts`(깨우는 중→보냄, 준비 안 됨→글 유지), `tests/ui/builtin-terminals.spec.ts`(설정 기본 켜짐).
-
 ## 2026-12-16 — 내장 터미널: 띄울 때 hook 신호로 질문·권한·플랜 상태를 정확히 받기 (#537)
 
 - **바꾼 것:** 앱이 내장 터미널에 띄우는 Claude(2.1.348부터)에만 `--settings`로 hook을 붙인다(사람 설정 파일은 그대로). hook은 `PreToolUse`·`PermissionRequest`·`PostToolUse`·`UserPromptSubmit`마다 세션 환경 변수 `AGENT_OFFICE_SIGNALS`가 가리키는 파일에 이벤트·세션·도구·호출 id만 한 줄 남긴다(입력·명령·답·경로 없음). 앱은 그 파일로 열린 대화상자와 그 호출, 답이 들어간 호출을 안다 — 기록이 `busy`여도(팀원 실행 중) 답할 수 있고, 이미 답이 들어간 호출에는 키를 다시 보내지 않는다.

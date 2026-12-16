@@ -863,12 +863,9 @@ test('#537: a report that comes while a hot pass runs is never kept with what th
       [a, b],
       'a is taken first',
     );
-    // A's dialog confirmed; b moves too. While the pass reads b (a already rebuilt with the
-    // dialog), the dialog closes.
-    await o.service.call('confirmedDialogs', [
-      [{ sessionId: office, callId: 'toolu_a', tool: 'Bash', at: now - 1000 }],
-    ]);
-    await appendFile(o.file(b), progress(b, Date.now(), '계속'));
+    // b moves, then a's dialog is confirmed. While the pass reads b (a already rebuilt with the
+    // dialog), the dialog closes. b moves first and the read is watched first: the report's own
+    // hint may start the pass before the explicit tick, and that pass must see both.
     const read = o.service.windows.read.bind(o.service.windows);
     let closed = false;
     o.service.windows.read = async (f) => {
@@ -878,6 +875,10 @@ test('#537: a report that comes while a hot pass runs is never kept with what th
       }
       return read(f);
     };
+    await appendFile(o.file(b), progress(b, Date.now(), '계속'));
+    await o.service.call('confirmedDialogs', [
+      [{ sessionId: office, callId: 'toolu_a', tool: 'Bash', at: now - 1000 }],
+    ]);
     await o.service.hotTick();
     assert.ok(closed);
     // The pass kept a with the dialog it was built with: the next pass sees it closed.

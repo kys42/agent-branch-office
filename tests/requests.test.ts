@@ -5,7 +5,8 @@ import { applyLiveWait, type ClaudeProcess } from '../server/adapters/claude-liv
 import { inputRequest, REQUEST_LIMITS } from '../server/adapters/requests.js';
 import { redact, redactStrict } from '../server/adapters/normalize.js';
 import { OfficeStore } from '../server/store.js';
-import { unreadNoticeCount } from '../src/shared/notices.js';
+import { noticeCandidates, unreadNoticeCount } from '../src/shared/notices.js';
+import { applyConfirmedDialog } from '../server/adapters/live-dialog.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -394,6 +395,57 @@ test('A live permission prompt names its tool only: its input is never kept', ()
     assert.equal(requestHeadline(open!.request), 'Allow Bash?');
   } finally {
     setLocale('ko');
+  }
+});
+
+test('#542: a confirmed call stays the request, and calls for attention, until its own result', async () => {
+  const said = (uuid: string, at: number, text: string) => ({
+    ...base,
+    type: 'assistant',
+    uuid,
+    timestamp: iso(at),
+    message: { id: `msg-${uuid}`, role: 'assistant', content: [{ type: 'text', text }] },
+  });
+  for (const [id, tool, input] of [
+    ['toolu_b', 'Bash', { command: 'rm -rf build' }],
+    ['toolu_q', 'AskUserQuestion', COLOR],
+  ] as const) {
+    // The call, then an explanation written after it and another call, its dialog still open.
+    const records = [
+      user('u1', now - 6000, 'clean up'),
+      toolUse('a1', now - 5000, id, tool, input),
+      said('a2', now - 4000, '빌드 폴더를 지우려면 허락이 필요해요.'),
+      toolUse('a3', now - 3500, 'toolu_r', 'Read', { file_path: '/tmp/a' }),
+    ];
+    const s = parse(records);
+    // The transcript alone takes the later message as the end of the request.
+    assert.equal(openRequest(s), undefined, tool);
+    const confirmed = applyConfirmedDialog(s, { callId: id, tool, at: now - 3000 }, now)!;
+    assert.equal(confirmed.openCall, id);
+    assert.equal(openRequest(confirmed)?.callId, id, tool);
+    assert.ok(
+      noticeCandidates(confirmed, now).some((n) => n.kind === 'attention'),
+      `${tool}: attention`,
+    );
+    // Stored: its attention cue stays open past the explanation and the other call.
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'office-confirmed-'));
+    try {
+      const store = new OfficeStore(dir);
+      store.upsert([confirmed], 'claude');
+      const cue = () =>
+        store.noticeList().find((n) => n.kind === 'attention' && n.eventId.startsWith('a1'));
+      assert.ok(cue(), tool);
+      assert.equal(cue()!.resolvedAt ?? null, null, `${tool}: still calling`);
+      // Its own result: closed, the dialog no longer confirmed, the cue resolved.
+      const answered = parse([...records, toolResult('r1', now - 1000, id, 'done')]);
+      assert.equal(applyConfirmedDialog(answered, { callId: id, tool, at: now - 3000 }, now), null);
+      assert.equal(openRequest({ ...answered, openCall: id }), undefined);
+      store.upsert([answered], 'claude');
+      assert.ok(cue()!.resolvedAt, `${tool}: resolved`);
+      store.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 });
 
