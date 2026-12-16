@@ -480,6 +480,11 @@ export interface Session {
   observedStatus?: Mood;
   statusEvidence: Evidence;
   statusReason: string;
+  /**
+   * The call whose dialog is open for sure now (#537: the session's own signals and its screen
+   * agree): while it is set, it alone is the open request (`openRequest`).
+   */
+  openCall?: string;
   action: string;
   activity?: Activity;
   sourcePath: string;

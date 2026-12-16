@@ -14,9 +14,21 @@ import { shellEnv } from '../mini-shell.js';
 import { builtinSupported, type BuiltinTerminals } from '../term-builtin.js';
 import { TermHostError } from '../term-host/client.js';
 import { TERM_HOST_PROTOCOL, type SessionSpec } from '../term-host/protocol.js';
-import { openInTerminalApp, shellQuote as posixQuote, TERM_SESSION_ENV } from '../terminal-host.js';
+import {
+  openInTerminalApp,
+  shellQuote as posixQuote,
+  SIGNALS_ENV,
+  TERM_SESSION_ENV,
+} from '../terminal-host.js';
 import { TmuxResume, type SavedSession, type TmuxInspection } from '../tmux-resume.js';
-import { agentBin, agentLauncher, agentWords, messageArgv } from './agents.js';
+import {
+  agentBin,
+  agentLauncher,
+  agentWords,
+  launchSignals,
+  messageArgv,
+  shownWords,
+} from './agents.js';
 import type { LaunchDestination, LaunchTarget } from './core.js';
 import type { StartContext } from './pipeline.js';
 
@@ -237,6 +249,8 @@ export interface BuiltinDestinationDeps {
   env?: NodeJS.ProcessEnv;
   /** A new session's id (random when left out). */
   newId?: () => string;
+  /** The file a session's agent tells its dialogs in (`SIGNALS_ENV`, #513); none when left out. */
+  signals?: (sessionId: string) => string | undefined;
   wait?: (ms: number) => Promise<void>;
   /**
    * A session just started for someone at this computer: its window opens (a first run may
@@ -263,6 +277,8 @@ export interface BuiltinDestinationDeps {
 export interface BuiltinPlan {
   spec: SessionSpec & { id: string; env: Record<string, string> };
   command: string;
+  /** Its agent tells its dialogs through its own hooks: a signal file is made when it starts. */
+  signals?: true;
 }
 
 /** The terminal size a session starts at, as tmux's (a window attaching resizes it). */
@@ -285,8 +301,11 @@ export function builtinEnv(
   binary: string,
   provider: LaunchTarget['provider'],
   id: string,
+  signals?: string,
 ): Record<string, string> {
   const env = builtinShellEnv(base, id);
+  // Where the agent's own hooks tell what it shows (#513); an agent without them ignores it.
+  if (signals) env[SIGNALS_ENV] = signals;
   env.PATH = [
     path.dirname(binary),
     '/opt/homebrew/bin',
@@ -304,13 +323,15 @@ export function builtinEnv(
 
 /**
  * The environment of any built-in terminal session, an agent's or a plain shell's: Agent
- * Office's own as for a terminal (no inherited tmux or Orca terminal, a UTF-8 locale, xterm
- * colours) and the session's own marker for the terminal lookup.
+ * Office's own as for a terminal (no inherited tmux or Orca terminal, no inherited signal file,
+ * a UTF-8 locale, xterm colours) and the session's own marker for the terminal lookup.
  */
 export function builtinShellEnv(base: NodeJS.ProcessEnv, id: string): Record<string, string> {
   const env = shellEnv(base);
   delete env.ORCA_TERMINAL_HANDLE;
   delete env.ORCA_TAB_ID;
+  // Another session's signal file (the app started from one): only this launch's own is set.
+  delete env[SIGNALS_ENV];
   env[TERM_SESSION_ENV] = id;
   env.AGENT_OFFICE_TERM_HOST = String(TERM_HOST_PROTOCOL);
   const out: Record<string, string> = {};
@@ -353,19 +374,23 @@ export function builtinPlan(
   version: string | undefined,
   env: NodeJS.ProcessEnv,
   id: string,
+  signals?: string,
 ): BuiltinPlan {
-  const words = agentWords({ ...t, destination: 'builtin', version });
+  const launch = { ...t, destination: 'builtin' as const, version };
+  const words = agentWords(launch);
   const argv = [binary, ...words.args, ...messageArgv(words)];
   return {
     spec: {
       id,
       argv,
       cwd: t.cwd,
-      env: builtinEnv(env, binary, t.provider, id),
+      env: builtinEnv(env, binary, t.provider, id, signals),
       ...BUILTIN_SIZE,
       scrollback: BUILTIN_SCROLLBACK,
     },
-    command: argv.map(posixQuote).join(' '),
+    // Shown to the person (confirmation, tooltip): the session's own hooks named, not spelled out.
+    command: shownWords(argv).map(posixQuote).join(' '),
+    ...(launchSignals(launch) && { signals: true as const }),
   };
 }
 
@@ -390,13 +415,9 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
             : await deps.binary(agentBin(t.provider));
         if (!(await deps.directory(t.cwd))) throw new Error(m().tmux.folderMissing);
         const version = await deps.version?.(binary).catch(() => undefined);
-        const plan = builtinPlan(
-          t,
-          binary,
-          version,
-          deps.env ?? process.env,
-          (deps.newId ?? newBuiltinId)(),
-        );
+        const id = (deps.newId ?? newBuiltinId)();
+        // Only looks: the signal file is made once the launch is allowed and starts (`start`).
+        const plan = builtinPlan(t, binary, version, deps.env ?? process.env, id);
         return { available: true, command: plan.command, detail: plan };
       } catch (error) {
         return { available: false, reason: (error as Error).message };
@@ -424,8 +445,13 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
       }
       let id: string;
       try {
+        // Its signal file, made now that it starts (allowed, checked); none if it cannot be.
+        const signals = plan.signals ? deps.signals?.(plan.spec.id) : undefined;
+        const spec = signals
+          ? { ...plan.spec, env: { ...plan.spec.env, [SIGNALS_ENV]: signals } }
+          : plan.spec;
         // Looked at again once connected (starting the daemon may take seconds).
-        id = (await deps.terminals.create(plan.spec, t.stillWanted)).id;
+        id = (await deps.terminals.create(spec, t.stillWanted)).id;
         // Which conversation runs in it, known right away (an ended session can resume it).
         deps.created?.(id, t);
       } catch (error) {

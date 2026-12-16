@@ -361,6 +361,43 @@ terminal_title = ["session-id", "thread-name", "project"]
   - 다시 시도: 이 앱이 같은 요청에 키를 누르다 멈춘 뒤 다시 누르면, "이미 고르던 답" 대신 "앞서 이 앱이 키를 일부 누르다 멈췄어요"로 알린다.
 - **결과 확인:** 대화상자가 닫히고 기록에 그 id의 결과가 생긴 뒤, `toolUseResult.answers`(질문 글 → 답, 복수 선택은 `, `로 이음)를 고른 답과 비교한다(`recordedAnswers`). 비교는 화면용으로 정리한 요청(공백 접기·가림)이 아니라 **호출 입력 원문**의 질문 글·라벨로 한다(`Build  locally`처럼 공백이 둘인 라벨도 그대로). 다르면 "보냈지만 기록된 답이 고른 답과 달라요"로 알린다. 기록에 `answers`가 없으면(거절 등) "보냈지만 기록에 아직 답이 보이지 않아요"로 알린다.
 
+### 내장 터미널: 세션이 직접 알려 주는 신호 (#513, #537)
+
+내장 터미널은 앱이 Claude를 띄우므로, 화면을 추측하지 않고 **Claude Code 자신의 hook**으로 대화상자 상태를 받는다. tmux·Orca 같은 바깥 세션에는 hook을 붙이지 않는다(사람의 설정 파일도 건드리지 않음).
+
+- **붙이는 곳:** 내장 터미널 실행 인수에만 `--settings '<hooks JSON>'`(`desktop/prompts/claude-signals.ts`의 `CLAUDE_SIGNAL_SETTINGS`, `AGENT_LAUNCH.claude.at.builtin`, 2.1.348부터). 사람의 `~/.claude/settings.json`·프로젝트 설정은 그대로이며 hook은 합쳐진다. 새 대화·포크·재시작 뒤 이어 열기(resume) 모두 같은 경로(`builtinPlan`)라 붙는다. 빈 터미널에서 사람이 직접 친 `claude`에는 없다. 신호 파일과 환경 변수는 그 hook을 받는 실행에만 만든다(`PlacedOption.signals`, `launchSignals` → `BuiltinPlan.signals`): Codex나 2.1.348 미만·버전을 모르는 Claude에는 폴더도 변수도 없다(호출부는 provider로 가르지 않고 어댑터의 선택지로 정함). 파일은 살펴보기(probe, 실행 시트의 옵션)에서는 만들지 않고, 권한 확인과 사전 확인(preflight)을 마친 뒤 `start()`에서 세션을 만들기 직전에 만든다. 사람에게 보이는 실행 명령(실행 확인 창, '명령 복사' 등 툴팁)에는 긴 JSON 대신 `--settings '<agent-office-hooks>'`로 이름만 보인다(`PlacedOption.shown`, `shownWords`). 터미널 종료 확인 창의 명령 줄도 같은 줄임을 쓴 뒤 300자로 자른다. 세션에는 언제나 전체 값이 간다.
+- **받는 곳:** hook은 `PreToolUse`·`PermissionRequest`·`PostToolUse`(matcher `*`)·`UserPromptSubmit`마다 셸 명령 하나를 돌려(`timeout: 5`) `$AGENT_OFFICE_SIGNALS` 파일(`<userData>/term-signals/<세션 id>.log`)에 한 줄을 붙인다: `v2 "session_id":… "hook_event_name":… "tool_name":… "tool_use_id":…`(서브에이전트면 `agent_id`도). **이벤트 자신의(최상위) 쌍만** 남긴다: MCP 도구가 `session_id`를 입력으로 받거나 메인 에이전트 호출 입력·응답에 `agent_id`가 있어도 그 값은 디스크에 남지 않는다. 방법은 POSIX `awk` 하나(macOS·Linux 기본, 설치할 것 없음): 이스케이프(`\x`)를 지우면 남은 `"`는 모두 문자열의 시작·끝이므로, `"`로 나눈 조각은 문자열 밖(그 안의 `{ [ } ]`로 깊이를 셈)과 문자열이 번갈아 온다. 깊이 1에서 `:`와 문자열 값이 뒤따르는 다섯 키만, 값이 id 모양(영숫자·`_ . : -`, 200자 이하)일 때 쓴다. 셋 다 아니면 줄을 쓰지 않는다. 셸만으로 같은 키 두 번을 거르는 방식(값을 버리기만 함)보다 이것을 고른 이유: 입력 안의 키가 한 번만 나오면(예: 입력의 `agent_id`) 두 번 검사로는 걸러지지 않고 그 값이 남기 때문. 4MB 응답에서 약 2초(5초 제한 안), 보통 응답은 수 ms. 명령 전체를 `{ …; } 2>/dev/null`로 감싸고 `umask 077`, 언제나 stdin을 끝까지 읽고 아무것도 출력하지 않으며 exit 0. 앱은 파일을 미리 0600으로 만들고(umask와 무관하게 chmod), 폴더는 이미 있어도 0700으로 고친다. 파일 경로는 세션 환경 변수로만 넘겨 실행 명령(`command`, 확인 두 번)이 세션 id와 무관하다. 앱은 터미널 id로 파일 끝 64KB를 읽는다(`TermBuiltin.signals`). 끝난 세션의 하루 지난 파일은 시작 1분 뒤 지운다.
+- **왜 http hook이 아닌가:** 실측에서 받는 쪽이 꺼져 있으면 Claude 대화에 `PostToolUse:Bash hook failed · connect ECONNREFUSED`·`Stop hook failed`가 찍혔다. 내장 세션은 데몬 안에서 앱 재시작 뒤에도 살아 있으므로 파일에 쓰는 command hook으로 했다(잡음 없음, 실측).
+- **읽기(`parseClaudeSignals`):** 그 대화(`session_id` = 프로세스 기록의 id)의 줄만, 줄바꿈으로 끝난 줄만(마지막 줄은 아직 쓰는 중일 수 있음), 키가 한 번씩인 줄만 읽는다. 서브에이전트 줄(최상위 `agent_id`)은 그보다 먼저 뺀다. **읽지 않은 줄은 아무것도 바꾸지 않는다**(열린 창·대기 호출 그대로). `PermissionRequest`가 오면 같은 도구의 끝나지 않은 `PreToolUse`들이 그 창의 후보, `PostToolUse(id)`는 답이 들어감(`done`)이고 그 id가 후보였으면 창을 닫음(어느 창인지 더는 모름), `UserPromptSubmit`은 모두 닫음.
+- **흐름에 쓰는 곳(`claudeTarget`, 공통 흐름은 그대로):** hook은 정보를 **더하기만** 하고 관문이 되지 않는다. 차이는 `HostIO.signals`(신호를 주는 호스트)뿐이다. ① 기록은 한 번만 읽어 열린 호출과 결과 id 집합을 만든다(`recordState`). 후보 중 결과가 있는 호출(거절·Esc는 hook이 없음)은 빼고, 남은 게 없으면 창은 닫힌 것이다. 하나 남아도, 기록에 hook이 모르는 같은 도구의 대기 호출이 있으면(줄이 빠짐 — 허락돼 아직 도는 명령도 후보에 남아 있으므로) 그 호출로 정하지 않는다. 그때만 하나가 열린 창이다 ② 열린 창이 있어도 화면에 대화상자가 없으면(허락한 명령이 아직 도는 중) 닫힌 것으로 본다 ③ 열린 창이 있으면 프로세스 기록이 `busy`여도(팀원 실행 중) 기다리는 중으로 본다 ④ 식별 후보: 기록의 열린 호출에서 `done`을 빼고, hook이 정한 호출이 그 안에 있고 **지금 화면의 창이 그 호출의 것일 때만**(어댑터 `identify`에 그 호출만 넣어 하나로 맞음) 그것으로 좁힌다. 아니면 끝나지 않은 호출 전체로 화면이 정한다(도구 이름만으로는 좁히지 않음). ⑥ 읽는 순서·횟수: 매번 hook을 먼저 읽고, 다시 읽을지는 처음 신호가 있었는지가 아니라 호스트에 신호 기능이 있는지(`HostIO.signals`, `hostHasSignals`)로 정한다(처음엔 빈 파일·반쯤 쓰인 줄이어도 뒤의 `PostToolUse`를 놓치지 않음). 신호 없는 호스트(tmux·Orca)나 열린 창이 없는 hook은 기록을 더 파싱하지 않고, 필요할 때도 한 번의 조회에서 한 번만 파싱해 같이 쓴다. 신호가 없거나, 줄을 읽지 않았거나, 창을 정할 수 없거나, 그 호출이 기록에 아직 없으면 #531과 똑같이 기록의 열린 호출 전체와 화면 식별로 정한다 ⑤ `PostToolUse`로 답이 들어간 것을 기록보다 먼저 안다: 식별 전이든 후든 그 호출엔 "이미 답이 들어갔어요"로 키를 보내지 않는다. 무엇이 기록됐는지는 hook이 말하지 않으므로, 기록에 그 호출의 결과가 아직 없을 때만 최대 3초 다시 읽고(tmux·Orca도 같음), 결과가 있는데 `answers`가 없으면 기다리지 않고 "기록에 아직 답이 보이지 않아요"로 알린다. 모든 세션에 공통으로, 키마다 그 호출이 아직 열려 있는지 다시 봐 같은 키를 두 번 보내지 않는다.
+- **오피스 상태·요청 카드(#537 최종 리뷰):** 프로세스 기록이 `busy`면(팀원 실행 중) 권한 창은 기록·transcript 어디에도 요청으로 남지 않아 카드가 없었다(`openRequest` 없음 → `office:answer` 거절). 데스크톱이 1.5초마다 신호를 주는 터미널 세션의 신호를 읽어(`LiveDialogs`, `desktop/live-dialogs.ts`), 어댑터가 열린 창이 있다고 한 대화(`PromptAdapter.signalled`)만 찾아 그 대상의 `PromptTarget.confirmed()`로 확인한다. hook이 정한 호출이 기록에 있고 지금 화면의 창이 그 호출의 것(그 호출만 넣은 `identify`)일 때만 확인된 열린 창이다. 목록이 바뀔 때만 수집기에 알리고(`confirmedDialogs`), 수집기는 provider와 무관하게 그 세션을 그 호출의 요청으로 본다(`applyConfirmedDialog`: 상태 `call`, 해당 호출 `request-input` — 권한·질문·플랜 모두). 그 호출의 결과가 기록에 있으면 무시하고, 알림이 빠지면 다음 hot pass에서 원래대로 돌아간다. 확인된 호출은 세션의 `openCall`로 실리고, 그동안 `openRequest`는 그것만 요청으로 고른다(같은 답장의 뒤 질문은 기다린다). 확인된 창이 있으면 프로세스 기록의 '마지막 대기 호출' 추정보다 먼저다(`applyWaits`). 목록에서 바로 빠지는 것은 닫힌 것이 확실할 때(`PostToolUse`·새 프롬프트, 화면에 창이 없거나 다른 호출의 창)와 터미널 세션이 끝났을 때뿐이다. 세션 목록·신호·대상·화면을 못 읽은 스캔은 직전 확인을 최대 10초(`HOLD_MS`) 유지해 카드와 알림이 끊기지 않는다. 신호가 없는 호스트는 아무것도 알리지 않아 지금과 같다.
+- **화면(데몬 버퍼):** 내장 터미널은 데몬의 headless xterm 버퍼를 읽는다(`screen` 요청). 새로 행별 실제 칸 수(`spans`)를 받아 권한 명령·긴 선택지가 '폭을 채워 이어지는지'를 정확히 판단한다(✅ 같은 이모지는 글자별 추정이 1칸, xterm은 2칸). xterm의 `isWrapped`는 쓰지 않는다: Claude Code(Ink)는 줄을 스스로 끊어 쓰므로 터미널 자동 줄바꿈 표시가 생기지 않는다. 커서는 칸 단위로 이미 받고 있다. 질문 폼 가드는 공백을 빼고 비교하므로 줄바꿈·넓은 글자와 무관하다.
+
+| | 내장 세션(앱이 띄움) | 바깥 세션(tmux·Orca) |
+| --- | --- | --- |
+| 대화상자가 열렸다 | `PreToolUse`(tool_use_id) + `PermissionRequest`(화면과 같은 때), 화면 가드 | 프로세스 기록 `waiting` + 화면 |
+| 어느 호출인가 | 기록의 열린 호출에서 `done`을 빼고, hook이 말한 호출이 있으면 그것(화면은 가드), 없으면 오른쪽과 같음 | 기록의 열린 호출 중 화면과 맞는 하나 |
+| 기다리는 중인가 | 열린 대화상자 hook(기록이 `busy`여도, 화면에 창이 있을 때), 아니면 기록 `waiting` | 프로세스 기록 `waiting`만 |
+| 키 | 숫자·→·Enter(질문), 화살표+Enter(플랜·권한) — 같음 | 같음 |
+| 답이 들어갔다 | `PostToolUse(id)`, 기록의 결과 | 기록의 결과 |
+| 거절됐다 | 기록의 오류 결과(hook 없음) | 기록의 오류 결과 |
+| 기록된 답 비교 | 기록 `toolUseResult.answers` | 같음 |
+| 화면 폭 | 데몬 버퍼의 행별 실제 칸 수 | 글자별 추정 |
+
+**hook 실측 (Claude Code 2.1.348, 일회용 tmux, `--settings`로 붙임, 2026-12-16):**
+
+| 상황 | 이벤트 순서 | 화면과의 시점 |
+| --- | --- | --- |
+| AskUserQuestion | `PreToolUse`(id) → `PermissionRequest`(id 없음) → 답하면 `PostToolUse`(id, `tool_response.answers`) | Pre는 창보다 ~60ms 먼저, PermissionRequest는 창과 같은 때, Post는 창이 닫히기 ~50ms 전 |
+| ExitPlanMode | 같음, 승인하면 `PostToolUse`(id, `tool_response.plan`) | 같음 |
+| Bash 허락 | 같음, `PostToolUse`는 명령이 끝난 뒤 | Post는 창이 닫힌 뒤(명령 실행 시간만큼) |
+| Bash 거절(No) | Pre → PermissionRequest 뒤 **아무것도 없음**(`Stop`도 없음) | 기록에 오류 결과 |
+| `Notification`(`permission_prompt`) | 창 뜬 뒤 ~6초 | 쓰지 않음 |
+| hook 받는 http 서버가 꺼짐 | 대화에 `hook failed ECONNREFUSED` 표시 | http hook을 쓰지 않는 이유 |
+
+- 코드가 만드는 실행 인수 그대로(`agentWords(destination: 'builtin')`) 띄워 신호 파일을 읽은 결과, 열린 질문·Bash 호출 id가 기록의 `tool_use` id와 같았고, 답한 뒤 `done`에 들어갔으며, 거절 뒤에는 hook이 '열림'으로 남고 기록에 그 id의 결과가 있었다(코드가 기록으로 닫음). #531 머지 뒤 다시 잰 결과(같은 방식, 앱의 어댑터로 답함): 질문·Bash 허락·Bash 거절·플랜 승인 각 1건에서 hook이 말한 열린 호출 = 화면으로 식별한 호출 = 기록의 열린 호출이었고, 허락·답·승인 뒤 `done`에 그 id가 들어가고 기록 결과는 오류 아님(질문은 `answers`가 고른 답과 일치), 거절은 `done`에 없고 기록 결과가 오류였다. 신호 파일 줄에는 다섯 키의 쌍 말고는 아무것도 없었다.
+- hook이 답을 대신하는 방식(`PermissionRequest`/`PreToolUse`의 `updatedInput`·결정)은 쓰지 않았다: TUI 창이 열리지 않거나 다르게 닫혀 터미널에서 보는 것과 달라진다. 측정하지 않았으므로 제안만 남긴다(장점: 화면·키 없이 확실, 단점: 사람이 터미널에서 보는 흐름이 바뀜).
+
 **실측 (Claude Code 2.1.348, 일회용 tmux 서버, 2026-12-16):** 화면은 `tests/fixtures/prompts/q348-*`.
 
 | 상황 | 키 | 효과 |
@@ -376,7 +413,7 @@ terminal_title = ["session-id", "thread-name", "project"]
 - `preview`가 든 입력은 2.1.348이 거부한다("Invalid tool parameters"). "Chat about this" 줄도 없다.
 - **실제 답하기 확인:** 이 어댑터 코드(`inspect` → `identify` → `answer` → 기록 비교)로 실제 TUI(일회용 tmux)에 답했다. 4문항(단일·복수·직접 입력·단일, 100열) 두 번, 4문항(복수가 마지막) 한 번, 단독 복수 선택 한 번 — 모두 `submitted`, 기록 `answers`가 고른 답과 같았다(0.3~0.7초). 리뷰 반영 뒤 다시: 4문항 140열, 단독 질문에 `#` 직접 입력, 단독 복수 선택 80열, 4문항 50열(긴 직접 입력이 줄바꿈됨) — 모두 `submitted`, 기록 일치.
 - **기록 시점:** `--safe-mode`로 띄운 세션은 질문 창이 떠 있는 동안 기록에 그 `tool_use`가 없었다(답한 뒤에 함께 씀) — 그때는 '답할 요청이 없어요'로 남는다. PreToolUse 훅이 있는 세션(Agent Office 사용 환경)은 창이 뜨는 즉시 기록에 있었다.
-- **남는 위험:** Orca·내장 터미널은 시뮬레이터로만 확인했다. 실제 옆 칸 모양은 #514의 합성 화면으로만, 사용자 키 바인딩은 기본값으로만 확인했다.
+- **남는 위험:** Orca와 내장 터미널의 데몬 경로(실제 데몬 금지)는 시뮬레이터·임시 화면으로만 확인했다(hook 신호 자체는 실제 Claude에서 실측). 실제 옆 칸 모양은 #514의 합성 화면으로만, 사용자 키 바인딩은 기본값으로만 확인했다.
 
 ## 경계
 

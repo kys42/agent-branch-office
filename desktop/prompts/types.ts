@@ -83,10 +83,30 @@ export interface PromptTarget {
   hasResult(callId: string): Promise<boolean | null>;
   /**
    * What the agent recorded as this call's result (its own shape, read by its adapter's
-   * `recorded`); null when unreadable or not there.
+   * `recorded`); null when the result has none, undefined when the transcript has no result for
+   * it yet (or cannot be read).
    */
   resultOf?(callId: string): Promise<unknown>;
+  /**
+   * Whether a dialog is open for sure now (#537): `open`, the call the session's own signals name
+   * while its screen shows that very call's dialog; `closed`, told for sure (its answer or a new
+   * prompt told, nothing left open, the screen showing no dialog or another call's); `unknown`,
+   * something could not be read or placed. The office takes an open one as calling about that
+   * call, whatever the agent's record says (desktop/live-dialogs.ts). Absent: a host without
+   * signals.
+   */
+  confirmed?(): Promise<DialogCheck>;
 }
+
+/** A call whose dialog is open for sure (`PromptTarget.confirmed`). */
+export interface ConfirmedCall {
+  callId: string;
+  tool: string;
+}
+
+/** What `PromptTarget.confirmed` found. */
+export type DialogCheck =
+  { kind: 'open'; call: ConfirmedCall } | { kind: 'closed' } | { kind: 'unknown' };
 
 /** One numbered row of a dialog, as drawn. */
 export interface DialogRow {
@@ -256,6 +276,11 @@ export interface PromptAdapter {
   answers(host: PromptHost['kind']): ReadonlySet<InputRequest['kind']>;
   /** The live session to answer in, or null (none found, or this agent has none). */
   target(session: SessionIdentity, fresh: boolean): Promise<PromptTarget | null>;
+  /**
+   * The conversations (native ids) whose own signals (`HostIO.signals`, a session's text) say a
+   * dialog is open now: worth a closer look (`PromptTarget.confirmed`). Absent: none told.
+   */
+  signalled?(signals: string): string[];
   inspect(host: PromptHost): Promise<DialogState>;
   /** Which of the open calls the dialog is about (exact, see Identified). */
   identify(dialog: Dialog, calls: readonly OpenCall[]): Identified;

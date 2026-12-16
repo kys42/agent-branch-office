@@ -81,6 +81,7 @@ import {
   agentRefusal,
   agentSkips,
   agentWords,
+  shownWords,
 } from './launch/agents.js';
 import { buildDetails } from '../src/shared/app-health.js';
 import { ReaderWindows } from './reader-windows.js';
@@ -159,6 +160,7 @@ import type {
   OrcaRevealResult,
   Provider,
 } from '../src/shared/types.js';
+import { PROVIDER_IDS } from '../src/shared/types.js';
 import { parseArtifact } from '../src/shared/office.js';
 import { m, setLocale } from '../src/shared/i18n/index.js';
 import { OPENABLE_FILE, fileLink, webLink } from '../src/shared/links.js';
@@ -222,6 +224,7 @@ import { renameSession } from './session-rename.js';
 import { sessionRenameFor } from '../src/shared/session-rename.js';
 import { AttachmentError, AttachmentStore } from './attachments.js';
 import { promptsFor } from './prompts/index.js';
+import { LiveDialogs } from './live-dialogs.js';
 import { answerRequest, decodeSetting, inspectPrompt } from './answers.js';
 import type { PromptTarget } from './prompts/types.js';
 import { openRequest } from '../src/shared/requests.js';
@@ -1497,7 +1500,13 @@ function setupBuiltinViews(
         : [
             `${t.term.agent}: ${path.basename(stats.argv[0] ?? '')}`,
             `${t.folder}: ${stats.cwd}`,
-            `${t.term.command}: ${[path.basename(stats.argv[0] ?? ''), ...stats.argv.slice(1)].join(' ').slice(0, 300)}`,
+            // The session's own hooks named, not spelled out (#537), then cut.
+            `${t.term.command}: ${shownWords([
+              path.basename(stats.argv[0] ?? ''),
+              ...stats.argv.slice(1),
+            ])
+              .join(' ')
+              .slice(0, 300)}`,
             '',
             t.term.killDetail,
           ].join('\n'),
@@ -2581,6 +2590,8 @@ function setupIPC() {
         'remote-launch',
         // An output's real path stays in main (#350): pages get the redacted list only.
         'outputTarget',
+        // What main confirmed on the terminals' screens (#537): main's alone to tell.
+        'confirmedDialogs',
       ].includes(method) ||
       !Array.isArray(args) ||
       args.length > 3
@@ -2824,6 +2835,13 @@ function setupIPC() {
     version: daemonVersion(),
   });
   useBuiltinTerminals(builtinTerminals);
+  // Signal files of sessions long gone (#513): looked at once, a minute after start.
+  setTimeout(() => {
+    builtinTerminals
+      .sessions(true)
+      .then((list) => builtinTerminals.pruneSignals(new Set(list?.sessions.map((s) => s.id))))
+      .catch(() => undefined);
+  }, 60_000).unref();
   // Its sessions keep running in the daemon: only this app's connection ends.
   app.on('before-quit', () => builtinTerminals.close());
   const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended, options) =>
@@ -2851,6 +2869,14 @@ function setupIPC() {
               : async (options) => (await dialog.showMessageBox(options)).response,
           ),
         diagnose: async (id) => (await daemonControl?.launchMessage(id)) ?? null,
+        // Its agent's own hooks tell the cards which dialog is open (#513); none if unwritable.
+        signals: (id) => {
+          try {
+            return builtinTerminals.signalsFile(id);
+          } catch {
+            return undefined;
+          }
+        },
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).
@@ -3786,6 +3812,27 @@ function setupIPC() {
     const setting = open ? (await answerSettings())[settingFor(open.request.kind)] : 'unset';
     return inspectPrompt(adapter, open, await adapter.target(known, false), setting);
   });
+  // Dialogs the sessions' own signals and screens agree are open (#537): the office shows them as
+  // calling even while the agent's record says busy. Only terminals that give signals are read.
+  const liveDialogs = new LiveDialogs({
+    // No daemon: no session (null); a failed read throws (what was confirmed is kept a while).
+    sessions: async () => (await builtinTerminals.sessions())?.sessions.map((s) => s.id) ?? [],
+    signals: (session) => builtinTerminals.signals(session),
+    adapters: () => PROVIDER_IDS.map((provider) => ({ provider, adapter: promptsFor(provider) })),
+    conversation: async (provider, nativeId) => {
+      const c = (delivery.latest?.sessions ?? []).find(
+        (x) => !x.remote && x.provider === provider && x.nativeId === nativeId,
+      );
+      return c ? ((await identify([c.id])).get(c.id) ?? null) : null;
+    },
+    report: (list) => bridge.call('confirmedDialogs', [list]),
+  });
+  // A collector that failed or started again has none of it: the next look tells it again.
+  bridge.on('failure', () => liveDialogs.forget());
+  bridge.on('restarted', () => liveDialogs.forget());
+  const dialogTimer = setInterval(() => void liveDialogs.look().catch(() => undefined), 1500);
+  dialogTimer.unref();
+  app.once('before-quit', () => clearInterval(dialogTimer));
   const answering = new Set<string>();
   ipcMain.handle('office:answer', async (e, id, choice): Promise<AnswerResult> => {
     trusted(e);

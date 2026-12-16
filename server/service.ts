@@ -33,7 +33,6 @@ import { readAntigravity } from './adapters/antigravity.js';
 import { artifactDetails } from './artifacts.js';
 import { claudeMetadata, claudeSubagentMetadata, claudeTeammateLink } from './adapters/claude.js';
 import {
-  applyLiveWait,
   defaultLiveDeps,
   liveClaudeProcesses,
   liveWaitSignature,
@@ -42,6 +41,8 @@ import {
   type ClaudeLiveDeps,
   type ClaudeProcess,
 } from './adapters/claude-live.js';
+import { applyWaits } from './adapters/waits.js';
+import { confirmedSignature, type ConfirmedDialog } from './adapters/live-dialog.js';
 import { mergeSessions } from './adapters/merge.js';
 import { DETAIL_PAGE_MAX } from '../src/shared/conversation-pages.js';
 import { LAUNCH_DESTINATIONS } from '../src/shared/launch.js';
@@ -514,6 +515,18 @@ export class OfficeService extends EventEmitter {
   private passedAt = 0;
   /** Claude sessions whose verified live process is busy or waiting → since when. */
   private livePromoted = new Map<string, number>();
+  /**
+   * Open dialogs the desktop confirmed (#537), by office session id: the session's own signals
+   * and its screen agree which call asks. Replaced whole by each report (`confirmedDialogs`).
+   */
+  private confirmed = new Map<string, ConfirmedDialog>();
+  /**
+   * What a pass compares to see a session's wait move, and keeps with what it built: the live
+   * wait and the confirmed dialog it built the session with (never a report that came later).
+   */
+  private static waitOf(live: ClaudeProcess | undefined, confirmed: ConfirmedDialog | undefined) {
+    return `${liveWaitSignature(live)}|${confirmedSignature(confirmed)}`;
+  }
   private hotTimer: ReturnType<typeof setInterval> | null = null;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
   private hintAt = 0;
@@ -1070,8 +1083,14 @@ export class OfficeService extends EventEmitter {
           ...s,
           revision: hash(`${s.revision}:${workspaceSignature(s.workspace)}`),
         }));
-        let waits = new Map<string, ClaudeProcess>();
-        if (provider === 'claude') ({ sessions, waits } = await this.liveWaits(sessions));
+        const waits =
+          provider === 'claude' ? await this.liveWaits(sessions) : new Map<string, ClaudeProcess>();
+        // The dialogs confirmed now, kept with each session as built (`waitOf`).
+        const confirmed = new Map(sessions.map((s) => [s.id, this.confirmed.get(s.id)]));
+        const now = Date.now();
+        sessions = sessions.map((s) =>
+          applyWaits(s, waits.get(s.nativeId), confirmed.get(s.id), now),
+        );
         if (errors && sessions.length === 0 && !fromDatabase.size)
           throw new Error(m().server.connector.unreadable);
         // What the hot path rebuilds from: the sessions exactly as stored below.
@@ -1089,7 +1108,7 @@ export class OfficeService extends EventEmitter {
               workspace: s.workspace,
               mood: s.observedStatus ?? s.status,
               updatedAt: s.updatedAt,
-              wait: liveWaitSignature(waits.get(s.nativeId)),
+              wait: OfficeService.waitOf(waits.get(s.nativeId), confirmed.get(s.id)),
             });
         }
         this.store.upsert(sessions, provider, false, earlier);
@@ -1301,29 +1320,17 @@ export class OfficeService extends EventEmitter {
     this.windows.prune(keep, this.roots[provider]);
   }
   /**
-   * A permission prompt shows only in the live process record, never in the transcript. Applied
-   * after the parse cache on every pass, so the overlay appears and disappears with the record
-   * (its revision changes either way). Unreadable or unexpected records change nothing.
+   * A permission prompt shows only in the live process record, never in the transcript: the
+   * sessions' live waits, applied after the parse cache on every pass (`applyWaits`), so the
+   * overlay appears and disappears with the record (its revision changes either way).
+   * Unreadable or unexpected records change nothing.
    */
   private async liveWaits(
     sessions: Session[],
     records?: ClaudeProcess[],
-  ): Promise<{ sessions: Session[]; waits: Map<string, ClaudeProcess> }> {
+  ): Promise<Map<string, ClaudeProcess>> {
     const wanted = new Set(sessions.map((s) => s.nativeId));
-    const waits: Map<string, ClaudeProcess> = await waitingClaudeProcesses(
-      this.live,
-      wanted,
-      records,
-    ).catch(() => new Map());
-    if (!waits.size) return { sessions, waits };
-    const now = Date.now();
-    return {
-      waits,
-      sessions: sessions.map((s) => {
-        const live = waits.get(s.nativeId);
-        return (live && applyLiveWait(s, live, now)) || s;
-      }),
-    };
+    return waitingClaudeProcesses(this.live, wanted, records).catch(() => new Map());
   }
   /** Which known sessions take the hot path now, at most `hot.max`, the most recently active first. */
   private rehot(now: number, prefs: Preferences) {
@@ -1336,7 +1343,7 @@ export class OfficeService extends EventEmitter {
     const hot = [...this.known.values()]
       .filter((k) => {
         if (!prefs.enabledProviders.includes(k.provider)) return false;
-        if (this.livePromoted.has(k.id)) return true;
+        if (this.livePromoted.has(k.id) || this.confirmed.has(k.id)) return true;
         const { status } = deriveState(
           k.mood,
           k.updatedAt,
@@ -1496,13 +1503,20 @@ export class OfficeService extends EventEmitter {
         waits = await waitingClaudeProcesses(this.live, hotClaude, records).catch(() => new Map());
     } else this.rehot(now, prefs);
     // Which hot sessions moved: a stat per file against the parse cache's stamp, or a new wait.
-    const due: { k: KnownSession; files: SourceFile[]; live: ClaudeProcess | undefined }[] = [];
+    const due: {
+      k: KnownSession;
+      files: SourceFile[];
+      live: ClaudeProcess | undefined;
+      confirmed: ConfirmedDialog | undefined;
+    }[] = [];
     for (const id of this.hotSet.keys()) {
       const k = this.known.get(id);
       if (!k) continue;
       const live = k.provider === 'claude' ? waits.get(k.nativeId) : undefined;
+      // The dialog this pass builds the session with, kept with it (a later report waits).
+      const confirmed = this.confirmed.get(k.id);
       const files: SourceFile[] = [];
-      let moved = liveWaitSignature(live) !== k.wait;
+      let moved = OfficeService.waitOf(live, confirmed) !== k.wait;
       for (const file of k.files) {
         const st = await stat(file).catch(() => null);
         // Gone: the full pass decides what that means.
@@ -1517,7 +1531,7 @@ export class OfficeService extends EventEmitter {
         )
           moved = true;
       }
-      if (moved) due.push({ k, files, live });
+      if (moved) due.push({ k, files, live, confirmed });
     }
     if (!due.length || this.stopped || this.pending) return;
     // Everything that moved is taken in together, at most once every `minMs` (so every session
@@ -1525,11 +1539,11 @@ export class OfficeService extends EventEmitter {
     const wait = this.processedAt + this.hot.minMs - Date.now();
     if (wait > (hinted ? 0 : TICK_SLACK_MS)) return this.hint(wait);
     this.processedAt = Date.now();
-    const taken: { k: KnownSession; s: Session; live: ClaudeProcess | undefined }[] = [];
-    for (const { k, files, live } of due) {
+    const taken: { k: KnownSession; s: Session; wait: string }[] = [];
+    for (const { k, files, live, confirmed } of due) {
       if (this.stopped || this.pending) break;
-      const s = await this.hotSession(k, files, live);
-      if (s) taken.push({ k, s, live });
+      const s = await this.hotSession(k, files, live, confirmed);
+      if (s) taken.push({ k, s, wait: OfficeService.waitOf(live, confirmed) });
     }
     if (this.stopped || !taken.length) return;
     const updates = taken.map(({ s }) => s);
@@ -1542,12 +1556,8 @@ export class OfficeService extends EventEmitter {
     this.emitChanged(updates.map((s) => s.id));
     // Only once taken in and sent. If staging or sending fails, a changed live wait is retried
     // by the next hot pass; transcript changes (already in the parse cache) by the next full collect.
-    for (const { k, s, live } of taken)
-      Object.assign(k, {
-        mood: s.observedStatus ?? s.status,
-        updatedAt: s.updatedAt,
-        wait: liveWaitSignature(live),
-      });
+    for (const { k, s, wait } of taken)
+      Object.assign(k, { mood: s.observedStatus ?? s.status, updatedAt: s.updatedAt, wait });
     // A final reply starts its grace period; idle sessions leave the hot set.
     this.rehot(Date.now(), prefs);
   }
@@ -1556,6 +1566,7 @@ export class OfficeService extends EventEmitter {
     k: KnownSession,
     files: SourceFile[],
     live: ClaudeProcess | undefined,
+    confirmed: ConfirmedDialog | undefined,
   ): Promise<Session | null> {
     const metadata = this.metadataOf.get(k.provider) ?? new Map<string, CodexMeta>();
     const parts: Session[] = [];
@@ -1568,10 +1579,39 @@ export class OfficeService extends EventEmitter {
     // A new place may be another workspace: only the full pass asks Git.
     if (place(merged) !== k.place) return null;
     const s = placed(merged, k.workspace);
-    return (live && applyLiveWait(s, live, Date.now())) || s;
+    return applyWaits(s, live, confirmed, Date.now());
+  }
+  /**
+   * The open dialogs the desktop confirmed now (#537), replacing the last report. A session
+   * whose report changed is taken in again by the next hot pass (its wait moved).
+   */
+  confirmedDialogs(list: (ConfirmedDialog & { sessionId: string })[]) {
+    const next = new Map(list.map(({ sessionId, ...c }) => [sessionId, c]));
+    const same =
+      next.size === this.confirmed.size &&
+      [...next].every(
+        ([id, c]) => confirmedSignature(this.confirmed.get(id)) === confirmedSignature(c),
+      );
+    this.confirmed = next;
+    if (!same) this.hint(0);
+    return !same;
   }
   async call(method: string, args: unknown[] = []): Promise<unknown> {
     switch (method) {
+      case 'confirmedDialogs':
+        return this.confirmedDialogs(
+          z
+            .array(
+              z.object({
+                sessionId: z.string().max(400),
+                callId: z.string().min(1).max(200),
+                tool: z.string().max(200),
+                at: z.number().finite(),
+              }),
+            )
+            .max(200)
+            .parse(args[0]),
+        );
       case 'sessionUsage':
         return this.store.sessionUsage(z.enum(USAGE_PERIODS).parse(args[0]));
       case 'archivePage':

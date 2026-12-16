@@ -10,6 +10,7 @@ import { parseRecords } from '../server/adapters/normalize.js';
 import { readClaudeProcessesCached, type ClaudeLiveDeps } from '../server/adapters/claude-live.js';
 import type { Session, Snapshot } from '../src/shared/types.js';
 import { applyPatch, type SnapshotPatch } from '../src/shared/snapshot-patch.js';
+import { openRequest } from '../src/shared/requests.js';
 
 const START = 'Tue Oct  6 13:05:12 2026';
 const iso = (at: number) => new Date(at).toISOString();
@@ -55,6 +56,45 @@ const final = (id: string, at: number, text: string) =>
     },
   });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A question asked (AskUserQuestion), still open; `also`: other calls of the same reply. */
+const asked = (id: string, at: number, tool: string, also: object[] = []) =>
+  line({
+    type: 'assistant',
+    sessionId: id,
+    uuid: `q-${at}`,
+    timestamp: iso(at),
+    message: {
+      id: `m-${at}`,
+      role: 'assistant',
+      stop_reason: 'tool_use',
+      content: [
+        {
+          type: 'tool_use',
+          id: tool,
+          name: 'AskUserQuestion',
+          input: {
+            questions: [
+              {
+                question: '어느 쪽으로 할까요?',
+                header: '방식',
+                multiSelect: false,
+                options: [{ label: '가' }, { label: '나' }],
+              },
+            ],
+          },
+        },
+        ...also,
+      ],
+    },
+  });
+const toolResult = (id: string, at: number, tool: string) =>
+  line({
+    type: 'user',
+    sessionId: id,
+    uuid: `r-${at}`,
+    timestamp: iso(at),
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tool, content: 'ok' }] },
+  });
 
 /** A fake process table: every pid in `alive` started at START. */
 const liveDeps = (sessionsDir: string, alive: number[]): ClaudeLiveDeps => ({
@@ -709,6 +749,143 @@ test('Closing the collector writes what the hot path staged', async () => {
     }
   } finally {
     await rm(o.temp, { recursive: true, force: true });
+  }
+});
+
+test('#537: a dialog the desktop confirmed shows a busy colleague calling, its request answerable', async () => {
+  const o = await office();
+  const id = sid(23);
+  const now = Date.now();
+  try {
+    await writeFile(
+      o.file(id),
+      user(id, now - 5000, '테스트 돌려 줘') + progress(id, now - 4000, '돌립니다', 'toolu_bash'),
+    );
+    // The process is busy (a teammate runs): its record never says waiting.
+    await writeFile(path.join(o.sessionsDir, '4242.json'), processRecord(4242, id));
+    o.service.live = liveDeps(o.sessionsDir, [4242]);
+    await o.service.refresh();
+    const office = o.stored(id).id;
+    assert.equal(o.stored(id).status, 'work');
+    assert.equal(openRequest(o.stored(id)), undefined, 'no card, office:answer refuses');
+
+    const dialog = { sessionId: office, callId: 'toolu_bash', tool: 'Bash', at: now - 3000 };
+    assert.equal(await o.service.call('confirmedDialogs', [[dialog]]), true);
+    assert.equal(await o.service.call('confirmedDialogs', [[dialog]]), false, 'the same: no news');
+    await o.service.hotTick();
+    assert.equal(o.stored(id).status, 'call', 'shown on the hot path');
+    const detail = (await o.service.call('detail', [office])) as Session;
+    assert.deepEqual(openRequest(detail)?.request, { kind: 'permission', tool: 'Bash' });
+    assert.equal(openRequest(detail)?.callId, 'toolu_bash');
+    const called = o.stored(id).revision;
+    await o.service.refresh();
+    assert.equal(o.stored(id).revision, called, 'the full pass agrees');
+
+    // Closed (answered on the terminal): no longer reported, the colleague is at work again.
+    await o.service.call('confirmedDialogs', [[]]);
+    await o.service.hotTick();
+    assert.equal(o.stored(id).status, 'work');
+    assert.equal(openRequest(o.stored(id)), undefined);
+
+    // A call the transcript already has the result of is not open, whatever is reported.
+    await appendFile(o.file(id), toolResult(id, Date.now(), 'toolu_bash'));
+    await o.service.call('confirmedDialogs', [[{ ...dialog, at: now - 1000 }]]);
+    await o.service.hotTick();
+    assert.notEqual(o.stored(id).status, 'call');
+    // Nothing the office does not know, nothing malformed.
+    await assert.rejects(o.service.call('confirmedDialogs', [[{ sessionId: office }]]));
+  } finally {
+    await o.done();
+  }
+});
+
+test('#537: the confirmed dialog decides before the live wait’s guess, on the hot path and the full pass', async () => {
+  const o = await office();
+  const id = sid(24);
+  const now = Date.now();
+  try {
+    // A question and a command in one reply; the command waits for permission behind the
+    // question, and the record says waiting (its guess: the latest call still open).
+    await writeFile(
+      o.file(id),
+      user(id, now - 5000, '물어보고 돌려 줘') +
+        asked(id, now - 4500, 'toolu_q', [
+          { type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: { command: 'ls' } },
+        ]),
+    );
+    const record = path.join(o.sessionsDir, '4242.json');
+    await writeFile(
+      record,
+      processRecord(4242, id, {
+        status: 'waiting',
+        waitingFor: 'permission prompt',
+        statusUpdatedAt: now - 3000,
+      }),
+    );
+    o.service.live = liveDeps(o.sessionsDir, [4242]);
+    await o.service.refresh();
+    const office = o.stored(id).id;
+    const card = async () => openRequest((await o.service.call('detail', [office])) as Session);
+    // The record alone: its guess is the latest call still open.
+    assert.equal((await card())?.callId, 'toolu_bash');
+    // The screen shows the question (confirmed): the question is the request, not the guess.
+    await o.service.call('confirmedDialogs', [
+      [{ sessionId: office, callId: 'toolu_q', tool: 'AskUserQuestion', at: now - 2000 }],
+    ]);
+    await o.service.hotTick();
+    assert.equal(o.stored(id).status, 'call');
+    assert.equal((await card())?.callId, 'toolu_q', 'the hot path');
+    assert.equal((await card())?.request.kind, 'question');
+    const called = o.stored(id).revision;
+    await o.service.refresh();
+    assert.equal((await card())?.callId, 'toolu_q', 'the full pass');
+    assert.equal(o.stored(id).revision, called, 'the full pass agrees');
+  } finally {
+    await o.done();
+  }
+});
+
+test('#537: a report that comes while a hot pass runs is never kept with what that pass built', async () => {
+  const o = await office();
+  const a = sid(25);
+  const b = sid(26);
+  const now = Date.now();
+  try {
+    await writeFile(o.file(b), user(b, now - 6000, '하나') + progress(b, now - 5000, '돌립니다'));
+    await writeFile(
+      o.file(a),
+      user(a, now - 3000, '둘') + progress(a, now - 2000, '돌립니다', 'toolu_a'),
+    );
+    await o.service.refresh();
+    const office = o.stored(a).id;
+    assert.deepEqual(
+      o.service.hotSessions().map((x) => o.service.store.get(x).nativeId),
+      [a, b],
+      'a is taken first',
+    );
+    // A's dialog confirmed; b moves too. While the pass reads b (a already rebuilt with the
+    // dialog), the dialog closes.
+    await o.service.call('confirmedDialogs', [
+      [{ sessionId: office, callId: 'toolu_a', tool: 'Bash', at: now - 1000 }],
+    ]);
+    await appendFile(o.file(b), progress(b, Date.now(), '계속'));
+    const read = o.service.windows.read.bind(o.service.windows);
+    let closed = false;
+    o.service.windows.read = async (f) => {
+      if (f.path === o.file(b) && !closed) {
+        closed = true;
+        await o.service.call('confirmedDialogs', [[]]);
+      }
+      return read(f);
+    };
+    await o.service.hotTick();
+    assert.ok(closed);
+    // The pass kept a with the dialog it was built with: the next pass sees it closed.
+    await o.service.hotTick();
+    assert.equal(o.stored(a).status, 'work');
+    assert.equal(openRequest(o.stored(a)), undefined);
+  } finally {
+    await o.done();
   }
 });
 

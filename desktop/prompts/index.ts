@@ -1,6 +1,7 @@
 import type { InputRequest, Provider } from '../../src/shared/types.js';
 import { claudeCodeDialogs } from './claude-code.js';
 import { findClaudeTarget } from './claude-target.js';
+import { signalledConversations } from './claude-signals.js';
 import type { PromptAdapter } from './types.js';
 
 export {
@@ -12,6 +13,7 @@ export {
 } from './claude-code.js';
 export {
   claudeTarget,
+  signalledTarget,
   openCallsIn,
   recordIn,
   resultIn,
@@ -34,6 +36,12 @@ export {
   shownQuestion,
   squash,
 } from './claude-question.js';
+export {
+  CLAUDE_SIGNAL_SETTINGS,
+  CLAUDE_SIGNALS_SINCE,
+  parseClaudeSignals,
+  type ClaudeSignals,
+} from './claude-signals.js';
 export * from './types.js';
 
 const ALL: ReadonlySet<InputRequest['kind']> = new Set(['question', 'plan', 'permission']);
@@ -47,6 +55,7 @@ export const claudeCodePrompts: PromptAdapter = {
   ...claudeCodeDialogs,
   answers: () => ALL,
   target: findClaudeTarget,
+  signalled: signalledConversations,
 };
 
 /**

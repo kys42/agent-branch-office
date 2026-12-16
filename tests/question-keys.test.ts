@@ -4,10 +4,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { parseStyledScreen } from '../desktop/composer/index.js';
+import { cells } from '../desktop/composer/screen.js';
 import {
   claudeCodePrompts,
   claudeTarget,
+  signalledTarget,
   parseDialog,
   formShows,
   labelShown,
@@ -24,6 +27,9 @@ import {
   type QuestionForm,
 } from '../desktop/prompts/index.js';
 import { answerRequest, inspectPrompt } from '../desktop/answers.js';
+import { throughOffice } from './fixtures/office-dialog.js';
+import { CLAUDE_SIGNAL_SETTINGS } from '../desktop/prompts/claude-signals.js';
+import { SIGNALS_ENV } from '../desktop/terminal-host.js';
 import type { LiveTerminal, RunOptions } from '../desktop/terminals.js';
 import { inputRequest } from '../server/adapters/requests.js';
 import type { AskingEvent } from '../src/shared/requests.js';
@@ -315,7 +321,8 @@ test('The recorded answers must be exactly the choice (multi-select in any order
   // Read from the transcript by the exact call id.
   const text = jsonl([resultRecord('toolu_q', record), resultRecord('other', { answers: {} })]);
   assert.deepEqual(recordIn(text, 'toolu_q'), record);
-  assert.equal(recordIn(text, 'missing'), null);
+  // No result for the call yet: undefined (a result without a record: null).
+  assert.equal(recordIn(text, 'missing'), undefined);
 });
 
 // ── A simulated Claude Code 2.1.348 form (measured drawing and keys) ─────────────────────────
@@ -633,11 +640,55 @@ interface Options {
   unreadable?: (form: Form348) => boolean;
   /** The transcript never shows the result (a lagging record). */
   noResult?: boolean;
+  /** The transcript shows the result only after this many reads once the form closed. */
+  lateResult?: number;
   /** The pane's height in rows (tmux and the built-in terminal report it). */
   height?: number;
   /** The call's result written after this many keys (closed elsewhere meanwhile). */
   closeAfter?: number;
+  /**
+   * The session's hooks (#513): the lines its signal file holds, as Claude Code 2.1.348 writes
+   * them while the form is open and once it closed (each ends in a newline; a string: the file's
+   * text as is). Absent: a host without signals.
+   */
+  hooks?: (form: Form348) => string[] | string;
+  /** Called on every read of the record's result for the call (counts the reads). */
+  onResult?: () => void;
+  /** Called on every read of the transcript's end (counts them). */
+  onTail?: () => void;
+  /** Other calls of the question's reply, still open (they wait behind it). */
+  also?: Use[];
 }
+
+/** A signal line as the hook command writes it (measured order of the pairs). */
+const hookLine = (event: string, tool?: string, id?: string, session = SID) =>
+  `v2 "session_id":"${session}" "hook_event_name":"${event}"` +
+  (tool ? ` "tool_name":"${tool}"` : '') +
+  (id ? ` "tool_use_id":"${id}"` : '');
+
+/** What the real hook command writes for these events (Claude Code's JSON on its stdin). */
+async function hookFile(events: object[]): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-hook-'));
+  const file = path.join(dir, 'ao.log');
+  try {
+    const command = JSON.parse(CLAUDE_SIGNAL_SETTINGS).hooks.PreToolUse[0].hooks[0].command;
+    for (const e of events)
+      execFileSync('/bin/sh', ['-c', command], {
+        input: JSON.stringify(e),
+        env: { PATH: '/usr/bin:/bin', [SIGNALS_ENV]: file },
+      });
+    return readFileSync(file, 'utf8');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+/** The hooks of the measured flow: PreToolUse, PermissionRequest, then PostToolUse once closed. */
+const askHooks = (form: Form348) => [
+  hookLine('UserPromptSubmit'),
+  hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q'),
+  hookLine('PermissionRequest', 'AskUserQuestion'),
+  ...(form.closed ? [hookLine('PostToolUse', 'AskUserQuestion', 'toolu_q')] : []),
+];
 
 const BYTES: Record<string, string> = {
   '\x1b[A': 'Up',
@@ -678,10 +729,13 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
   await writeFile(path.join(dir, '4242.json'), record());
   const calls: string[][] = [];
   let loaded = '';
-  const recorded = () =>
-    options.record
+  let lateReads = 0;
+  const recorded = () => {
+    options.onResult?.();
+    return options.record
       ? options.record(form)
       : { questions: input.questions, answers: form.recorded, annotations: {} };
+  };
   const deps: ClaudeTargetDeps = {
     sessionsDir: dir,
     codexHome: '/nonexistent',
@@ -691,10 +745,11 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
       await writeFile(path.join(dir, '4242.json'), record());
     },
     readTail: async () =>
+      (options.onTail?.(), true) &&
       jsonl([
         promptRecord('please'),
-        usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input }]),
-        ...((form.closed && !options.noResult) ||
+        usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input }, ...(options.also ?? [])]),
+        ...((form.closed && !options.noResult && (lateReads += 1) > (options.lateResult ?? 0)) ||
         (options.closeAfter !== undefined && form.keys.length >= options.closeAfter)
           ? [resultRecord('toolu_q', recorded())]
           : []),
@@ -705,6 +760,8 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
         const lines = screen().split('\n');
         return {
           lines,
+          // The daemon's exact widths, as its screen read gives them.
+          spans: lines.map((line) => cells(line)),
           faint: lines.map(() => []),
           cols: form.width,
           rows: options.height ?? 50,
@@ -717,6 +774,12 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
         feed(form, data);
         await writeFile(path.join(dir, '4242.json'), record());
       },
+      ...(options.hooks && {
+        signals: async () => {
+          const told = options.hooks!(form);
+          return typeof told === 'string' ? told : told.map((l) => `${l}\n`).join('');
+        },
+      }),
     } as never,
     run: async (file: string, args: string[], run?: RunOptions) => {
       calls.push([file, ...args]);
@@ -758,7 +821,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
   };
   const host = options.host ?? 'tmux';
   const live: LiveTerminal = {
-    process: { pid: 4242, sessionId: SID, procStart: START, status: 'waiting', updatedAt: 1000 },
+    process: { pid: 4242, sessionId: SID, procStart: START, status: status(), updatedAt: 1000 },
     host:
       host === 'orca'
         ? { kind: 'orca', handle: ORCA, title: 'claude' }
@@ -771,7 +834,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
               label: 'work:1.0',
             },
   };
-  const target = claudeTarget(live, '/tmp/x.jsonl', deps);
+  const target = await signalledTarget(live, '/tmp/x.jsonl', deps);
   return { target, calls, done: () => rm(dir, { recursive: true, force: true }) };
 }
 
@@ -1708,4 +1771,365 @@ test('Labels told apart by their spaces too: `Build ID` is not `BuildID`, unless
   const r = await answer(input, [{ options: [1] }]);
   assert.match(message(r.result), /에서 답했어요/);
   assert.deepEqual(typedKeys(r.form), ['2']);
+});
+
+// ── Signals: the built-in terminal's own hooks (#513) ─────────────────────────────────────────
+
+test('Hooks: the open dialog is waiting even while the record says busy; tmux without them is not', async () => {
+  const busy = () => 'busy';
+  const told = await answer(ONE, [{ options: [1] }], () => {}, {
+    host: 'builtin',
+    hooks: askHooks,
+    status: busy,
+  });
+  assert.equal(told.view.status, 'ready');
+  assert.deepEqual(typedKeys(told.form), ['2']);
+  assert.match(message(told.result), /답했어요/);
+  const plain = await answer(ONE, [{ options: [1] }], () => {}, { host: 'tmux', status: busy });
+  assert.equal(plain.view.status === 'unavailable' && plain.view.reason, 'not-waiting');
+  assert.deepEqual(plain.form.keys, []);
+});
+
+test('#537: a busy session whose hooks and screen agree on four questions gets its card, and the answer goes in', async () => {
+  // The record says busy (a teammate runs); the hooks drew the question form and the screen shows it.
+  const busy = () => 'busy';
+  const records = [
+    promptRecord('please'),
+    usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input: FOUR }]),
+  ];
+  const answers = [
+    { options: [1] },
+    { options: [0, 2] },
+    { other: '운영 채널과 담당자 둘 다' },
+    { options: [0] },
+  ];
+  const form = new Form348(FOUR.questions);
+  const h = await harness(form, FOUR, { host: 'builtin', hooks: askHooks, status: busy });
+  try {
+    const signals = askHooks(form)
+      .map((l) => `${l}\n`)
+      .join('');
+    const o = await throughOffice(h.target, records, signals);
+    // A question is a request in the transcript already; the hooks confirm it is drawn now.
+    assert.equal(o.asked.before?.callId, 'toolu_q');
+    assert.deepEqual(
+      o.list.map((c) => [c.sessionId, c.callId, c.tool]),
+      [[o.before.id, 'toolu_q', 'AskUserQuestion']],
+    );
+    assert.equal(o.after.observedStatus, 'call');
+    assert.equal(o.state.after, 'attention', 'the card is drawn');
+    const asked = o.asked.after!;
+    assert.equal(asked.callId, 'toolu_q');
+    assert.equal(asked.request.kind === 'question' && asked.request.questions.length, 4);
+    // What office:prompt and office:answer do with it: ready, and the call's own keys.
+    const view = await inspectPrompt(claudeCodePrompts, asked, h.target, 'on');
+    assert.equal(view.status, 'ready');
+    const result = await answerRequest(claudeCodePrompts, asked, h.target, {
+      eventId: asked.id,
+      kind: 'question',
+      callId: 'toolu_q',
+      answers,
+    });
+    assert.match(message(result), /에서 답했어요/);
+    assert.deepEqual(typedKeys(form), ['2', '1', '3', 'Right', '3', 'type', 'Enter', '1', '1']);
+    assert.deepEqual(form.recorded, {
+      [DEPLOY.question]: '한 번에 배포',
+      [CHECKS.question]: '단위 테스트, 보안 점검 (Recommended)',
+      [CHANNEL.question]: '운영 채널과 담당자 둘 다',
+      [OWNER.question]: '백엔드 당번 (Recommended)',
+    });
+    // Answered: the hooks' PostToolUse closes it, nothing is reported open any more.
+    const again = await throughOffice(
+      h.target,
+      records,
+      askHooks(form)
+        .map((l) => `${l}\n`)
+        .join(''),
+    );
+    assert.deepEqual(again.list, []);
+  } finally {
+    await h.done();
+  }
+  // Without hooks (tmux): nothing is told, the session is as the transcript and record say.
+  const plain = new Form348(FOUR.questions);
+  const t = await harness(plain, FOUR, { host: 'tmux', status: busy });
+  try {
+    const o = await throughOffice(t.target, records, null);
+    assert.deepEqual(o.list, []);
+    assert.equal(o.after, o.before);
+    const view = await inspectPrompt(claudeCodePrompts, o.asked.after!, t.target, 'on');
+    assert.equal(view.status === 'unavailable' && view.reason, 'not-waiting');
+    assert.deepEqual(plain.keys, []);
+  } finally {
+    await t.done();
+  }
+});
+
+test('#537: the confirmed question is the request, not the live record’s guess of the latest call', async () => {
+  // A question and a command in one reply; the record waits (for permission: its guess is the
+  // command, the latest call still open). The hooks and the screen say the question is open.
+  const bash = { id: 'toolu_bash', name: 'Bash', input: { command: 'ls' } };
+  const form = new Form348(ONE.questions);
+  const h = await harness(form, ONE, { host: 'builtin', hooks: askHooks, also: [bash] });
+  try {
+    const records = [
+      promptRecord('please'),
+      usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input: ONE }, bash]),
+    ];
+    const signals = askHooks(form)
+      .map((l) => `${l}\n`)
+      .join('');
+    const o = await throughOffice(h.target, records, signals, 'permission prompt');
+    // The guess alone: the command's card, which the question on screen never matches.
+    assert.equal(o.asked.guess?.callId, 'toolu_bash');
+    const wrong = await inspectPrompt(claudeCodePrompts, o.asked.guess!, h.target, 'on');
+    assert.equal(wrong.status === 'unavailable' && wrong.reason, 'mismatch');
+    // Confirmed: the question's card, and the answer passes answers' own same-call check.
+    const asked = o.asked.after!;
+    assert.equal(asked.callId, 'toolu_q');
+    assert.equal(asked.request.kind, 'question');
+    assert.equal(o.state.after, 'attention');
+    const view = await inspectPrompt(claudeCodePrompts, asked, h.target, 'on');
+    assert.equal(view.status === 'ready' && view.callId, 'toolu_q');
+    const result = await answerRequest(claudeCodePrompts, asked, h.target, {
+      eventId: asked.id,
+      kind: 'question',
+      callId: 'toolu_q',
+      answers: [{ options: [1] }],
+    });
+    assert.match(message(result), /에서 답했어요/);
+    assert.deepEqual(typedKeys(form), ['2']);
+  } finally {
+    await h.done();
+  }
+});
+
+test('Hooks that tell nothing for sure leave it to the screen and the transcript, as without them', async () => {
+  // Nothing open; or a call the transcript has not written: the call the screen shows is answered.
+  for (const hooks of [
+    () => [hookLine('PreToolUse', 'Read', 'r1'), hookLine('PostToolUse', 'Read', 'r1')],
+    () => [
+      hookLine('PreToolUse', 'AskUserQuestion', 'toolu_new'),
+      hookLine('PermissionRequest', 'AskUserQuestion'),
+    ],
+  ]) {
+    const r = await answer(ONE, [{ options: [1] }], () => {}, { host: 'builtin', hooks });
+    assert.equal(r.view.status, 'ready');
+    assert.deepEqual(typedKeys(r.form), ['2']);
+    assert.match(message(r.result), /답했어요/);
+  }
+});
+
+test('Hooks: lines a call’s own keys could spoil never hide the open dialog', async () => {
+  const busy = () => 'busy';
+  const questions = ONE.questions;
+  // (A) An MCP tool that takes a session_id, and (B) the question's own input holding an
+  // agent_id: written by the real hook, which keeps the event's own pairs only.
+  const real = await hookFile([
+    { session_id: SID, hook_event_name: 'UserPromptSubmit', prompt: 'x' },
+    {
+      session_id: SID,
+      hook_event_name: 'PreToolUse',
+      tool_name: 'mcp__vault__login',
+      tool_input: { session_id: 'sk-SECRET' },
+      tool_use_id: 'toolu_mcp',
+    },
+    {
+      session_id: SID,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'mcp__vault__login',
+      tool_input: { session_id: 'sk-SECRET' },
+      tool_response: { session_id: 'sk-SECRET' },
+      tool_use_id: 'toolu_mcp',
+    },
+    {
+      session_id: SID,
+      hook_event_name: 'PreToolUse',
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions, metadata: { agent_id: 'main-agent-input' } },
+      tool_use_id: 'toolu_q',
+    },
+    {
+      session_id: SID,
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions, metadata: { agent_id: 'main-agent-input' } },
+    },
+  ]);
+  assert.doesNotMatch(real, /sk-SECRET|main-agent-input/);
+  const open = [
+    hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q'),
+    hookLine('PermissionRequest', 'AskUserQuestion'),
+  ];
+  const cases: [string, Options['hooks']][] = [
+    ['A/B real hook', () => real],
+    // (C) a subagent's line with a key twice, while the question is open.
+    [
+      'C subagent',
+      () => [
+        ...open,
+        `v2 "agent_id":"a1" "session_id":"${SID}" "hook_event_name":"UserPromptSubmit" "session_id":"${SID}"`,
+      ],
+    ],
+    // A line of the conversation with a key twice: not read, nothing closed.
+    ['twice', () => [...open, `${hookLine('UserPromptSubmit')} "session_id":"${SID}"`]],
+    // The answer's line half written (no newline yet): not taken for answered.
+    [
+      'half',
+      () =>
+        open.map((l) => `${l}\n`).join('') + hookLine('PostToolUse', 'AskUserQuestion', 'toolu_q'),
+    ],
+  ];
+  for (const [name, hooks] of cases) {
+    // Busy (a teammate running): only the hooks' open dialog lets it answer.
+    const r = await answer(ONE, [{ options: [1] }], () => {}, {
+      host: 'builtin',
+      hooks,
+      status: busy,
+    });
+    assert.equal(r.view.status, 'ready', name);
+    assert.deepEqual(typedKeys(r.form), ['2'], name);
+    assert.match(message(r.result), /답했어요/, name);
+  }
+});
+
+test('Hooks: PostToolUse tells the answer went in; what it was waits for the transcript', async () => {
+  // The record written a moment later: read again until it says, then compared exactly.
+  const late = await answer(ONE, [{ options: [0] }], () => {}, {
+    host: 'builtin',
+    hooks: askHooks,
+    lateResult: 4,
+  });
+  assert.match(message(late.result), /에서 답했어요/);
+  assert.deepEqual(typedKeys(late.form), ['1']);
+  // Never written: the hook alone does not say what was recorded.
+  const told = await answer(ONE, [{ options: [0] }], () => {}, {
+    host: 'builtin',
+    hooks: askHooks,
+    noResult: true,
+  });
+  assert.match(message(told.result), /기록에 아직 답이 보이지 않아요/);
+  assert.deepEqual(typedKeys(told.form), ['1']);
+  const plain = await answer(ONE, [{ options: [0] }], () => {}, {
+    host: 'builtin',
+    noResult: true,
+  });
+  assert.match(message(plain.result), /기록에 아직 답이 보이지 않아요/);
+});
+
+test('A call the hooks saw answered gets no keys, before the transcript has its result', async () => {
+  // PostToolUse came; the transcript has not written the result yet. Without that line the same
+  // form is answered: the hooks' `done` alone refuses it.
+  const open = [
+    hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q'),
+    hookLine('PermissionRequest', 'AskUserQuestion'),
+  ];
+  const told = await answer(ONE, [{ options: [0] }], () => {}, {
+    host: 'builtin',
+    hooks: () => [...open, hookLine('PostToolUse', 'AskUserQuestion', 'toolu_q')],
+  });
+  assert.match(message(told.result), /이미 답이 들어갔어요/);
+  assert.deepEqual(told.form.keys, []);
+  const control = await answer(ONE, [{ options: [0] }], () => {}, {
+    host: 'builtin',
+    hooks: () => open,
+  });
+  assert.match(message(control.result), /답했어요/);
+  assert.deepEqual(typedKeys(control.form), ['1']);
+});
+
+test('Hooks: a dialog the screen no longer shows is not waiting (an allowed command still running)', async () => {
+  // PermissionRequest came, no PostToolUse yet (the command runs), the record says busy and
+  // the screen shows the prompt: not waiting, as without hooks.
+  const r = await answer(ONE, [{ options: [0] }], (f) => (f.recorded = {}), {
+    host: 'builtin',
+    status: () => 'busy',
+    noResult: true,
+    hooks: () => [
+      hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q'),
+      hookLine('PermissionRequest', 'AskUserQuestion'),
+    ],
+  });
+  assert.equal(r.view.status === 'unavailable' && r.view.reason, 'not-waiting');
+  assert.deepEqual(r.form.keys, []);
+});
+
+test('Hooks that said nothing at first are read again: an answer told later stops the keys', async () => {
+  const open = [
+    hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q'),
+    hookLine('PermissionRequest', 'AskUserQuestion'),
+  ];
+  // First look: an empty file, or the first line half written. Then (answered in the terminal
+  // meanwhile, the transcript not written yet) the hooks tell PostToolUse.
+  for (const first of ['', hookLine('PreToolUse', 'AskUserQuestion', 'toolu_q')]) {
+    let reads = 0;
+    const form = new Form348(ONE.questions);
+    const h = await harness(form, ONE, {
+      host: 'builtin',
+      hooks: () =>
+        reads++ === 0 ? first : [...open, hookLine('PostToolUse', 'AskUserQuestion', 'toolu_q')],
+    });
+    try {
+      const event = asking(request(ONE));
+      const r = await answerRequest(claudeCodePrompts, event, h.target, {
+        eventId: event.id,
+        kind: 'question',
+        callId: 'toolu_q',
+        answers: [{ options: [0] }],
+      }).catch((e: Error) => e);
+      assert.ok(reads >= 2, `read again (${reads})`);
+      assert.match(message(r), /이미 답이 들어갔어요/, JSON.stringify(first));
+      assert.deepEqual(form.keys, []);
+    } finally {
+      await h.done();
+    }
+  }
+});
+
+test('office:prompt on a host without hooks, or hooks with nothing open, parses no more transcript', async () => {
+  const cases: [string, Options, number, number][] = [
+    // [name, options, reads making the target, reads of one look]
+    ['tmux', { host: 'tmux' }, 0, 1],
+    ['orca', { host: 'orca' }, 0, 1],
+    ['builtin, no hooks', { host: 'builtin' }, 0, 1],
+    [
+      'builtin, nothing open',
+      {
+        host: 'builtin',
+        hooks: () => [hookLine('PreToolUse', 'Read', 'r1'), hookLine('PostToolUse', 'Read', 'r1')],
+      },
+      0,
+      1,
+    ],
+    // A dialog open: its call checked against the transcript — once per look, shared.
+    ['builtin, open', { host: 'builtin', hooks: askHooks }, 1, 1],
+  ];
+  for (const [name, options, making, looking] of cases) {
+    let reads = 0;
+    const form = new Form348(ONE.questions);
+    const h = await harness(form, ONE, { ...options, onTail: () => (reads += 1) });
+    try {
+      assert.equal(reads, making, `${name}: making the target`);
+      const before = reads;
+      const view = await inspectPrompt(claudeCodePrompts, asking(request(ONE)), h.target, 'on');
+      assert.equal(view.status, 'ready', name);
+      assert.equal(reads - before, looking, `${name}: one look`);
+    } finally {
+      await h.done();
+    }
+  }
+});
+
+test('A result without the answers is read once, not waited on (tmux, Orca, built-in)', async () => {
+  for (const host of ['tmux', 'orca', 'builtin'] as const) {
+    let reads = 0;
+    const r = await answer(ONE, [{ options: [0] }], () => {}, {
+      host,
+      ...(host === 'builtin' && { hooks: askHooks }),
+      record: () => ({ rejected: true }),
+      onResult: () => (reads += 1),
+    });
+    assert.match(message(r.result), /기록에 아직 답이 보이지 않아요/, host);
+    assert.ok(reads <= 3, `${host}: ${reads} reads`);
+  }
 });
