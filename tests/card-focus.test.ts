@@ -358,6 +358,15 @@ test('macOS set never to switch Spaces on activation: activated even with no anc
   assert.equal(cardAnchorOutcome({ ...off, stays: false }), 'elsewhere');
 });
 
+test('a fresh reading with nothing of the app elsewhere activates, anchor or not', () => {
+  const ok = { stands: true, listed: true, onScreen: false, clear: true };
+  assert.equal(cardAnchorOutcome(ok), 'clear');
+  assert.equal(cardAnchorOutcome({ ...ok, onScreen: true }), 'anchored');
+  // Only a reading says so: none, none of that.
+  assert.equal(cardAnchorOutcome({ ...ok, listed: false }), 'unread');
+  assert.equal(cardAnchorOutcome({ ...ok, stands: false }), 'moot');
+});
+
 test('the Space-switch setting is off only when it reads cleanly as off', () => {
   assert.equal(activationSwitchesSpaces({ failed: false, out: '0\n' }), false);
   assert.equal(activationSwitchesSpaces({ failed: false, out: 'false' }), false);

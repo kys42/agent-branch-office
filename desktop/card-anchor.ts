@@ -144,10 +144,16 @@ let owner = 0;
  * took the anchor over — is `window` made key and the app activated (`cardAnchorOutcome`). Over
  * another app's full-screen Space an ordinary window may not join it: nothing is activated then,
  * and the anchor goes — unless macOS is set never to switch Spaces on activation
- * (`readActivationSwitchesSpaces`): then the app is activated without it (`stays`). `activated`:
- * the app was activated; `anchor`: the anchor it was activated over, if any.
+ * (`readActivationSwitchesSpaces`): then the app is activated without it (`stays`). `clear`: whether
+ * a fresh reading shows nothing of the app on another Space after all (`cardActivatesApp`): then
+ * the app is activated as such a card always is, anchor or not (`clear`). `activated`: the app was
+ * activated; `anchor`: the anchor it was activated over, if any.
  */
-export async function activateAnchored(window: BrowserWindow, stands: () => boolean) {
+export async function activateAnchored(
+  window: BrowserWindow,
+  stands: () => boolean,
+  clear: (listed: Set<number>) => boolean,
+) {
   watchCardAnchor();
   const placed = placeCardAnchor(window.getBounds());
   const token = ++owner;
@@ -172,14 +178,18 @@ export async function activateAnchored(window: BrowserWindow, stands: () => bool
       number !== null &&
       !!listed?.has(number) &&
       screen.getDisplayMatching(placed.anchor.getBounds()).id === placed.display,
+    clear: !!listed && clear(listed),
     stays: !switches,
   });
   if (outcome !== 'anchored') {
     // A later placement owns the anchor now: left to it.
     if (mine) dropCardAnchor();
-    if (outcome !== 'stays') return { outcome, activated: false, anchor: null };
+    if (outcome !== 'stays' && outcome !== 'clear')
+      return { outcome, activated: false, anchor: null };
   }
-  anchoredAt = { at: Date.now(), space, window: window.id };
+  // Only an anchored activation rests on the guess that the anchor keeps the screen here: a Space
+  // change right after it is taken for the screen having moved (`cardAnchorYanked`).
+  anchoredAt = outcome === 'anchored' ? { at: Date.now(), space, window: window.id } : null;
   window.focus();
   app.focus({ steal: true });
   return { outcome, activated: true, anchor: outcome === 'anchored' ? placed!.anchor : null };

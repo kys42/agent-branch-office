@@ -252,7 +252,8 @@ export function readActivationSwitchesSpaces(
   return new Promise((resolve) => {
     execFile(
       '/usr/bin/defaults',
-      ['read', 'com.apple.dock', 'workspaces-auto-swoosh'],
+      // The global domain: System Settings › Desktop & Dock writes it there.
+      ['read', '-g', 'AppleSpacesSwitchOnActivate'],
       { timeout: 1000 },
       (error, stdout) =>
         resolve(activationSwitchesSpaces({ failed: !!error, out: String(stdout) })),

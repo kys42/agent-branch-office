@@ -460,22 +460,25 @@ export class CardWindows {
   private anchor(e: Entry, attempt: FocusAttempt) {
     // A keyboard choice put away meanwhile no longer stands either (as for `checkFocus`).
     const stands = () => !this.mootReason(e, attempt) && !attempt.ask?.cancelled();
-    attempt.pending = activateAnchored(e.window, stands).then(({ outcome, activated, anchor }) => {
-      attempt.pending = undefined;
-      if (activated) attempt.activated = true;
-      if (anchor) attempt.anchored = true;
-      if (e.window.isDestroyed()) return;
-      writeCardFocusLog(
-        cardFocusLine('anchor', Date.now(), null, {
-          window: e.window.id,
-          anchor: outcome,
-          ...(attempt.why === 'switch' ? { via: 'switch' as const } : {}),
-        }),
-      );
-      if (!activated) return;
-      if (anchor) this.noteAnchor(e, anchor);
-      e.window.webContents.focus();
-    });
+    const clear = (listed: Set<number>) => cardActivatesApp(e.pin, otherWindows(e.window, listed));
+    attempt.pending = activateAnchored(e.window, stands, clear).then(
+      ({ outcome, activated, anchor }) => {
+        attempt.pending = undefined;
+        if (activated) attempt.activated = true;
+        if (anchor) attempt.anchored = true;
+        if (e.window.isDestroyed()) return;
+        writeCardFocusLog(
+          cardFocusLine('anchor', Date.now(), null, {
+            window: e.window.id,
+            anchor: outcome,
+            ...(attempt.why === 'switch' ? { via: 'switch' as const } : {}),
+          }),
+        );
+        if (!activated) return;
+        if (anchor) this.noteAnchor(e, anchor);
+        e.window.webContents.focus();
+      },
+    );
   }
   /** The card smoke, which asks for it, gets where the anchor was put (`agentOfficeCardAnchor`). */
   private noteAnchor(e: Entry, anchor: BrowserWindow) {

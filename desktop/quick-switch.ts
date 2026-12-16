@@ -274,9 +274,18 @@ export class QuickSwitchWindow {
   /** macOS: activates the app for the switch window with the anchor (#510), as a card does. */
   private anchor(w: BrowserWindow, others: OtherAppWindow[]) {
     const mark = { foreground: foregroundChanges(), blurs: this.blurs };
-    const stands = () =>
-      this.window === w && foregroundChanges() === mark.foreground && this.blurs === mark.blurs;
-    void activateAnchored(w, stands).then(({ outcome, activated }) => {
+    // Moot as for `activateOnceRead`: the person left, or another of the app's windows is key.
+    const stands = () => {
+      const key = BrowserWindow.getFocusedWindow();
+      return (
+        this.window === w &&
+        foregroundChanges() === mark.foreground &&
+        this.blurs === mark.blurs &&
+        (!key || key === w)
+      );
+    };
+    const clear = (listed: Set<number>) => cardActivatesApp('off', otherWindows(w, listed));
+    void activateAnchored(w, stands, clear).then(({ outcome, activated }) => {
       if (w.isDestroyed()) return;
       writeCardFocusLog(
         cardFocusLine('anchor', Date.now(), null, {
