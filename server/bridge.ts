@@ -18,6 +18,8 @@ export class ServiceBridge extends EventEmitter {
   closing = false;
   private restartAttempts = 0;
   private recoveryTimer?: ReturnType<typeof setTimeout>;
+  /** Workers started so far: every one after the first is told (`restarted`). */
+  private starts = 0;
   constructor(
     private file: string,
     private dataDir?: string,
@@ -33,6 +35,8 @@ export class ServiceBridge extends EventEmitter {
     const startedAt = Date.now();
     const worker = new Worker(this.file, { workerData: { dataDir: this.dataDir } });
     this.worker = worker;
+    // A new collector knows nothing that was told to the last one (state kept in memory only).
+    if (this.starts++) this.emit('restarted');
     worker.on('message', (m) => {
       if (worker !== this.worker || this.dead || this.closing) return;
       if (m.authorize !== undefined) {

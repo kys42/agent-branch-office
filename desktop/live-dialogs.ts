@@ -28,15 +28,28 @@ export interface LiveDialogDeps {
  * session's signals name the call, and its screen shows that call's dialog (each adapter decides,
  * `PromptAdapter.signalled` then `PromptTarget.confirmed`). The office then shows the request card
  * as for any wait (a teammate running keeps the record busy, the prompt is still there). Without
- * signals nothing is told and nothing changes. Reports only when the list changes; a failed report
- * is sent again on the next look.
+ * signals nothing is told and nothing changes. Reports only when the list changes; a failed report,
+ * or one the office may have lost since (`forget`), is sent again on the next look.
  */
 export class LiveDialogs {
   private open = new Map<string, ConfirmedDialogReport>();
-  private sent = '[]';
+  /** The list the office has (as sent); null: not known (sent again on the next look). */
+  private sent: string | null = '[]';
+  /** Bumped when the office may have lost what was sent (`forget`). */
+  private generation = 0;
   private looking: Promise<ConfirmedDialogReport[]> | null = null;
 
   constructor(private readonly deps: LiveDialogDeps) {}
+
+  /**
+   * The office may no longer have what was sent (its collector failed or started again): the
+   * next look sends the list as it is then, also when it did not change, and a report under way
+   * meanwhile does not count as received.
+   */
+  forget() {
+    this.generation++;
+    this.sent = null;
+  }
 
   /** One look (a look already under way is shared). */
   look(): Promise<ConfirmedDialogReport[]> {
@@ -72,8 +85,9 @@ export class LiveDialogs {
     const list = [...next.values()].sort((a, b) => a.sessionId.localeCompare(b.sessionId));
     const signature = JSON.stringify(list);
     if (signature !== this.sent) {
+      const generation = this.generation;
       await this.deps.report(list);
-      this.sent = signature;
+      if (generation === this.generation) this.sent = signature;
     }
     return list;
   }

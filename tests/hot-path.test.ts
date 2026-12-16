@@ -56,6 +56,37 @@ const final = (id: string, at: number, text: string) =>
     },
   });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A question asked (AskUserQuestion), still open; `also`: other calls of the same reply. */
+const asked = (id: string, at: number, tool: string, also: object[] = []) =>
+  line({
+    type: 'assistant',
+    sessionId: id,
+    uuid: `q-${at}`,
+    timestamp: iso(at),
+    message: {
+      id: `m-${at}`,
+      role: 'assistant',
+      stop_reason: 'tool_use',
+      content: [
+        {
+          type: 'tool_use',
+          id: tool,
+          name: 'AskUserQuestion',
+          input: {
+            questions: [
+              {
+                question: '어느 쪽으로 할까요?',
+                header: '방식',
+                multiSelect: false,
+                options: [{ label: '가' }, { label: '나' }],
+              },
+            ],
+          },
+        },
+        ...also,
+      ],
+    },
+  });
 const toolResult = (id: string, at: number, tool: string) =>
   line({
     type: 'user',
@@ -763,6 +794,96 @@ test('#537: a dialog the desktop confirmed shows a busy colleague calling, its r
     assert.notEqual(o.stored(id).status, 'call');
     // Nothing the office does not know, nothing malformed.
     await assert.rejects(o.service.call('confirmedDialogs', [[{ sessionId: office }]]));
+  } finally {
+    await o.done();
+  }
+});
+
+test('#537: the confirmed dialog decides before the live wait’s guess, on the hot path and the full pass', async () => {
+  const o = await office();
+  const id = sid(24);
+  const now = Date.now();
+  try {
+    // A question and a command in one reply; the command waits for permission behind the
+    // question, and the record says waiting (its guess: the latest call still open).
+    await writeFile(
+      o.file(id),
+      user(id, now - 5000, '물어보고 돌려 줘') +
+        asked(id, now - 4500, 'toolu_q', [
+          { type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: { command: 'ls' } },
+        ]),
+    );
+    const record = path.join(o.sessionsDir, '4242.json');
+    await writeFile(
+      record,
+      processRecord(4242, id, {
+        status: 'waiting',
+        waitingFor: 'permission prompt',
+        statusUpdatedAt: now - 3000,
+      }),
+    );
+    o.service.live = liveDeps(o.sessionsDir, [4242]);
+    await o.service.refresh();
+    const office = o.stored(id).id;
+    const card = async () => openRequest((await o.service.call('detail', [office])) as Session);
+    // The record alone: its guess is the latest call still open.
+    assert.equal((await card())?.callId, 'toolu_bash');
+    // The screen shows the question (confirmed): the question is the request, not the guess.
+    await o.service.call('confirmedDialogs', [
+      [{ sessionId: office, callId: 'toolu_q', tool: 'AskUserQuestion', at: now - 2000 }],
+    ]);
+    await o.service.hotTick();
+    assert.equal(o.stored(id).status, 'call');
+    assert.equal((await card())?.callId, 'toolu_q', 'the hot path');
+    assert.equal((await card())?.request.kind, 'question');
+    const called = o.stored(id).revision;
+    await o.service.refresh();
+    assert.equal((await card())?.callId, 'toolu_q', 'the full pass');
+    assert.equal(o.stored(id).revision, called, 'the full pass agrees');
+  } finally {
+    await o.done();
+  }
+});
+
+test('#537: a report that comes while a hot pass runs is never kept with what that pass built', async () => {
+  const o = await office();
+  const a = sid(25);
+  const b = sid(26);
+  const now = Date.now();
+  try {
+    await writeFile(o.file(b), user(b, now - 6000, '하나') + progress(b, now - 5000, '돌립니다'));
+    await writeFile(
+      o.file(a),
+      user(a, now - 3000, '둘') + progress(a, now - 2000, '돌립니다', 'toolu_a'),
+    );
+    await o.service.refresh();
+    const office = o.stored(a).id;
+    assert.deepEqual(
+      o.service.hotSessions().map((x) => o.service.store.get(x).nativeId),
+      [a, b],
+      'a is taken first',
+    );
+    // A's dialog confirmed; b moves too. While the pass reads b (a already rebuilt with the
+    // dialog), the dialog closes.
+    await o.service.call('confirmedDialogs', [
+      [{ sessionId: office, callId: 'toolu_a', tool: 'Bash', at: now - 1000 }],
+    ]);
+    await appendFile(o.file(b), progress(b, Date.now(), '계속'));
+    const read = o.service.windows.read.bind(o.service.windows);
+    let closed = false;
+    o.service.windows.read = async (f) => {
+      if (f.path === o.file(b) && !closed) {
+        closed = true;
+        await o.service.call('confirmedDialogs', [[]]);
+      }
+      return read(f);
+    };
+    await o.service.hotTick();
+    assert.ok(closed);
+    // The pass kept a with the dialog it was built with: the next pass sees it closed.
+    await o.service.hotTick();
+    assert.equal(o.stored(a).status, 'work');
+    assert.equal(openRequest(o.stored(a)), undefined);
   } finally {
     await o.done();
   }

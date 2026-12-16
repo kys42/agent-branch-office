@@ -32,6 +32,35 @@ test('collector crash automatically restarts and publishes a fresh snapshot with
   }
 });
 
+test('a collector started again is told (restarted), the first start is not', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-restarted-'));
+  const file = path.join(dir, 'worker.cjs');
+  await writeFile(
+    file,
+    `const {parentPort}=require('node:worker_threads');
+    parentPort.on('message', m => {
+      if (m.stop) return parentPort.postMessage({stopped:true});
+      if (m.method==='die') return process.exit(1);
+      parentPort.postMessage({id:m.id,result:{epoch:'e',version:1}});
+    });`,
+  );
+  const told: string[] = [];
+  const bridge = new ServiceBridge(file, undefined, [10, 20]);
+  bridge.on('failure', () => told.push('failure'));
+  bridge.on('restarted', () => told.push('restarted'));
+  try {
+    await bridge.call('snapshot');
+    assert.deepEqual(told, []);
+    const recovered = once(bridge, 'snapshot');
+    await assert.rejects(bridge.call('die'));
+    await recovered;
+    assert.deepEqual(told, ['failure', 'restarted']);
+  } finally {
+    await bridge.close();
+    await rm(dir, { recursive: true });
+  }
+});
+
 test('repeated startup failures stop after the bounded restart budget; close cancels recovery', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'office-recovery-'));
   const file = path.join(dir, 'worker.cjs');

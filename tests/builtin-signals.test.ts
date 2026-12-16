@@ -484,6 +484,33 @@ test('The desktop reports confirmed dialogs once per change, by office session, 
   assert.deepEqual(await dialogs.look(), []);
   assert.deepEqual(looked, []);
   assert.equal(reports.length, 2);
+  // The collector started again (it has none of it): the same list is sent again, once.
+  dialogs.forget();
+  assert.deepEqual(await dialogs.look(), []);
+  assert.deepEqual(await dialogs.look(), []);
+  assert.deepEqual(reports, [open, [], []]);
+  // Forgotten while a report is under way: that report does not count, the next look sends again.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const slow = new LiveDialogs({
+    sessions: async () => [],
+    signals: async () => null,
+    adapters: () => [],
+    conversation: async () => null,
+    report: async (list) => {
+      reports.push(list);
+      if (reports.length === 4) await held;
+    },
+  });
+  slow.forget();
+  const first = slow.look();
+  await new Promise((r) => setImmediate(r));
+  slow.forget();
+  release();
+  await first;
+  await slow.look();
+  await slow.look();
+  assert.equal(reports.length, 5, 'sent again after the forget, then quiet');
 });
 
 test('The end-session dialog and the tooltips show the hooks by name, from any argv', () => {

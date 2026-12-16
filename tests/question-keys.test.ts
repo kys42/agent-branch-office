@@ -656,6 +656,8 @@ interface Options {
   onResult?: () => void;
   /** Called on every read of the transcript's end (counts them). */
   onTail?: () => void;
+  /** Other calls of the question's reply, still open (they wait behind it). */
+  also?: Use[];
 }
 
 /** A signal line as the hook command writes it (measured order of the pairs). */
@@ -746,7 +748,7 @@ async function harness(form: Form348, input: { questions: Question[] }, options:
       (options.onTail?.(), true) &&
       jsonl([
         promptRecord('please'),
-        usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input }]),
+        usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input }, ...(options.also ?? [])]),
         ...((form.closed && !options.noResult && (lateReads += 1) > (options.lateResult ?? 0)) ||
         (options.closeAfter !== undefined && form.keys.length >= options.closeAfter)
           ? [resultRecord('toolu_q', recorded())]
@@ -1860,6 +1862,45 @@ test('#537: a busy session whose hooks and screen agree on four questions gets i
     assert.deepEqual(plain.keys, []);
   } finally {
     await t.done();
+  }
+});
+
+test('#537: the confirmed question is the request, not the live record’s guess of the latest call', async () => {
+  // A question and a command in one reply; the record waits (for permission: its guess is the
+  // command, the latest call still open). The hooks and the screen say the question is open.
+  const bash = { id: 'toolu_bash', name: 'Bash', input: { command: 'ls' } };
+  const form = new Form348(ONE.questions);
+  const h = await harness(form, ONE, { host: 'builtin', hooks: askHooks, also: [bash] });
+  try {
+    const records = [
+      promptRecord('please'),
+      usesRecord([{ id: 'toolu_q', name: 'AskUserQuestion', input: ONE }, bash]),
+    ];
+    const signals = askHooks(form)
+      .map((l) => `${l}\n`)
+      .join('');
+    const o = await throughOffice(h.target, records, signals, 'permission prompt');
+    // The guess alone: the command's card, which the question on screen never matches.
+    assert.equal(o.asked.guess?.callId, 'toolu_bash');
+    const wrong = await inspectPrompt(claudeCodePrompts, o.asked.guess!, h.target, 'on');
+    assert.equal(wrong.status === 'unavailable' && wrong.reason, 'mismatch');
+    // Confirmed: the question's card, and the answer passes answers' own same-call check.
+    const asked = o.asked.after!;
+    assert.equal(asked.callId, 'toolu_q');
+    assert.equal(asked.request.kind, 'question');
+    assert.equal(o.state.after, 'attention');
+    const view = await inspectPrompt(claudeCodePrompts, asked, h.target, 'on');
+    assert.equal(view.status === 'ready' && view.callId, 'toolu_q');
+    const result = await answerRequest(claudeCodePrompts, asked, h.target, {
+      eventId: asked.id,
+      kind: 'question',
+      callId: 'toolu_q',
+      answers: [{ options: [1] }],
+    });
+    assert.match(message(result), /에서 답했어요/);
+    assert.deepEqual(typedKeys(form), ['2']);
+  } finally {
+    await h.done();
   }
 });
 

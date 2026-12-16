@@ -3827,6 +3827,9 @@ function setupIPC() {
     },
     report: (list) => bridge.call('confirmedDialogs', [list]),
   });
+  // A collector that failed or started again has none of it: the next look tells it again.
+  bridge.on('failure', () => liveDialogs.forget());
+  bridge.on('restarted', () => liveDialogs.forget());
   const dialogTimer = setInterval(() => void liveDialogs.look().catch(() => undefined), 1500);
   dialogTimer.unref();
   app.once('before-quit', () => clearInterval(dialogTimer));
