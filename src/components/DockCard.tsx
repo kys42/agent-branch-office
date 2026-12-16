@@ -146,8 +146,11 @@ export function DockCard() {
     // A press on a text box asks for the keyboard: after another app was used (the card kept
     // open, or a jump to the terminal) the caret would blink while keys go to that app.
     const press = (e: PointerEvent) => {
+      // The card menu's button too: it opens on a search box to type into.
       const field =
-        e.target instanceof Element ? e.target.closest('input, textarea, [contenteditable]') : null;
+        e.target instanceof Element
+          ? e.target.closest('input, textarea, [contenteditable], .card-menu > button')
+          : null;
       if (field) void api.card?.('focus');
     };
     // The pointer on the card: a press may follow, so the desktop app keeps ready to take the keys

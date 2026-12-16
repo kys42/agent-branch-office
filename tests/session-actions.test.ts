@@ -253,6 +253,23 @@ test('agent and place decide fork, wake, the folder shell and a handoff under wa
   );
 });
 
+test("agy's running conversation hands out no resume command; a changing window waits", () => {
+  const agy = make('g', { provider: 'antigravity', nativeId: 'abc' });
+  assert.equal(
+    find(facts({ session: agy, resume: 'jump' }), 'copy-resume')?.off,
+    ko.sessionActions.off.running,
+  );
+  assert.equal(
+    find(facts({ session: agy, resume: 'sheet', target: null }), 'copy-resume')?.off,
+    undefined,
+  );
+  const busy = facts({
+    offers: { ...facts().offers, card: { pin: 'off', position: true, busy: true } },
+  });
+  for (const id of ['card-position', 'card-pin', 'card-window'])
+    assert.equal(find(busy, id)?.off, ko.sessionActions.off.windowBusy, id);
+});
+
 test('a desk offers its terminal only where the desktop app can bring one forward', () => {
   assert.equal(canJumpTo(terminal(), { jump: true }), true);
   assert.equal(canJumpTo(terminal({ canFocus: false }), { jump: true }), false);

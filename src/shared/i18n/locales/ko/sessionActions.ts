@@ -22,6 +22,8 @@ export const sessionActions: Messages['sessionActions'] = {
   endHint: '내장 터미널에서 도는 이 에이전트를 끝내요. 끝내기 전에 한 번 더 물어요.',
   endMissing: '이 대화가 도는 내장 터미널을 찾지 못했어요. 터미널 관리 창에서 끝내 주세요.',
   off: {
+    running: '이미 실행 중이에요 · 터미널로 이동해 주세요',
+    windowBusy: '카드 창을 바꾸는 중이에요',
     remote: '다른 사무실의 동료라 여기서는 할 수 없어요',
     readOnly: 'Antigravity 앱·IDE 대화라 읽기만 할 수 있어요',
     privacy: '화면을 가린 동안은 쓸 수 없어요',

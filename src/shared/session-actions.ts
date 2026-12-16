@@ -3,7 +3,12 @@ import type { Session, TerminalTarget } from './types';
 import type { CardTab } from './card-handoff';
 import { cardOwnWindow, cardWindowToggle, nextCardPin, type CardPin } from './card-windows';
 import type { RenameBlock } from './session-rename';
-import { antigravityReadOnly, forksConversation, runsInTerminal } from './antigravity';
+import {
+  antigravityReadOnly,
+  copiesWhileRunning,
+  forksConversation,
+  runsInTerminal,
+} from './antigravity';
 import { paletteNorm } from './palette';
 import { focusLocation, focusName } from './terminal-target';
 import { projectVeilIds, veilToggle, type OfficeModel } from './office-model';
@@ -198,7 +203,7 @@ export interface SessionActionFacts {
     /** Zone rules can be edited from here. */
     zones?: boolean;
     /** The card window's own buttons: its pin now, and whether its position is remembered. */
-    card?: { pin: CardPin; positionRemembered?: boolean; position?: boolean };
+    card?: { pin: CardPin; positionRemembered?: boolean; position?: boolean; busy?: boolean };
     /** The built-in terminal can end the agent it runs (main asks first). */
     end?: boolean;
     /** A remote office's Codex conversation can be woken there (`remoteWakes`). */
@@ -405,7 +410,11 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
       group: 'copy',
       label: t.inspector.copyResume,
       keywords: k.copy,
-      off: f.demo ? off.demo : s.remote && off.remote,
+      off: f.demo
+        ? off.demo
+        : s.remote
+          ? off.remote
+          : !copiesWhileRunning(s) && f.target?.canFocus && off.running,
     });
   if (s.cwd)
     add({
@@ -428,6 +437,7 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
         label: p.rememberPosition,
         on: !!card.positionRemembered,
         keywords: k.window,
+        off: card.busy && off.windowBusy,
       });
     if (!own)
       add({
@@ -436,6 +446,7 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
         label: p.pinLabel(p.pinStates[card.pin], p.pinStates[nextCardPin(card.pin)]),
         on: card.pin !== 'off',
         keywords: k.window,
+        off: card.busy && off.windowBusy,
       });
     add({
       id: 'card-window',
@@ -443,6 +454,7 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
       label: p.windowLabel(p.pinStates[card.pin], p.pinStates[cardWindowToggle(card.pin)]),
       on: own,
       keywords: k.window,
+      off: card.busy && off.windowBusy,
     });
   }
 

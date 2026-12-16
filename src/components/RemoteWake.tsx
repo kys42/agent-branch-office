@@ -70,6 +70,7 @@ export function RemoteWake({
               <button
                 className="card-action"
                 data-solid
+                data-remote-wake-host
                 key={host}
                 disabled={busy}
                 onClick={() => void act(host)}

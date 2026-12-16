@@ -59,3 +59,9 @@ export const takesManyLines = (s: { provider: string }) => s.provider !== 'antig
 
 /** Whether a conversation can be forked from the office: agy has no fork (desktop/launch/agents.ts). */
 export const forksConversation = (s: { provider: string }) => s.provider !== 'antigravity';
+
+/**
+ * Whether its resume command can be copied while the conversation already runs: agy refuses to
+ * hand one out then (a second copy would start; desktop `resume`).
+ */
+export const copiesWhileRunning = (s: { provider: string }) => s.provider !== 'antigravity';

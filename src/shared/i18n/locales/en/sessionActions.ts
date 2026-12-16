@@ -23,6 +23,8 @@ export const sessionActions = {
     "Couldn't tell which built-in terminal this conversation runs in. End it from the terminal manager.",
   /** Why an action is off, under it. */
   off: {
+    running: 'Already running: go to its terminal instead',
+    windowBusy: 'The card window is changing',
     remote: "A remote office's teammate: not from here",
     readOnly: 'An Antigravity app or IDE conversation: read only',
     privacy: 'Not while screen content is hidden',

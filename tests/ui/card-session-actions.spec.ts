@@ -200,8 +200,9 @@ test('The menu works from the keyboard and Esc gives the keys back to the chat b
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(aside.locator('.card-composer textarea')).toBeFocused();
-  // Esc closed only the menu, never the card.
-  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual([]);
+  // Pressing its button asked for the keyboard (on a Mac another app may hold it); Esc closed
+  // only the menu, never the card.
+  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual(['focus']);
   // Pinning from the menu, then the tab items switch the card's tab.
   const again = await openMenu(page);
   await again.getByRole('menuitem', { name: '사무실에 고정' }).click();

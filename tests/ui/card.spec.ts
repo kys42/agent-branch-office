@@ -390,13 +390,17 @@ test('The card menu holds the rest, and works from the keyboard', async ({ page 
   await expect(menu).toHaveCount(0);
   // The keys go back to the chat box.
   await expect(aside.locator('.card-composer textarea')).toBeFocused();
-  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual([]);
+  // Pressing the menu's button asked for the keyboard (its search is typed into); Esc closed
+  // nothing else.
+  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual(['focus']);
   // Then Esc leaves the chat box as in any field, and the next one is for the card.
   await page.keyboard.press('Escape');
   await expect(aside.locator('.card-composer textarea')).not.toBeFocused();
-  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual([]);
+  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual(['focus']);
   await page.keyboard.press('Escape');
-  await expect.poll(() => page.evaluate(() => (window as any).cardCalls)).toEqual(['close']);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).cardCalls))
+    .toEqual(['focus', 'close']);
   await expect(aside.getByRole('button', { name: '인수인계 꾸리기' })).toHaveCount(0);
 });
 
@@ -536,8 +540,13 @@ test('Pressing the header moves the card; its buttons do not', async ({ page }) 
   await expect
     .poll(() => page.evaluate(() => (window as any).cardCalls))
     .toEqual(['drag-start', 'drag-end']);
+  // The menu's button does not move it (it asks for the keyboard: its search is typed into).
   await head.getByRole('button', { name: '카드 메뉴', exact: true }).click();
-  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual(['drag-start', 'drag-end']);
+  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual([
+    'drag-start',
+    'drag-end',
+    'focus',
+  ]);
 });
 
 test('Details read as grouped rows', async ({ page }) => {

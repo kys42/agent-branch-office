@@ -1087,6 +1087,7 @@ export function Inspector({
             pin: cardPin,
             position: !!onPositionRemember,
             positionRemembered,
+            busy: windowBusy,
           }
         : undefined,
       end: !!api.builtinTerminals && !demo,
@@ -1122,11 +1123,20 @@ export function Inspector({
     switch (id) {
       case 'resume':
         return void resume();
-      case 'wake':
-        // The card's own wake button: it asks where, beside the other card actions.
-        return panelRef.current
-          ?.querySelector<HTMLButtonElement>('.card-actions [data-remote-wake]')
-          ?.click();
+      case 'wake': {
+        // The card's own wake button, which asks where beside the other card actions: picking
+        // bubbles stops so they show; choices already open take the keys instead.
+        setRange(null);
+        requestAnimationFrame(() => {
+          const actionsRow = panelRef.current?.querySelector('.card-actions');
+          const start = actionsRow?.querySelector<HTMLButtonElement>('[data-remote-wake]');
+          if (start) return start.click();
+          const host = actionsRow?.querySelector<HTMLButtonElement>('[data-remote-wake-host]');
+          host?.scrollIntoView({ block: 'nearest' });
+          host?.focus();
+        });
+        return;
+      }
       case 'shell':
         return void openMiniShell({ id: s.id, cwd: s.cwd! }).catch(fail);
       case 'jump':
@@ -1182,11 +1192,14 @@ export function Inspector({
       case 'copy-path':
         return void copy(s.cwd ?? '');
       case 'card-position':
-        return onPositionRemember?.(!positionRemembered);
+        if (!windowBusy) onPositionRemember?.(!positionRemembered);
+        return;
       case 'card-pin':
-        return changeCardPin(nextCardPin(cardPin));
+        if (!windowBusy) changeCardPin(nextCardPin(cardPin));
+        return;
       case 'card-window':
-        return changeCardPin(cardWindowToggle(cardPin));
+        if (!windowBusy) changeCardPin(cardWindowToggle(cardPin));
+        return;
       case 'end':
         return void endTerminal();
     }
