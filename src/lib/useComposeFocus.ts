@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { composeCaret, composeFocusStep, composeKeyActs } from '../shared/compose-focus';
 
 /** The card's chat box when it can take the caret: there, enabled and shown. */
@@ -20,7 +20,10 @@ export function useComposeFocus(
   done.current = onDone;
   const finder = useRef(find);
   finder.current = find;
-  useEffect(() => {
+  // A layout effect: an ask that ends with the card's target (another colleague opened) stops
+  // within that very commit, before the observer sees the next colleague's box (a passive
+  // effect's cleanup comes only after it).
+  useLayoutEffect(() => {
     if (ask === null || ask === undefined) return;
     const started = Date.now();
     let taken = false;

@@ -287,6 +287,32 @@ test('A card opened to write keeps the caret in its chat box when its window get
   expect(await focused(page)).toBe('aside.inspector.inspector-card');
 });
 
+test('A card already open, chosen for another colleague from the quick switch, puts the caret in the new chat box', async ({
+  page,
+}) => {
+  const aside = await card(page);
+  await expect(aside.locator('.card-composer textarea')).not.toBeFocused();
+  // The preview reused (#466): the same window, another colleague, an ask to write.
+  await page.evaluate(() => (window as any).cardListener({ id: 'demo:1', compose: true }));
+  await expect(aside.locator('.card-head h2')).not.toContainText('코코');
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  await page.waitForTimeout(300);
+  expect(await focused(page)).toBe('composer');
+});
+
+test('Another colleague opened in the card before it settled does not get the caret', async ({
+  page,
+}) => {
+  const aside = await card(page, { compose: true });
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  // Opened normally (no ask to write) while the quick switch's ask still settles.
+  await page.evaluate(() => (window as any).cardListener({ id: 'demo:1' }));
+  await expect(aside.locator('.card-head h2')).not.toContainText('코코');
+  await expect(aside.locator('.card-composer textarea')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await focused(page)).toBe('aside.inspector.inspector-card');
+});
+
 test('A card opened to write lets the person move the caret elsewhere', async ({ page }) => {
   const aside = await card(page, { compose: true });
   const box = aside.locator('.card-composer textarea');
