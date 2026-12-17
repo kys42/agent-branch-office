@@ -3,7 +3,7 @@ import { readAppHealth } from './app-health.js';
 import { privacyPane } from '../src/shared/app-health.js';
 import { TmuxResume, cliVersion, defaultResumeDeps } from './tmux-resume.js';
 import { LaunchCore, launchResult, type LaunchTarget } from './launch/core.js';
-import { claudeDirFor, claudeExtraDirs } from '../src/shared/claude-dirs.js';
+import { claudeDirFor, claudeExtraDirs, sameOrInside } from '../src/shared/claude-dirs.js';
 import {
   builtinDestination,
   copyDestination,
@@ -692,19 +692,25 @@ function buildTray(prefs = delivery.latest?.preferences) {
   );
 }
 const delivery = new SnapshotDelivery();
+const defaultClaudeDir = () => process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude');
 /** The extra Claude config folders in the settings (src/shared/claude-dirs.ts). */
-const extraClaudeDirs = () =>
-  claudeExtraDirs(
-    delivery.latest?.preferences,
-    process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
-  );
-/** A conversation of an extra Claude folder runs in that folder (`LaunchTarget.home`). */
+const extraClaudeDirs = () => claudeExtraDirs(delivery.latest?.preferences, defaultClaudeDir());
+/**
+ * A conversation of an extra Claude folder runs in that folder (`LaunchTarget.home`). One whose
+ * record is in neither the default folder nor one read now (a folder taken out of the settings)
+ * is refused, never started in the default folder, where it is not.
+ */
 const inClaudeDir = (
   provider: string,
   from: Partial<Pick<Session, 'sourcePath'>> | undefined,
 ): { home?: string } => {
-  const dir = provider === 'claude' ? claudeDirFor(extraClaudeDirs(), from?.sourcePath) : undefined;
-  return dir ? { home: dir } : {};
+  if (provider !== 'claude') return {};
+  const dir = claudeDirFor(extraClaudeDirs(), from?.sourcePath);
+  if (dir) return { home: dir };
+  const file = from?.sourcePath;
+  if (file && path.isAbsolute(file) && !sameOrInside(file, defaultClaudeDir()))
+    throw new Error(m().claudeDirs.notRead);
+  return {};
 };
 /** A resumed or forked conversation keeps its folder; a new one starts in the default. */
 const withClaudeDir = (t: LaunchTarget): LaunchTarget =>

@@ -9,6 +9,7 @@ import { isSupportFolder, setClaudeExtraRoots } from '../server/adapters/working
 import { claudeDirFor, claudeExtraDirs, normalizeDir } from '../src/shared/claude-dirs.js';
 import { builtinEnv, tmuxSession } from '../desktop/launch/destinations.js';
 import { shellCommand } from '../desktop/orca-launch.js';
+import { attachCommand } from '../desktop/terminals.js';
 import type { LaunchTarget } from '../desktop/launch/core.js';
 
 /*
@@ -234,5 +235,39 @@ test('A launch in an extra folder sets CLAUDE_CONFIG_DIR at every destination', 
   assert.match(
     shellCommand({ provider: 'claude', nativeId: target.nativeId!, home: target.home }, env),
     /CLAUDE_CONFIG_DIR=\/data\/claude-work/,
+  );
+});
+
+test('One unreadable folder never keeps the others from being read', async () => {
+  await withoutClaudeEnv(async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), 'office-claude-dirs-broken-'));
+    // No default folder; the first extra one's `projects` is a file, the second is fine.
+    const broken = path.join(temp, 'broken');
+    const good = path.join(temp, 'good');
+    await mkdir(broken);
+    await writeFile(path.join(broken, 'projects'), 'not a folder');
+    await mkdir(path.join(good, 'projects', PROJECT), { recursive: true });
+    const B = 'bbbbbbbb-2222-4222-8222-222222222222';
+    await writeFile(path.join(good, 'projects', PROJECT, `${B}.jsonl`), transcript(B, 'good'));
+    const service = new OfficeService(path.join(temp, 'data'), temp);
+    try {
+      service.store.preferences({ enabledProviders: ['claude'], claudeExtraDirs: [broken, good] });
+      const snapshot = await service.refresh();
+      assert.deepEqual(
+        snapshot.sessions.map((s) => s.id),
+        [`claude:${B}`],
+      );
+    } finally {
+      service.stop();
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+});
+
+test('A background job of an extra folder is attached in that folder', () => {
+  assert.equal(attachCommand('abcd1234'), 'claude attach abcd1234');
+  assert.equal(
+    attachCommand('abcd1234', "/data/it's"),
+    `CLAUDE_CONFIG_DIR='/data/it'\\''s' claude attach abcd1234`,
   );
 });

@@ -11,6 +11,7 @@ import { launchSpecSchema } from '../../src/shared/remote-launch.js';
 import { resumeDirectory } from './wake.js';
 import { launchDirectory, nativePeerLauncher, type PeerLauncher } from './launcher.js';
 import { TargetProbes } from './target-probes.js';
+import { claudeExtraDirs } from '../../src/shared/claude-dirs.js';
 
 const inputSchema = z
   .object({
@@ -54,7 +55,14 @@ export class PeerCommands {
     private dir: string,
     private store: OfficeStore,
     private config: () => ExportConfig,
-    private sender = nativePeerSender(() => config().profileDir),
+    private sender = nativePeerSender(
+      () => config().profileDir,
+      // This computer's extra Claude folders, from its settings: their terminals are found too.
+      () =>
+        claudeExtraDirs(store.preferences(), process.env.CLAUDE_CONFIG_DIR).map((dir) =>
+          path.join(dir, 'sessions'),
+        ),
+    ),
     private launcher: PeerLauncher = nativePeerLauncher(),
   ) {
     this.probes = new TargetProbes(sender);

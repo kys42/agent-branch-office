@@ -7,25 +7,19 @@ export interface SourceFile {
   mtime: number;
   size: number;
 }
-/** Folders and files already found, shared by the discoveries of one provider's roots. */
-export interface DiscoverySeen {
-  directories: Set<string>;
-  files: Set<string>;
-}
 /**
- * Follow relocated session folders without revisiting aliases or directory cycles. `seen`:
- * shared with the discoveries of the provider's other roots (Claude profiles), so a folder or
- * file reached through two of them (a linked `projects` folder) is found once, by the first.
+ * Follow relocated session folders without revisiting aliases or directory cycles. `seenFiles`:
+ * shared with the discoveries of the provider's other roots, so a file reached through two of
+ * them (a linked folder) is found once, by the first.
  */
 export async function discover(
   root: string,
   depth = 5,
   onError?: () => void,
-  seen?: DiscoverySeen,
+  seenFiles = new Set<string>(),
 ): Promise<SourceFile[]> {
   const result: SourceFile[] = [];
-  const seenDirectories = seen?.directories ?? new Set<string>();
-  const seenFiles = seen?.files ?? new Set<string>();
+  const seenDirectories = new Set<string>();
   const excluded = new Set([
     'node_modules',
     '.git',

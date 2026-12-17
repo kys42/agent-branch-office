@@ -3,6 +3,7 @@ import type { SnapshotMessage } from '../shared/snapshot-patch';
 import { parseArtifact } from '../shared/office';
 import { m } from '../shared/i18n';
 import { agyResumeCommand } from '../shared/antigravity';
+import { claudeDirFor, claudeExtraDirs } from '../shared/claude-dirs';
 import { webLink } from '../shared/links';
 import { isPageHidden, onPageVisibility } from './visibility';
 declare global {
@@ -113,9 +114,11 @@ export const api: OfficeAPI = window.office ?? {
       if (!command) throw new Error(m().launch.antigravityApp);
       return command;
     }
-    return s.provider === 'claude'
-      ? `claude --resume '${String(s.nativeId).replace(/'/g, "'\\''")}'`
-      : s.nativeId;
+    if (s.provider !== 'claude') return s.nativeId;
+    const quote = (word: string) => `'${word.replace(/'/g, "'\\''")}'`;
+    // A conversation of an extra Claude folder resumes in that folder.
+    const dir = claudeDirFor(claudeExtraDirs((await rpc('snapshot')).preferences), s.sourcePath);
+    return `${dir ? `CLAUDE_CONFIG_DIR=${quote(dir)} ` : ''}claude --resume ${quote(String(s.nativeId))}`;
   },
   exportFile: async (name, content) => {
     const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));

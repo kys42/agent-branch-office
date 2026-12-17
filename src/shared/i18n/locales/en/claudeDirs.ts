@@ -10,4 +10,6 @@ export const claudeDirs = {
   invalid: 'Enter an absolute folder path.',
   overlap: 'That is the default Claude folder, inside it, or already listed.',
   full: (max: number) => `Up to ${max} folders.`,
+  notRead:
+    'This conversation is in a Claude folder no longer read. Add it again under Settings › Connections to continue it.',
 };

@@ -57,6 +57,11 @@ export interface ClaudeProcess {
    * daemon in a pty of its own, with no terminal of ours. A window shows it while attached.
    */
   kind?: 'interactive' | 'bg';
+  /**
+   * The Claude config folder of a record found in an extra folder (src/shared/claude-dirs.ts),
+   * not the default one: what `claude attach` needs to find its job. Absent for the default.
+   */
+  configDir?: string;
   /** A background session's short id (the first 8 characters of its session id). */
   jobId?: string;
   /**
@@ -184,7 +189,7 @@ export async function readClaudeProcesses(
 ): Promise<ClaudeProcess[]> {
   const found: ClaudeProcess[] = [];
   const pids = new Set<string>();
-  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
+  for (const [index, dir] of (typeof dirs === 'string' ? [dirs] : dirs).entries()) {
     const files = await readdir(dir).catch(() => [] as string[]);
     const records = await Promise.all(
       files
@@ -199,7 +204,7 @@ export async function readClaudeProcesses(
     for (const r of records)
       if (r && !pids.has(`${r.pid}:${r.procStart}`)) {
         pids.add(`${r.pid}:${r.procStart}`);
-        found.push(r);
+        found.push(index ? { ...r, configDir: path.dirname(dir) } : r);
       }
   }
   return found;
@@ -216,7 +221,7 @@ export async function readClaudeProcessesCached(
   const present = new Set<string>();
   const found: ClaudeProcess[] = [];
   const pids = new Set<string>();
-  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
+  for (const [index, dir] of (typeof dirs === 'string' ? [dirs] : dirs).entries()) {
     const files = (await readdir(dir).catch(() => [] as string[]))
       .filter((name) => /^\d+\.json$/.test(name))
       .slice(0, 1000);
@@ -241,7 +246,7 @@ export async function readClaudeProcessesCached(
     for (const r of records)
       if (r && !pids.has(`${r.pid}:${r.procStart}`)) {
         pids.add(`${r.pid}:${r.procStart}`);
-        found.push(r);
+        found.push(index ? { ...r, configDir: path.dirname(dir) } : r);
       }
   }
   for (const file of cache.keys()) if (!present.has(file)) cache.delete(file);

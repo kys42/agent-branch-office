@@ -21,9 +21,13 @@ export interface PeerSender {
   target(session: Session): Promise<TerminalTarget | null>;
   send(session: Session, text: string, authorized: () => void): Promise<void>;
 }
-export function nativePeerSender(profileDir: () => string | undefined): PeerSender {
+export function nativePeerSender(
+  profileDir: () => string | undefined,
+  /** The extra Claude folders' process-record folders (src/shared/claude-dirs.ts). */
+  claudeSessionsDirs: () => readonly string[] = () => [],
+): PeerSender {
   let profile: string | undefined;
-  let deps = { ...defaultTerminalDeps() };
+  let deps = { ...defaultTerminalDeps(), extraSessionsDirs: claudeSessionsDirs };
   function localTerminalDeps() {
     const current = profileDir();
     if (profile !== current) {
@@ -31,6 +35,7 @@ export function nativePeerSender(profileDir: () => string | undefined): PeerSend
       deps = {
         ...defaultTerminalDeps(),
         builtin: current ? new TermBuiltin({ dataDir: current }) : undefined,
+        extraSessionsDirs: claudeSessionsDirs,
       };
     }
     return deps;

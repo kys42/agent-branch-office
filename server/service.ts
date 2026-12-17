@@ -24,7 +24,7 @@ import { OfficeStore, defaultDataDir } from './store.js';
 import { BriefManager } from './brief/manager.js';
 import { internalRunDirs, isInternalRun } from './internal-runs.js';
 import { BRIEF_ENGINES, BRIEF_SECTIONS } from '../src/shared/brief.js';
-import { discover, type DiscoverySeen, type SourceFile } from './adapters/files.js';
+import { discover, type SourceFile } from './adapters/files.js';
 import { setClaudeExtraRoots } from './adapters/working-location.js';
 import {
   CLAUDE_EXTRA_DIRS_MAX,
@@ -1377,10 +1377,12 @@ export class OfficeService extends EventEmitter {
         };
       // An agent-team member sits with its lead, found again on every pass: the team config
       // and the lead's transcript can appear after the member's.
-      if (s.relation?.team) {
-        const extra = claudeDirFor(this.claudeDirs, file.path);
+      const extra = claudeDirFor(this.claudeDirs, file.path);
+      // An extra folder's file says where it is in its revision: a moved folder's sessions are
+      // written again with their new path. The default folder's stay as before.
+      if (extra) s = { ...s, revision: hash(`${s.revision}:${file.path}`) };
+      if (s.relation?.team)
         s = await claudeTeammateLink(s, extra ? path.join(extra, 'projects') : this.roots.claude);
-      }
     }
     // The app's own summarizer runs (#462) are never colleagues, whatever the provider wrote.
     if (isInternalRun(s.cwd, this.internalDirs)) return null;
@@ -1400,21 +1402,25 @@ export class OfficeService extends EventEmitter {
     for (const root of this.sourceRoots(provider)) this.windows.prune(keep, root);
   }
   /**
-   * The source files under these roots, newest first. One set of visited folders and files
-   * across them: a folder linked into two roots is read once. The first root failing fails the
-   * provider, as with one root; another only itself (the pass is then incomplete).
+   * The source files under these roots, newest first; a file reached through two of them (a
+   * linked folder) is found once, by the first. A root that cannot be read leaves the pass
+   * incomplete; only every root failing fails the provider, as with one root.
    */
   private async discoverIn(roots: string[], depth: number, incomplete: () => void) {
     if (roots.length === 1) return discover(roots[0], depth, incomplete);
-    const seen: DiscoverySeen = { directories: new Set(), files: new Set() };
+    const seenFiles = new Set<string>();
     const all: SourceFile[] = [];
-    for (const [i, root] of roots.entries())
+    let failed: unknown;
+    let failures = 0;
+    for (const root of roots)
       try {
-        for (const f of await discover(root, depth, incomplete, seen)) all.push(f);
+        for (const f of await discover(root, depth, incomplete, seenFiles)) all.push(f);
       } catch (e) {
-        if (i === 0) throw e;
+        failed ??= e;
+        failures++;
         incomplete();
       }
+    if (failures === roots.length) throw failed;
     return all.sort((a, b) => b.mtime - a.mtime);
   }
   /** Session titles from every found Claude root's indexes (session ids are unique UUIDs). */
