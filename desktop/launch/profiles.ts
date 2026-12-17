@@ -79,8 +79,9 @@ export function profileShellPrefix(
 ): string {
   if (!profile) return 'claude';
   const command = profile.command?.trim();
-  if (command && CLAUDE_PROFILE_COMMAND.test(command)) return quote(command);
-  return `CLAUDE_CONFIG_DIR=${quote(profile.root)} claude`;
+  // The folder is set for a launcher too, as every launch destination does (`profileLaunch`).
+  const program = command && CLAUDE_PROFILE_COMMAND.test(command) ? quote(command) : 'claude';
+  return `CLAUDE_CONFIG_DIR=${quote(profile.root)} ${program}`;
 }
 
 /** The target's profile fields (`home`, `executable`): none for the default folder. */

@@ -813,7 +813,8 @@ export interface Handoff {
   createdAt: number;
 }
 /** Who a session is natively: enough for the desktop app to find its terminal. */
-export type SessionIdentity = Pick<Session, 'id' | 'provider' | 'nativeId' | 'sourcePath'>;
+export type SessionIdentity = Pick<Session, 'id' | 'provider' | 'nativeId' | 'sourcePath'> &
+  Partial<Pick<Session, 'profile'>>;
 export type SessionPatch = Partial<
   Pick<Session, 'alias' | 'notes' | 'pinned' | 'archived' | 'favorite' | 'completed'>
 >;

@@ -1589,13 +1589,20 @@ export class OfficeStore {
       .prepare(
         `SELECT id, json_extract(data,'$.provider') AS provider,
           json_extract(data,'$.project') AS project, json_extract(data,'$.nativeId') AS nativeId,
-          json_extract(data,'$.sourcePath') AS sourcePath
+          json_extract(data,'$.sourcePath') AS sourcePath, json_extract(data,'$.profile') AS profile
         FROM sessions WHERE id IN (SELECT value FROM json_each(?))`,
       )
       .all(JSON.stringify(ids)) as unknown as (SessionIdentity & { project: string })[];
     return rows
       .filter((r) => this.visible(r, prefs))
-      .map(({ id, provider, nativeId, sourcePath }) => ({ id, provider, nativeId, sourcePath }));
+      .map(({ id, provider, nativeId, sourcePath, profile }) => ({
+        id,
+        provider,
+        nativeId,
+        sourcePath,
+        // A Claude profile's session resumes in its own folder (src/shared/claude-profiles.ts).
+        ...(profile && { profile }),
+      }));
   }
   patch(id: string, patch: SessionPatch) {
     this.get(id);

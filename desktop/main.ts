@@ -3,7 +3,7 @@ import { readAppHealth } from './app-health.js';
 import { privacyPane } from '../src/shared/app-health.js';
 import { TmuxResume, cliVersion, defaultResumeDeps } from './tmux-resume.js';
 import { LaunchCore, launchResult, type LaunchTarget } from './launch/core.js';
-import { profileShellPrefix, withProfile } from './launch/profiles.js';
+import { launchProfile, profileShellPrefix, withProfile } from './launch/profiles.js';
 import { activeClaudeProfiles } from '../src/shared/claude-profiles.js';
 import {
   builtinDestination,
@@ -4323,10 +4323,12 @@ async function resume(s: Pick<Session, 'provider' | 'nativeId' | 'profile'>): Pr
   const refusal = agentRefusal({ kind: 'resume', ...s });
   // Claude as before, whatever its id (a subagent's too); OpenClaw its session id to look up.
   if (s.provider === 'claude') {
-    // A Claude profile's conversation resumes with its launcher (or in its folder).
-    const profile = s.profile
-      ? activeClaudeProfiles(delivery.latest?.preferences).find((p) => p.id === s.profile)
-      : undefined;
+    // A Claude profile's conversation resumes with its launcher in its folder; one whose
+    // profile is off or gone is refused with why, never sent to the default folder.
+    const profile = launchProfile(delivery.latest?.preferences, 'claude', {
+      provider: 'claude',
+      profile: s.profile,
+    });
     return {
       action: 'copy',
       text: `${profileShellPrefix(profile, shellQuote)} --resume ${shellQuote(s.nativeId)}`,

@@ -236,6 +236,37 @@ test('Sessions of two Claude folders are collected, each with its profile and it
       const ids = snapshot.sessions.map((s) => s.id);
       assert.equal(new Set(ids).size, ids.length);
       assert.equal(snapshot.sessions.find((s) => s.nativeId === C)?.profile, 'glm');
+      // The desktop's terminal lookup gets the profile with the identity.
+      const identities = new Map(
+        service.store.identities([`claude:${B}`, `claude:${A}`]).map((i) => [i.nativeId, i]),
+      );
+      assert.equal(identities.get(B)?.profile, 'h100');
+      assert.equal('profile' in identities.get(A)!, false);
+      // Turned off (scheduled passes too, before the next discovery): its sessions are never read
+      // again, so none of them comes back as the default folder's.
+      await service.call('preferences', [
+        {
+          claudeProfiles: [
+            { id: 'h100', label: 'H100', root: h100, enabled: false },
+            { id: 'glm', label: 'GLM', root: glm },
+          ],
+        },
+      ]);
+      await writeFile(
+        path.join(h100, 'projects', project, `${B}.jsonl`),
+        transcript(B, 'h100 again'),
+      );
+      await (service as unknown as { collect(s: boolean): Promise<unknown> }).collect(true);
+      snapshot = await service.refresh();
+      assert.equal(snapshot.sessions.find((s) => s.nativeId === B)?.profile, 'h100');
+      // Even a file the last pass (or the hot path) still holds is refused.
+      const file = path.join(h100, 'projects', project, `${B}.jsonl`);
+      const read = (
+        service as unknown as {
+          readSession(p: string, f: object, m: Map<string, never>): Promise<unknown>;
+        }
+      ).readSession('claude', { path: file, size: 1, mtime: now }, new Map());
+      assert.equal(await read, null);
       // The default folder can never be a profile of itself.
       await assert.rejects(
         service.call('preferences', [{ claudeProfiles: [{ id: 'd', label: 'D', root: claude }] }]),
@@ -399,7 +430,10 @@ test('A profile launch runs its launcher in its folder; without one, claude in i
     '/home/u/.claude',
   );
   // A copied resume command.
-  assert.equal(profileShellPrefix(prefs.claudeProfiles![0], quote), `'claude-h100'`);
+  assert.equal(
+    profileShellPrefix(prefs.claudeProfiles![0], quote),
+    `CLAUDE_CONFIG_DIR='/home/u/.claude-h100' 'claude-h100'`,
+  );
   assert.equal(
     profileShellPrefix({ root: '/home/u/.claude-local' }, quote),
     `CLAUDE_CONFIG_DIR='/home/u/.claude-local' claude`,

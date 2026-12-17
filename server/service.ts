@@ -638,8 +638,17 @@ export class OfficeService extends EventEmitter {
   private readonly home: string;
   /** Takes the settings' Claude profiles: what the next pass reads (`sourceRoots`). */
   private syncProfiles(prefs: Preferences) {
+    const before = this.profiles.map((p) => `${p.id}=${p.root}`).join('|');
     this.profiles = activeClaudeProfiles(prefs, this.claudeHome);
     setClaudeProfileRoots(this.profiles.map((p) => p.root));
+    // Another set of folders: what the last pass found under the old ones is looked for again,
+    // and nothing found under a folder no longer read is read again (`readSession` refuses it).
+    if (this.profiles.map((p) => `${p.id}=${p.root}`).join('|') !== before) {
+      this.scanDue.delete('claude');
+      this.activeFiles.delete('claude');
+      this.forgetHot('claude');
+      this.profileCounts = null;
+    }
   }
   /** Where a provider's sessions are found: Claude's default folder, then each profile's. */
   private sourceRoots(provider: Provider): string[] {
@@ -1314,6 +1323,13 @@ export class OfficeService extends EventEmitter {
     metadata: Map<string, CodexMeta>,
     earlier?: Map<string, Session['events']>,
   ): Promise<Session | null | 'error'> {
+    // A Claude file outside the folders read now (a profile just turned off or removed) is not
+    // read: it would come back as the default folder's.
+    if (
+      provider === 'claude' &&
+      !this.sourceRoots('claude').some((root) => sameOrInside(file.path, root))
+    )
+      return null;
     const stamp = `office-v15:${file.size}:${file.mtime}`;
     let cached = this.cache.get(file.path);
     if (!cached) {
