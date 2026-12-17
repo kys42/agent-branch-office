@@ -452,6 +452,11 @@ export interface Session {
   /** All observed transports for this native conversation, never a grouping key. */
   sourcePaths?: string[];
   provider: Provider;
+  /**
+   * Claude only: the Claude profile (an extra config folder, src/shared/claude-profiles.ts) the
+   * session was read from. Missing: the default Claude folder.
+   */
+  profile?: string;
   agentName?: string;
   actor?: SessionActor;
   origin?: SessionOrigin;
@@ -532,6 +537,8 @@ export interface Connector {
   count: number;
   lastSync: number | null;
   message: string;
+  /** Claude only: each active Claude profile's folder, found or not, and its sessions. */
+  profiles?: { id: string; state: 'connected' | 'missing'; count: number }[];
 }
 export interface Preferences {
   paused: boolean;
@@ -691,6 +698,13 @@ export interface Preferences {
    * process, timer, call or file.
    */
   sessionBrief?: import('./brief').SessionBriefSettings;
+  /**
+   * Extra Claude Code config folders read like the default one (src/shared/claude-profiles.ts).
+   * Missing or empty: only the default folder, as before.
+   */
+  claudeProfiles?: import('./claude-profiles').ClaudeProfile[];
+  /** A Claude profile's sessions show its badge (desks, cards, lists, palette). Missing: on. */
+  claudeProfileBadge?: boolean;
 }
 /** The groups a numbers pill (the pet's, the row's, tiny's) can count, in triage order. */
 export type PetTallyGroup = 'attention' | 'results' | 'working' | 'standby';
@@ -1188,6 +1202,8 @@ export interface OfficeAPI {
     command: import('./federation').FederationCommand,
   ) => Promise<import('./federation').FederationState>;
   quotas: () => Promise<ProviderQuota[]>;
+  /** Folders and launchers that look like Claude profiles (names only; nothing is added). */
+  claudeProfileCandidates?: () => Promise<import('./claude-profiles').ClaudeProfileCandidates>;
   sessionUsage: (
     period: import('./usage-period').UsagePeriod,
   ) => Promise<import('./usage-period').SessionUsageById>;

@@ -2007,3 +2007,171 @@ body.dock-mode .accent-swatch {
   color: var(--accent, var(--text));
   font-weight: 600;
 }
+/* Claude profiles: a profile's badge beside its sessions, and its settings section. */
+.profile-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-inline-start: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  background: var(--accent-soft);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.card-status .profile-badge {
+  margin-inline: 0 2px;
+}
+.profile-badge-lg {
+  margin: 0;
+  padding: 1px 6px;
+  font-size: calc(11px * var(--read-scale));
+  line-height: 18px;
+}
+.claude-profile-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.claude-profile.connector-card + .connector-card {
+  margin-top: 0;
+}
+.claude-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.claude-profile-head code {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.claude-profile-head .connection-state {
+  flex-shrink: 0;
+}
+.claude-profile-fields {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(140px, 2.5fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.claude-profile-fields label,
+.claude-profile-manual label {
+  display: grid;
+  gap: 4px;
+  font-size: calc(11px * var(--read-scale));
+  color: var(--text-3);
+}
+.claude-profile-fields input,
+.claude-profile-manual input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+  font-family: var(--font-mono);
+  font-size: calc(11.5px * var(--read-scale));
+  color: var(--text);
+}
+.claude-profile-fields input[aria-invalid='true'] {
+  border-color: var(--st-call);
+}
+.claude-profiles-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: calc(10.5px * var(--read-scale));
+  color: var(--text-4);
+}
+.claude-profiles-empty,
+.claude-profiles-note {
+  margin-top: 10px;
+  font-size: calc(11.5px * var(--read-scale));
+  color: var(--text-3);
+}
+.claude-profile-offers {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+}
+.claude-profile-offers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.claude-profile-offers-head b {
+  font-size: calc(12.5px * var(--read-scale));
+  font-weight: 600;
+}
+.claude-profile-offers small {
+  display: block;
+  margin-top: 2px;
+  font-size: calc(10.5px * var(--read-scale));
+  color: var(--text-4);
+}
+.claude-profile-offers p {
+  margin-top: 8px;
+  font-size: calc(11.5px * var(--read-scale));
+  color: var(--text-3);
+}
+.claude-profile-offer-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.claude-profile-offer-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.claude-profile-offer-list code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: calc(11px * var(--read-scale));
+  color: var(--text-2);
+}
+.claude-profile-offer-list em {
+  font-style: normal;
+  font-size: calc(10.5px * var(--read-scale));
+  color: var(--text-3);
+}
+.claude-profile-offer-list .profile-badge,
+.claude-profile-launchers code {
+  margin: 0;
+}
+.claude-profile-launchers code {
+  font-family: var(--font-mono);
+}
+.claude-profile-manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.claude-profile-manual label {
+  flex: 1;
+  min-width: 200px;
+}
+.claude-profile-manual p {
+  flex-basis: 100%;
+  font-size: calc(11px * var(--read-scale));
+  color: var(--st-call);
+}
+/* On a desk's dark nameplate the badge is light. */
+.desk-name .profile-badge {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.2);
+}

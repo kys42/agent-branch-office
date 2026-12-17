@@ -48,7 +48,13 @@ import type { StartContext } from './pipeline.js';
 /** tmux's own terms: the session a summon, fork or resume runs in. */
 export function tmuxSession(t: LaunchTarget): SavedSession {
   const provider = t.provider as SavedSession['provider'];
-  const base = { provider, cwd: t.cwd, skipPermissions: t.skipPermissions };
+  const base = {
+    provider,
+    cwd: t.cwd,
+    skipPermissions: t.skipPermissions,
+    ...(t.home && { home: t.home }),
+    ...(t.executable && { executable: t.executable }),
+  };
   if (t.kind === 'resume') return { ...base, nativeId: t.nativeId ?? '' };
   return {
     ...base,
@@ -77,6 +83,7 @@ export function orcaSession(t: LaunchTarget): OrcaLaunchSession {
     }),
     background: t.background,
     executable: t.executable,
+    ...(t.home && { home: t.home }),
   };
 }
 
@@ -302,7 +309,11 @@ export function builtinEnv(
   provider: LaunchTarget['provider'],
   id: string,
   signals?: string,
+  home?: string,
 ): Record<string, string> {
+  const name = agentLauncher(provider).home;
+  // A Claude profile's folder (`LaunchTarget.home`) instead of Agent Office's own.
+  if (home && name) base = { ...base, [name]: home };
   const env = builtinShellEnv(base, id);
   // Where the agent's own hooks tell what it shows (#513); an agent without them ignores it.
   if (signals) env[SIGNALS_ENV] = signals;
@@ -312,10 +323,9 @@ export function builtinEnv(
     '/usr/local/bin',
     base.PATH ?? '/usr/bin:/bin',
   ].join(path.delimiter);
-  const home = agentLauncher(provider).home;
-  if (home) {
-    const value = base[home];
-    if (!value) delete env[home];
+  if (name) {
+    const value = base[name];
+    if (!value) delete env[name];
     else if (!path.isAbsolute(value)) throw new Error(m().tmux.unsupported);
   }
   return env;
@@ -384,7 +394,7 @@ export function builtinPlan(
       id,
       argv,
       cwd: t.cwd,
-      env: builtinEnv(env, binary, t.provider, id, signals),
+      env: builtinEnv(env, binary, t.provider, id, signals, t.home),
       ...BUILTIN_SIZE,
       scrollback: BUILTIN_SCROLLBACK,
     },

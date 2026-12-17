@@ -10,6 +10,7 @@ import { tmuxArg, type TerminalHost } from './terminal-host.js';
 import type { DuplicateCheck, Provider, Session, TmuxResumeInfo } from '../src/shared/types.js';
 import {
   agentBin,
+  agentLauncher,
   agentWords,
   chooseSessionId,
   launchable,
@@ -50,6 +51,10 @@ export type SavedSession = Pick<Session, 'provider' | 'nativeId' | 'cwd'> & {
   initialMessage?: string;
   /** A new conversation's id, chosen before launch where the agent allows it. */
   sessionId?: string;
+  /** The agent's home for this launch: a Claude profile's folder (`LaunchTarget.home`). */
+  home?: string;
+  /** The program to run instead of the agent's CLI: a Claude profile's launcher (absolute). */
+  executable?: string;
 };
 /** A new conversation in a named slot (a summon or a fork), as opposed to a resume. */
 const inSlot = (s: Pick<SavedSession, 'fresh' | 'fork'>) => !!(s.fresh || s.fork);
@@ -165,6 +170,11 @@ export const defaultResumeDeps: ResumeDeps = {
 export type TmuxInspection = Awaited<ReturnType<TmuxResume['inspect']>>;
 export class TmuxResume {
   constructor(private deps: ResumeDeps = defaultResumeDeps) {}
+  /** The program a launch runs: a Claude profile's launcher (`executable`), else the agent's CLI. */
+  private async binaryOf(s: SavedSession): Promise<string> {
+    if (s.executable && path.isAbsolute(s.executable)) return s.executable;
+    return this.deps.binary(agentBin(s.provider));
+  }
   private describe(s: SavedSession) {
     if (
       !['darwin', 'linux'].includes(this.deps.platform) ||
@@ -351,7 +361,7 @@ export class TmuxResume {
         return { available: true, running: true, command: info.command, detail: current };
       if (!(await this.deps.directory(current.cwd)))
         return { available: false, reason: m().tmux.folderMissing, detail: current };
-      await this.deps.binary(agentBin(s.provider));
+      await this.binaryOf(s);
       return { available: true, command: info.command, detail: current };
     } catch (error) {
       return { available: false, reason: (error as Error).message };
@@ -366,7 +376,7 @@ export class TmuxResume {
     context: Pick<StartContext<TmuxInspection>, 'probe' | 'authorized'>,
   ): Promise<DestinationStart<TmuxResumeInfo>> {
     const current = context.probe.detail ?? (await this.inspect(s));
-    const binary = await this.deps.binary(agentBin(s.provider));
+    const binary = await this.binaryOf(s);
     // A new conversation's id where the agent takes one, recorded with the session so the
     // conversation still finds this session once the office knows it by that id.
     const sessionId = inSlot(s)
@@ -393,6 +403,9 @@ export class TmuxResume {
     delete env.TMUX;
     delete env.TMUX_PANE;
     delete env.CLAUDECODE;
+    // A Claude profile's folder instead of Agent Office's own (`SavedSession.home`).
+    const home = agentLauncher(s.provider).home;
+    if (s.home && home) env[home] = s.home;
     // The last moment before anything starts: a revoked permission keeps its own message.
     context.authorized?.();
     try {

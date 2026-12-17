@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef } from 'react';
+import { useContext, useEffect, useId, useRef } from 'react';
+import { ClaudeProfileContext } from './ProfileBadge';
+import { activeClaudeProfiles } from '../shared/claude-profiles';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -56,6 +58,8 @@ export function LaunchSheet({
   const s = t.launchSheet;
   const id = useId();
   const l = useLaunch(entry, { notify, close: onClose, onReturn });
+  // The Claude profiles a new Claude session can start in (src/shared/claude-profiles.ts).
+  const profiles = activeClaudeProfiles(useContext(ClaudeProfileContext));
   const { draft, busy } = l;
   const body = useRef<HTMLDivElement>(null);
   // A button that went away (a start finished, a result replaced the form) leaves focus on
@@ -199,6 +203,28 @@ export function LaunchSheet({
                   ))}
                 </div>
               </div>
+              {draft.provider === 'claude' && profiles.length > 0 && (
+                <div className="summon-field">
+                  <span id={`${id}-profile`}>{t.claudeProfiles.launchProfile}</span>
+                  <div role="group" aria-labelledby={`${id}-profile`} className="summon-provider">
+                    {[{ id: '', label: t.claudeProfiles.launchDefault }, ...profiles].map((p) => {
+                      const picked = (draft.profile ?? '') === p.id;
+                      return (
+                        <button
+                          type="button"
+                          key={p.id || 'default'}
+                          disabled={busy}
+                          aria-pressed={picked}
+                          onClick={() => l.edit({ profile: p.id || undefined })}
+                        >
+                          {p.label}
+                          {picked && <Check size={13} aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {l.projects.length > 1 && (
                 <label className="summon-field">
                   <span>{t.tmux.folder}</span>

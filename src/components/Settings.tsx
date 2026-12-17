@@ -11,6 +11,7 @@ import { MobileSettings } from './MobileSettings';
 import { FederationSettings } from './FederationSettings';
 import { AppHealth } from './AppHealth';
 import { BriefSettings } from './BriefSettings';
+import { ClaudeProfiles } from './ClaudeProfiles';
 import { BuiltinTerminals } from './BuiltinTerminals';
 import { BuiltinTerminalOptions, prefsPatch } from './BuiltinTerminalOptions';
 import { Toggle } from './Toggle';
@@ -1469,6 +1470,13 @@ export function Settings({
           </div>
         ))}
       </section>
+      <ClaudeProfiles
+        prefs={p}
+        connector={snapshot.connectors.find((c) => c.provider === 'claude')}
+        privacy={p.privacy}
+        active={category === 'connections'}
+        onPrefs={onPrefs}
+      />
       {!demo && (
         <div className="settings-anchor" data-guide-section="federation" tabIndex={-1}>
           <FederationSettings snapshot={snapshot.federation} />

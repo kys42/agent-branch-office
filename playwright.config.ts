@@ -38,6 +38,8 @@ export default defineConfig({
       CODEX_HOME: path.resolve('.local/ui-tests/codex'),
       OPENCLAW_STATE_DIR: path.resolve('.local/ui-tests/openclaw'),
       AGENT_OFFICE_GEMINI_DIR: path.resolve('.local/ui-tests/gemini'),
+      // Claude profile discovery (server/claude-profiles.ts) looks here, never in the real home.
+      AGENT_OFFICE_CLAUDE_PROFILE_SCAN_DIR: path.resolve('.local/ui-tests/home'),
     },
   },
   reporter: 'list',

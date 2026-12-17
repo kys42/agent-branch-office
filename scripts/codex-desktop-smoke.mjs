@@ -82,6 +82,7 @@ try {
       AGENT_OFFICE_DATA_DIR: path.join(temp, 'data'),
       CODEX_HOME: home,
       CLAUDE_CONFIG_DIR: path.join(temp, 'claude'),
+      AGENT_OFFICE_CLAUDE_PROFILE_SCAN_DIR: path.join(temp, 'claude'),
       OPENCLAW_STATE_DIR: path.join(temp, 'openclaw'),
       AGENT_OFFICE_GEMINI_DIR: path.join(path.join(temp, 'openclaw'), '..', 'gemini'),
       AGENT_OFFICE_LOCALE: 'en',

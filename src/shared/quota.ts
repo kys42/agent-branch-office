@@ -57,6 +57,9 @@ export function quotaExhaustion(
   quotas: readonly ProviderQuota[],
   now = Date.now(),
 ): QuotaExhaustion | undefined {
+  // A Claude profile's session (another config folder, often another account or gateway) is
+  // never bound by the default folder's limits, the only ones read.
+  if (s.profile) return undefined;
   const q = quotas.find((x) => x.provider === s.provider);
   if (!q || q.state !== 'ok' || now - q.checkedAt > QUOTA_STALE_MS) return undefined;
   const windows = q.windows

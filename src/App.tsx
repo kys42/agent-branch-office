@@ -5,6 +5,7 @@ import { MiniShellDemoRelease } from './components/MiniShell';
 import { OfficeGuide, type GuideAction } from './components/OfficeGuide';
 import { hasSeenOnboarding, rememberOnboarding } from './lib/onboarding';
 import { PetAppearanceContext } from './components/PetAppearanceContext';
+import { ClaudeProfileContext } from './components/ProfileBadge';
 import { DeskAppearanceContext } from './components/DeskAppearanceContext';
 import { UsageRanking } from './components/UsageRanking';
 import { UsagePanel } from './components/UsagePanel';
@@ -1328,7 +1329,7 @@ export default function App() {
   return (
     <PetAppearanceContext.Provider value={prefs?.petAppearance}>
       <DeskAppearanceContext.Provider value={prefs?.deskAppearance}>
-        {content}
+        <ClaudeProfileContext.Provider value={prefs}>{content}</ClaudeProfileContext.Provider>
       </DeskAppearanceContext.Provider>
     </PetAppearanceContext.Provider>
   );

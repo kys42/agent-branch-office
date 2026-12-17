@@ -27,6 +27,11 @@ export interface RunOptions {
 export interface ClaudeLiveDeps {
   /** `${CLAUDE_CONFIG_DIR:-~/.claude}/sessions`. */
   sessionsDir: string;
+  /**
+   * The `sessions` folders of the Claude profiles read now (src/shared/claude-profiles.ts), read
+   * with `sessionsDir` as one set of records: a PID names one process whichever folder holds it.
+   */
+  extraSessionsDirs?: () => readonly string[];
   /** Rejections carry the command's stdout, e.g. a JSON refusal with a non-zero exit. */
   run: (file: string, args: string[], options?: RunOptions) => Promise<string>;
   alive: (pid: number) => boolean;
@@ -165,18 +170,37 @@ export function parseClaudeProcess(file: string, text: string): ClaudeProcess | 
   }
 }
 
-/** Every well-formed record in the directory; a missing directory is simply none. */
-export async function readClaudeProcesses(dir: string): Promise<ClaudeProcess[]> {
-  const files = await readdir(dir).catch(() => [] as string[]);
-  const records = await Promise.all(
-    files
-      .filter((name) => /^\d+\.json$/.test(name))
-      .slice(0, 1000)
-      .map(async (name) =>
-        parseClaudeProcess(name, await readFile(path.join(dir, name), 'utf8').catch(() => '')),
-      ),
-  );
-  return records.filter((r): r is ClaudeProcess => !!r);
+/** Every process-record folder of these deps: the default one first, then the profiles'. */
+export const liveSessionDirs = (
+  deps: Pick<ClaudeLiveDeps, 'sessionsDir' | 'extraSessionsDirs'>,
+) => [
+  deps.sessionsDir,
+  ...(deps.extraSessionsDirs?.() ?? []).filter((dir) => dir !== deps.sessionsDir),
+];
+
+/** Every well-formed record in the directories; a missing directory is simply none. */
+export async function readClaudeProcesses(
+  dirs: string | readonly string[],
+): Promise<ClaudeProcess[]> {
+  const found: ClaudeProcess[] = [];
+  const pids = new Set<number>();
+  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
+    const files = await readdir(dir).catch(() => [] as string[]);
+    const records = await Promise.all(
+      files
+        .filter((name) => /^\d+\.json$/.test(name))
+        .slice(0, 1000)
+        .map(async (name) =>
+          parseClaudeProcess(name, await readFile(path.join(dir, name), 'utf8').catch(() => '')),
+        ),
+    );
+    for (const r of records)
+      if (r && !pids.has(r.pid)) {
+        pids.add(r.pid);
+        found.push(r);
+      }
+  }
+  return found;
 }
 
 /**
@@ -184,30 +208,40 @@ export async function readClaudeProcesses(dir: string): Promise<ClaudeProcess[]>
  * parsed again only when its size or mtime moved (`cache` is the caller's, by file name).
  */
 export async function readClaudeProcessesCached(
-  dir: string,
+  dirs: string | readonly string[],
   cache: Map<string, { stamp: string; record: ClaudeProcess | null }>,
 ): Promise<ClaudeProcess[]> {
-  const files = (await readdir(dir).catch(() => [] as string[]))
-    .filter((name) => /^\d+\.json$/.test(name))
-    .slice(0, 1000);
-  const records = await Promise.all(
-    files.map(async (name) => {
-      const file = path.join(dir, name);
-      const st = await stat(file).catch(() => null);
-      if (!st) return null;
-      const stamp = `${st.size}:${st.mtimeMs}`;
-      const hit = cache.get(name);
-      if (hit?.stamp === stamp) return hit.record;
-      const text = await readFile(file, 'utf8').catch(() => null);
-      if (text === null) return null;
-      const record = parseClaudeProcess(name, text);
-      cache.set(name, { stamp, record });
-      return record;
-    }),
-  );
-  const present = new Set(files);
-  for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
-  return records.filter((r): r is ClaudeProcess => !!r);
+  const present = new Set<string>();
+  const found: ClaudeProcess[] = [];
+  const pids = new Set<number>();
+  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
+    const files = (await readdir(dir).catch(() => [] as string[]))
+      .filter((name) => /^\d+\.json$/.test(name))
+      .slice(0, 1000);
+    const records = await Promise.all(
+      files.map(async (name) => {
+        const file = path.join(dir, name);
+        present.add(file);
+        const st = await stat(file).catch(() => null);
+        if (!st) return null;
+        const stamp = `${st.size}:${st.mtimeMs}`;
+        const hit = cache.get(file);
+        if (hit?.stamp === stamp) return hit.record;
+        const text = await readFile(file, 'utf8').catch(() => null);
+        if (text === null) return null;
+        const record = parseClaudeProcess(name, text);
+        cache.set(file, { stamp, record });
+        return record;
+      }),
+    );
+    for (const r of records)
+      if (r && !pids.has(r.pid)) {
+        pids.add(r.pid);
+        found.push(r);
+      }
+  }
+  for (const file of cache.keys()) if (!present.has(file)) cache.delete(file);
+  return found;
 }
 
 /**
@@ -285,8 +319,8 @@ export const isParked = (record: ClaudeProcess) => record.parkedJobId !== undefi
 
 /** One directory read serves a burst of lookups (e.g. every bubble on the office floor). */
 const recordsOf = (deps: ClaudeLiveDeps, fresh: boolean) =>
-  remember(deps, `records:${deps.sessionsDir}`, 1000, fresh, () =>
-    readClaudeProcesses(deps.sessionsDir),
+  remember(deps, `records:${liveSessionDirs(deps).join('|')}`, 1000, fresh, () =>
+    readClaudeProcesses(liveSessionDirs(deps)),
   );
 
 /**
@@ -411,7 +445,7 @@ export async function liveClaudeProcesses(
   records?: ClaudeProcess[],
 ): Promise<Map<string, ClaudeProcess>> {
   const found = new Map<string, ClaudeProcess>();
-  const candidates = (records ?? (await readClaudeProcesses(deps.sessionsDir)))
+  const candidates = (records ?? (await readClaudeProcesses(liveSessionDirs(deps))))
     // A parked window's status is the moment it parked, not its session's state.
     .filter((r) => statuses.has(r.status) && wanted.has(r.sessionId) && !isParked(r))
     .sort((a, b) => b.updatedAt - a.updatedAt);

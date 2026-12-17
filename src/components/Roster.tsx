@@ -1,3 +1,4 @@
+import { ProfileBadge } from './ProfileBadge';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { zoneLabel } from '../shared/zones';
 import { CheckCheck, ChevronDown, EyeOff, Pin, Search, X } from 'lucide-react';
@@ -305,6 +306,7 @@ export function Roster({
                         <div className="session-copy">
                           <strong>
                             <span>{privacy ? PROVIDERS[s.provider].name : sessionName(s)}</span>
+                            <ProfileBadge session={s} />
                             {s.pinned && <Pin size={10} />}
                             {tools?.model.view(s.id)?.veiled && (
                               <EyeOff size={10} aria-label={t.office.veiled.summary} />

@@ -40,6 +40,8 @@ const SECTION_CATEGORY = {
   spaces: 'spaces',
   zones: 'spaces',
   connections: 'connections',
+  // Extra Claude config folders (src/shared/claude-profiles.ts).
+  profiles: 'connections',
   federation: 'connections',
   mobile: 'connections',
   records: 'records',

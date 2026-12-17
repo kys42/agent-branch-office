@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { m } from './i18n';
 import type { DuplicateCheck, LaunchPlace, RunningHost } from './types';
 import { PROVIDER_IDS } from './providers';
+import { CLAUDE_PROFILE_ID } from './claude-profiles';
 
 /**
  * One launch request from a window (#318): what to start, where, and whether to only look
@@ -41,6 +42,8 @@ export const launchIntentSchema = z.discriminatedUnion('kind', [
       provider: z.enum(PROVIDER_IDS),
       name: launchNameSchema,
       initialMessage: launchMessageSchema,
+      /** Claude: the Claude profile it starts in (src/shared/claude-profiles.ts). Missing: the default. */
+      profile: z.string().regex(CLAUDE_PROFILE_ID).optional(),
     })
     .strict(),
   /** The saved conversation itself, continued. */

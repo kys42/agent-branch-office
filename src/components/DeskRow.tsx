@@ -1,3 +1,4 @@
+import { ProfileBadge } from './ProfileBadge';
 import { OFFICE_SWATCH } from '../shared/federation';
 import { ProjectSummon } from './ProjectSummon';
 import { focusName, focusLine } from '../shared/terminal-target';
@@ -736,6 +737,7 @@ export function DeskRow({
                               }
                             >
                               {privacy ? (PROVIDERS[s.provider]?.short ?? label.name) : label.name}
+                              {!tiny && <ProfileBadge session={s} />}
                             </span>
                           </span>
                         )}

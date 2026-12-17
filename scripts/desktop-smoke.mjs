@@ -90,6 +90,7 @@ try {
       ...quietEnv,
       AGENT_OFFICE_DATA_DIR: path.join(temp, 'data'),
       CLAUDE_CONFIG_DIR: sources.claude,
+      AGENT_OFFICE_CLAUDE_PROFILE_SCAN_DIR: sources.claude,
       CODEX_HOME: sources.codex,
       OPENCLAW_STATE_DIR: sources.openclaw,
       AGENT_OFFICE_GEMINI_DIR: path.join(sources.openclaw, '..', 'gemini'),

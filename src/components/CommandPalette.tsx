@@ -1,3 +1,4 @@
+import { ProfileBadge } from './ProfileBadge';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { zoneLabel } from '../shared/zones';
 import { CornerDownLeft, FileSearch, LoaderCircle, Search } from 'lucide-react';
@@ -273,6 +274,7 @@ export function CommandPalette({
                             {privacy
                               ? PROVIDERS[item.session.provider].name
                               : sessionName(item.session)}
+                            <ProfileBadge session={item.session} />
                           </b>
                           <small>
                             {privacy ? t.palette.hidden : zoneLabel(item.session)} ·{' '}

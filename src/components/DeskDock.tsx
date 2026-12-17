@@ -1,4 +1,5 @@
 import { PetAppearanceContext } from './PetAppearanceContext';
+import { ClaudeProfileContext } from './ProfileBadge';
 import { DeskAppearanceContext } from './DeskAppearanceContext';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
@@ -318,7 +319,9 @@ export function DeskDock() {
   return (
     <PetAppearanceContext.Provider value={snapshot?.preferences.petAppearance}>
       <DeskAppearanceContext.Provider value={snapshot?.preferences.deskAppearance}>
-        {content}
+        <ClaudeProfileContext.Provider value={snapshot?.preferences}>
+          {content}
+        </ClaudeProfileContext.Provider>
       </DeskAppearanceContext.Provider>
     </PetAppearanceContext.Provider>
   );

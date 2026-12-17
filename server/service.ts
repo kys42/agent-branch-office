@@ -24,7 +24,19 @@ import { OfficeStore, defaultDataDir } from './store.js';
 import { BriefManager } from './brief/manager.js';
 import { internalRunDirs, isInternalRun } from './internal-runs.js';
 import { BRIEF_ENGINES, BRIEF_SECTIONS } from '../src/shared/brief.js';
-import { discover, type SourceFile } from './adapters/files.js';
+import { discover, type DiscoverySeen, type SourceFile } from './adapters/files.js';
+import { discoverClaudeProfiles } from './claude-profiles.js';
+import { setClaudeProfileRoots } from './adapters/working-location.js';
+import {
+  CLAUDE_PROFILE_COMMAND,
+  CLAUDE_PROFILE_ID,
+  CLAUDE_PROFILE_LABEL_MAX,
+  CLAUDE_PROFILE_MAX,
+  activeClaudeProfiles,
+  profileForPath,
+  sameOrInside,
+  type ClaudeProfile,
+} from '../src/shared/claude-profiles.js';
 import { RecordWindowCache } from './adapters/record-window.js';
 import { parseRecords, hash } from './adapters/normalize.js';
 import { codexMetadata, type CodexMeta } from './adapters/codex.js';
@@ -35,6 +47,7 @@ import { claudeMetadata, claudeSubagentMetadata, claudeTeammateLink } from './ad
 import {
   defaultLiveDeps,
   liveClaudeProcesses,
+  liveSessionDirs,
   liveWaitSignature,
   readClaudeProcessesCached,
   waitingClaudeProcesses,
@@ -195,9 +208,28 @@ const sessionBriefSchema = z
     hidden: z.array(z.enum(BRIEF_SECTIONS)).max(BRIEF_SECTIONS.length).optional(),
   })
   .strict();
+/** One Claude profile (src/shared/claude-profiles.ts): a folder, its badge and its launcher. */
+const claudeProfileSchema = z
+  .object({
+    id: z.string().regex(CLAUDE_PROFILE_ID),
+    label: z.string().trim().min(1).max(CLAUDE_PROFILE_LABEL_MAX),
+    root: z
+      .string()
+      .max(1024)
+      .refine((v) => path.isAbsolute(v) && !/[\x00-\x1f\x7f]/.test(v)),
+    command: z.string().regex(CLAUDE_PROFILE_COMMAND).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict();
 const prefsSchema = z
   .object({
     sessionBrief: sessionBriefSchema.optional(),
+    claudeProfiles: z
+      .array(claudeProfileSchema)
+      .max(CLAUDE_PROFILE_MAX)
+      .refine((list) => new Set(list.map((p) => p.id)).size === list.length)
+      .optional(),
+    claudeProfileBadge: z.boolean().optional(),
     paused: z.boolean().optional(),
     privacy: z.boolean().optional(),
     reducedMotion: z.boolean().optional(),
@@ -497,6 +529,13 @@ export class OfficeService extends EventEmitter {
   pending: Promise<Snapshot> | null = null;
   stopped = false;
   roots: Record<Provider, string>;
+  /** The default Claude config folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`). */
+  readonly claudeHome: string;
+  /**
+   * The Claude profiles read now (src/shared/claude-profiles.ts), from the settings each pass
+   * starts with: their `projects` folders are Claude's roots after the default one.
+   */
+  private profiles: ClaudeProfile[] = [];
   /** Live Claude Code process records (`<claude config>/sessions`): permission prompts. */
   live: ClaudeLiveDeps;
   /** How each connector's message is phrased, so a language switch can re-phrase it in place. */
@@ -571,7 +610,13 @@ export class OfficeService extends EventEmitter {
     });
     syncLocale(this.store.preferences().locale);
     const claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude');
-    this.live = defaultLiveDeps(path.join(claudeHome, 'sessions'));
+    this.claudeHome = claudeHome;
+    this.home = home;
+    this.live = {
+      ...defaultLiveDeps(path.join(claudeHome, 'sessions')),
+      extraSessionsDirs: () => this.profiles.map((p) => path.join(p.root, 'sessions')),
+    };
+    this.syncProfiles(this.store.preferences());
     this.roots = {
       claude: path.join(claudeHome, 'projects'),
       codex: path.join(process.env.CODEX_HOME ?? path.join(home, '.codex'), 'sessions'),
@@ -589,6 +634,18 @@ export class OfficeService extends EventEmitter {
       message: '',
     }));
     for (const c of this.connectors) this.say(c, () => m().server.connector.checking);
+  }
+  private readonly home: string;
+  /** Takes the settings' Claude profiles: what the next pass reads (`sourceRoots`). */
+  private syncProfiles(prefs: Preferences) {
+    this.profiles = activeClaudeProfiles(prefs, this.claudeHome);
+    setClaudeProfileRoots(this.profiles.map((p) => p.root));
+  }
+  /** Where a provider's sessions are found: Claude's default folder, then each profile's. */
+  private sourceRoots(provider: Provider): string[] {
+    return provider === 'claude'
+      ? [this.roots.claude, ...this.profiles.map((p) => path.join(p.root, 'projects'))]
+      : [this.roots[provider]];
   }
   private say(connector: Connector, message: () => string) {
     this.phrasing.set(connector.provider, message);
@@ -812,24 +869,45 @@ export class OfficeService extends EventEmitter {
   }
   // Provider database records have their own revision, independent of file timestamps.
   private sourceVersions = new Map<string, { id: string; revision: string }>();
-  private rootsWatched = new Map<Provider, FSWatcher>();
+  /** Discovery watches, by root folder (a provider may have several: Claude profiles). */
+  private rootsWatched = new Map<string, { provider: Provider; watcher: FSWatcher }>();
   private scanDue = new Map<Provider, number>();
   private activeFiles = new Map<Provider, SourceFile[]>();
-  private watchDiscovery(provider: Provider) {
-    if (!this.timer || this.rootsWatched.has(provider)) return;
-    try {
-      const watcher = watch(this.roots[provider], { recursive: true, persistent: false }, () =>
-        this.scanDue.delete(provider),
-      );
-      watcher.on('error', () => {
-        watcher.close();
-        this.rootsWatched.delete(provider);
-        this.scanDue.delete(provider);
-      });
-      this.rootsWatched.set(provider, watcher);
-    } catch {
-      /* Without recursive watching, keep the regular discovery cadence. */
+  /** Watches these roots of `provider` (the ones found) and drops its watches of any other. */
+  private watchDiscovery(provider: Provider, roots: string[]) {
+    for (const [root, w] of this.rootsWatched)
+      if (w.provider === provider && !roots.includes(root)) {
+        w.watcher.close();
+        this.rootsWatched.delete(root);
+      }
+    if (!this.timer) return;
+    for (const root of roots) {
+      if (this.rootsWatched.has(root)) continue;
+      try {
+        const watcher = watch(root, { recursive: true, persistent: false }, () =>
+          this.scanDue.delete(provider),
+        );
+        watcher.on('error', () => {
+          watcher.close();
+          this.rootsWatched.delete(root);
+          this.scanDue.delete(provider);
+        });
+        this.rootsWatched.set(root, { provider, watcher });
+      } catch {
+        /* Without recursive watching, keep the regular discovery cadence. */
+      }
     }
+  }
+  /** Whether every one of these roots is watched (then discovery keeps its slower cadence). */
+  private watchedAll(roots: string[]) {
+    return roots.every((root) => this.rootsWatched.has(root));
+  }
+  private unwatch(provider: Provider) {
+    for (const [root, w] of this.rootsWatched)
+      if (w.provider === provider) {
+        w.watcher.close();
+        this.rootsWatched.delete(root);
+      }
   }
   start() {
     // Polling never outlives stop(): no new timer, no refresh on a closed store.
@@ -872,7 +950,7 @@ export class OfficeService extends EventEmitter {
     if (this.hotTimer) clearInterval(this.hotTimer);
     if (this.hintTimer) clearTimeout(this.hintTimer);
     this.timer = this.hotTimer = this.hintTimer = null;
-    for (const w of this.rootsWatched.values()) w.close();
+    for (const w of this.rootsWatched.values()) w.watcher.close();
     this.rootsWatched.clear();
     this.activeFiles.clear();
   }
@@ -903,6 +981,7 @@ export class OfficeService extends EventEmitter {
   }
   private async collect(scheduled = false): Promise<Snapshot> {
     const prefs = this.store.preferences();
+    this.syncProfiles(prefs);
     // Another collector on the same data may have turned the brief beta on or off.
     this.briefs.sync(prefs);
     if (prefs.paused) {
@@ -933,8 +1012,7 @@ export class OfficeService extends EventEmitter {
       if (!prefs.enabledProviders.includes(provider)) {
         connector.state = 'paused';
         this.say(connector, () => m().server.connector.disabled);
-        this.rootsWatched.get(provider)?.close();
-        this.rootsWatched.delete(provider);
+        this.unwatch(provider);
         this.scanDue.delete(provider);
         this.activeFiles.delete(provider);
         this.forget(provider, new Set());
@@ -944,11 +1022,23 @@ export class OfficeService extends EventEmitter {
         continue;
       }
       try {
-        await stat(this.roots[provider]);
-        this.watchDiscovery(provider);
+        // Claude's default folder and its profiles' (`sourceRoots`): the ones found are read;
+        // with none found the provider is missing, as with its one folder before.
+        const roots = this.sourceRoots(provider);
+        const found = await Promise.all(
+          roots.map((r) =>
+            stat(r).then(
+              () => true,
+              () => false,
+            ),
+          ),
+        );
+        const present = roots.filter((_, i) => found[i]);
+        if (!present.length) await stat(roots[0]);
+        this.watchDiscovery(provider, present);
         const scan =
           !scheduled ||
-          !this.rootsWatched.has(provider) ||
+          !this.watchedAll(present) ||
           Date.now() >= (this.scanDue.get(provider) ?? 0);
         if (scan) this.scanDue.set(provider, Date.now() + 45000);
         let sessions: Session[] = [];
@@ -957,7 +1047,7 @@ export class OfficeService extends EventEmitter {
           provider === 'codex'
             ? await codexMetadata(path.dirname(this.roots.codex))
             : provider === 'claude'
-              ? await claudeMetadata(this.roots.claude)
+              ? await this.claudeMetadataOf(present)
               : new Map<string, CodexMeta>();
         /** Sessions that come (also) from an OpenClaw database: never rebuilt from files alone. */
         const fromDatabase = new Set<string>();
@@ -1017,12 +1107,29 @@ export class OfficeService extends EventEmitter {
           }
         let incomplete = false;
         const stamp = (f: SourceFile) => 'v15:' + f.size + ':' + f.mtime;
-        const all =
-          provider === 'antigravity' || !scan
-            ? []
-            : await discover(this.roots[provider], provider === 'openclaw' ? 2 : 5, () => {
-                incomplete = true;
-              });
+        const all: SourceFile[] = [];
+        if (provider !== 'antigravity' && scan) {
+          // One set of folders and files across the roots: a linked profile folder is read once.
+          const seen: DiscoverySeen = { directories: new Set(), files: new Set() };
+          for (const root of present)
+            try {
+              all.push(
+                ...(await discover(
+                  root,
+                  provider === 'openclaw' ? 2 : 5,
+                  () => {
+                    incomplete = true;
+                  },
+                  seen,
+                )),
+              );
+            } catch (e) {
+              // The default root failing fails the provider, as before; a profile's only itself.
+              if (root === roots[0]) throw e;
+              incomplete = true;
+            }
+          all.sort((a, b) => b.mtime - a.mtime);
+        }
         if (incomplete) {
           errors++;
           this.scanDue.delete(provider);
@@ -1171,6 +1278,7 @@ export class OfficeService extends EventEmitter {
           count: retained,
           lastSync: Date.now(),
         });
+        if (provider === 'claude') this.profileStates(connector, present);
         const count = retained;
         this.say(connector, () =>
           errors
@@ -1180,6 +1288,7 @@ export class OfficeService extends EventEmitter {
       } catch (e) {
         this.scanDue.delete(provider);
         this.forgetHot(provider);
+        if (provider === 'claude') this.profileStates(connector, []);
         const missing = (e as NodeJS.ErrnoException).code === 'ENOENT';
         connector.state = missing ? 'missing' : 'error';
         this.say(connector, () =>
@@ -1300,7 +1409,16 @@ export class OfficeService extends EventEmitter {
         };
       // An agent-team member sits with its lead, found again on every pass: the team config
       // and the lead's transcript can appear after the member's.
-      if (s.relation?.team) s = await claudeTeammateLink(s, this.roots.claude);
+      // A Claude profile's session (src/shared/claude-profiles.ts) says so; its revision too,
+      // so a session moving between folders is sent again. The default folder's stay as before.
+      const profile = profileForPath(this.profiles, file.path);
+      if (profile)
+        s = { ...s, profile: profile.id, revision: hash(`${s.revision}:profile:${profile.id}`) };
+      if (s.relation?.team)
+        s = await claudeTeammateLink(
+          s,
+          profile ? path.join(profile.root, 'projects') : this.roots.claude,
+        );
     }
     // The app's own summarizer runs (#462) are never colleagues, whatever the provider wrote.
     if (isInternalRun(s.cwd, this.internalDirs)) return null;
@@ -1317,7 +1435,45 @@ export class OfficeService extends EventEmitter {
       if (entry.session.provider === provider && !keep.has(file)) this.cache.delete(file);
     for (const [file, entry] of this.coldCache)
       if (entry.provider === provider && !keep.has(file)) this.coldCache.delete(file);
-    this.windows.prune(keep, this.roots[provider]);
+    for (const root of this.sourceRoots(provider)) this.windows.prune(keep, root);
+  }
+  /** Session titles from every found Claude root's indexes (session ids are unique UUIDs). */
+  private async claudeMetadataOf(roots: string[]): Promise<Map<string, CodexMeta>> {
+    const merged = new Map<string, CodexMeta>();
+    for (const root of [...roots].reverse())
+      for (const [id, meta] of await claudeMetadata(root).catch(() => new Map<string, CodexMeta>()))
+        merged.set(id, meta);
+    return merged;
+  }
+  private profileCounts: { key: string; at: number; counts: Map<string, number> } | null = null;
+  /** Each active Claude profile on the connector: its folder found or not, and its sessions. */
+  private profileStates(connector: Connector, present: string[]) {
+    if (!this.profiles.length) {
+      delete connector.profiles;
+      return;
+    }
+    // Counted at most once a minute (and when the profiles change): it reads every Claude row.
+    const key = this.profiles.map((p) => p.id).join('|');
+    let counts = this.profileCounts?.key === key ? this.profileCounts.counts : null;
+    if (!counts || Date.now() - this.profileCounts!.at > 60_000) {
+      counts = new Map<string, number>();
+      try {
+        for (const r of this.store.db
+          .prepare(
+            "SELECT json_extract(data,'$.profile') p, count(*) n FROM sessions WHERE provider='claude' GROUP BY p",
+          )
+          .iterate())
+          if (r.p) counts.set(String(r.p), Number(r.n));
+      } catch {
+        /* counts are informative only */
+      }
+      this.profileCounts = { key, at: Date.now(), counts };
+    }
+    connector.profiles = this.profiles.map((p) => ({
+      id: p.id,
+      state: present.includes(path.join(p.root, 'projects')) ? 'connected' : 'missing',
+      count: counts.get(p.id) ?? 0,
+    }));
   }
   /**
    * A permission prompt shows only in the live process record, never in the transcript: the
@@ -1471,7 +1627,7 @@ export class OfficeService extends EventEmitter {
     let waits = new Map<string, ClaudeProcess>();
     const claude = [...this.known.values()].filter((k) => k.provider === 'claude');
     if (claude.length && prefs.enabledProviders.includes('claude')) {
-      const records = await readClaudeProcessesCached(this.live.sessionsDir, this.liveFiles);
+      const records = await readClaudeProcessesCached(liveSessionDirs(this.live), this.liveFiles);
       // Promotion: a busy or waiting process means its transcript is about to move.
       this.rehot(now, prefs);
       // Sessions not hot on their own, and those hot only by an earlier promotion: a promotion
@@ -1653,6 +1809,8 @@ export class OfficeService extends EventEmitter {
         }
         return archive.report(this.store.preferences(), group);
       }
+      case 'claudeProfileCandidates':
+        return discoverClaudeProfiles({ home: this.home, defaultRoot: this.claudeHome });
       case 'quotas':
         return Promise.all(
           this.store.preferences().enabledProviders.map((p) => this.quotaService.read(p)),
@@ -1711,8 +1869,18 @@ export class OfficeService extends EventEmitter {
         // Read-only and no more than `detail` already returns, for the desktop's terminal lookup.
         return this.store.identities(z.array(z.string().max(400)).max(500).parse(args[0]));
       case 'preferences': {
-        const prefs = this.store.preferences(prefsSchema.parse(args[0]));
+        const patch = prefsSchema.parse(args[0]);
+        // A profile is another folder than the default one (`activeClaudeProfiles`): said now.
+        if (
+          patch.claudeProfiles?.some(
+            (p) => sameOrInside(p.root, this.claudeHome) || sameOrInside(this.claudeHome, p.root),
+          )
+        )
+          throw new Error(m().claudeProfiles.duplicateRoot);
+        const prefs = this.store.preferences(patch);
         if (syncLocale(prefs.locale)) this.relocalize();
+        this.syncProfiles(prefs);
+        if (patch.claudeProfiles) this.profileCounts = null;
         this.briefs.sync(prefs);
         return this.emitSnapshot();
       }

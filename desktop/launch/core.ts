@@ -64,8 +64,15 @@ export interface LaunchTarget {
    * is still open.
    */
   shownIn?: { manager: number };
-  /** An agent CLI already resolved by the caller (a remote launch). */
+  /** An agent CLI already resolved by the caller (a remote launch, a Claude profile's launcher). */
   executable?: string;
+  /**
+   * The agent's home for this launch (its `AgentLauncher.home` variable), when not Agent Office's
+   * own: a Claude profile's folder (desktop/launch/profiles.ts). Every destination sets it.
+   */
+  home?: string;
+  /** The Claude profile's badge this launch runs in, for the confirmation to name. */
+  profileLabel?: string;
   /** new / fork: the conversation id chosen for this start where the agent takes one. */
   sessionId?: string;
   /** resume / fork: the saved session itself, for its duplicate check. */

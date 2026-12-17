@@ -1,3 +1,4 @@
+import { ProfileBadge } from './ProfileBadge';
 import type { SessionDetail } from '../shared/types';
 import { LatestTask } from '../lib/latest-task';
 import { RemoteWake } from './RemoteWake';
@@ -1332,6 +1333,7 @@ export function Inspector({
             )}
             <span className={`card-status ${calling ? 'is-calling' : ''}`}>
               <i style={{ background: MOODS[s.status].color }} />
+              <ProfileBadge session={s} />
               {MOODS[s.status].label} · {ago(s.updatedAt)}
               {colleague.pinned && <Pin size={10} />}
             </span>

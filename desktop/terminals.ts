@@ -58,6 +58,7 @@ import {
   parkedHolders,
   parkedWindows,
   processIdentity,
+  liveSessionDirs,
   titleKey,
   parseClaudeProcess,
   processAlive,
@@ -164,6 +165,14 @@ export const defaultTerminalDeps = (): TerminalDeps =>
     },
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
+
+/**
+ * The Claude profiles' process-record folders (src/shared/claude-profiles.ts): main points the
+ * shared deps at its latest settings, so a profile's session is found in its own terminal too.
+ */
+export function useClaudeProfileDirs(dirs: () => readonly string[]) {
+  defaultTerminalDeps().extraSessionsDirs = dirs;
+}
 
 /**
  * The built-in terminal the app's lookups use (#401): main sets it once, so the shared deps (and
@@ -314,36 +323,43 @@ export async function lookupTerminal(
  * session they mention is never called absent.
  */
 export function claudeRecordInventory(deps: TerminalDeps, fresh = false) {
-  return remember(deps, `record-inventory:${deps.sessionsDir}`, 1000, fresh, async () => {
+  const dirs = liveSessionDirs(deps);
+  return remember(deps, `record-inventory:${dirs.join('|')}`, 1000, fresh, async () => {
     const io = deps.records ?? { list: (dir) => readdir(dir), read: (f) => readFile(f, 'utf8') };
     const records: ClaudeProcess[] = [];
     const unparsed: string[] = [];
-    let files: string[];
-    try {
-      files = (await io.list(deps.sessionsDir)).filter((name) => /^\d+\.json$/.test(name));
-    } catch (error) {
-      const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
-      return { complete: missing, records, unparsed };
-    }
-    if (files.length > 1000) return { complete: false, records, unparsed };
     let complete = true;
-    await Promise.all(
-      files.map(async (name) => {
-        const file = path.join(deps.sessionsDir, name);
-        let text: string;
-        try {
-          text = await io.read(file);
-        } catch (error) {
-          // A record removed meanwhile belonged to a process that ended; any other failure
-          // (permissions, I/O) leaves this process unknown.
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') complete = false;
-          return;
-        }
-        const record = parseClaudeProcess(name, text);
-        if (record) records.push(record);
-        else unparsed.push(text);
-      }),
-    );
+    let count = 0;
+    // The default folder and every Claude profile's (src/shared/claude-profiles.ts): a session
+    // is absent only when none of them names a live process of it.
+    for (const dir of dirs) {
+      let files: string[];
+      try {
+        files = (await io.list(dir)).filter((name) => /^\d+\.json$/.test(name));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') complete = false;
+        continue;
+      }
+      count += files.length;
+      if (count > 1000) return { complete: false, records, unparsed };
+      await Promise.all(
+        files.map(async (name) => {
+          const file = path.join(dir, name);
+          let text: string;
+          try {
+            text = await io.read(file);
+          } catch (error) {
+            // A record removed meanwhile belonged to a process that ended; any other failure
+            // (permissions, I/O) leaves this process unknown.
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') complete = false;
+            return;
+          }
+          const record = parseClaudeProcess(name, text);
+          if (record) records.push(record);
+          else unparsed.push(text);
+        }),
+      );
+    }
     return { complete, records, unparsed };
   });
 }

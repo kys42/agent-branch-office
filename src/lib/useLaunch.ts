@@ -72,6 +72,9 @@ function initialDraft(entry: LaunchEntry): LaunchDraft {
   if (entry.from === 'card')
     return {
       ...base,
+      // A new session from a profile's card starts in the same profile.
+      ...(entry.session.provider === 'claude' &&
+        entry.session.profile && { profile: entry.session.profile }),
       kind: entry.kind ?? 'resume',
       at: entry.session.id,
       session: entry.session.id,
