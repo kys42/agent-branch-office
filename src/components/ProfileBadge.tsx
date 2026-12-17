@@ -19,8 +19,9 @@ export function useProfileBadge(
     | undefined,
 ) {
   const prefs = useContext(ClaudeProfileContext);
-  // A profile's name may say whose account it is: hidden while the screen is shared.
-  return profileBadgesOn(prefs) && !prefs?.privacy ? profileBadge(prefs, s) : null;
+  // A profile's name may say whose account it is: hidden while the screen is shared, and where
+  // the window's settings are not known.
+  return prefs && profileBadgesOn(prefs) && !prefs.privacy ? profileBadge(prefs, s) : null;
 }
 
 /**

@@ -165,6 +165,13 @@ test('A profile session shows its badge on its desk, in its card and in lists', 
   await expect(aside.locator('.card-status .profile-badge')).toHaveText('H100');
   await page.screenshot({ path: info.outputPath('claude-profiles-card.png'), fullPage: false });
 
+  // The dock's desk row names it too.
+  await page.goto('/?lang=ko#mini=row');
+  await expect(
+    page.locator('.desk-name', { hasText: name }).first().locator('.profile-badge'),
+  ).toHaveText('H100');
+  await page.goto('/?lang=ko');
+  await expect(page.locator('.desk-name .profile-badge')).toHaveCount(1);
   // Badges off: gone everywhere.
   await page.evaluate(() => (window as any).office.preferences({ claudeProfileBadge: false }));
   await expect(page.locator('.profile-badge')).toHaveCount(0);

@@ -349,6 +349,12 @@ test('Sessions of two Claude folders are collected, each with its profile and it
       snapshot = await service.refresh();
       assert.equal(snapshot.sessions.find((s) => s.nativeId === B)?.profile, 'gpu');
       assert.equal(missing(`claude:${B}`), 0);
+      // Removed (not only off): what is kept of its sessions is still not called missing.
+      await service.call('preferences', [
+        { claudeProfiles: [{ id: 'glm', label: 'GLM', root: glm }] },
+      ]);
+      await service.refresh();
+      assert.equal(missing(`claude:${B}`), 0);
       // The default folder can never be a profile of itself.
       await assert.rejects(
         service.call('preferences', [{ claudeProfiles: [{ id: 'd', label: 'D', root: claude }] }]),

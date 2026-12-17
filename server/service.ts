@@ -33,7 +33,6 @@ import {
   CLAUDE_PROFILE_LABEL_MAX,
   CLAUDE_PROFILE_MAX,
   activeClaudeProfiles,
-  normalizeProfileRoot,
   profileForPath,
   profileOwns,
   sameOrInside,
@@ -1138,16 +1137,16 @@ export class OfficeService extends EventEmitter {
           const seen: DiscoverySeen = { directories: new Set(), files: new Set() };
           for (const root of present)
             try {
-              all.push(
-                ...(await discover(
-                  root,
-                  provider === 'openclaw' ? 2 : 5,
-                  () => {
-                    incomplete = true;
-                  },
-                  seen,
-                )),
+              const found = await discover(
+                root,
+                provider === 'openclaw' ? 2 : 5,
+                () => {
+                  incomplete = true;
+                },
+                seen,
               );
+              // One at a time: a large archive is more files than a call takes arguments.
+              for (const f of found) all.push(f);
             } catch (e) {
               // The default root failing fails the provider, as before; a profile's only itself.
               if (root === roots[0]) throw e;
@@ -1275,15 +1274,18 @@ export class OfficeService extends EventEmitter {
           const paths = new Set(all.map((f) => f.path));
           const mark = db.prepare('INSERT OR REPLACE INTO source_state VALUES(?,?)');
           const found = new Map<string, boolean>();
-          // Only what this pass looked through: the files of a Claude profile turned off, or of
-          // a folder not found now, keep what was known of them.
-          const unscanned = provider === 'claude' ? this.unscannedClaudeRoots(prefs, present) : [];
+          // Only what this pass looked through: the files of a Claude profile turned off or
+          // removed, or of a folder not found now, keep what was known of them.
           for (const r of db
             .prepare(
               'SELECT f.path,f.id FROM file_stamps f JOIN sessions s ON s.id=f.id WHERE s.provider=?',
             )
             .iterate(provider)) {
-            if (unscanned.some((root) => sameOrInside(String(r.path), root))) continue;
+            if (
+              provider === 'claude' &&
+              !present.some((root) => sameOrInside(String(r.path), root))
+            )
+              continue;
             found.set(
               String(r.id),
               fromDatabase.has(String(r.id)) ||
@@ -1453,7 +1455,11 @@ export class OfficeService extends EventEmitter {
       // so a session moving between folders is sent again. The default folder's stay as before.
       const profile = owner;
       if (profile)
-        s = { ...s, profile: profile.id, revision: hash(`${s.revision}:profile:${profile.id}`) };
+        s = {
+          ...s,
+          profile: profile.id,
+          revision: hash(`${s.revision}:profile:${profile.id}:${profile.root}`),
+        };
       if (s.relation?.team)
         s = await claudeTeammateLink(
           s,
@@ -1477,16 +1483,6 @@ export class OfficeService extends EventEmitter {
     for (const [file, entry] of this.coldCache)
       if (entry.provider === provider && !keep.has(file)) this.coldCache.delete(file);
     for (const root of this.sourceRoots(provider)) this.windows.prune(keep, root);
-  }
-  /**
-   * Claude folders a pass did not look through: every profile in the settings (on or off) and
-   * the default folder, less the ones found and read now (`present`).
-   */
-  private unscannedClaudeRoots(prefs: Preferences, present: string[]): string[] {
-    const configured = (prefs.claudeProfiles ?? [])
-      .filter((p) => typeof p.root === 'string' && path.isAbsolute(p.root))
-      .map((p) => path.join(normalizeProfileRoot(p.root), 'projects'));
-    return [this.roots.claude, ...configured].filter((root) => !present.includes(root));
   }
   /** Session titles from every found Claude root's indexes (session ids are unique UUIDs). */
   private async claudeMetadataOf(roots: string[]): Promise<Map<string, CodexMeta>> {

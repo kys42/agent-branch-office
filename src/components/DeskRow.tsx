@@ -737,7 +737,6 @@ export function DeskRow({
                               }
                             >
                               {privacy ? (PROVIDERS[s.provider]?.short ?? label.name) : label.name}
-                              {!tiny && <ProfileBadge session={s} />}
                             </span>
                           </span>
                         )}
@@ -814,6 +813,7 @@ export function DeskRow({
                               <strong>
                                 <i style={{ background: MOODS[s.status].color }} />
                                 <span>{label.name}</span>
+                                <ProfileBadge session={s} />
                                 {s.pinned && <Pin size={9} />}
                               </strong>
                               <small>

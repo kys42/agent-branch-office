@@ -81,12 +81,17 @@ export function ClaudeProfiles({
   // Each change builds on the one before it, even before the settings come back: an edit and a
   // switch right after it both stay. The settings replace it when they arrive.
   const latest = useRef(profiles);
+  const accepted = useRef(profiles);
   useEffect(() => {
-    latest.current = prefs.claudeProfiles ?? [];
+    latest.current = accepted.current = prefs.claudeProfiles ?? [];
   }, [prefs.claudeProfiles]);
-  const save = (next: ClaudeProfile[]) => {
+  const save = async (next: ClaudeProfile[]) => {
     latest.current = next;
-    return onPrefs({ claudeProfiles: next });
+    // A refused change (the default folder, say) is no base for the next one, unless a newer
+    // change already took its place.
+    const ok = await Promise.resolve(onPrefs({ claudeProfiles: next })).catch(() => false);
+    if (!ok && latest.current === next) latest.current = accepted.current;
+    return ok;
   };
   const change = (pid: string, patch: Partial<ClaudeProfile>) =>
     save(latest.current.map((p) => (p.id === pid ? { ...p, ...patch } : p)));
