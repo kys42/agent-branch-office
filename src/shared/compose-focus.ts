@@ -65,7 +65,10 @@ export function composeFocusStep(ask: {
   return 'done';
 }
 
-/** A key that is the person's own doing: not a modifier held on its own (still down from ⌥⌘K). */
-export function composeKeyActs(key: string) {
-  return !['Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'Fn', 'OS'].includes(key);
+/**
+ * A key that is the person's own doing: a fresh press, not a modifier on its own (still down from
+ * ⌥⌘K) nor a key held from the choice (Enter repeating into the card once it has the keys).
+ */
+export function composeKeyActs(key: string, repeat = false) {
+  return !repeat && !['Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'Fn', 'OS'].includes(key);
 }

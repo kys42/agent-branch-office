@@ -256,9 +256,11 @@ export function Inspector({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const el = panelRef.current!;
-    // Not over a field of this card that already has the caret: a card opened to write puts it in
-    // its chat box as soon as the box is there, which can be before this runs (#466).
-    if (!el.contains(previous)) el.focus({ preventScroll: true });
+    // Not over this card's chat box when it already has the caret: a card opened to write puts it
+    // there as soon as the box is there, which can be before this runs (#466). Anything else of
+    // the card (a header button kept across colleagues) gives way to the card as before.
+    const composing = !!previous && el.contains(previous) && previous === cardComposerBox(el);
+    if (!composing) el.focus({ preventScroll: true });
     // On phones the card follows the room in the page flow; bring it into view.
     if (window.matchMedia('(max-width: 860px)').matches)
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });

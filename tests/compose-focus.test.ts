@@ -56,6 +56,12 @@ test('a colleague with no chat box: the ask lapses rather than waiting for the n
   assert.equal(composeFocusStep({ ...ask, box: false, ms: COMPOSE_LAPSE_MS }), 'done');
 });
 
+test('a key held from the choice (Enter repeating) is not the person acting', () => {
+  assert.equal(composeKeyActs('Enter', true), false);
+  assert.equal(composeKeyActs('a', true), false);
+  assert.equal(composeKeyActs('Enter', false), true);
+});
+
 test('a modifier still held from the shortcut is not the person acting', () => {
   for (const key of ['Meta', 'Alt', 'Control', 'Shift']) assert.equal(composeKeyActs(key), false);
   for (const key of ['a', 'Enter', 'Escape', 'Tab', 'ㅎ', 'Process'])

@@ -68,7 +68,7 @@ export function useComposeFocus(
       check();
     };
     const key = (e: KeyboardEvent) => {
-      if (!composeKeyActs(e.key)) return;
+      if (!composeKeyActs(e.key, e.repeat)) return;
       acted = true;
       check();
     };
