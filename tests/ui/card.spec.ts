@@ -187,10 +187,13 @@ async function card(
           w.jumps.push(id);
           return { action: 'focused', text: '' };
         },
-        cardState: async () => ({
-          ...w.windowState,
-          ...(handshakeOnly ? { target: { id: w.cardId, ...(compose && { compose }) } } : {}),
-        }),
+        cardState: async () => {
+          if (handshakeOnly) setTimeout(() => (w.cardDelivered = true));
+          return {
+            ...w.windowState,
+            ...(handshakeOnly ? { target: { id: w.cardId, ...(compose && { compose }) } } : {}),
+          };
+        },
         onCardState: (cb: any) => {
           w.windowStateListener = cb;
           return () => {
@@ -200,7 +203,10 @@ async function card(
         onCard: (cb: any) => {
           w.cardListener = cb;
           if (!handshakeOnly)
-            setTimeout(() => cb({ id: w.cardId, ...(compose && { compose }) }), 50);
+            setTimeout(() => {
+              cb({ id: w.cardId, ...(compose && { compose }) });
+              w.cardDelivered = true;
+            }, 50);
           return () => {};
         },
       };
@@ -260,6 +266,9 @@ test('Typing while a card opened to write still loads keeps the ask: the box get
 }) => {
   const aside = await card(page, { compose: true, holdSnapshot: true });
   await expect(page.locator('.dock-card-empty')).toBeVisible();
+  // The ask to write has come (and been taken in) before the keys are typed.
+  await page.waitForFunction(() => (window as any).cardDelivered === true);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))));
   await page.locator('body').focus();
   await page.keyboard.type('ab');
   await page.evaluate(() => (window as any).releaseSnapshot());

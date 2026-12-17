@@ -256,10 +256,17 @@ export function Inspector({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const el = panelRef.current!;
-    // Not over this card's chat box when it already has the caret: a card opened to write puts it
-    // there as soon as the box is there, which can be before this runs (#466). Anything else of
-    // the card (a header button kept across colleagues) gives way to the card as before.
-    const composing = !!previous && el.contains(previous) && previous === cardComposerBox(el);
+    // Not over this card's chat box when it already has the caret: a card window opened to write
+    // puts it there as soon as the box is there, which can be before this runs (#466). Only the
+    // card window, whose card is made anew for each colleague; in the big office the card stays
+    // across colleagues and the box may still be the last colleague's. Anything else of the card
+    // gives way to the card as before.
+    const composing =
+      movable &&
+      s.id === session.id &&
+      !!previous &&
+      el.contains(previous) &&
+      previous === cardComposerBox(el);
     if (!composing) el.focus({ preventScroll: true });
     // On phones the card follows the room in the page flow; bring it into view.
     if (window.matchMedia('(max-width: 860px)').matches)
