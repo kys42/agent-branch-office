@@ -1103,6 +1103,7 @@ export function Inspector({
       handoffBusy: busy,
     },
   });
+  const resumeOff = actions.find((x) => x.id === 'resume')?.off;
   /** The built-in terminal's session this run's agent is in, ended after main asks. */
   const endTerminal = async () => {
     const terminals = api.builtinTerminals;
@@ -1551,7 +1552,9 @@ export function Inspector({
             ) : (
               <button
                 className={`card-action ${calling ? 'primary' : ''}`}
-                disabled={demo || !!s.remote || (sheetFallback && !inOrca && privacy)}
+                // Whether it can run, and why not, is the menu's rule for the same action.
+                disabled={!!resumeOff}
+                title={resumeOff}
                 onClick={resume}
               >
                 <Terminal size={13} />
