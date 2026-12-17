@@ -3,6 +3,7 @@ import { readAppHealth } from './app-health.js';
 import { privacyPane } from '../src/shared/app-health.js';
 import { TmuxResume, cliVersion, defaultResumeDeps } from './tmux-resume.js';
 import { LaunchCore, launchResult, type LaunchTarget } from './launch/core.js';
+import { claudeDirFor, claudeExtraDirs, sameOrInside } from '../src/shared/claude-dirs.js';
 import {
   builtinDestination,
   copyDestination,
@@ -220,6 +221,7 @@ import {
   forgetTerminal,
   hostName,
   useBuiltinTerminals,
+  useClaudeExtraSessionsDirs,
   claudeAttachCommand,
   claudeNoTerminalReason,
   locateTerminal,
@@ -690,6 +692,29 @@ function buildTray(prefs = delivery.latest?.preferences) {
   );
 }
 const delivery = new SnapshotDelivery();
+const defaultClaudeDir = () => process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude');
+/** The extra Claude config folders in the settings (src/shared/claude-dirs.ts). */
+const extraClaudeDirs = () => claudeExtraDirs(delivery.latest?.preferences, defaultClaudeDir());
+/**
+ * A conversation of an extra Claude folder runs in that folder (`LaunchTarget.home`). One whose
+ * record is in neither the default folder nor one read now (a folder taken out of the settings)
+ * is refused, never started in the default folder, where it is not.
+ */
+const inClaudeDir = (
+  provider: string,
+  from: Partial<Pick<Session, 'sourcePath'>> | undefined,
+): { home?: string } => {
+  if (provider !== 'claude') return {};
+  const dir = claudeDirFor(extraClaudeDirs(), from?.sourcePath);
+  if (dir) return { home: dir };
+  const file = from?.sourcePath;
+  if (file && path.isAbsolute(file) && !sameOrInside(file, defaultClaudeDir()))
+    throw new Error(m().claudeDirs.notRead);
+  return {};
+};
+/** A resumed or forked conversation keeps its folder; a new one starts in the default. */
+const withClaudeDir = (t: LaunchTarget): LaunchTarget =>
+  t.kind === 'new' ? t : { ...t, ...inClaudeDir(t.provider, t.from) };
 const onScreen = (w: BrowserWindow) => !w.isDestroyed() && w.isVisible() && !w.isMinimized();
 const viewers = new WeakMap<BrowserWindow, Viewer>();
 function viewer(w: BrowserWindow): Viewer {
@@ -2968,6 +2993,8 @@ function setupIPC() {
     version: daemonVersion(),
   });
   useBuiltinTerminals(builtinTerminals);
+  // Sessions of the extra Claude folders are found in their terminals too.
+  useClaudeExtraSessionsDirs(() => extraClaudeDirs().map((dir) => path.join(dir, 'sessions')));
   // Signal files of sessions long gone (#513): looked at once, a minute after start.
   setTimeout(() => {
     builtinTerminals
@@ -3074,6 +3101,7 @@ function setupIPC() {
       // and one no longer wanted once out of the queue does not start.
       ...(options.unattended && { unattended: true }),
       ...(options.stillWanted && { stillWanted: options.stillWanted }),
+      ...inClaudeDir(provider, from),
     };
     const key = `${provider}:${record.nativeId}`;
     if (waking.has(key)) throw new SleepError('waking', m().shell.term.waking);
@@ -3308,7 +3336,7 @@ function setupIPC() {
     if (!request.success) throw new Error(m().desktop.badRequest);
     const { destination, action } = request.data;
     const target: LaunchTarget = {
-      ...(await launchTarget(request.data.intent)),
+      ...withClaudeDir(await launchTarget(request.data.intent)),
       // From the terminal manager's "+": a built-in session it starts is selected there.
       ...(fromManager(e) && { shownIn: { manager: e.sender.id } }),
     };
@@ -3323,7 +3351,7 @@ function setupIPC() {
   });
   ipcMain.handle('office:launch-options', async (e, raw: unknown): Promise<LaunchOptions> => {
     trustedLauncher(e);
-    return launchCore.options(await launchTarget(raw));
+    return launchCore.options(withClaudeDir(await launchTarget(raw)));
   });
   setupMiniShell();
   setupReader();
@@ -4282,7 +4310,9 @@ function serially<T>(change: () => Promise<T>): Promise<T> {
   settingsQueue = next.catch(() => undefined);
   return next;
 }
-async function resume(s: Pick<Session, 'provider' | 'nativeId'>): Promise<JumpResult> {
+async function resume(
+  s: Pick<Session, 'provider' | 'nativeId'> & Partial<Pick<Session, 'sourcePath'>>,
+): Promise<JumpResult> {
   if (s.provider === 'codex' && /^[\w-]+$/.test(s.nativeId)) {
     await shell.openExternal(`codex://threads/${s.nativeId}`);
     return { action: 'opened', text: m().desktop.codexOpened };
@@ -4294,8 +4324,12 @@ async function resume(s: Pick<Session, 'provider' | 'nativeId'>): Promise<JumpRe
   // A conversation the office only reads (an Antigravity app one): why, never a copy.
   const refusal = agentRefusal({ kind: 'resume', ...s });
   // Claude as before, whatever its id (a subagent's too); OpenClaw its session id to look up.
-  if (s.provider === 'claude')
-    return { action: 'copy', text: `claude --resume ${shellQuote(s.nativeId)}` };
+  if (s.provider === 'claude') {
+    // A conversation of an extra Claude folder resumes in that folder.
+    const { home } = inClaudeDir(s.provider, s);
+    const prefix = home ? `CLAUDE_CONFIG_DIR=${shellQuote(home)} ` : '';
+    return { action: 'copy', text: `${prefix}claude --resume ${shellQuote(s.nativeId)}` };
+  }
   if (s.provider === 'openclaw')
     return { action: 'copy', text: m().desktop.openclawSession(s.nativeId) };
   if (refusal) throw new Error(refusal);

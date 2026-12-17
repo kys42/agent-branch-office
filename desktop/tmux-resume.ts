@@ -10,6 +10,7 @@ import { tmuxArg, type TerminalHost } from './terminal-host.js';
 import type { DuplicateCheck, Provider, Session, TmuxResumeInfo } from '../src/shared/types.js';
 import {
   agentBin,
+  agentLauncher,
   agentWords,
   chooseSessionId,
   launchable,
@@ -50,6 +51,8 @@ export type SavedSession = Pick<Session, 'provider' | 'nativeId' | 'cwd'> & {
   initialMessage?: string;
   /** A new conversation's id, chosen before launch where the agent allows it. */
   sessionId?: string;
+  /** The agent's home for this launch, when not Agent Office's own (`LaunchTarget.home`). */
+  home?: string;
 };
 /** A new conversation in a named slot (a summon or a fork), as opposed to a resume. */
 const inSlot = (s: Pick<SavedSession, 'fresh' | 'fork'>) => !!(s.fresh || s.fork);
@@ -393,6 +396,8 @@ export class TmuxResume {
     delete env.TMUX;
     delete env.TMUX_PANE;
     delete env.CLAUDECODE;
+    const home = agentLauncher(s.provider).home;
+    if (s.home && home) env[home] = s.home;
     // The last moment before anything starts: a revoked permission keeps its own message.
     context.authorized?.();
     try {

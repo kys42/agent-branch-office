@@ -66,6 +66,11 @@ export interface LaunchTarget {
   shownIn?: { manager: number };
   /** An agent CLI already resolved by the caller (a remote launch). */
   executable?: string;
+  /**
+   * The agent's home for this launch (its `AgentLauncher.home` variable), when not Agent Office's
+   * own: the extra Claude folder a resumed or forked conversation is in (src/shared/claude-dirs.ts).
+   */
+  home?: string;
   /** new / fork: the conversation id chosen for this start where the agent takes one. */
   sessionId?: string;
   /** resume / fork: the saved session itself, for its duplicate check. */

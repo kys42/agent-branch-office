@@ -9,6 +9,11 @@ import type { WorkingLocation } from '../../src/shared/types.js';
 const safe = (v: unknown): v is string =>
   typeof v === 'string' && v.length < 4096 && path.isAbsolute(v) && !/[\x00-\x1f$`]/.test(v);
 const within = (p: string, root: string) => p === root || p.startsWith(root + path.sep);
+/** The extra Claude config folders the collector reads now (src/shared/claude-dirs.ts). */
+let claudeExtraRoots: readonly string[] = [];
+export function setClaudeExtraRoots(roots: readonly string[]) {
+  claudeExtraRoots = roots.filter((r) => path.isAbsolute(r));
+}
 /**
  * Folders that support the work but are never where it is: agent homes (also when moved by
  * CLAUDE_CONFIG_DIR / CODEX_HOME / OPENCLAW_STATE_DIR) and temporary folders.
@@ -17,6 +22,7 @@ export function isSupportFolder(p: string, home = os.homedir(), env = process.en
   const n = path.normalize(p);
   const roots = [
     ...['.claude', '.codex', '.openclaw'].map((d) => path.join(home, d)),
+    ...claudeExtraRoots,
     env.CLAUDE_CONFIG_DIR,
     env.CODEX_HOME,
     env.OPENCLAW_STATE_DIR,

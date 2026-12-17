@@ -74,6 +74,10 @@ Claude-Mem, AgentPet은 비교 조사만 했고 현재 수집 런타임에 포�
 
 기본 최근 수집 범위는 도구별 120개다. JSONL은 일반 파일과 Claude의 하위 작업 파일에 각각 적용한다. 범위 밖의 파일은 크기와 수정 시각을 확인해 변경분과 미수집 파일을 순차 처리한다. OpenClaw DB와 Antigravity는 최근 구간 뒤에서 매회 최대 16건을 추가로 읽는다. 탐색에서 빠진 세션은 삭제하지 않는다. 읽은 JSONL 이벤트 중 최근 180개보다 오래된 내용과 이후 수집 창을 벗어난 이벤트를 별도 보관한다. 대용량 원본에서 처음부터 읽지 못한 구간은 복원되지 않는다.
 
+### 추가로 읽을 Claude 설정 폴더
+
+설정 › 연결의 `Preferences.claudeExtraDirs`(기본 비어 있음)에 넣은 폴더는 기본 Claude 폴더 다음 루트로 같은 어댑터가 읽는다(`src/shared/claude-dirs.ts`, `server/service.ts` `sourceRoots`). `projects` 기록과 `sessions/<pid>.json` 실행 기록을 모두 읽고, 그 폴더는 작업 위치 증거에서 뺀다. 세션 id는 그대로 `claude:<sessionId>`이고 루트끼리 `discover` 방문 기록을 공유해 연결된 폴더는 한 번만 읽는다. 그 폴더 세션의 이어가기·포크는 `CLAUDE_CONFIG_DIR=<폴더>`로 시작한다(`LaunchTarget.home`).
+
 ### 외장 디스크·연결 폴더의 JSONL 탐색
 
 공통 `discover`는 설정된 공급자 루트 아래의 심볼릭 링크(디렉터리·JSONL 파일)를 따라간다. Codex가 외장 디스크로 옮긴 과거 월 폴더에서 대화를 재개하는 경우도 생성 날짜가 아니라 파일 수정 시각으로 최근 후보에 포함한다. Codex 전용 파서 추가나 원본 로그 복사는 필요하지 않다.

@@ -2007,3 +2007,54 @@ body.dock-mode .accent-swatch {
   color: var(--accent, var(--text));
   font-weight: 600;
 }
+
+/* Settings › 연결: extra Claude config folders (ClaudeDirs). */
+.claude-dirs {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.claude-dirs p,
+.claude-dirs small {
+  display: block;
+  font-size: calc(11.5px * var(--read-scale));
+  color: var(--text-3);
+}
+.claude-dirs ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.claude-dirs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.claude-dirs li code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.claude-dirs form {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.claude-dirs input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+  font-family: var(--font-mono);
+  font-size: calc(11.5px * var(--read-scale));
+  color: var(--text);
+}
+.claude-dirs [role='alert'] {
+  color: var(--st-call);
+}

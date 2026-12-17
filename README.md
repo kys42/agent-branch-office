@@ -231,7 +231,7 @@ The MCP server exposes read-only search, session details, bookmarks and handoffs
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code sessions (`/projects`) |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code sessions (`/projects`); more folders under Settings › Connections |
 | `CODEX_HOME` | `~/.codex` | Codex sessions (`/sessions`) and threads DB |
 | `OPENCLAW_STATE_DIR` | `~/.openclaw` | OpenClaw agents (`/agents`) |
 | `AGENT_OFFICE_DATA_DIR` | `~/Library/Application Support/Agent Office` | App database |

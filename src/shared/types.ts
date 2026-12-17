@@ -691,6 +691,11 @@ export interface Preferences {
    * process, timer, call or file.
    */
   sessionBrief?: import('./brief').SessionBriefSettings;
+  /**
+   * Extra Claude Code config folders (absolute) read like the default one, for Claude Code run
+   * with another `CLAUDE_CONFIG_DIR` (src/shared/claude-dirs.ts). Missing or empty: none.
+   */
+  claudeExtraDirs?: string[];
 }
 /** The groups a numbers pill (the pet's, the row's, tiny's) can count, in triage order. */
 export type PetTallyGroup = 'attention' | 'results' | 'working' | 'standby';

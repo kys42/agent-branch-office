@@ -53,6 +53,8 @@ export type OrcaLaunchSession = Pick<Session, 'provider' | 'nativeId' | 'cwd'> &
     background?: boolean;
     /** Locally resolved CLI; never supplied by a remote request. */
     executable?: string;
+    /** The agent's home for this launch, when not Agent Office's own (`LaunchTarget.home`). */
+    home?: string;
   };
 
 export interface OrcaLaunchDeps {
@@ -167,10 +169,13 @@ export function shellCommand(
     | 'initialMessage'
     | 'skipPermissions'
     | 'executable'
+    | 'home'
   >,
   env: NodeJS.ProcessEnv = process.env,
   chdir?: string,
 ): string {
+  const home = agentLauncher(s.provider).home;
+  if (s.home && home) env = { ...env, [home]: s.home };
   // The resolved CLI, as a tmux launch runs it; without one the login shell looks the agent up
   // on its own PATH, as if the person typed it there.
   if (s.executable && !path.isAbsolute(s.executable)) throw Error(m().tmux.unsupported);

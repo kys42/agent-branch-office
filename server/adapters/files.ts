@@ -7,15 +7,19 @@ export interface SourceFile {
   mtime: number;
   size: number;
 }
-/** Follow relocated session folders without revisiting aliases or directory cycles. */
+/**
+ * Follow relocated session folders without revisiting aliases or directory cycles. `seenFiles`:
+ * shared with the discoveries of the provider's other roots, so a file reached through two of
+ * them (a linked folder) is found once, by the first.
+ */
 export async function discover(
   root: string,
   depth = 5,
   onError?: () => void,
+  seenFiles = new Set<string>(),
 ): Promise<SourceFile[]> {
   const result: SourceFile[] = [];
   const seenDirectories = new Set<string>();
-  const seenFiles = new Set<string>();
   const excluded = new Set([
     'node_modules',
     '.git',

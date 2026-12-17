@@ -230,7 +230,7 @@ MCP 서버를 연결하면 에이전트가 같은 색인에서 세션과 북마�
 
 | 환경 변수 | 기본값 | 용도 |
 | --- | --- | --- |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 세션 (`/projects`) |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 세션 (`/projects`), 다른 폴더는 설정 › 연결에서 추가 |
 | `CODEX_HOME` | `~/.codex` | Codex 세션 (`/sessions`)과 threads DB |
 | `OPENCLAW_STATE_DIR` | `~/.openclaw` | OpenClaw 에이전트 (`/agents`) |
 | `AGENT_OFFICE_DATA_DIR` | `~/Library/Application Support/Agent Office` | 앱 데이터베이스 |

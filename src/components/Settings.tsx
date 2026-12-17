@@ -14,6 +14,7 @@ import { BriefSettings } from './BriefSettings';
 import { BuiltinTerminals } from './BuiltinTerminals';
 import { BuiltinTerminalOptions, prefsPatch } from './BuiltinTerminalOptions';
 import { Toggle } from './Toggle';
+import { ClaudeDirs } from './ClaudeDirs';
 import { builtinSleepOn } from '../shared/term-list';
 import { petLook, PET_CHARACTERS, PET_ACCESSORIES } from '../shared/pets';
 import {
@@ -1468,6 +1469,8 @@ export function Settings({
             </small>
           </div>
         ))}
+        {/* This computer's folders: never in the sample office. */}
+        {!demo && <ClaudeDirs prefs={p} onPrefs={onPrefs} />}
       </section>
       {!demo && (
         <div className="settings-anchor" data-guide-section="federation" tabIndex={-1}>

@@ -58,6 +58,7 @@ import {
   parkedHolders,
   parkedWindows,
   processIdentity,
+  liveSessionDirs,
   titleKey,
   parseClaudeProcess,
   processAlive,
@@ -164,6 +165,14 @@ export const defaultTerminalDeps = (): TerminalDeps =>
     },
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
+
+/**
+ * The extra Claude config folders' process-record folders (src/shared/claude-dirs.ts): main
+ * points the shared deps at its latest settings, so their sessions' terminals are found too.
+ */
+export function useClaudeExtraSessionsDirs(dirs: () => readonly string[]) {
+  defaultTerminalDeps().extraSessionsDirs = dirs;
+}
 
 /**
  * The built-in terminal the app's lookups use (#401): main sets it once, so the shared deps (and
@@ -314,36 +323,43 @@ export async function lookupTerminal(
  * session they mention is never called absent.
  */
 export function claudeRecordInventory(deps: TerminalDeps, fresh = false) {
-  return remember(deps, `record-inventory:${deps.sessionsDir}`, 1000, fresh, async () => {
+  const dirs = liveSessionDirs(deps);
+  return remember(deps, `record-inventory:${dirs.join('|')}`, 1000, fresh, async () => {
     const io = deps.records ?? { list: (dir) => readdir(dir), read: (f) => readFile(f, 'utf8') };
     const records: ClaudeProcess[] = [];
     const unparsed: string[] = [];
-    let files: string[];
-    try {
-      files = (await io.list(deps.sessionsDir)).filter((name) => /^\d+\.json$/.test(name));
-    } catch (error) {
-      const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
-      return { complete: missing, records, unparsed };
-    }
-    if (files.length > 1000) return { complete: false, records, unparsed };
     let complete = true;
-    await Promise.all(
-      files.map(async (name) => {
-        const file = path.join(deps.sessionsDir, name);
-        let text: string;
-        try {
-          text = await io.read(file);
-        } catch (error) {
-          // A record removed meanwhile belonged to a process that ended; any other failure
-          // (permissions, I/O) leaves this process unknown.
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') complete = false;
-          return;
-        }
-        const record = parseClaudeProcess(name, text);
-        if (record) records.push(record);
-        else unparsed.push(text);
-      }),
-    );
+    let count = 0;
+    // The default folder and every extra one (src/shared/claude-dirs.ts): a session is absent
+    // only when none of them names a live process of it.
+    for (const dir of dirs) {
+      let files: string[];
+      try {
+        files = (await io.list(dir)).filter((name) => /^\d+\.json$/.test(name));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') complete = false;
+        continue;
+      }
+      count += files.length;
+      if (count > 1000) return { complete: false, records, unparsed };
+      await Promise.all(
+        files.map(async (name) => {
+          const file = path.join(dir, name);
+          let text: string;
+          try {
+            text = await io.read(file);
+          } catch (error) {
+            // A record removed meanwhile belonged to a process that ended; any other failure
+            // (permissions, I/O) leaves this process unknown.
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') complete = false;
+            return;
+          }
+          const record = parseClaudeProcess(name, text);
+          if (record) records.push(record);
+          else unparsed.push(text);
+        }),
+      );
+    }
     return { complete, records, unparsed };
   });
 }
@@ -457,21 +473,26 @@ export async function claudePlace(
 ): Promise<HostPlace> {
   const proc = holder.process;
   // A parked window holds it only while its job runs (`parkedHold`): that job can be attached.
-  if (holder.parked) return orAttach(await windowPlace(proc, deps, fresh), proc.parkedJobId);
+  if (holder.parked)
+    return orAttach(await windowPlace(proc, deps, fresh), proc.parkedJobId, proc.configDir);
   if (proc.kind === 'bg') {
     const windows = await parkedWindows(proc, deps, fresh).catch(() => null);
     const place = windows?.length === 1 ? await windowPlace(windows[0], deps, fresh) : null;
-    return orAttach(place, proc.jobId);
+    return orAttach(place, proc.jobId, proc.configDir);
   }
   return hostOf(proc, deps);
 }
 
 /** A place there is a way to, else the background job's attach command (when it names one). */
-function orAttach(place: HostPlace | null, jobId: string | undefined): HostPlace {
+function orAttach(
+  place: HostPlace | null,
+  jobId: string | undefined,
+  configDir?: string,
+): HostPlace {
   if (place && place.way.kind !== 'none') return place;
   if (!jobId || !JOB_ID.test(jobId))
     return place ?? { where: 'other', host: { app: 'background' }, way: { kind: 'none' } };
-  const command = attachCommand(jobId);
+  const command = attachCommand(jobId, configDir);
   return {
     where: 'other',
     host: { app: 'background', attach: command },
@@ -519,7 +540,8 @@ export async function claudeNoTerminalReason(
   const t = m().desktop.terminal;
   const proc = await findClaudeProcess(sessionId, deps, true, { parked: true });
   if (!proc) return null;
-  if (proc.kind === 'bg' && proc.jobId) return t.background(attachCommand(proc.jobId));
+  if (proc.kind === 'bg' && proc.jobId)
+    return t.background(attachCommand(proc.jobId, proc.configDir));
   if (!isParked(proc) || (await parkedHold(proc, deps, true)) === 'gone') return null;
   const job = proc.parkedJobId ? await findClaudeJob(proc.parkedJobId, deps, true) : null;
   return t.parked(job?.name ?? proc.parkedJobId ?? '');
@@ -531,11 +553,17 @@ export async function claudeAttachCommand(
   deps = defaultTerminalDeps(),
 ): Promise<string | null> {
   const proc = await findClaudeProcess(sessionId, deps, true);
-  return proc?.kind === 'bg' && proc.jobId ? attachCommand(proc.jobId) : null;
+  return proc?.kind === 'bg' && proc.jobId ? attachCommand(proc.jobId, proc.configDir) : null;
 }
 
-// Job ids are validated as 8 hex characters: nothing to quote.
-const attachCommand = (jobId: string) => `claude attach ${jobId}`;
+/**
+ * `claude attach <job>`; a job of an extra Claude folder (its record there) is attached in that
+ * folder. Job ids are validated as 8 hex characters: nothing to quote there.
+ */
+export const attachCommand = (jobId: string, configDir?: string) =>
+  configDir
+    ? `CLAUDE_CONFIG_DIR='${configDir.replace(/'/g, `'\\''`)}' claude attach ${jobId}`
+    : `claude attach ${jobId}`;
 
 /** What a send that went through says, by host. */
 const sentTo = (host: TerminalHost) => {
