@@ -68,9 +68,4 @@ export const launch = {
     "The built-in terminal didn't confirm the start in time. It may already be running there: check before starting it again.",
   builtinExited:
     'It ended right after starting, often at a login or folder-trust prompt. Run it once in a terminal to finish that, then try again.',
-  /** A Claude profile's launcher (src/shared/claude-profiles.ts) was not found. */
-  profileCommandMissing: (command: string) =>
-    `Couldn't find the profile's launch command "${command}". Check it in Settings › Connections › Claude profiles.`,
-  profileOff: (id: string) =>
-    `The Claude profile "${id}" is off or no longer set up. Turn it on in Settings › Connections › Claude profiles.`,
 };

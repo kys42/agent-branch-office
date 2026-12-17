@@ -1,4 +1,3 @@
-import { ProfileBadge } from './ProfileBadge';
 import { ProjectSummon, type BringBack } from './ProjectSummon';
 import {
   useCallback,
@@ -841,7 +840,6 @@ export function Office({
                           <strong>
                             <i style={{ background: MOODS[s.status].color }} />
                             <span>{privacy ? s.provider : sessionName(s)}</span>
-                            <ProfileBadge session={s} />
                             {s.pinned && <Pin size={9} />}
                           </strong>
                           <small>

@@ -32,7 +32,7 @@ import { launch } from './launch';
 import { termDaemon } from './termDaemon';
 import { brief } from './brief';
 import { sessionActions } from './sessionActions';
-import { claudeProfiles } from './claudeProfiles';
+import { claudeDirs } from './claudeDirs';
 
 /** English is the source catalog: every other language must match its shape. */
 export const en = {
@@ -70,7 +70,7 @@ export const en = {
   termDaemon,
   brief,
   sessionActions,
-  claudeProfiles,
+  claudeDirs,
 };
 
 export type Messages = typeof en;

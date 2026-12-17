@@ -230,13 +230,11 @@ MCP 서버를 연결하면 에이전트가 같은 색인에서 세션과 북마�
 
 | 환경 변수 | 기본값 | 용도 |
 | --- | --- | --- |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 세션 (`/projects`) |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 세션 (`/projects`), 다른 폴더는 설정 › 연결에서 추가 |
 | `CODEX_HOME` | `~/.codex` | Codex 세션 (`/sessions`)과 threads DB |
 | `OPENCLAW_STATE_DIR` | `~/.openclaw` | OpenClaw 에이전트 (`/agents`) |
 | `AGENT_OFFICE_DATA_DIR` | `~/Library/Application Support/Agent Office` | 앱 데이터베이스 |
 | `AGENT_OFFICE_LOCALE` | 시스템 언어 | 수집기 언어 강제 지정 (`en` / `ko`) |
-
-`CLAUDE_CONFIG_DIR`를 다른 폴더(예: `~/.claude-work`)로 바꿔 Claude Code를 띄우는 실행 명령을 따로 쓴다면 **설정 › 연결 › Claude 프로필**에서 그 폴더를 추가하세요. 그 폴더의 세션도 사무실에 뜨고 작은 배지가 붙으며, 이어가기·포크·새 세션은 프로필의 실행 명령으로 시작합니다. `~/.claude-*` 폴더와 `claude-*` 실행 명령은 찾아서 제안만 하고 직접 추가하기 전에는 바꾸지 않습니다. Claude 사용 한도 표시는 기본 폴더 계정 기준입니다.
 
 ## 🤖 에이전트가 사무실 기억을 읽게 하기 (MCP)
 

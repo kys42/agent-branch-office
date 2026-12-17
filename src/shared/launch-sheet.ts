@@ -53,8 +53,6 @@ export interface LaunchDraft {
   /** new: a session of the project whose folder the new conversation starts in. */
   at: string;
   provider: NewAgent;
-  /** new, Claude: the Claude profile it starts in (src/shared/claude-profiles.ts); none: default. */
-  profile?: string;
   /** new: the colleague's name. */
   name: string;
   /** fork: the new conversation's name (prefilled from the original's). */
@@ -111,7 +109,6 @@ export function draftIntent(draft: LaunchDraft, probe = false): LaunchIntent | n
       provider: draft.provider,
       name: draft.name.trim(),
       initialMessage,
-      ...(draft.provider === 'claude' && draft.profile && { profile: draft.profile }),
     };
   }
   if (!draft.session) return null;

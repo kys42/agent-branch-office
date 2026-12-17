@@ -1,4 +1,3 @@
-import { ProfileBadge } from './ProfileBadge';
 import { ArchiveTools } from './ArchiveTools';
 import {
   archiveFilter,
@@ -581,10 +580,7 @@ export function OfficeWorkspace({
                           <Sprite session={s} provider={s.provider} mood="leave" size={48} />
                         </div>
                         <div>
-                          <span className="provider-label">
-                            {PROVIDERS[s.provider].name}
-                            <ProfileBadge session={s} />
-                          </span>
+                          <span className="provider-label">{PROVIDERS[s.provider].name}</span>
                           <h3>{prefs.privacy ? t.office.archive.hiddenSession : sessionName(s)}</h3>
                           <p>
                             {prefs.privacy

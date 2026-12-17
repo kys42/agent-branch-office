@@ -1,4 +1,3 @@
-import { ProfileBadge } from './ProfileBadge';
 import { OFFICE_SWATCH } from '../shared/federation';
 import { ProjectSummon } from './ProjectSummon';
 import { focusName, focusLine } from '../shared/terminal-target';
@@ -813,7 +812,6 @@ export function DeskRow({
                               <strong>
                                 <i style={{ background: MOODS[s.status].color }} />
                                 <span>{label.name}</span>
-                                <ProfileBadge session={s} />
                                 {s.pinned && <Pin size={9} />}
                               </strong>
                               <small>

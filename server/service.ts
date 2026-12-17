@@ -25,19 +25,13 @@ import { BriefManager } from './brief/manager.js';
 import { internalRunDirs, isInternalRun } from './internal-runs.js';
 import { BRIEF_ENGINES, BRIEF_SECTIONS } from '../src/shared/brief.js';
 import { discover, type DiscoverySeen, type SourceFile } from './adapters/files.js';
-import { discoverClaudeProfiles } from './claude-profiles.js';
-import { setClaudeProfileRoots } from './adapters/working-location.js';
+import { setClaudeExtraRoots } from './adapters/working-location.js';
 import {
-  CLAUDE_PROFILE_COMMAND,
-  CLAUDE_PROFILE_ID,
-  CLAUDE_PROFILE_LABEL_MAX,
-  CLAUDE_PROFILE_MAX,
-  activeClaudeProfiles,
-  profileForPath,
-  profileOwns,
+  CLAUDE_EXTRA_DIRS_MAX,
+  claudeDirFor,
+  claudeExtraDirs,
   sameOrInside,
-  type ClaudeProfile,
-} from '../src/shared/claude-profiles.js';
+} from '../src/shared/claude-dirs.js';
 import { RecordWindowCache } from './adapters/record-window.js';
 import { parseRecords, hash } from './adapters/normalize.js';
 import { codexMetadata, type CodexMeta } from './adapters/codex.js';
@@ -209,30 +203,20 @@ const sessionBriefSchema = z
     hidden: z.array(z.enum(BRIEF_SECTIONS)).max(BRIEF_SECTIONS.length).optional(),
   })
   .strict();
-/** One Claude profile (src/shared/claude-profiles.ts): a folder, its badge and its launcher. */
-const claudeProfileSchema = z
-  .object({
-    id: z.string().regex(CLAUDE_PROFILE_ID),
-    label: z.string().trim().min(1).max(CLAUDE_PROFILE_LABEL_MAX),
-    root: z
-      .string()
-      .max(1024)
-      .refine((v) => path.isAbsolute(v) && !/[\x00-\x1f\x7f]/.test(v))
-      // Kept written one way (`/a/./b//` → `/a/b`), as the collector's file paths are.
-      .transform((v) => path.resolve(v)),
-    command: z.string().regex(CLAUDE_PROFILE_COMMAND).optional(),
-    enabled: z.boolean().optional(),
-  })
-  .strict();
 const prefsSchema = z
   .object({
     sessionBrief: sessionBriefSchema.optional(),
-    claudeProfiles: z
-      .array(claudeProfileSchema)
-      .max(CLAUDE_PROFILE_MAX)
-      .refine((list) => new Set(list.map((p) => p.id)).size === list.length)
+    claudeExtraDirs: z
+      .array(
+        z
+          .string()
+          .max(1024)
+          .refine((v) => path.isAbsolute(v) && !/[\x00-\x1f\x7f]/.test(v))
+          // Kept written one way (`/a/./b//` → `/a/b`), as the collector's file paths are.
+          .transform((v) => path.resolve(v)),
+      )
+      .max(CLAUDE_EXTRA_DIRS_MAX)
       .optional(),
-    claudeProfileBadge: z.boolean().optional(),
     paused: z.boolean().optional(),
     privacy: z.boolean().optional(),
     reducedMotion: z.boolean().optional(),
@@ -535,10 +519,10 @@ export class OfficeService extends EventEmitter {
   /** The default Claude config folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`). */
   readonly claudeHome: string;
   /**
-   * The Claude profiles read now (src/shared/claude-profiles.ts), from the settings each pass
-   * starts with: their `projects` folders are Claude's roots after the default one.
+   * The extra Claude config folders read now (src/shared/claude-dirs.ts), from the settings each
+   * pass starts with: their `projects` folders are Claude's roots after the default one.
    */
-  private profiles: ClaudeProfile[] = [];
+  private claudeDirs: string[] = [];
   /** Live Claude Code process records (`<claude config>/sessions`): permission prompts. */
   live: ClaudeLiveDeps;
   /** How each connector's message is phrased, so a language switch can re-phrase it in place. */
@@ -614,14 +598,12 @@ export class OfficeService extends EventEmitter {
     syncLocale(this.store.preferences().locale);
     const claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude');
     this.claudeHome = claudeHome;
-    this.home = home;
     this.live = {
       ...defaultLiveDeps(path.join(claudeHome, 'sessions')),
-      extraSessionsDirs: () => this.profiles.map((p) => path.join(p.root, 'sessions')),
+      extraSessionsDirs: () => this.claudeDirs.map((dir) => path.join(dir, 'sessions')),
     };
-    // The settings' profiles from the start (nothing collected yet to drop: `syncProfiles` later).
-    this.profiles = activeClaudeProfiles(this.store.preferences(), claudeHome);
-    setClaudeProfileRoots(this.profiles.map((p) => p.root));
+    this.claudeDirs = claudeExtraDirs(this.store.preferences(), claudeHome);
+    setClaudeExtraRoots(this.claudeDirs);
     this.roots = {
       claude: path.join(claudeHome, 'projects'),
       codex: path.join(process.env.CODEX_HOME ?? path.join(home, '.codex'), 'sessions'),
@@ -640,28 +622,19 @@ export class OfficeService extends EventEmitter {
     }));
     for (const c of this.connectors) this.say(c, () => m().server.connector.checking);
   }
-  private readonly home: string;
-  /** Takes the settings' Claude profiles: what the next pass reads (`sourceRoots`). */
-  private syncProfiles(prefs: Preferences) {
-    const key = (list: ClaudeProfile[]) => list.map((p) => `${p.id}=${p.root}`).join('|');
-    const next = activeClaudeProfiles(prefs, this.claudeHome);
-    // The same folders keep the same list: a read in flight tells a change by it (`readSession`).
-    if (key(next) === key(this.profiles)) return;
-    this.profiles = next;
-    setClaudeProfileRoots(this.profiles.map((p) => p.root));
-    // Another set of folders: what the last pass found under the old ones is looked for again,
-    // and nothing found under a folder no longer read is read again (`readSession` refuses it).
-    {
-      this.scanDue.delete('claude');
-      this.activeFiles.delete('claude');
-      this.forgetHot('claude');
-      this.profileCounts = null;
-    }
+  /** Takes the settings' extra Claude folders: what the next pass reads (`sourceRoots`). */
+  private syncClaudeDirs(prefs: Preferences) {
+    const next = claudeExtraDirs(prefs, this.claudeHome);
+    if (next.join('\0') === this.claudeDirs.join('\0')) return;
+    this.claudeDirs = next;
+    setClaudeExtraRoots(next);
+    // Another set of folders: looked through on the next pass.
+    this.scanDue.delete('claude');
   }
-  /** Where a provider's sessions are found: Claude's default folder, then each profile's. */
+  /** Where a provider's sessions are found: Claude's default folder, then each extra one's. */
   private sourceRoots(provider: Provider): string[] {
     return provider === 'claude'
-      ? [this.roots.claude, ...this.profiles.map((p) => path.join(p.root, 'projects'))]
+      ? [this.roots.claude, ...this.claudeDirs.map((dir) => path.join(dir, 'projects'))]
       : [this.roots[provider]];
   }
   private say(connector: Connector, message: () => string) {
@@ -886,7 +859,7 @@ export class OfficeService extends EventEmitter {
   }
   // Provider database records have their own revision, independent of file timestamps.
   private sourceVersions = new Map<string, { id: string; revision: string }>();
-  /** Discovery watches, by root folder (a provider may have several: Claude profiles). */
+  /** Discovery watches, by root folder (Claude may have several: its extra folders). */
   private rootsWatched = new Map<string, { provider: Provider; watcher: FSWatcher }>();
   private scanDue = new Map<Provider, number>();
   private activeFiles = new Map<Provider, SourceFile[]>();
@@ -914,17 +887,6 @@ export class OfficeService extends EventEmitter {
         /* Without recursive watching, keep the regular discovery cadence. */
       }
     }
-  }
-  /** Whether every one of these roots is watched (then discovery keeps its slower cadence). */
-  private watchedAll(roots: string[]) {
-    return roots.every((root) => this.rootsWatched.has(root));
-  }
-  private unwatch(provider: Provider) {
-    for (const [root, w] of this.rootsWatched)
-      if (w.provider === provider) {
-        w.watcher.close();
-        this.rootsWatched.delete(root);
-      }
   }
   start() {
     // Polling never outlives stop(): no new timer, no refresh on a closed store.
@@ -998,7 +960,7 @@ export class OfficeService extends EventEmitter {
   }
   private async collect(scheduled = false): Promise<Snapshot> {
     const prefs = this.store.preferences();
-    this.syncProfiles(prefs);
+    this.syncClaudeDirs(prefs);
     // Another collector on the same data may have turned the brief beta on or off.
     this.briefs.sync(prefs);
     if (prefs.paused) {
@@ -1029,7 +991,7 @@ export class OfficeService extends EventEmitter {
       if (!prefs.enabledProviders.includes(provider)) {
         connector.state = 'paused';
         this.say(connector, () => m().server.connector.disabled);
-        this.unwatch(provider);
+        this.watchDiscovery(provider, []);
         this.scanDue.delete(provider);
         this.activeFiles.delete(provider);
         this.forget(provider, new Set());
@@ -1039,7 +1001,7 @@ export class OfficeService extends EventEmitter {
         continue;
       }
       try {
-        // Claude's default folder and its profiles' (`sourceRoots`): the ones found are read;
+        // Claude's default folder and its extra ones (`sourceRoots`): the ones found are read;
         // with none found the provider is missing, as with its one folder before.
         const roots = this.sourceRoots(provider);
         const found = await Promise.all(
@@ -1055,7 +1017,7 @@ export class OfficeService extends EventEmitter {
         this.watchDiscovery(provider, present);
         const scan =
           !scheduled ||
-          !this.watchedAll(present) ||
+          !present.every((root) => this.rootsWatched.has(root)) ||
           Date.now() >= (this.scanDue.get(provider) ?? 0);
         if (scan) this.scanDue.set(provider, Date.now() + 45000);
         let sessions: Session[] = [];
@@ -1123,37 +1085,13 @@ export class OfficeService extends EventEmitter {
             if (routing.archived.has(s.id)) dbCache.delete(key);
           }
         let incomplete = false;
-        // A Claude profile's file says whose it is too: a folder that changes profile (or turns
-        // into one) is read again rather than skipped as unchanged. The default's stay as before.
-        const profileOf = (f: SourceFile) =>
-          provider === 'claude' ? profileForPath(this.profiles, f.path)?.id : undefined;
-        const stamp = (f: SourceFile) => {
-          const id = profileOf(f);
-          return 'v15:' + f.size + ':' + f.mtime + (id ? ':p:' + id : '');
-        };
-        const all: SourceFile[] = [];
-        if (provider !== 'antigravity' && scan) {
-          // One set of folders and files across the roots: a linked profile folder is read once.
-          const seen: DiscoverySeen = { directories: new Set(), files: new Set() };
-          for (const root of present)
-            try {
-              const found = await discover(
-                root,
-                provider === 'openclaw' ? 2 : 5,
-                () => {
-                  incomplete = true;
-                },
-                seen,
-              );
-              // One at a time: a large archive is more files than a call takes arguments.
-              for (const f of found) all.push(f);
-            } catch (e) {
-              // The default root failing fails the provider, as before; a profile's only itself.
-              if (root === roots[0]) throw e;
-              incomplete = true;
-            }
-          all.sort((a, b) => b.mtime - a.mtime);
-        }
+        const stamp = (f: SourceFile) => 'v15:' + f.size + ':' + f.mtime;
+        const all =
+          provider === 'antigravity' || !scan
+            ? []
+            : await this.discoverIn(present, provider === 'openclaw' ? 2 : 5, () => {
+                incomplete = true;
+              });
         if (incomplete) {
           errors++;
           this.scanDue.delete(provider);
@@ -1274,13 +1212,13 @@ export class OfficeService extends EventEmitter {
           const paths = new Set(all.map((f) => f.path));
           const mark = db.prepare('INSERT OR REPLACE INTO source_state VALUES(?,?)');
           const found = new Map<string, boolean>();
-          // Only what this pass looked through: the files of a Claude profile turned off or
-          // removed, or of a folder not found now, keep what was known of them.
           for (const r of db
             .prepare(
               'SELECT f.path,f.id FROM file_stamps f JOIN sessions s ON s.id=f.id WHERE s.provider=?',
             )
             .iterate(provider)) {
+            // Only the folders this pass looked through: a Claude folder removed from the
+            // settings, or not found now, keeps what was known of its files.
             if (
               provider === 'claude' &&
               !present.some((root) => sameOrInside(String(r.path), root))
@@ -1310,7 +1248,6 @@ export class OfficeService extends EventEmitter {
           count: retained,
           lastSync: Date.now(),
         });
-        if (provider === 'claude') this.profileStates(connector, present);
         const count = retained;
         this.say(connector, () =>
           errors
@@ -1320,7 +1257,6 @@ export class OfficeService extends EventEmitter {
       } catch (e) {
         this.scanDue.delete(provider);
         this.forgetHot(provider);
-        if (provider === 'claude') this.profileStates(connector, []);
         const missing = (e as NodeJS.ErrnoException).code === 'ENOENT';
         connector.state = missing ? 'missing' : 'error';
         this.say(connector, () =>
@@ -1346,16 +1282,6 @@ export class OfficeService extends EventEmitter {
     metadata: Map<string, CodexMeta>,
     earlier?: Map<string, Session['events']>,
   ): Promise<Session | null | 'error'> {
-    // A Claude file outside the folders read now (a profile just turned off or removed) is not
-    // read: it would come back as the default folder's. Its profile is taken now, and the read
-    // is dropped if the profiles change before it ends (`syncProfiles` keeps an unchanged list).
-    const profiles = this.profiles;
-    if (
-      provider === 'claude' &&
-      !this.sourceRoots('claude').some((root) => sameOrInside(file.path, root))
-    )
-      return null;
-    const owner = provider === 'claude' ? profileForPath(profiles, file.path) : undefined;
     const stamp = `office-v15:${file.size}:${file.mtime}`;
     let cached = this.cache.get(file.path);
     if (!cached) {
@@ -1451,22 +1377,11 @@ export class OfficeService extends EventEmitter {
         };
       // An agent-team member sits with its lead, found again on every pass: the team config
       // and the lead's transcript can appear after the member's.
-      // A Claude profile's session (src/shared/claude-profiles.ts) says so; its revision too,
-      // so a session moving between folders is sent again. The default folder's stay as before.
-      const profile = owner;
-      if (profile)
-        s = {
-          ...s,
-          profile: profile.id,
-          revision: hash(`${s.revision}:profile:${profile.id}:${profile.root}`),
-        };
-      if (s.relation?.team)
-        s = await claudeTeammateLink(
-          s,
-          profile ? path.join(profile.root, 'projects') : this.roots.claude,
-        );
+      if (s.relation?.team) {
+        const extra = claudeDirFor(this.claudeDirs, file.path);
+        s = await claudeTeammateLink(s, extra ? path.join(extra, 'projects') : this.roots.claude);
+      }
     }
-    if (provider === 'claude' && this.profiles !== profiles) return null;
     // The app's own summarizer runs (#462) are never colleagues, whatever the provider wrote.
     if (isInternalRun(s.cwd, this.internalDirs)) return null;
     return s;
@@ -1484,47 +1399,32 @@ export class OfficeService extends EventEmitter {
       if (entry.provider === provider && !keep.has(file)) this.coldCache.delete(file);
     for (const root of this.sourceRoots(provider)) this.windows.prune(keep, root);
   }
+  /**
+   * The source files under these roots, newest first. One set of visited folders and files
+   * across them: a folder linked into two roots is read once. The first root failing fails the
+   * provider, as with one root; another only itself (the pass is then incomplete).
+   */
+  private async discoverIn(roots: string[], depth: number, incomplete: () => void) {
+    if (roots.length === 1) return discover(roots[0], depth, incomplete);
+    const seen: DiscoverySeen = { directories: new Set(), files: new Set() };
+    const all: SourceFile[] = [];
+    for (const [i, root] of roots.entries())
+      try {
+        for (const f of await discover(root, depth, incomplete, seen)) all.push(f);
+      } catch (e) {
+        if (i === 0) throw e;
+        incomplete();
+      }
+    return all.sort((a, b) => b.mtime - a.mtime);
+  }
   /** Session titles from every found Claude root's indexes (session ids are unique UUIDs). */
   private async claudeMetadataOf(roots: string[]): Promise<Map<string, CodexMeta>> {
+    if (roots.length === 1) return claudeMetadata(roots[0]);
     const merged = new Map<string, CodexMeta>();
     for (const root of [...roots].reverse())
       for (const [id, meta] of await claudeMetadata(root).catch(() => new Map<string, CodexMeta>()))
         merged.set(id, meta);
     return merged;
-  }
-  private profileCounts: { key: string; at: number; counts: Map<string, number> } | null = null;
-  /** Each active Claude profile on the connector: its folder found or not, and its sessions. */
-  private profileStates(connector: Connector, present: string[]) {
-    if (!this.profiles.length) {
-      delete connector.profiles;
-      return;
-    }
-    // Counted at most once a minute (and when the profiles change), from the light catalog
-    // (no events): a profile's sessions are those its folder holds (`profileOwns`).
-    const key = this.profiles.map((p) => `${p.id}=${p.root}`).join('|');
-    let counts = this.profileCounts?.key === key ? this.profileCounts.counts : null;
-    if (!counts || Date.now() - this.profileCounts!.at > 60_000) {
-      counts = new Map<string, number>();
-      try {
-        for (const r of this.store.db
-          .prepare(
-            "SELECT json_extract(summary,'$.profile') p, json_extract(summary,'$.sourcePath') sp FROM session_catalog WHERE json_extract(summary,'$.profile') IS NOT NULL",
-          )
-          .iterate()) {
-          const s = { profile: String(r.p), sourcePath: r.sp ? String(r.sp) : undefined };
-          const owner = this.profiles.find((p) => profileOwns(p, s));
-          if (owner) counts.set(owner.id, (counts.get(owner.id) ?? 0) + 1);
-        }
-      } catch {
-        /* counts are informative only */
-      }
-      this.profileCounts = { key, at: Date.now(), counts };
-    }
-    connector.profiles = this.profiles.map((p) => ({
-      id: p.id,
-      state: present.includes(path.join(p.root, 'projects')) ? 'connected' : 'missing',
-      count: counts.get(p.id) ?? 0,
-    }));
   }
   /**
    * A permission prompt shows only in the live process record, never in the transcript: the
@@ -1860,8 +1760,6 @@ export class OfficeService extends EventEmitter {
         }
         return archive.report(this.store.preferences(), group);
       }
-      case 'claudeProfileCandidates':
-        return discoverClaudeProfiles({ home: this.home, defaultRoot: this.claudeHome });
       case 'quotas':
         return Promise.all(
           this.store.preferences().enabledProviders.map((p) => this.quotaService.read(p)),
@@ -1921,17 +1819,16 @@ export class OfficeService extends EventEmitter {
         return this.store.identities(z.array(z.string().max(400)).max(500).parse(args[0]));
       case 'preferences': {
         const patch = prefsSchema.parse(args[0]);
-        // A profile is another folder than the default one (`activeClaudeProfiles`): said now.
+        // An extra Claude folder is another folder than the default one: said now.
         if (
-          patch.claudeProfiles?.some(
-            (p) => sameOrInside(p.root, this.claudeHome) || sameOrInside(this.claudeHome, p.root),
+          patch.claudeExtraDirs?.some(
+            (d) => sameOrInside(d, this.claudeHome) || sameOrInside(this.claudeHome, d),
           )
         )
-          throw new Error(m().claudeProfiles.duplicateRoot);
+          throw new Error(m().claudeDirs.overlap);
         const prefs = this.store.preferences(patch);
         if (syncLocale(prefs.locale)) this.relocalize();
-        this.syncProfiles(prefs);
-        if (patch.claudeProfiles) this.profileCounts = null;
+        this.syncClaudeDirs(prefs);
         this.briefs.sync(prefs);
         return this.emitSnapshot();
       }

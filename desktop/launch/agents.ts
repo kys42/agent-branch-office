@@ -119,28 +119,9 @@ export interface AgentLauncher {
 
 const baseName = (file: string) => file.split(/[\\/]/).pop() ?? '';
 
-/**
- * The launch commands of the Claude profiles the desktop app has set (src/shared/claude-profiles.ts):
- * a session the built-in terminal started with one runs Claude through it.
- */
-let claudeProfileLaunchers: () => readonly string[] = () => [];
-export function useClaudeProfileLaunchers(commands: () => readonly string[]) {
-  claudeProfileLaunchers = commands;
-}
-/** Whether `file` is one of those launchers: its absolute path, or its name on PATH. */
-const profileLauncher = (file: string) =>
-  !!file &&
-  claudeProfileLaunchers().some((command) =>
-    command.startsWith('/') ? command === file : command === baseName(file),
-  );
-
-/**
- * Whether `file` is this agent's own CLI (`AgentLauncher.isCli`), or a Claude profile's launcher
- * the person set; never for an unknown agent.
- */
+/** Whether `file` is this agent's own CLI (`AgentLauncher.isCli`); never for an unknown agent. */
 export const agentRuns = (provider: string, file: string): boolean =>
-  !!(AGENT_LAUNCH as Partial<Record<string, AgentLauncher>>)[provider]?.isCli?.(file) ||
-  (provider === 'claude' && profileLauncher(file));
+  !!(AGENT_LAUNCH as Partial<Record<string, AgentLauncher>>)[provider]?.isCli?.(file);
 
 /** Whether `file` is any known agent's own CLI (a wrapper's real binary, for one). */
 export const anyAgentCli = (file: string): boolean =>

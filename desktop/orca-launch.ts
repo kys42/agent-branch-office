@@ -53,7 +53,7 @@ export type OrcaLaunchSession = Pick<Session, 'provider' | 'nativeId' | 'cwd'> &
     background?: boolean;
     /** Locally resolved CLI; never supplied by a remote request. */
     executable?: string;
-    /** The agent's home for this launch: a Claude profile's folder (`LaunchTarget.home`). */
+    /** The agent's home for this launch, when not Agent Office's own (`LaunchTarget.home`). */
     home?: string;
   };
 
@@ -174,7 +174,6 @@ export function shellCommand(
   env: NodeJS.ProcessEnv = process.env,
   chdir?: string,
 ): string {
-  // A Claude profile's folder instead of Agent Office's own home (`LaunchTarget.home`).
   const home = agentLauncher(s.provider).home;
   if (s.home && home) env = { ...env, [home]: s.home };
   // The resolved CLI, as a tmux launch runs it; without one the login shell looks the agent up

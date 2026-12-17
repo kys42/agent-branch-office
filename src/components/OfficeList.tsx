@@ -1,4 +1,3 @@
-import { ProfileBadge } from './ProfileBadge';
 import { useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowUpRight,
@@ -256,7 +255,6 @@ export function OfficeList({
                                   ? helperName(s)
                                   : sessionName(s)}
                             </span>
-                            <ProfileBadge session={s} />
                             {s.pinned && <Pin size={11} aria-label={copy.pinned} />}
                             {view?.veiled && (
                               <EyeOff size={12} aria-label={t.office.veiled.summary} />

@@ -231,13 +231,11 @@ The MCP server exposes read-only search, session details, bookmarks and handoffs
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code sessions (`/projects`) |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code sessions (`/projects`); more folders under Settings › Connections |
 | `CODEX_HOME` | `~/.codex` | Codex sessions (`/sessions`) and threads DB |
 | `OPENCLAW_STATE_DIR` | `~/.openclaw` | OpenClaw agents (`/agents`) |
 | `AGENT_OFFICE_DATA_DIR` | `~/Library/Application Support/Agent Office` | App database |
 | `AGENT_OFFICE_LOCALE` | system language | Force the collector language (`en` / `ko`) |
-
-If you run Claude Code through your own launchers that point `CLAUDE_CONFIG_DIR` at another folder (say `~/.claude-work`), add that folder under **Settings › Connections › Claude profiles**. The office then reads its sessions too, marks them with a small badge, and resumes, forks or starts them with that profile's launch command. Folders named `~/.claude-*` and `claude-*` launchers are offered, never added by themselves. Claude usage limits stay those of the default folder's account.
 
 ## 🤖 Let your agents read the office (MCP)
 

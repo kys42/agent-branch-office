@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClaudeProfileContext } from './ProfileBadge';
 import { api, isDesktop } from '../lib/api';
 import { useOffice } from '../lib/useOffice';
 import { useTerminalSend } from '../lib/useTerminalSend';
@@ -75,21 +74,19 @@ export function SettingsWindow() {
             <b>{t.settings.window.title}</b>
           </header>
           {snapshot ? (
-            <ClaudeProfileContext.Provider value={prefs}>
-              <Settings
-                layout="popup"
-                snapshot={snapshot}
-                onPrefs={setPrefs}
-                onRefresh={refresh}
-                notify={notify}
-                terminalSend={send.available ? send.enabled : undefined}
-                onTerminalSend={send.toggle}
-                answers={answers.available ? answers.settings : undefined}
-                onAnswers={(key) => void answers.toggle(key)}
-                focusSection={focus}
-                onSectionFocused={clearFocus}
-              />
-            </ClaudeProfileContext.Provider>
+            <Settings
+              layout="popup"
+              snapshot={snapshot}
+              onPrefs={setPrefs}
+              onRefresh={refresh}
+              notify={notify}
+              terminalSend={send.available ? send.enabled : undefined}
+              onTerminalSend={send.toggle}
+              answers={answers.available ? answers.settings : undefined}
+              onAnswers={(key) => void answers.toggle(key)}
+              focusSection={focus}
+              onSectionFocused={clearFocus}
+            />
           ) : (
             <p className="settings-window-opening">{t.settings.window.opening}</p>
           )}

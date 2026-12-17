@@ -1,6 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ClaudeProfileContext } from '../components/ProfileBadge';
-import { activeClaudeProfiles, profileOwns, type ClaudeProfile } from '../shared/claude-profiles';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { useLaunchSupport } from './useLaunchSupport';
 import { copyText, jumpOrCopy } from './resume';
@@ -69,17 +67,11 @@ const readOpenAfter = () => {
   }
 };
 
-function initialDraft(entry: LaunchEntry, profiles: readonly ClaudeProfile[]): LaunchDraft {
+function initialDraft(entry: LaunchEntry): LaunchDraft {
   const base = { provider: 'claude' as const, name: m().tmux.summonDefault, message: '' };
   if (entry.from === 'card')
     return {
       ...base,
-      // A new session from a profile's card starts in the same profile, while that profile is
-      // on and still the one whose folder holds the session.
-      ...(entry.session.provider === 'claude' &&
-        profiles.some((p) => profileOwns(p, entry.session)) && {
-          profile: entry.session.profile,
-        }),
       kind: entry.kind ?? 'resume',
       at: entry.session.id,
       session: entry.session.id,
@@ -103,17 +95,7 @@ function initialDraft(entry: LaunchEntry, profiles: readonly ClaudeProfile[]): L
  * and the main process (desktop/launch/).
  */
 export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
-  const profiles = activeClaudeProfiles(useContext(ClaudeProfileContext));
-  const [drafted, setDraft] = useState<LaunchDraft>(() => initialDraft(entry, profiles));
-  // A picked profile turned off or removed since is no pick: the default folder.
-  const profileKey = profiles.map((p) => p.id).join('|');
-  const draft = useMemo(
-    () =>
-      drafted.profile && !profileKey.split('|').includes(drafted.profile)
-        ? { ...drafted, profile: undefined }
-        : drafted,
-    [drafted, profileKey],
-  );
+  const [draft, setDraft] = useState<LaunchDraft>(() => initialDraft(entry));
   const [options, setOptions] = useState<{ key: string; value: LaunchOptions } | null>(null);
   const [checking, setChecking] = useState(false);
   const preferred = entry.from === 'project' ? (entry.destination ?? null) : null;

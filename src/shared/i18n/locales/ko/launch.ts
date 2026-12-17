@@ -61,8 +61,4 @@ export const launch: Messages['launch'] = {
     '내장 터미널이 제때 답하지 않아 시작을 확인하지 못했어요. 이미 실행 중일 수 있으니 다시 띄우기 전에 확인해주세요.',
   builtinExited:
     '시작하자마자 끝났어요. 로그인이나 폴더 신뢰 확인에서 멈췄을 수 있어요. 터미널에서 한 번 직접 실행해 마친 뒤 다시 시도해주세요.',
-  profileCommandMissing: (command) =>
-    `프로필 실행 명령 “${command}”을(를) 찾지 못했어요. 설정 › 연결 › Claude 프로필에서 확인해주세요.`,
-  profileOff: (id) =>
-    `Claude 프로필 “${id}”이(가) 꺼져 있거나 더 이상 없어요. 설정 › 연결 › Claude 프로필에서 켜 주세요.`,
 };

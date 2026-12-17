@@ -36,8 +36,6 @@ interface OwnedRow {
   native: string;
   cwd: string;
   alias: string;
-  /** A Claude profile's folder the slot runs in (`@agent_office_home`); '' for the default. */
-  home?: string;
 }
 export type SavedSession = Pick<Session, 'provider' | 'nativeId' | 'cwd'> & {
   /** A new conversation: a named slot of its folder, agent and name. */
@@ -53,10 +51,8 @@ export type SavedSession = Pick<Session, 'provider' | 'nativeId' | 'cwd'> & {
   initialMessage?: string;
   /** A new conversation's id, chosen before launch where the agent allows it. */
   sessionId?: string;
-  /** The agent's home for this launch: a Claude profile's folder (`LaunchTarget.home`). */
+  /** The agent's home for this launch, when not Agent Office's own (`LaunchTarget.home`). */
   home?: string;
-  /** The program to run instead of the agent's CLI: a Claude profile's launcher (absolute). */
-  executable?: string;
 };
 /** A new conversation in a named slot (a summon or a fork), as opposed to a resume. */
 const inSlot = (s: Pick<SavedSession, 'fresh' | 'fork'>) => !!(s.fresh || s.fork);
@@ -172,11 +168,6 @@ export const defaultResumeDeps: ResumeDeps = {
 export type TmuxInspection = Awaited<ReturnType<TmuxResume['inspect']>>;
 export class TmuxResume {
   constructor(private deps: ResumeDeps = defaultResumeDeps) {}
-  /** The program a launch runs: a Claude profile's launcher (`executable`), else the agent's CLI. */
-  private async binaryOf(s: SavedSession): Promise<string> {
-    if (s.executable && path.isAbsolute(s.executable)) return s.executable;
-    return this.deps.binary(agentBin(s.provider));
-  }
   private describe(s: SavedSession) {
     if (
       !['darwin', 'linux'].includes(this.deps.platform) ||
@@ -186,13 +177,10 @@ export class TmuxResume {
       throw new Error(m().tmux.unsupported);
     if (!s.cwd || !path.isAbsolute(s.cwd) || /[\x00-\x1f\x7f]/.test(s.cwd))
       throw new Error(m().tmux.folderMissing);
-    // A Claude profile's slot is its own (`home`): the default folder's slots keep their tokens.
     const token = createHash('sha256')
       .update(
         inSlot(s)
-          ? `new:${s.provider}:${path.resolve(s.cwd)}${s.agentName ? ':' + s.agentName : ''}${
-              s.home ? ':home:' + path.resolve(s.home) : ''
-            }`
+          ? `new:${s.provider}:${path.resolve(s.cwd)}${s.agentName ? ':' + s.agentName : ''}`
           : `${s.provider}:${s.nativeId}`,
       )
       .digest('hex');
@@ -210,7 +198,7 @@ export class TmuxResume {
         this.deps.server,
         'list-sessions',
         '-F',
-        '#{session_name}\t#{@agent_office_resume}\t#{@agent_office_native}\t#{@agent_office_cwd}\t#{@agent_office_alias}\t#{@agent_office_home}',
+        '#{session_name}\t#{@agent_office_resume}\t#{@agent_office_native}\t#{@agent_office_cwd}\t#{@agent_office_alias}',
       ]);
     } catch (error) {
       const e = error as Error & { stderr?: string };
@@ -226,14 +214,13 @@ export class TmuxResume {
       .split('\n')
       .filter(Boolean)
       .map((line) => {
-        const [name, token, native, cwd, alias, home] = line.split('\t');
+        const [name, token, native, cwd, alias] = line.split('\t');
         return {
           name,
           token: token ?? '',
           native: native ?? '',
           cwd: decode(cwd),
           alias: decode(alias),
-          home: decode(home),
         };
       });
   }
@@ -241,10 +228,7 @@ export class TmuxResume {
   private summoned(row: OwnedRow, provider: Provider) {
     if (!path.isAbsolute(row.cwd) || !ALIAS.test(row.alias)) return false;
     try {
-      const expected = this.describe({
-        ...summonSession(row.cwd, provider, row.alias),
-        ...(row.home && path.isAbsolute(row.home) && { home: row.home }),
-      });
+      const expected = this.describe(summonSession(row.cwd, provider, row.alias));
       return expected.name === row.name && expected.token === row.token;
     } catch {
       return false;
@@ -370,7 +354,7 @@ export class TmuxResume {
         return { available: true, running: true, command: info.command, detail: current };
       if (!(await this.deps.directory(current.cwd)))
         return { available: false, reason: m().tmux.folderMissing, detail: current };
-      await this.binaryOf(s);
+      await this.deps.binary(agentBin(s.provider));
       return { available: true, command: info.command, detail: current };
     } catch (error) {
       return { available: false, reason: (error as Error).message };
@@ -385,7 +369,7 @@ export class TmuxResume {
     context: Pick<StartContext<TmuxInspection>, 'probe' | 'authorized'>,
   ): Promise<DestinationStart<TmuxResumeInfo>> {
     const current = context.probe.detail ?? (await this.inspect(s));
-    const binary = await this.binaryOf(s);
+    const binary = await this.deps.binary(agentBin(s.provider));
     // A new conversation's id where the agent takes one, recorded with the session so the
     // conversation still finds this session once the office knows it by that id.
     const sessionId = inSlot(s)
@@ -412,7 +396,6 @@ export class TmuxResume {
     delete env.TMUX;
     delete env.TMUX_PANE;
     delete env.CLAUDECODE;
-    // A Claude profile's folder instead of Agent Office's own (`SavedSession.home`).
     const home = agentLauncher(s.provider).home;
     if (s.home && home) env[home] = s.home;
     // The last moment before anything starts: a revoked permission keeps its own message.
@@ -472,17 +455,6 @@ export class TmuxResume {
           current.name,
           '@agent_office_native',
           native,
-          // A Claude profile's slot says its folder, so it is known again as that slot.
-          ...(inSlot(s) && s.home
-            ? [
-                ';',
-                'set-option',
-                '-t',
-                current.name,
-                '@agent_office_home',
-                Buffer.from(path.resolve(s.home)).toString('base64'),
-              ]
-            : []),
           ';',
           'set-option',
           '-t',
@@ -561,7 +533,7 @@ export class TmuxResume {
         this.deps.server,
         'list-sessions',
         '-F',
-        '#{session_name}\t#{@agent_office_resume}\t#{@agent_office_cwd}\t#{@agent_office_alias}\t#{@agent_office_home}',
+        '#{session_name}\t#{@agent_office_resume}\t#{@agent_office_cwd}\t#{@agent_office_alias}',
       ]);
     } catch (error) {
       const e = error as Error & { stderr?: string };
@@ -571,17 +543,13 @@ export class TmuxResume {
     }
     const result: NonNullable<TmuxResumeInfo['connections']> = [];
     for (const line of rows.split('\n')) {
-      const [name, token, encodedCwd, encodedAlias, encodedHome] = line.split('\t');
+      const [name, token, encodedCwd, encodedAlias] = line.split('\t');
       const folder = Buffer.from(encodedCwd ?? '', 'base64').toString('utf8');
       if (!path.isAbsolute(folder) || path.resolve(folder) !== path.resolve(cwd)) continue;
       const provider = /-([a-z]+)-[a-f0-9]{8}$/.exec(name)?.[1];
       const alias = Buffer.from(encodedAlias ?? '', 'base64').toString('utf8');
       if (!provider || !launchable(provider) || !/^[\p{L}\p{N} _-]{1,40}$/u.test(alias)) continue;
-      const home = decode(encodedHome);
-      const saved: SavedSession = {
-        ...summonSession(folder, provider, alias),
-        ...(path.isAbsolute(home) && { home }),
-      };
+      const saved = summonSession(folder, provider, alias);
       const expected = this.describe(saved);
       if (expected.name !== name || expected.token !== token) continue;
       const info = await this.status(saved);
@@ -620,7 +588,7 @@ export class TmuxResume {
   async adopt(host: TerminalHost, provider: Provider, nativeId: string) {
     if (host.kind !== 'tmux' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(nativeId)) return false;
     const tmux = await this.deps.binary('tmux');
-    const [socket, name, token, native, cwd, alias, home] = (
+    const [socket, name, token, native, cwd, alias] = (
       await this.deps.run(tmux, [
         '-L',
         this.deps.server,
@@ -628,7 +596,7 @@ export class TmuxResume {
         '-p',
         '-t',
         host.pane,
-        '#{socket_path}\t#{session_name}\t#{@agent_office_resume}\t#{@agent_office_native}\t#{@agent_office_cwd}\t#{@agent_office_alias}\t#{@agent_office_home}',
+        '#{socket_path}\t#{session_name}\t#{@agent_office_resume}\t#{@agent_office_native}\t#{@agent_office_cwd}\t#{@agent_office_alias}',
       ])
     )
       .replace(/\r?\n$/, '')
@@ -640,7 +608,6 @@ export class TmuxResume {
       native: native ?? '',
       cwd: decode(cwd),
       alias: decode(alias),
-      home: decode(home),
     };
     if (!this.summoned(row, provider)) return false;
     const tag = nativeTag(provider, nativeId);

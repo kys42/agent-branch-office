@@ -11,10 +11,10 @@ import { MobileSettings } from './MobileSettings';
 import { FederationSettings } from './FederationSettings';
 import { AppHealth } from './AppHealth';
 import { BriefSettings } from './BriefSettings';
-import { ClaudeProfiles } from './ClaudeProfiles';
 import { BuiltinTerminals } from './BuiltinTerminals';
 import { BuiltinTerminalOptions, prefsPatch } from './BuiltinTerminalOptions';
 import { Toggle } from './Toggle';
+import { ClaudeDirs } from './ClaudeDirs';
 import { builtinSleepOn } from '../shared/term-list';
 import { petLook, PET_CHARACTERS, PET_ACCESSORIES } from '../shared/pets';
 import {
@@ -1469,18 +1469,9 @@ export function Settings({
             </small>
           </div>
         ))}
+        {/* This computer's folders: never in the sample office. */}
+        {!demo && <ClaudeDirs prefs={p} onPrefs={onPrefs} />}
       </section>
-      {/* The real folders and launchers of this computer: never in the sample office. */}
-      {!demo && (
-        <ClaudeProfiles
-          prefs={p}
-          connector={snapshot.connectors.find((c) => c.provider === 'claude')}
-          privacy={!!p.privacy}
-          active={category === 'connections'}
-          desktop={isDesktop}
-          onPrefs={onPrefs}
-        />
-      )}
       {!demo && (
         <div className="settings-anchor" data-guide-section="federation" tabIndex={-1}>
           <FederationSettings snapshot={snapshot.federation} />

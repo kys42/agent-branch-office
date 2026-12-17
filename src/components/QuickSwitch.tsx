@@ -20,7 +20,6 @@ import { paletteCommands, type SwitchCommand } from '../shared/palette-commands'
 import { quickSwitchHelpers } from '../shared/quick-switch';
 import type { QuickSwitchContext } from '../shared/types';
 import { CommandPalette, type PaletteAction } from './CommandPalette';
-import { ClaudeProfileContext } from './ProfileBadge';
 import { PetAppearanceContext } from './PetAppearanceContext';
 
 const ICONS: Record<SwitchCommand, (privacy: boolean) => ReactNode> = {
@@ -109,25 +108,23 @@ export function QuickSwitch() {
   );
   return (
     <PetAppearanceContext.Provider value={snapshot?.preferences.petAppearance}>
-      <ClaudeProfileContext.Provider value={snapshot?.preferences}>
-        <CommandPalette
-          key={round}
-          variant="switch"
-          helpers={helpers}
-          sessions={sessions}
-          notices={snapshot?.notices ?? []}
-          actions={actions}
-          demo={false}
-          privacy={privacy}
-          onClose={() => void api.quickSwitch?.close()}
-          onSelect={(id) =>
-            api.quickSwitch?.select(id).catch((e: Error) => {
-              notify(e.message);
-              throw e;
-            })
-          }
-        />
-      </ClaudeProfileContext.Provider>
+      <CommandPalette
+        key={round}
+        variant="switch"
+        helpers={helpers}
+        sessions={sessions}
+        notices={snapshot?.notices ?? []}
+        actions={actions}
+        demo={false}
+        privacy={privacy}
+        onClose={() => void api.quickSwitch?.close()}
+        onSelect={(id) =>
+          api.quickSwitch?.select(id).catch((e: Error) => {
+            notify(e.message);
+            throw e;
+          })
+        }
+      />
       {toast && (
         <div className="dock-toast" role="status">
           {toast}

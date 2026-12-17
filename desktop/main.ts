@@ -3,8 +3,7 @@ import { readAppHealth } from './app-health.js';
 import { privacyPane } from '../src/shared/app-health.js';
 import { TmuxResume, cliVersion, defaultResumeDeps } from './tmux-resume.js';
 import { LaunchCore, launchResult, type LaunchTarget } from './launch/core.js';
-import { launchProfile, profileShellPrefix, withProfile } from './launch/profiles.js';
-import { activeClaudeProfiles } from '../src/shared/claude-profiles.js';
+import { claudeDirFor, claudeExtraDirs } from '../src/shared/claude-dirs.js';
 import {
   builtinDestination,
   copyDestination,
@@ -105,7 +104,6 @@ import {
   agentSkips,
   agentWords,
   shownWords,
-  useClaudeProfileLaunchers,
 } from './launch/agents.js';
 import { buildDetails } from '../src/shared/app-health.js';
 import { ReaderWindows } from './reader-windows.js';
@@ -223,7 +221,7 @@ import {
   forgetTerminal,
   hostName,
   useBuiltinTerminals,
-  useClaudeProfileDirs,
+  useClaudeExtraSessionsDirs,
   claudeAttachCommand,
   claudeNoTerminalReason,
   locateTerminal,
@@ -694,6 +692,23 @@ function buildTray(prefs = delivery.latest?.preferences) {
   );
 }
 const delivery = new SnapshotDelivery();
+/** The extra Claude config folders in the settings (src/shared/claude-dirs.ts). */
+const extraClaudeDirs = () =>
+  claudeExtraDirs(
+    delivery.latest?.preferences,
+    process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
+  );
+/** A conversation of an extra Claude folder runs in that folder (`LaunchTarget.home`). */
+const inClaudeDir = (
+  provider: string,
+  from: Partial<Pick<Session, 'sourcePath'>> | undefined,
+): { home?: string } => {
+  const dir = provider === 'claude' ? claudeDirFor(extraClaudeDirs(), from?.sourcePath) : undefined;
+  return dir ? { home: dir } : {};
+};
+/** A resumed or forked conversation keeps its folder; a new one starts in the default. */
+const withClaudeDir = (t: LaunchTarget): LaunchTarget =>
+  t.kind === 'new' ? t : { ...t, ...inClaudeDir(t.provider, t.from) };
 const onScreen = (w: BrowserWindow) => !w.isDestroyed() && w.isVisible() && !w.isMinimized();
 const viewers = new WeakMap<BrowserWindow, Viewer>();
 function viewer(w: BrowserWindow): Viewer {
@@ -2972,19 +2987,8 @@ function setupIPC() {
     version: daemonVersion(),
   });
   useBuiltinTerminals(builtinTerminals);
-  // A Claude profile's sessions (src/shared/claude-profiles.ts) are found in their terminals too.
-  useClaudeProfileDirs(() =>
-    activeClaudeProfiles(
-      delivery.latest?.preferences,
-      process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
-    ).map((p) => path.join(p.root, 'sessions')),
-  );
-  // A built-in session started with a profile's launcher sleeps and is restored like Claude's.
-  useClaudeProfileLaunchers(() =>
-    activeClaudeProfiles(delivery.latest?.preferences).flatMap((p) =>
-      p.command ? [p.command.trim()] : [],
-    ),
-  );
+  // Sessions of the extra Claude folders are found in their terminals too.
+  useClaudeExtraSessionsDirs(() => extraClaudeDirs().map((dir) => path.join(dir, 'sessions')));
   // Signal files of sessions long gone (#513): looked at once, a minute after start.
   setTimeout(() => {
     builtinTerminals
@@ -3077,7 +3081,7 @@ function setupIPC() {
     // Without its saved session the whole duplicate check (its process, Orca tab, own tmux)
     // cannot run: never started blind.
     if (!from) throw new Error(m().launch.noConversation);
-    const plain: LaunchTarget = {
+    const target: LaunchTarget = {
       kind: 'resume',
       provider,
       nativeId: record.nativeId,
@@ -3091,9 +3095,8 @@ function setupIPC() {
       // and one no longer wanted once out of the queue does not start.
       ...(options.unattended && { unattended: true }),
       ...(options.stillWanted && { stillWanted: options.stillWanted }),
+      ...inClaudeDir(provider, from),
     };
-    // A Claude profile's conversation wakes in its own folder, with its launcher.
-    const target = await withProfile(plain, delivery.latest?.preferences, defaultResumeDeps.binary);
     const key = `${provider}:${record.nativeId}`;
     if (waking.has(key)) throw new SleepError('waking', m().shell.term.waking);
     // Moved by a handover (#458): its old session ended with the old daemon, so a reservation of
@@ -3138,21 +3141,8 @@ function setupIPC() {
       waking.delete(key);
     }
   };
-  /**
-   * The launch of a window's intent, resolved from saved sessions only; a Claude profile's
-   * conversation (or a new one the person put in a profile) with its folder and launcher.
-   */
+  /** The launch of a window's intent, resolved from saved sessions only. */
   const launchTarget = async (raw: unknown): Promise<LaunchTarget> => {
-    const parsed = launchIntentSchema.safeParse(raw);
-    if (!parsed.success) throw new Error(m().desktop.badRequest);
-    return withProfile(
-      await intentTarget(parsed.data),
-      delivery.latest?.preferences,
-      defaultResumeDeps.binary,
-      parsed.data.kind === 'new' ? parsed.data.profile : undefined,
-    );
-  };
-  const intentTarget = async (raw: unknown): Promise<LaunchTarget> => {
     const parsed = launchIntentSchema.safeParse(raw);
     if (!parsed.success) throw new Error(m().desktop.badRequest);
     const intent = parsed.data;
@@ -3234,9 +3224,6 @@ function setupIPC() {
         intro,
         [
           ...(target.kind !== 'resume' ? [target.provider] : []),
-          ...(target.profileLabel
-            ? [`${m().claudeProfiles.launchProfile}: ${target.profileLabel}`]
-            : []),
           ...(target.kind === 'fork' && target.from
             ? [`${l.forkOf}: ${target.from.alias || target.from.title}`]
             : []),
@@ -3343,7 +3330,7 @@ function setupIPC() {
     if (!request.success) throw new Error(m().desktop.badRequest);
     const { destination, action } = request.data;
     const target: LaunchTarget = {
-      ...(await launchTarget(request.data.intent)),
+      ...withClaudeDir(await launchTarget(request.data.intent)),
       // From the terminal manager's "+": a built-in session it starts is selected there.
       ...(fromManager(e) && { shownIn: { manager: e.sender.id } }),
     };
@@ -3358,7 +3345,7 @@ function setupIPC() {
   });
   ipcMain.handle('office:launch-options', async (e, raw: unknown): Promise<LaunchOptions> => {
     trustedLauncher(e);
-    return launchCore.options(await launchTarget(raw));
+    return launchCore.options(withClaudeDir(await launchTarget(raw)));
   });
   setupMiniShell();
   setupReader();
@@ -3704,15 +3691,7 @@ function setupIPC() {
       // read from its process), never hand out a resume command that would start a second copy.
       const place =
         screen.kind === 'unknown' ? await runningPlace(known.provider, known.nativeId) : null;
-      // The saved session now, not the cached identity: its folder (a Claude profile) may
-      // have moved since.
-      if (!place)
-        return resume(
-          known.provider === 'claude'
-            ? (((await bridge.call('detail', [known.id]).catch(() => null)) as Session | null) ??
-                known)
-            : known,
-        );
+      if (!place) return resume(known);
       try {
         const result = await reachHost(
           place,
@@ -4326,7 +4305,7 @@ function serially<T>(change: () => Promise<T>): Promise<T> {
   return next;
 }
 async function resume(
-  s: Pick<Session, 'provider' | 'nativeId' | 'profile'> & Partial<Pick<Session, 'sourcePath'>>,
+  s: Pick<Session, 'provider' | 'nativeId'> & Partial<Pick<Session, 'sourcePath'>>,
 ): Promise<JumpResult> {
   if (s.provider === 'codex' && /^[\w-]+$/.test(s.nativeId)) {
     await shell.openExternal(`codex://threads/${s.nativeId}`);
@@ -4340,13 +4319,10 @@ async function resume(
   const refusal = agentRefusal({ kind: 'resume', ...s });
   // Claude as before, whatever its id (a subagent's too); OpenClaw its session id to look up.
   if (s.provider === 'claude') {
-    // A Claude profile's conversation resumes with its launcher in its folder; one whose
-    // profile is off or gone is refused with why, never sent to the default folder.
-    const profile = launchProfile(delivery.latest?.preferences, 'claude', s);
-    return {
-      action: 'copy',
-      text: `${profileShellPrefix(profile, shellQuote)} --resume ${shellQuote(s.nativeId)}`,
-    };
+    // A conversation of an extra Claude folder resumes in that folder.
+    const { home } = inClaudeDir(s.provider, s);
+    const prefix = home ? `CLAUDE_CONFIG_DIR=${shellQuote(home)} ` : '';
+    return { action: 'copy', text: `${prefix}claude --resume ${shellQuote(s.nativeId)}` };
   }
   if (s.provider === 'openclaw')
     return { action: 'copy', text: m().desktop.openclawSession(s.nativeId) };

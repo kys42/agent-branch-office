@@ -42,7 +42,6 @@ try {
       AGENT_OFFICE_DATA_DIR: path.join(temp, 'data'),
       AGENT_OFFICE_FEDERATION_DIR: path.join(temp, 'federation'),
       CLAUDE_CONFIG_DIR: claude,
-      AGENT_OFFICE_CLAUDE_PROFILE_SCAN_DIR: claude,
       CODEX_HOME: path.join(temp, 'codex'),
       OPENCLAW_STATE_DIR: path.join(temp, 'openclaw'),
       AGENT_OFFICE_GEMINI_DIR: path.join(path.join(temp, 'openclaw'), '..', 'gemini'),

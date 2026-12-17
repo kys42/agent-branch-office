@@ -97,7 +97,6 @@ try {
       AGENT_OFFICE_DATA_DIR: path.join(root, 'local'),
       AGENT_OFFICE_FEDERATION_DIR: federation,
       CLAUDE_CONFIG_DIR: path.join(root, 'claude'),
-      AGENT_OFFICE_CLAUDE_PROFILE_SCAN_DIR: path.join(root, 'claude'),
       CODEX_HOME: path.join(root, 'codex'),
       OPENCLAW_STATE_DIR: path.join(root, 'openclaw'),
       AGENT_OFFICE_GEMINI_DIR: path.join(path.join(root, 'openclaw'), '..', 'gemini'),

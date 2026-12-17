@@ -53,7 +53,6 @@ export function tmuxSession(t: LaunchTarget): SavedSession {
     cwd: t.cwd,
     skipPermissions: t.skipPermissions,
     ...(t.home && { home: t.home }),
-    ...(t.executable && { executable: t.executable }),
   };
   if (t.kind === 'resume') return { ...base, nativeId: t.nativeId ?? '' };
   return {
@@ -312,7 +311,7 @@ export function builtinEnv(
   home?: string,
 ): Record<string, string> {
   const name = agentLauncher(provider).home;
-  // A Claude profile's folder (`LaunchTarget.home`) instead of Agent Office's own.
+  // Another folder than Agent Office's own (`LaunchTarget.home`).
   if (home && name) base = { ...base, [name]: home };
   const env = builtinShellEnv(base, id);
   // Where the agent's own hooks tell what it shows (#513); an agent without them ignores it.

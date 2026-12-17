@@ -28,8 +28,8 @@ export interface ClaudeLiveDeps {
   /** `${CLAUDE_CONFIG_DIR:-~/.claude}/sessions`. */
   sessionsDir: string;
   /**
-   * The `sessions` folders of the Claude profiles read now (src/shared/claude-profiles.ts), read
-   * with `sessionsDir` as one set of records: a PID names one process whichever folder holds it.
+   * The `sessions` folders of the extra Claude config folders in the settings
+   * (src/shared/claude-dirs.ts), read with `sessionsDir` as one set of records.
    */
   extraSessionsDirs?: () => readonly string[];
   /** Rejections carry the command's stdout, e.g. a JSON refusal with a non-zero exit. */
@@ -57,11 +57,6 @@ export interface ClaudeProcess {
    * daemon in a pty of its own, with no terminal of ours. A window shows it while attached.
    */
   kind?: 'interactive' | 'bg';
-  /**
-   * The Claude config folder of a record found in a profile's folder (src/shared/claude-profiles.ts),
-   * not the default one's: what `claude attach` needs to find its job. Absent for the default.
-   */
-  configDir?: string;
   /** A background session's short id (the first 8 characters of its session id). */
   jobId?: string;
   /**
@@ -175,7 +170,7 @@ export function parseClaudeProcess(file: string, text: string): ClaudeProcess | 
   }
 }
 
-/** Every process-record folder of these deps: the default one first, then the profiles'. */
+/** Every process-record folder of these deps: the default one first, then the extra ones. */
 export const liveSessionDirs = (
   deps: Pick<ClaudeLiveDeps, 'sessionsDir' | 'extraSessionsDirs'>,
 ) => [
@@ -189,7 +184,7 @@ export async function readClaudeProcesses(
 ): Promise<ClaudeProcess[]> {
   const found: ClaudeProcess[] = [];
   const pids = new Set<string>();
-  for (const [index, dir] of (typeof dirs === 'string' ? [dirs] : dirs).entries()) {
+  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
     const files = await readdir(dir).catch(() => [] as string[]);
     const records = await Promise.all(
       files
@@ -204,7 +199,7 @@ export async function readClaudeProcesses(
     for (const r of records)
       if (r && !pids.has(`${r.pid}:${r.procStart}`)) {
         pids.add(`${r.pid}:${r.procStart}`);
-        found.push(index ? { ...r, configDir: path.dirname(dir) } : r);
+        found.push(r);
       }
   }
   return found;
@@ -221,7 +216,7 @@ export async function readClaudeProcessesCached(
   const present = new Set<string>();
   const found: ClaudeProcess[] = [];
   const pids = new Set<string>();
-  for (const [index, dir] of (typeof dirs === 'string' ? [dirs] : dirs).entries()) {
+  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
     const files = (await readdir(dir).catch(() => [] as string[]))
       .filter((name) => /^\d+\.json$/.test(name))
       .slice(0, 1000);
@@ -246,7 +241,7 @@ export async function readClaudeProcessesCached(
     for (const r of records)
       if (r && !pids.has(`${r.pid}:${r.procStart}`)) {
         pids.add(`${r.pid}:${r.procStart}`);
-        found.push(index ? { ...r, configDir: path.dirname(dir) } : r);
+        found.push(r);
       }
   }
   for (const file of cache.keys()) if (!present.has(file)) cache.delete(file);

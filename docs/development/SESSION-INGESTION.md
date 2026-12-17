@@ -74,17 +74,9 @@ Claude-Mem, AgentPet은 비교 조사만 했고 현재 수집 런타임에 포�
 
 기본 최근 수집 범위는 도구별 120개다. JSONL은 일반 파일과 Claude의 하위 작업 파일에 각각 적용한다. 범위 밖의 파일은 크기와 수정 시각을 확인해 변경분과 미수집 파일을 순차 처리한다. OpenClaw DB와 Antigravity는 최근 구간 뒤에서 매회 최대 16건을 추가로 읽는다. 탐색에서 빠진 세션은 삭제하지 않는다. 읽은 JSONL 이벤트 중 최근 180개보다 오래된 내용과 이후 수집 창을 벗어난 이벤트를 별도 보관한다. 대용량 원본에서 처음부터 읽지 못한 구간은 복원되지 않는다.
 
-### Claude 프로필 (추가 Claude 설정 폴더)
+### 추가로 읽을 Claude 설정 폴더
 
-`CLAUDE_CONFIG_DIR`를 바꿔 실행하는 직접 만든 Claude 실행 명령의 세션은 그 폴더에 쌓인다. 설정 › 연결 › Claude 프로필(`Preferences.claudeProfiles`, 기본 비어 있음)에 폴더를 넣으면 Claude 어댑터가 기본 폴더 다음 루트로 그 폴더의 `projects`를 같은 코드로 읽는다(`src/shared/claude-profiles.ts`, `server/service.ts` `sourceRoots`).
-
-- 세션 id는 그대로 `claude:<sessionId>`다(Claude 세션 id는 UUID라 폴더가 달라도 겹치지 않는다). 프로필 폴더의 세션에만 `Session.profile`이 붙고, 기본 폴더의 id·행·revision은 바뀌지 않는다.
-- 루트들은 `discover`의 방문 기록을 함께 쓴다. 프로필의 `projects`가 기본 폴더에 연결돼 있으면 그 파일은 먼저 찾은 기본 폴더 것으로 한 번만 읽힌다.
-- 실행 기록(`sessions/<pid>.json`)은 기본 폴더와 프로필 폴더를 한 묶음으로 읽는다(`liveSessionDirs`). 터미널 찾기·중복 실행 확인도 같다.
-- 프로필 폴더는 작업 위치 증거에서 지원 폴더로 뺀다(`~/.claude-*` 포함).
-- 사용 한도는 기본 폴더 계정만 읽고, 프로필 세션은 한도 소진 표시를 받지 않는다.
-- 제안(`claudeProfileCandidates`)은 `~/.claude-*` 폴더에 `projects/` 하위 폴더가 있는지와 `~/.local/bin`·PATH의 `claude-*` 실행 파일 이름만 본다. 파일 내용은 열지 않는다. 테스트는 `AGENT_OFFICE_CLAUDE_PROFILE_SCAN_DIR`(홈 대신)·`AGENT_OFFICE_CLAUDE_LAUNCHER_DIRS`로 자기 폴더만 보게 한다.
-- 이어가기·포크·새 세션은 프로필의 실행 명령(없으면 `CLAUDE_CONFIG_DIR=<폴더> claude`)으로 모든 목적지(tmux·Orca·Terminal·복사·내장 터미널)에서 시작한다(`desktop/launch/profiles.ts`, `LaunchTarget.home`·`executable`).
+설정 › 연결의 `Preferences.claudeExtraDirs`(기본 비어 있음)에 넣은 폴더는 기본 Claude 폴더 다음 루트로 같은 어댑터가 읽는다(`src/shared/claude-dirs.ts`, `server/service.ts` `sourceRoots`). `projects` 기록과 `sessions/<pid>.json` 실행 기록을 모두 읽고, 그 폴더는 작업 위치 증거에서 뺀다. 세션 id는 그대로 `claude:<sessionId>`이고 루트끼리 `discover` 방문 기록을 공유해 연결된 폴더는 한 번만 읽는다. 그 폴더 세션의 이어가기·포크는 `CLAUDE_CONFIG_DIR=<폴더>`로 시작한다(`LaunchTarget.home`).
 
 ### 외장 디스크·연결 폴더의 JSONL 탐색
 

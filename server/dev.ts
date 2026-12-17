@@ -2,7 +2,6 @@ import http from 'node:http';
 import { OfficeService } from './service.js';
 import { m } from '../src/shared/i18n/index.js';
 import { devPorts } from './dev-ports.js';
-import { profileLaunchChanged } from '../src/shared/claude-profiles.js';
 const ports = devPorts();
 const service = new OfficeService();
 service.start();
@@ -14,14 +13,7 @@ const allowed = new Set([
   'http://localhost:4319',
 ]);
 /** Calls only the desktop's main process makes (they reach the files outputs name). */
-const DESKTOP_ONLY = new Set([
-  'storage',
-  'outputTarget',
-  'outputPreview',
-  'confirmedDialogs',
-  // This computer's Claude folders and launchers (Claude profiles).
-  'claudeProfileCandidates',
-]);
+const DESKTOP_ONLY = new Set(['storage', 'outputTarget', 'outputPreview', 'confirmedDialogs']);
 // An explicit private preview origin, e.g. Tailscale Serve. No wildcard origins.
 const webOrigin = process.env.AGENT_OFFICE_WEB_ORIGIN;
 if (webOrigin) allowed.add(new URL(webOrigin).origin);
@@ -58,13 +50,6 @@ const server = http.createServer(async (req, res) => {
     const { method, args } = JSON.parse(body);
     // The web preview lists outputs (#350) but never reads a recorded file or its real path.
     if (DESKTOP_ONLY.has(method)) throw new Error(m().server.rpc.unsupported);
-    // What program this computer runs for a Claude profile is chosen in the desktop app only.
-    if (
-      method === 'preferences' &&
-      Array.isArray(args?.[0]?.claudeProfiles) &&
-      profileLaunchChanged(service.store.preferences().claudeProfiles, args[0].claudeProfiles)
-    )
-      throw new Error(m().claudeProfiles.desktopOnly);
     const result = await service.call(method, args);
     res.end(JSON.stringify({ result }));
   } catch (e) {

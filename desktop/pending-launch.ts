@@ -24,16 +24,13 @@ export interface PendingLaunchTarget {
   fork?: boolean;
   /** A fresh summon's or a fork's name (its tab title / tmux name). */
   name?: string;
-  /** A Claude profile's folder (`LaunchTarget.home`): its new slots are its own. */
-  home?: string;
 }
 
 export function pendingLaunchKey(s: PendingLaunchTarget): string {
-  const home = s.home ? `:home:${path.resolve(s.home)}` : '';
   if (s.fork)
-    return `fork:${s.provider}:${s.nativeId}:${path.resolve(s.cwd ?? '')}:${s.name ?? ''}${home}`;
+    return `fork:${s.provider}:${s.nativeId}:${path.resolve(s.cwd ?? '')}:${s.name ?? ''}`;
   return s.fresh
-    ? `new:${s.provider}:${path.resolve(s.cwd ?? '')}:${s.name ?? ''}${home}`
+    ? `new:${s.provider}:${path.resolve(s.cwd ?? '')}:${s.name ?? ''}`
     : `${s.provider}:${s.nativeId}`;
 }
 

@@ -33,7 +33,7 @@ import { launch } from './launch';
 import { termDaemon } from './termDaemon';
 import { brief } from './brief';
 import { sessionActions } from './sessionActions';
-import { claudeProfiles } from './claudeProfiles';
+import { claudeDirs } from './claudeDirs';
 
 export const ko: Messages = {
   tmux,
@@ -70,5 +70,5 @@ export const ko: Messages = {
   termDaemon,
   brief,
   sessionActions,
-  claudeProfiles,
+  claudeDirs,
 };

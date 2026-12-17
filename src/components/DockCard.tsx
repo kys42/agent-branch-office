@@ -1,6 +1,5 @@
 import { useSelectedRecord } from '../lib/useSelectedRecord';
 import { PetAppearanceContext } from './PetAppearanceContext';
-import { ClaudeProfileContext } from './ProfileBadge';
 import { DeskAppearanceContext } from './DeskAppearanceContext';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
@@ -390,7 +389,7 @@ export function DockCard() {
   return (
     <PetAppearanceContext.Provider value={prefs?.petAppearance}>
       <DeskAppearanceContext.Provider value={prefs?.deskAppearance}>
-        <ClaudeProfileContext.Provider value={prefs}>{content}</ClaudeProfileContext.Provider>
+        {content}
       </DeskAppearanceContext.Provider>
     </PetAppearanceContext.Provider>
   );

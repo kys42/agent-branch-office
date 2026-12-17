@@ -167,10 +167,10 @@ export const defaultTerminalDeps = (): TerminalDeps =>
   });
 
 /**
- * The Claude profiles' process-record folders (src/shared/claude-profiles.ts): main points the
- * shared deps at its latest settings, so a profile's session is found in its own terminal too.
+ * The extra Claude config folders' process-record folders (src/shared/claude-dirs.ts): main
+ * points the shared deps at its latest settings, so their sessions' terminals are found too.
  */
-export function useClaudeProfileDirs(dirs: () => readonly string[]) {
+export function useClaudeExtraSessionsDirs(dirs: () => readonly string[]) {
   defaultTerminalDeps().extraSessionsDirs = dirs;
 }
 
@@ -330,8 +330,8 @@ export function claudeRecordInventory(deps: TerminalDeps, fresh = false) {
     const unparsed: string[] = [];
     let complete = true;
     let count = 0;
-    // The default folder and every Claude profile's (src/shared/claude-profiles.ts): a session
-    // is absent only when none of them names a live process of it.
+    // The default folder and every extra one (src/shared/claude-dirs.ts): a session is absent
+    // only when none of them names a live process of it.
     for (const dir of dirs) {
       let files: string[];
       try {
@@ -473,26 +473,21 @@ export async function claudePlace(
 ): Promise<HostPlace> {
   const proc = holder.process;
   // A parked window holds it only while its job runs (`parkedHold`): that job can be attached.
-  if (holder.parked)
-    return orAttach(await windowPlace(proc, deps, fresh), proc.parkedJobId, proc.configDir);
+  if (holder.parked) return orAttach(await windowPlace(proc, deps, fresh), proc.parkedJobId);
   if (proc.kind === 'bg') {
     const windows = await parkedWindows(proc, deps, fresh).catch(() => null);
     const place = windows?.length === 1 ? await windowPlace(windows[0], deps, fresh) : null;
-    return orAttach(place, proc.jobId, proc.configDir);
+    return orAttach(place, proc.jobId);
   }
   return hostOf(proc, deps);
 }
 
 /** A place there is a way to, else the background job's attach command (when it names one). */
-function orAttach(
-  place: HostPlace | null,
-  jobId: string | undefined,
-  configDir?: string,
-): HostPlace {
+function orAttach(place: HostPlace | null, jobId: string | undefined): HostPlace {
   if (place && place.way.kind !== 'none') return place;
   if (!jobId || !JOB_ID.test(jobId))
     return place ?? { where: 'other', host: { app: 'background' }, way: { kind: 'none' } };
-  const command = attachCommand(jobId, configDir);
+  const command = attachCommand(jobId);
   return {
     where: 'other',
     host: { app: 'background', attach: command },
@@ -540,8 +535,7 @@ export async function claudeNoTerminalReason(
   const t = m().desktop.terminal;
   const proc = await findClaudeProcess(sessionId, deps, true, { parked: true });
   if (!proc) return null;
-  if (proc.kind === 'bg' && proc.jobId)
-    return t.background(attachCommand(proc.jobId, proc.configDir));
+  if (proc.kind === 'bg' && proc.jobId) return t.background(attachCommand(proc.jobId));
   if (!isParked(proc) || (await parkedHold(proc, deps, true)) === 'gone') return null;
   const job = proc.parkedJobId ? await findClaudeJob(proc.parkedJobId, deps, true) : null;
   return t.parked(job?.name ?? proc.parkedJobId ?? '');
@@ -553,17 +547,11 @@ export async function claudeAttachCommand(
   deps = defaultTerminalDeps(),
 ): Promise<string | null> {
   const proc = await findClaudeProcess(sessionId, deps, true);
-  return proc?.kind === 'bg' && proc.jobId ? attachCommand(proc.jobId, proc.configDir) : null;
+  return proc?.kind === 'bg' && proc.jobId ? attachCommand(proc.jobId) : null;
 }
 
-/**
- * `claude attach <job>`; a Claude profile's job (its record in the profile's folder) is attached
- * in that folder. Job ids are validated as 8 hex characters: nothing to quote there.
- */
-export const attachCommand = (jobId: string, configDir?: string) =>
-  configDir
-    ? `CLAUDE_CONFIG_DIR='${configDir.replace(/'/g, `'\\''`)}' claude attach ${jobId}`
-    : `claude attach ${jobId}`;
+// Job ids are validated as 8 hex characters: nothing to quote.
+const attachCommand = (jobId: string) => `claude attach ${jobId}`;
 
 /** What a send that went through says, by host. */
 const sentTo = (host: TerminalHost) => {
