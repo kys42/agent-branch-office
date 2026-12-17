@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   COMPOSE_LAPSE_MS,
   COMPOSE_SETTLE_MS,
+  composeCaret,
   composeFocusStep,
   composeKeyActs,
 } from '../src/shared/compose-focus.js';
@@ -59,4 +60,32 @@ test('a modifier still held from the shortcut is not the person acting', () => {
   for (const key of ['Meta', 'Alt', 'Control', 'Shift']) assert.equal(composeKeyActs(key), false);
   for (const key of ['a', 'Enter', 'Escape', 'Tab', 'ㅎ', 'Process'])
     assert.equal(composeKeyActs(key), true);
+});
+
+/** A stand-in element: what it matches by itself, and which layer it sits in. */
+const el = (own: string[] = [], layer = false) => ({
+  matches: (selector: string) => own.some((s) => selector.split(', ').includes(s)),
+  closest: (selector: string) => (layer && selector.includes('role="dialog"') ? {} : null),
+});
+
+test('the caret on the page or on the card itself is nowhere in particular', () => {
+  const box = el(['textarea']);
+  const body = el();
+  const root = el();
+  const page = { box, body, root };
+  assert.equal(composeCaret(box, page), 'box');
+  assert.equal(composeCaret(null, page), 'idle');
+  assert.equal(composeCaret(body, page), 'idle');
+  assert.equal(composeCaret(root, page), 'idle');
+  // The card's panel (`tabindex="-1"`), focused as the card opens.
+  assert.equal(composeCaret(el(), page), 'idle');
+});
+
+test("a field, a button, or a dialog taking the keys is someone's purpose", () => {
+  const page = { box: el(['textarea']), body: el(), root: el() };
+  assert.equal(composeCaret(el(['input']), page), 'control');
+  assert.equal(composeCaret(el(['button']), page), 'control');
+  assert.equal(composeCaret(el(['textarea']), page), 'control');
+  // A dialog's own frame (`tabindex="-1"`) or anything inside it.
+  assert.equal(composeCaret(el([], true), page), 'control');
 });

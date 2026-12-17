@@ -18,8 +18,27 @@ export const COMPOSE_SETTLE_MS = 1500;
  */
 export const COMPOSE_CONTROLS =
   'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
+/** A layer over the card that takes the keys on purpose, though its own frame is `tabindex="-1"`. */
+export const COMPOSE_LAYERS =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"]';
 
 export type ComposeCaret = 'box' | 'idle' | 'control';
+
+/** The few element methods `composeCaret` reads (a DOM element, or a stand-in in tests). */
+export interface CaretElement {
+  matches(selector: string): boolean;
+  closest(selector: string): unknown;
+}
+
+/** Where the caret is (`document.activeElement`), as `composeFocusStep` reads it. */
+export function composeCaret(
+  active: CaretElement | null,
+  page: { box: CaretElement | null; body: CaretElement | null; root: CaretElement | null },
+): ComposeCaret {
+  if (active && active === page.box) return 'box';
+  if (!active || active === page.body || active === page.root) return 'idle';
+  return active.matches(COMPOSE_CONTROLS) || active.closest(COMPOSE_LAYERS) ? 'control' : 'idle';
+}
 
 export type ComposeFocusStep = 'focus' | 'wait' | 'done';
 

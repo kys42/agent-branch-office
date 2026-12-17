@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { OfficeEvent } from '../../src/shared/types';
+import { COMPOSE_SETTLE_MS } from '../../src/shared/compose-focus';
 
 /** The dock's card window in the browser: the desktop bridge opens it on demo:0. */
 async function card(
@@ -257,13 +258,33 @@ for (const handshakeOnly of [false, true])
 test('A card opened to write keeps the caret in its chat box when its window gets the keys late', async ({
   page,
 }) => {
+  // The window is not in front yet (the switch window still has the keys).
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.pageFocus = false;
+    const own = Document.prototype.hasFocus;
+    Document.prototype.hasFocus = function () {
+      return w.pageFocus === false ? false : own.call(this);
+    };
+  });
   const aside = await card(page, { compose: true });
-  await expect(aside.locator('.card-composer textarea')).toBeFocused();
-  // Something with no say (the card itself taking focus as it settles) moves the caret off;
-  // the window then comes to the front: the ask to write still stands, so the box has it again.
+  await expect.poll(() => focused(page)).toBe('composer');
+  // Longer than settling takes: never settled while the window is not in front.
+  await page.waitForTimeout(COMPOSE_SETTLE_MS + 500);
+  // Something with no say (the card focusing itself as it opens) moves the caret off: back.
   await aside.evaluate((el) => (el as HTMLElement).focus());
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => focused(page)).toBe('composer');
+  // The window comes to the front: the caret is there, and stays once settled.
+  await page.evaluate(() => {
+    (window as any).pageFocus = true;
+    window.dispatchEvent(new Event('focus'));
+  });
   await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  // Settled, the ask is over: the card focusing itself later is left alone.
+  await page.waitForTimeout(COMPOSE_SETTLE_MS + 500);
+  await aside.evaluate((el) => (el as HTMLElement).focus());
+  await page.waitForTimeout(300);
+  expect(await focused(page)).toBe('aside.inspector.inspector-card');
 });
 
 test('A card opened to write lets the person move the caret elsewhere', async ({ page }) => {

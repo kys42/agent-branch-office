@@ -1,10 +1,5 @@
 import { useEffect, useRef } from 'react';
-import {
-  COMPOSE_CONTROLS,
-  composeFocusStep,
-  composeKeyActs,
-  type ComposeCaret,
-} from '../shared/compose-focus';
+import { composeCaret, composeFocusStep, composeKeyActs } from '../shared/compose-focus';
 
 /** The card's chat box when it can take the caret: there, enabled and shown. */
 export function cardComposerBox(root: ParentNode = document) {
@@ -32,16 +27,18 @@ export function useComposeFocus(
     let acted = false;
     let settledAt: number | null = null;
     let over = false;
-    const caretOf = (box: HTMLTextAreaElement | null): ComposeCaret => {
-      const el = document.activeElement;
-      if (box && el === box) return 'box';
-      if (!el || el === document.body || el === document.documentElement) return 'idle';
-      return el.matches(COMPOSE_CONTROLS) ? 'control' : 'idle';
-    };
+    const caretOf = (box: HTMLTextAreaElement | null) =>
+      composeCaret(document.activeElement, {
+        box,
+        body: document.body,
+        root: document.documentElement,
+      });
     const check = () => {
       if (over) return;
       const box = finder.current();
       let caret = caretOf(box);
+      // Already there (a card shown again on the colleague it had): taken all the same.
+      if (caret === 'box') taken = true;
       const now = Date.now();
       if (caret !== 'box' || !document.hasFocus()) settledAt = null;
       else if (settledAt === null) settledAt = now;
