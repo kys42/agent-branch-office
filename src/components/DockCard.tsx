@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useOffice } from '../lib/useOffice';
 import { useTerminalSend } from '../lib/useTerminalSend';
+import { useComposeFocus } from '../lib/useComposeFocus';
 import type { CardTarget, CardWindowState, ZoneRule } from '../shared/types';
 import type { BookmarkFocus } from '../shared/bookmarks';
 import { Inspector } from './Inspector';
@@ -193,30 +194,9 @@ export function DockCard() {
   }, []);
   const sessions = snapshot?.sessions ?? [];
   const session = useSelectedRecord(snapshot, target?.id);
-  useEffect(() => {
-    if (!compose || target?.id !== compose.id) return;
-    const take = () => {
-      const box = document.querySelector<HTMLTextAreaElement>('.terminal-send textarea');
-      if (!box || box.disabled) return false;
-      box.focus({ preventScroll: true });
-      setCompose(null);
-      return true;
-    };
-    if (take()) return;
-    const watch = new MutationObserver(() => {
-      if (take()) watch.disconnect();
-    });
-    watch.observe(document.body, { childList: true, subtree: true, attributes: true });
-    // A colleague with no message box: the request lapses rather than waiting for the next one.
-    const lapse = setTimeout(() => {
-      watch.disconnect();
-      setCompose(null);
-    }, 10_000);
-    return () => {
-      watch.disconnect();
-      clearTimeout(lapse);
-    };
-  }, [compose, target?.id]);
+  // Kept there while the card settles: the card's own opening, or its window getting the keys
+  // late, no longer leaves the caret elsewhere (`useComposeFocus`).
+  useComposeFocus(compose && target?.id === compose.id ? compose : null, () => setCompose(null));
   const prefs = snapshot?.preferences;
   // What hiding offers for this colleague, as its desk's eye and its project's sign hide.
   const hiding = useMemo(

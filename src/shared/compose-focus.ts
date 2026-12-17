@@ -1,0 +1,52 @@
+/**
+ * A card opened to write (the quick switch's choice, #466): the caret goes to its chat box once
+ * that box is there, and stays there while the card settles. A new card window loads the office
+ * after its target, so the box may come late, together with the card, whose own opening moves the
+ * focus to itself; the window may also get the keys only after the box took the caret. Until the
+ * person does something themselves, a caret that ends up nowhere in particular (the page, the
+ * card itself) goes back to the box.
+ */
+
+/** Gives up on a box that never comes (a colleague without one): the ask lapses. */
+export const COMPOSE_LAPSE_MS = 10_000;
+/** The box had the caret with the window in front for this long: the card has settled. */
+export const COMPOSE_SETTLE_MS = 1500;
+
+/**
+ * What can hold the caret on purpose. Anything else (the page, the card's panel focused as it
+ * opens, `tabindex="-1"`) is nowhere in particular.
+ */
+export const COMPOSE_CONTROLS =
+  'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
+
+export type ComposeCaret = 'box' | 'idle' | 'control';
+
+export type ComposeFocusStep = 'focus' | 'wait' | 'done';
+
+export function composeFocusStep(ask: {
+  /** The chat box is there, enabled and shown. */
+  box: boolean;
+  /** Where the caret is: in the box, nowhere in particular, or in another control. */
+  caret: ComposeCaret;
+  /** The box had the caret once already: the first take moves it from anywhere. */
+  taken: boolean;
+  /** The person pressed or typed since the ask: from then on the caret is theirs. */
+  acted: boolean;
+  /** Since the ask. */
+  ms: number;
+  /** Since the box has had the caret with the window in front (null: not now). */
+  settledMs: number | null;
+}): ComposeFocusStep {
+  if (ask.acted) return 'done';
+  if (ask.settledMs !== null && ask.settledMs >= COMPOSE_SETTLE_MS) return 'done';
+  if (ask.ms >= COMPOSE_LAPSE_MS) return 'done';
+  if (!ask.box || ask.caret === 'box') return 'wait';
+  if (!ask.taken || ask.caret === 'idle') return 'focus';
+  // Another control took the caret after the box had it (a question's own field, say).
+  return 'done';
+}
+
+/** A key that is the person's own doing: not a modifier held on its own (still down from ⌥⌘K). */
+export function composeKeyActs(key: string) {
+  return !['Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'Fn', 'OS'].includes(key);
+}
