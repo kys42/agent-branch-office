@@ -66,9 +66,17 @@ export function composeFocusStep(ask: {
 }
 
 /**
- * A key that is the person's own doing: a fresh press, not a modifier on its own (still down from
- * ⌥⌘K) nor a key held from the choice (Enter repeating into the card once it has the keys).
+ * A key that is the person's own doing, ending the ask: a fresh press, not a modifier on its own
+ * (still down from ⌥⌘K) nor a key held from the choice (Enter repeating into the card once it has
+ * the keys). Typing while the card still loads (no box had the caret yet, nothing in particular
+ * has it) is the person starting to write: the ask stands, and the box gets the caret once there.
  */
-export function composeKeyActs(key: string, repeat = false) {
-  return !repeat && !['Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'Fn', 'OS'].includes(key);
+export function composeKeyActs(
+  key: { key: string; repeat?: boolean },
+  ask: { taken: boolean; caret: ComposeCaret },
+) {
+  if (key.repeat) return false;
+  if (['Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'Fn', 'OS'].includes(key.key)) return false;
+  const typing = [...key.key].length === 1 || key.key === 'Process' || key.key === 'Dead';
+  return !(typing && !ask.taken && ask.caret === 'idle');
 }

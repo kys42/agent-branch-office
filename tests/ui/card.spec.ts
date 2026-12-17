@@ -255,6 +255,19 @@ for (const handshakeOnly of [false, true])
     expect(await focused(page)).toBe('composer');
   });
 
+test('Typing while a card opened to write still loads keeps the ask: the box gets the caret', async ({
+  page,
+}) => {
+  const aside = await card(page, { compose: true, holdSnapshot: true });
+  await expect(page.locator('.dock-card-empty')).toBeVisible();
+  await page.locator('body').focus();
+  await page.keyboard.type('ab');
+  await page.evaluate(() => (window as any).releaseSnapshot());
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  await page.keyboard.type('계속');
+  await expect(aside.locator('.card-composer textarea')).toHaveValue('계속');
+});
+
 test('A card opened to write keeps the caret in its chat box when its window gets the keys late', async ({
   page,
 }) => {

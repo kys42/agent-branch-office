@@ -56,16 +56,31 @@ test('a colleague with no chat box: the ask lapses rather than waiting for the n
   assert.equal(composeFocusStep({ ...ask, box: false, ms: COMPOSE_LAPSE_MS }), 'done');
 });
 
+const typed = { taken: true, caret: 'box' as const };
+
 test('a key held from the choice (Enter repeating) is not the person acting', () => {
-  assert.equal(composeKeyActs('Enter', true), false);
-  assert.equal(composeKeyActs('a', true), false);
-  assert.equal(composeKeyActs('Enter', false), true);
+  assert.equal(composeKeyActs({ key: 'Enter', repeat: true }, typed), false);
+  assert.equal(composeKeyActs({ key: 'a', repeat: true }, typed), false);
+  assert.equal(composeKeyActs({ key: 'Enter' }, typed), true);
 });
 
 test('a modifier still held from the shortcut is not the person acting', () => {
-  for (const key of ['Meta', 'Alt', 'Control', 'Shift']) assert.equal(composeKeyActs(key), false);
+  for (const key of ['Meta', 'Alt', 'Control', 'Shift'])
+    assert.equal(composeKeyActs({ key }, typed), false);
   for (const key of ['a', 'Enter', 'Escape', 'Tab', 'ㅎ', 'Process'])
-    assert.equal(composeKeyActs(key), true);
+    assert.equal(composeKeyActs({ key }, typed), true);
+});
+
+test('typing while the card still loads keeps the ask: the box gets the caret once there', () => {
+  const loading = { taken: false, caret: 'idle' as const };
+  for (const key of ['a', 'ㅎ', ' ', 'Process', 'Dead'])
+    assert.equal(composeKeyActs({ key }, loading), false);
+  // Moving about (Tab, arrows) or leaving (Esc) is the person's choice all the same.
+  for (const key of ['Tab', 'Escape', 'ArrowDown', 'Enter'])
+    assert.equal(composeKeyActs({ key }, loading), true);
+  // Typing into another field, or once the box had the caret, is theirs too.
+  assert.equal(composeKeyActs({ key: 'a' }, { taken: false, caret: 'control' }), true);
+  assert.equal(composeKeyActs({ key: 'a' }, { taken: true, caret: 'idle' }), true);
 });
 
 /** A stand-in element: what it matches by itself, and which layer it sits in. */
