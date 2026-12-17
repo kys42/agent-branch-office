@@ -319,3 +319,26 @@ test("The big office's card menu hides the colleague and its project the same wa
   await menu.getByRole('menuitem', { name: '가리기', exact: true }).click();
   await expect.poll(() => veils.at(-1)).toEqual([['demo:1'], true]);
 });
+
+test("The card's main button follows the menu: off with the same reason while the screen is hidden", async ({
+  page,
+}) => {
+  const aside = await card(page, {
+    edit: (s) => {
+      s.preferences.privacy = true;
+    },
+  });
+  const main = aside.locator('.card-actions .card-action').first();
+  await expect(main).toBeDisabled();
+  const reason = await main.getAttribute('title');
+  expect(reason).toBeTruthy();
+  const menu = await openMenu(page);
+  const item = menu.getByRole('menuitem', { name: /로 이동/ }).first();
+  await expect(item).toBeDisabled();
+  await expect(menu).toContainText(reason!);
+});
+
+test("The card's main button is on while the screen is shown", async ({ page }) => {
+  const aside = await card(page);
+  await expect(aside.locator('.card-actions .card-action').first()).toBeEnabled();
+});

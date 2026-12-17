@@ -166,6 +166,22 @@ test('an Antigravity app conversation is read only: nothing typed or resumed fro
   );
 });
 
+test('the main button takes its off state and reason from the menu while the screen is hidden', () => {
+  for (const resume of ['jump', 'orca', 'sheet'] as const) {
+    const f = facts({ resume, privacy: true });
+    assert.equal(
+      sessionActions(ko, f).find((a) => a.id === 'resume')?.off,
+      ko.sessionActions.off.privacy,
+      resume,
+    );
+    assert.equal(
+      sessionActions(ko, { ...f, privacy: false }).find((a) => a.id === 'resume')?.off,
+      undefined,
+      resume,
+    );
+  }
+});
+
 test('the screen hidden, the demo and the browser turn off what would show or run', () => {
   const hidden = sessionActions(ko, facts({ privacy: true }));
   for (const id of ['fork', 'reveal', 'handoff', 'zone', 'copy-path'])
