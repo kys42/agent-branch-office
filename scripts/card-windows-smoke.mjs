@@ -910,7 +910,27 @@ try {
           active: app.isActive(),
           key: BrowserWindow.getFocusedWindow()?.webContents.getURL().split('#')[1] ?? null,
         }));
-        console.log('cold card focus failed:', JSON.stringify(state));
+        // What has the caret in the card instead, and whether its page has the focus at all.
+        const page = await cold
+          .evaluate(() => {
+            const el = document.activeElement;
+            const name = !el
+              ? null
+              : el === document.body
+                ? 'body'
+                : `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${[...el.classList]
+                    .map((c) => `.${c}`)
+                    .join('')}`;
+            const box = document.querySelector('.card-composer .terminal-send textarea');
+            return {
+              activeElement: name,
+              hasFocus: document.hasFocus(),
+              visibility: document.visibilityState,
+              box: !box ? null : { disabled: box.disabled, shown: box.getClientRects().length > 0 },
+            };
+          })
+          .catch((e) => ({ error: e.message }));
+        console.log('cold card focus failed:', JSON.stringify(state), JSON.stringify(page));
         if (await app.evaluate(({ app }) => app.isPackaged)) {
           const log = await app.evaluate(({ app }) => app.getPath('logs'));
           const { readFile } = await import('node:fs/promises');

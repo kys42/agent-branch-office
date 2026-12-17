@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { OfficeEvent } from '../../src/shared/types';
+import { COMPOSE_SETTLE_MS } from '../../src/shared/compose-focus';
 
 /** The dock's card window in the browser: the desktop bridge opens it on demo:0. */
 async function card(
@@ -15,6 +16,10 @@ async function card(
     handshakeOnly?: boolean;
     artifactCount?: number;
     codex?: boolean;
+    /** The target asks for the chat box (the quick switch's choice, #466). */
+    compose?: boolean;
+    /** The office arrives only once `window.releaseSnapshot()` is called (a slow first load). */
+    holdSnapshot?: boolean;
   } = {},
 ) {
   const snapshot = demoSnapshot();
@@ -56,9 +61,13 @@ async function card(
   ];
   await page.setViewportSize({ width: 480, height: 760 });
   await page.addInitScript(
-    ({ s, canSend, terminal, handshakeOnly, artifactCount }) => {
+    ({ s, canSend, terminal, handshakeOnly, artifactCount, compose, holdSnapshot }) => {
       const w = window as any;
       w.fixture = s;
+      const released = new Promise<void>((resolve) => {
+        w.releaseSnapshot = resolve;
+        if (!holdSnapshot) resolve();
+      });
       w.sent = [];
       w.receipts = [];
       w.cardCalls = [];
@@ -66,7 +75,10 @@ async function card(
       w.windowState = { pinned: false, positionRemembered: false };
       w.resumes = [];
       w.office = {
-        snapshot: async () => structuredClone(w.fixture),
+        snapshot: async () => {
+          await released;
+          return structuredClone(w.fixture);
+        },
         detail: async (id: string) =>
           structuredClone(w.fixture.sessions.find((x: any) => x.id === id)),
         visit: async () => structuredClone(w.fixture),
@@ -175,10 +187,13 @@ async function card(
           w.jumps.push(id);
           return { action: 'focused', text: '' };
         },
-        cardState: async () => ({
-          ...w.windowState,
-          ...(handshakeOnly ? { target: { id: w.cardId } } : {}),
-        }),
+        cardState: async () => {
+          if (handshakeOnly) setTimeout(() => (w.cardDelivered = true));
+          return {
+            ...w.windowState,
+            ...(handshakeOnly ? { target: { id: w.cardId, ...(compose && { compose }) } } : {}),
+          };
+        },
         onCardState: (cb: any) => {
           w.windowStateListener = cb;
           return () => {
@@ -187,7 +202,11 @@ async function card(
         },
         onCard: (cb: any) => {
           w.cardListener = cb;
-          if (!handshakeOnly) setTimeout(() => cb({ id: w.cardId }), 50);
+          if (!handshakeOnly)
+            setTimeout(() => {
+              cb({ id: w.cardId, ...(compose && { compose }) });
+              w.cardDelivered = true;
+            }, 50);
           return () => {};
         },
       };
@@ -198,20 +217,133 @@ async function card(
       terminal: opts.terminal ?? true,
       handshakeOnly: opts.handshakeOnly ?? false,
       artifactCount: opts.artifactCount,
+      compose: opts.compose ?? false,
+      holdSnapshot: opts.holdSnapshot ?? false,
     },
   );
   await page.addInitScript((id) => ((window as any).cardId = id), id);
   await page.goto('/#card');
   const aside = page.getByRole('complementary', { name: '동료의 업무 카드' });
+  if (opts.holdSnapshot) return aside;
   await expect(aside).toBeVisible();
   return aside;
 }
+
+/** What has the caret: the chat box, the card itself, or something else (for a failure's message). */
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return 'body';
+    if (el.matches('.card-composer .terminal-send textarea')) return 'composer';
+    return `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`;
+  });
 
 test('A cold popup recovers its target when the opening event preceded subscription', async ({
   page,
 }) => {
   const aside = await card(page, { handshakeOnly: true });
   await expect(aside.locator('.card-head h2')).toContainText('코코');
+});
+
+for (const handshakeOnly of [false, true])
+  test(`A card opened to write (quick switch) puts the caret in its chat box though the office loads late${handshakeOnly ? ' (target from the handshake)' : ''}`, async ({
+    page,
+  }) => {
+    const aside = await card(page, { compose: true, holdSnapshot: true, handshakeOnly });
+    // The target (with its ask to write) is there before the office: the card is still opening.
+    await expect(page.locator('.dock-card-empty')).toBeVisible();
+    await page.waitForTimeout(150);
+    await page.evaluate(() => (window as any).releaseSnapshot());
+    await expect(aside).toBeVisible();
+    await expect(aside.locator('.card-composer textarea')).toBeFocused();
+    // It stays there: nothing opening with the card takes it afterwards.
+    await page.waitForTimeout(400);
+    expect(await focused(page)).toBe('composer');
+  });
+
+test('Typing while a card opened to write still loads keeps the ask: the box gets the caret', async ({
+  page,
+}) => {
+  const aside = await card(page, { compose: true, holdSnapshot: true });
+  await expect(page.locator('.dock-card-empty')).toBeVisible();
+  // The ask to write has come (and been taken in) before the keys are typed.
+  await page.waitForFunction(() => (window as any).cardDelivered === true);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))));
+  await page.locator('body').focus();
+  await page.keyboard.type('ab');
+  await page.evaluate(() => (window as any).releaseSnapshot());
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  await page.keyboard.type('계속');
+  await expect(aside.locator('.card-composer textarea')).toHaveValue('계속');
+});
+
+test('A card opened to write keeps the caret in its chat box when its window gets the keys late', async ({
+  page,
+}) => {
+  // The window is not in front yet (the switch window still has the keys).
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.pageFocus = false;
+    const own = Document.prototype.hasFocus;
+    Document.prototype.hasFocus = function () {
+      return w.pageFocus === false ? false : own.call(this);
+    };
+  });
+  const aside = await card(page, { compose: true });
+  await expect.poll(() => focused(page)).toBe('composer');
+  // Longer than settling takes: never settled while the window is not in front.
+  await page.waitForTimeout(COMPOSE_SETTLE_MS + 500);
+  // Something with no say (the card focusing itself as it opens) moves the caret off: back.
+  await aside.evaluate((el) => (el as HTMLElement).focus());
+  await expect.poll(() => focused(page)).toBe('composer');
+  // The window comes to the front: the caret is there, and stays once settled.
+  await page.evaluate(() => {
+    (window as any).pageFocus = true;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  // Settled, the ask is over: the card focusing itself later is left alone.
+  await page.waitForTimeout(COMPOSE_SETTLE_MS + 500);
+  await aside.evaluate((el) => (el as HTMLElement).focus());
+  await page.waitForTimeout(300);
+  expect(await focused(page)).toBe('aside.inspector.inspector-card');
+});
+
+test('A card already open, chosen for another colleague from the quick switch, puts the caret in the new chat box', async ({
+  page,
+}) => {
+  const aside = await card(page);
+  await expect(aside.locator('.card-composer textarea')).not.toBeFocused();
+  // The preview reused (#466): the same window, another colleague, an ask to write.
+  await page.evaluate(() => (window as any).cardListener({ id: 'demo:1', compose: true }));
+  await expect(aside.locator('.card-head h2')).not.toContainText('코코');
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  await page.waitForTimeout(300);
+  expect(await focused(page)).toBe('composer');
+});
+
+test('Another colleague opened in the card before it settled does not get the caret', async ({
+  page,
+}) => {
+  const aside = await card(page, { compose: true });
+  await expect(aside.locator('.card-composer textarea')).toBeFocused();
+  // Opened normally (no ask to write) while the quick switch's ask still settles.
+  await page.evaluate(() => (window as any).cardListener({ id: 'demo:1' }));
+  await expect(aside.locator('.card-head h2')).not.toContainText('코코');
+  await expect(aside.locator('.card-composer textarea')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await focused(page)).toBe('aside.inspector.inspector-card');
+});
+
+test('A card opened to write lets the person move the caret elsewhere', async ({ page }) => {
+  const aside = await card(page, { compose: true });
+  const box = aside.locator('.card-composer textarea');
+  await expect(box).toBeFocused();
+  // A press into the card is the person's own choice: the ask to write is over.
+  await aside.locator('.card-head h2').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(200);
+  await expect(box).not.toBeFocused();
 });
 
 test('Codex app navigation stays available while Orca lookup and queue availability change', async ({
