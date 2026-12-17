@@ -105,6 +105,7 @@ import {
   agentSkips,
   agentWords,
   shownWords,
+  useClaudeProfileLaunchers,
 } from './launch/agents.js';
 import { buildDetails } from '../src/shared/app-health.js';
 import { ReaderWindows } from './reader-windows.js';
@@ -2978,6 +2979,12 @@ function setupIPC() {
       process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
     ).map((p) => path.join(p.root, 'sessions')),
   );
+  // A built-in session started with a profile's launcher sleeps and is restored like Claude's.
+  useClaudeProfileLaunchers(() =>
+    activeClaudeProfiles(delivery.latest?.preferences).flatMap((p) =>
+      p.command ? [p.command.trim()] : [],
+    ),
+  );
   // Signal files of sessions long gone (#513): looked at once, a minute after start.
   setTimeout(() => {
     builtinTerminals
@@ -3697,7 +3704,15 @@ function setupIPC() {
       // read from its process), never hand out a resume command that would start a second copy.
       const place =
         screen.kind === 'unknown' ? await runningPlace(known.provider, known.nativeId) : null;
-      if (!place) return resume(known);
+      // The saved session now, not the cached identity: its folder (a Claude profile) may
+      // have moved since.
+      if (!place)
+        return resume(
+          known.provider === 'claude'
+            ? (((await bridge.call('detail', [known.id]).catch(() => null)) as Session | null) ??
+                known)
+            : known,
+        );
       try {
         const result = await reachHost(
           place,

@@ -1475,8 +1475,9 @@ export function Settings({
         <ClaudeProfiles
           prefs={p}
           connector={snapshot.connectors.find((c) => c.provider === 'claude')}
-          privacy={p.privacy}
+          privacy={!!p.privacy}
           active={category === 'connections'}
+          desktop={isDesktop}
           onPrefs={onPrefs}
         />
       )}

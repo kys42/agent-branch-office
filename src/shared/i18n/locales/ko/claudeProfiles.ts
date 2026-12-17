@@ -41,6 +41,8 @@ export const claudeProfiles: Messages['claudeProfiles'] = {
   badgeHint: '책상, 카드, 목록, 명령 팔레트에서 프로필 세션 옆에 작은 배지를 붙여요.',
   badgeTitle: (label) => `Claude 프로필 ${label}`,
   quota: 'Claude 사용 한도 표시는 기본 Claude 폴더 계정만 보여 줘요.',
+  hidden: '화면 가리기 중에는 프로필 목록을 숨겨요.',
+  desktopOnly: '폴더와 실행 명령은 데스크톱 앱에서 바꿀 수 있어요.',
   launchProfile: 'Claude 프로필',
   launchDefault: '기본',
 };

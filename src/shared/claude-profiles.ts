@@ -162,6 +162,25 @@ export function resumeProfile(
   return profile;
 }
 
+/**
+ * Whether `next` starts anything `before` did not: a profile that is new, or another folder or
+ * launch command than it had. Only the desktop app makes such a change (a web preview client
+ * never chooses what program this computer runs); a label, on/off or removal is no such change.
+ */
+export function profileLaunchChanged(
+  before: readonly ClaudeProfile[] | undefined,
+  next: readonly ClaudeProfile[] | undefined,
+): boolean {
+  return (next ?? []).some((p) => {
+    const was = before?.find((b) => b.id === p.id);
+    return (
+      !was ||
+      normalizeProfileRoot(was.root) !== normalizeProfileRoot(p.root) ||
+      (was.command ?? '') !== (p.command ?? '')
+    );
+  });
+}
+
 /** Whether badges show (`Preferences.claudeProfileBadge`, missing: on). */
 export const profileBadgesOn = (
   prefs: Pick<Preferences, 'claudeProfileBadge'> | null | undefined,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { FolderPlus, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -35,9 +35,15 @@ export function ClaudeProfiles({
   connector,
   privacy,
   active,
+  desktop,
   onPrefs,
 }: {
   prefs: Preferences;
+  /**
+   * In the desktop app: folders and launch commands are chosen here only (a web preview client
+   * never chooses what program this computer runs; its collector refuses it too).
+   */
+  desktop: boolean;
   /** The Claude connector: each profile's folder found or not, and its sessions. */
   connector?: Connector;
   privacy: boolean;
@@ -68,13 +74,22 @@ export function ClaudeProfiles({
     }
   };
   useEffect(() => {
-    if (!active || asked) return;
+    if (!active || asked || privacy || !desktop) return;
     setAsked(true);
     void scan();
-  }, [active, asked]);
-  const save = (next: ClaudeProfile[]) => onPrefs({ claudeProfiles: next });
+  }, [active, asked, privacy, desktop]);
+  // Each change builds on the one before it, even before the settings come back: an edit and a
+  // switch right after it both stay. The settings replace it when they arrive.
+  const latest = useRef(profiles);
+  useEffect(() => {
+    latest.current = prefs.claudeProfiles ?? [];
+  }, [prefs.claudeProfiles]);
+  const save = (next: ClaudeProfile[]) => {
+    latest.current = next;
+    return onPrefs({ claudeProfiles: next });
+  };
   const change = (pid: string, patch: Partial<ClaudeProfile>) =>
-    save(profiles.map((p) => (p.id === pid ? { ...p, ...patch } : p)));
+    save(latest.current.map((p) => (p.id === pid ? { ...p, ...patch } : p)));
   const taken = (root: string) =>
     profiles.some((p) => sameOrInside(root, p.root) || sameOrInside(p.root, root));
   const add = (root: string, command?: string) => {
@@ -83,13 +98,13 @@ export function ClaudeProfiles({
     const profile: ClaudeProfile = {
       id: freeProfileId(
         base,
-        profiles.map((p) => p.id),
+        latest.current.map((p) => p.id),
       ),
       label: profileLabelFor(name),
       root,
       ...(command && { command }),
     };
-    return save([...profiles, profile]);
+    return save([...latest.current, profile]);
   };
   const addManual = () => {
     const root = manual.trim().replace(/[\\/]+$/, '');
@@ -104,7 +119,20 @@ export function ClaudeProfiles({
   const offers = (found?.folders ?? []).filter((f) => !taken(f.root));
   const states = new Map((connector?.profiles ?? []).map((p) => [p.id, p]));
   const launchers = found?.launchers ?? [];
-  const pathShown = (root: string) => (privacy ? folderName(root) : shortPath(root));
+  const pathShown = (root: string) => shortPath(root);
+  // Labels, folders and launchers may say whose account it is: none of it while hidden.
+  if (privacy)
+    return (
+      <section
+        className="settings-section claude-profiles"
+        data-guide-section="profiles"
+        tabIndex={-1}
+      >
+        <h2>{c.title}</h2>
+        <p>{c.body}</p>
+        <p className="claude-profiles-note">{c.hidden}</p>
+      </section>
+    );
   return (
     <section
       className="settings-section claude-profiles"
@@ -132,7 +160,7 @@ export function ClaudeProfiles({
               <li key={p.id} className="connector-card claude-profile" data-profile={p.id}>
                 <div className="claude-profile-head">
                   <span className="profile-badge profile-badge-lg">{p.label}</span>
-                  <code title={privacy ? undefined : p.root}>{pathShown(p.root)}</code>
+                  <code title={p.root}>{pathShown(p.root)}</code>
                   <span
                     className={`connection-state connection-${
                       !on
@@ -162,7 +190,7 @@ export function ClaudeProfiles({
                     className="icon-btn"
                     aria-label={c.remove(p.label)}
                     title={c.remove(p.label)}
-                    onClick={() => save(profiles.filter((x) => x.id !== p.id))}
+                    onClick={() => save(latest.current.filter((x) => x.id !== p.id))}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -191,17 +219,18 @@ export function ClaudeProfiles({
                       aria-invalid={!commandOk || undefined}
                       defaultValue={p.command ?? ''}
                       placeholder={c.commandPlaceholder}
+                      readOnly={!desktop}
                       list={launchers.length ? `${id}-launchers` : undefined}
                       spellCheck={false}
                       onBlur={(e) => {
                         const command = e.target.value.trim();
-                        if (command === (p.command ?? '')) return;
+                        if (!desktop || command === (p.command ?? '')) return;
                         if (command && !CLAUDE_PROFILE_COMMAND.test(command)) {
                           e.target.value = p.command ?? '';
                           return;
                         }
                         save(
-                          profiles.map((x) => {
+                          latest.current.map((x) => {
                             if (x.id !== p.id) return x;
                             const next: ClaudeProfile = { ...x, command };
                             if (!command) delete next.command;
@@ -218,9 +247,9 @@ export function ClaudeProfiles({
           })}
         </ul>
       )}
-      <small className="claude-profiles-hint">{c.commandHint}</small>
+      <small className="claude-profiles-hint">{desktop ? c.commandHint : c.desktopOnly}</small>
       {full && <p className="claude-profiles-note">{c.full(CLAUDE_PROFILE_MAX)}</p>}
-      {api.claudeProfileCandidates && (
+      {desktop && api.claudeProfileCandidates && (
         <div className="claude-profile-offers">
           <div className="claude-profile-offers-head">
             <b>{c.suggestions}</b>
@@ -271,32 +300,34 @@ export function ClaudeProfiles({
           )}
         </div>
       )}
-      <form
-        className="claude-profile-manual"
-        onSubmit={(e) => {
-          e.preventDefault();
-          addManual();
-        }}
-      >
-        <label>
-          <span>{c.manualRoot}</span>
-          <input
-            aria-label={c.rootAria}
-            value={manual}
-            placeholder={c.manualRootPlaceholder}
-            spellCheck={false}
-            onChange={(e) => {
-              setManual(e.target.value);
-              setManualError('');
-            }}
-          />
-        </label>
-        <button type="submit" className="button" disabled={full || !manual.trim()}>
-          <FolderPlus size={13} aria-hidden="true" />
-          {c.addManual}
-        </button>
-        {manualError && <p role="alert">{manualError}</p>}
-      </form>
+      {desktop && (
+        <form
+          className="claude-profile-manual"
+          onSubmit={(e) => {
+            e.preventDefault();
+            addManual();
+          }}
+        >
+          <label>
+            <span>{c.manualRoot}</span>
+            <input
+              aria-label={c.rootAria}
+              value={manual}
+              placeholder={c.manualRootPlaceholder}
+              spellCheck={false}
+              onChange={(e) => {
+                setManual(e.target.value);
+                setManualError('');
+              }}
+            />
+          </label>
+          <button type="submit" className="button" disabled={full || !manual.trim()}>
+            <FolderPlus size={13} aria-hidden="true" />
+            {c.addManual}
+          </button>
+          {manualError && <p role="alert">{manualError}</p>}
+        </form>
+      )}
       <div className="setting-row">
         <div>
           <b>{c.badge}</b>

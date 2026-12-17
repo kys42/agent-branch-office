@@ -40,6 +40,8 @@ export const claudeProfiles = {
   badgeHint: 'A small badge beside a profile’s sessions on desks, cards, lists and the palette.',
   badgeTitle: (label: string) => `Claude profile ${label}`,
   quota: 'Claude usage limits show the default Claude folder’s account only.',
+  hidden: 'Profiles are hidden while screen content is hidden.',
+  desktopOnly: 'Folders and launch commands are changed in the desktop app.',
   launchProfile: 'Claude profile',
   launchDefault: 'Default',
 };

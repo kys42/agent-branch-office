@@ -16,8 +16,10 @@ import {
   profileIdFor,
   profileLabelFor,
   normalizeProfileRoot,
+  profileLaunchChanged,
   resumeProfile,
 } from '../src/shared/claude-profiles.js';
+import { agentRuns, useClaudeProfileLaunchers } from '../desktop/launch/agents.js';
 import { attachCommand } from '../desktop/terminals.js';
 import { TmuxResume, summonSession } from '../desktop/tmux-resume.js';
 import { pendingLaunchKey } from '../desktop/pending-launch.js';
@@ -204,6 +206,32 @@ test('Profile helpers: ids, badges, launcher names and the active list', () => {
     resumeProfile(reused, { provider: 'claude' }, () => new Error()),
     undefined,
   );
+  // Only the desktop app chooses what a profile runs: a new profile, another folder or
+  // command is such a change; a label, on/off or removal is not.
+  const set = [{ id: 'h', label: 'H', root: '/u/.claude-h', command: 'claude-h' }];
+  assert.equal(profileLaunchChanged(set, [{ ...set[0], label: 'X', enabled: false }]), false);
+  assert.equal(profileLaunchChanged(set, []), false);
+  assert.equal(profileLaunchChanged(set, [{ ...set[0], root: '/u/.claude-h/' }]), false);
+  assert.equal(profileLaunchChanged(set, [{ ...set[0], command: '/tmp/x' }]), true);
+  assert.equal(profileLaunchChanged(set, [{ ...set[0], root: '/tmp/other' }]), true);
+  assert.equal(
+    profileLaunchChanged(set, [...set, { id: 'n', label: 'N', root: '/u/.claude-n' }]),
+    true,
+  );
+});
+
+test("A profile's launcher counts as Claude for sleep and restore; nothing else does", () => {
+  assert.equal(agentRuns('claude', '/home/u/.local/bin/claude-h100'), false);
+  useClaudeProfileLaunchers(() => ['claude-h100', '/opt/x/claude-glm']);
+  try {
+    assert.equal(agentRuns('claude', '/home/u/.local/bin/claude-h100'), true);
+    assert.equal(agentRuns('claude', '/opt/x/claude-glm'), true);
+    assert.equal(agentRuns('claude', '/elsewhere/claude-glm'), false);
+    assert.equal(agentRuns('codex', '/home/u/.local/bin/claude-h100'), false);
+    assert.equal(agentRuns('claude', '/bin/zsh'), false);
+  } finally {
+    useClaudeProfileLaunchers(() => []);
+  }
 });
 
 test('Sessions of two Claude folders are collected, each with its profile and its own id', async () => {
@@ -299,6 +327,28 @@ test('Sessions of two Claude folders are collected, each with its profile and it
         }
       ).readSession('claude', { path: file, size: 1, mtime: now }, new Map());
       assert.equal(await read, null);
+      // A full pass with the profile off never marks its sessions' records as missing.
+      await service.refresh();
+      const missing = (id: string) =>
+        Number(
+          service.store.db.prepare('SELECT missing FROM source_state WHERE id=?').get(id)
+            ?.missing ?? 0,
+        );
+      assert.equal(missing(`claude:${B}`), 0);
+      // Its folder under another profile: its unchanged records are read again as that one's.
+      await service.call('preferences', [
+        {
+          claudeProfiles: [
+            { id: 'gpu', label: 'GPU', root: `${h100}/./` },
+            { id: 'glm', label: 'GLM', root: glm },
+          ],
+        },
+      ]);
+      // Kept written one way.
+      assert.equal(service.store.preferences().claudeProfiles?.[0].root, h100);
+      snapshot = await service.refresh();
+      assert.equal(snapshot.sessions.find((s) => s.nativeId === B)?.profile, 'gpu');
+      assert.equal(missing(`claude:${B}`), 0);
       // The default folder can never be a profile of itself.
       await assert.rejects(
         service.call('preferences', [{ claudeProfiles: [{ id: 'd', label: 'D', root: claude }] }]),

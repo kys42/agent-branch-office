@@ -33,7 +33,9 @@ import {
   CLAUDE_PROFILE_LABEL_MAX,
   CLAUDE_PROFILE_MAX,
   activeClaudeProfiles,
+  normalizeProfileRoot,
   profileForPath,
+  profileOwns,
   sameOrInside,
   type ClaudeProfile,
 } from '../src/shared/claude-profiles.js';
@@ -1122,7 +1124,14 @@ export class OfficeService extends EventEmitter {
             if (routing.archived.has(s.id)) dbCache.delete(key);
           }
         let incomplete = false;
-        const stamp = (f: SourceFile) => 'v15:' + f.size + ':' + f.mtime;
+        // A Claude profile's file says whose it is too: a folder that changes profile (or turns
+        // into one) is read again rather than skipped as unchanged. The default's stay as before.
+        const profileOf = (f: SourceFile) =>
+          provider === 'claude' ? profileForPath(this.profiles, f.path)?.id : undefined;
+        const stamp = (f: SourceFile) => {
+          const id = profileOf(f);
+          return 'v15:' + f.size + ':' + f.mtime + (id ? ':p:' + id : '');
+        };
         const all: SourceFile[] = [];
         if (provider !== 'antigravity' && scan) {
           // One set of folders and files across the roots: a linked profile folder is read once.
@@ -1266,17 +1275,22 @@ export class OfficeService extends EventEmitter {
           const paths = new Set(all.map((f) => f.path));
           const mark = db.prepare('INSERT OR REPLACE INTO source_state VALUES(?,?)');
           const found = new Map<string, boolean>();
+          // Only what this pass looked through: the files of a Claude profile turned off, or of
+          // a folder not found now, keep what was known of them.
+          const unscanned = provider === 'claude' ? this.unscannedClaudeRoots(prefs, present) : [];
           for (const r of db
             .prepare(
               'SELECT f.path,f.id FROM file_stamps f JOIN sessions s ON s.id=f.id WHERE s.provider=?',
             )
-            .iterate(provider))
+            .iterate(provider)) {
+            if (unscanned.some((root) => sameOrInside(String(r.path), root))) continue;
             found.set(
               String(r.id),
               fromDatabase.has(String(r.id)) ||
                 !!found.get(String(r.id)) ||
                 paths.has(String(r.path)),
             );
+          }
           const old = new Set(
             db
               .prepare('SELECT id FROM source_state WHERE missing=1')
@@ -1464,6 +1478,16 @@ export class OfficeService extends EventEmitter {
       if (entry.provider === provider && !keep.has(file)) this.coldCache.delete(file);
     for (const root of this.sourceRoots(provider)) this.windows.prune(keep, root);
   }
+  /**
+   * Claude folders a pass did not look through: every profile in the settings (on or off) and
+   * the default folder, less the ones found and read now (`present`).
+   */
+  private unscannedClaudeRoots(prefs: Preferences, present: string[]): string[] {
+    const configured = (prefs.claudeProfiles ?? [])
+      .filter((p) => typeof p.root === 'string' && path.isAbsolute(p.root))
+      .map((p) => path.join(normalizeProfileRoot(p.root), 'projects'));
+    return [this.roots.claude, ...configured].filter((root) => !present.includes(root));
+  }
   /** Session titles from every found Claude root's indexes (session ids are unique UUIDs). */
   private async claudeMetadataOf(roots: string[]): Promise<Map<string, CodexMeta>> {
     const merged = new Map<string, CodexMeta>();
@@ -1479,18 +1503,22 @@ export class OfficeService extends EventEmitter {
       delete connector.profiles;
       return;
     }
-    // Counted at most once a minute (and when the profiles change): it reads every Claude row.
-    const key = this.profiles.map((p) => p.id).join('|');
+    // Counted at most once a minute (and when the profiles change), from the light catalog
+    // (no events): a profile's sessions are those its folder holds (`profileOwns`).
+    const key = this.profiles.map((p) => `${p.id}=${p.root}`).join('|');
     let counts = this.profileCounts?.key === key ? this.profileCounts.counts : null;
     if (!counts || Date.now() - this.profileCounts!.at > 60_000) {
       counts = new Map<string, number>();
       try {
         for (const r of this.store.db
           .prepare(
-            "SELECT json_extract(data,'$.profile') p, count(*) n FROM sessions WHERE provider='claude' GROUP BY p",
+            "SELECT json_extract(summary,'$.profile') p, json_extract(summary,'$.sourcePath') sp FROM session_catalog WHERE json_extract(summary,'$.profile') IS NOT NULL",
           )
-          .iterate())
-          if (r.p) counts.set(String(r.p), Number(r.n));
+          .iterate()) {
+          const s = { profile: String(r.p), sourcePath: r.sp ? String(r.sp) : undefined };
+          const owner = this.profiles.find((p) => profileOwns(p, s));
+          if (owner) counts.set(owner.id, (counts.get(owner.id) ?? 0) + 1);
+        }
       } catch {
         /* counts are informative only */
       }

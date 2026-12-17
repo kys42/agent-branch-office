@@ -168,4 +168,9 @@ test('A profile session shows its badge on its desk, in its card and in lists', 
   // Badges off: gone everywhere.
   await page.evaluate(() => (window as any).office.preferences({ claudeProfileBadge: false }));
   await expect(page.locator('.profile-badge')).toHaveCount(0);
+  // Back on, but screen content hidden: a profile's name may say whose account it is.
+  await page.evaluate(() =>
+    (window as any).office.preferences({ claudeProfileBadge: true, privacy: true }),
+  );
+  await expect(page.locator('.profile-badge')).toHaveCount(0);
 });
