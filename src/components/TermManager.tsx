@@ -20,6 +20,7 @@ import { OnTopButton, usePopupOnTop } from './WindowPin';
 import { TermDaemonStatus } from './TermDaemonStatus';
 import { TermAddMenu } from './TermAddMenu';
 import { LaunchSheet } from './LaunchSheet';
+import { ClaudeProfileContext } from './ProfileBadge';
 import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
 import {
@@ -742,13 +743,15 @@ export function TermManagerWindow() {
         />
       )}
       {add.sheet && (
-        <LaunchSheet
-          entry={add.sheet}
-          privacy={hidden}
-          notify={setNote}
-          onClose={add.closeSheet}
-          onReturn={add.onReturn}
-        />
+        <ClaudeProfileContext.Provider value={add.prefs}>
+          <LaunchSheet
+            entry={add.sheet}
+            privacy={hidden}
+            notify={setNote}
+            onClose={add.closeSheet}
+            onReturn={add.onReturn}
+          />
+        </ClaudeProfileContext.Provider>
       )}
       {settingsOpen && (
         <TermManagerSettings onClose={() => setSettingsOpen(false)} notify={setNote} />

@@ -3,6 +3,7 @@ import type { SnapshotMessage } from '../shared/snapshot-patch';
 import { parseArtifact } from '../shared/office';
 import { m } from '../shared/i18n';
 import { agyResumeCommand } from '../shared/antigravity';
+import { profileShellPrefix, resumeProfile } from '../shared/claude-profiles';
 import { webLink } from '../shared/links';
 import { isPageHidden, onPageVisibility } from './visibility';
 declare global {
@@ -114,9 +115,15 @@ export const api: OfficeAPI = window.office ?? {
       if (!command) throw new Error(m().launch.antigravityApp);
       return command;
     }
-    return s.provider === 'claude'
-      ? `claude --resume '${String(s.nativeId).replace(/'/g, "'\\''")}'`
-      : s.nativeId;
+    if (s.provider !== 'claude') return s.nativeId;
+    const quote = (word: string) => `'${word.replace(/'/g, "'\\''")}'`;
+    // A Claude profile's conversation resumes in its folder, with its launcher.
+    const profile = s.profile
+      ? resumeProfile((await rpc('snapshot')).preferences, s, (id) =>
+          Error(m().launch.profileOff(id)),
+        )
+      : undefined;
+    return `${profileShellPrefix(profile, quote)} --resume ${quote(String(s.nativeId))}`;
   },
   exportFile: async (name, content) => {
     const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));

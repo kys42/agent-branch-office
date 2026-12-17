@@ -4,6 +4,7 @@ import { m } from '../../src/shared/i18n/index.js';
 import {
   CLAUDE_PROFILE_COMMAND,
   activeClaudeProfiles,
+  profileOwns,
   type ClaudeProfile,
 } from '../../src/shared/claude-profiles.js';
 import type { Preferences, Provider, Session } from '../../src/shared/types.js';
@@ -59,30 +60,22 @@ export async function profileLaunch(
 export function launchProfile(
   prefs: Pick<Preferences, 'claudeProfiles'> | null | undefined,
   provider: Provider,
-  from: Pick<Session, 'provider' | 'profile'> | undefined,
+  from:
+    | (Pick<Session, 'provider' | 'profile'> & Partial<Pick<Session, 'sourcePath' | 'sourcePaths'>>)
+    | undefined,
   picked?: string,
 ): ClaudeProfile | undefined {
   const id = from ? (from.provider === 'claude' ? from.profile : undefined) : picked;
   if (!id || provider !== 'claude') return undefined;
-  const profile = activeClaudeProfiles(prefs).find((p) => p.id === id);
+  // A conversation's own profile is the one whose folder holds it, not just its id (`profileOwns`).
+  const profile = activeClaudeProfiles(prefs).find((p) =>
+    from ? profileOwns(p, { ...from, profile: id }) : p.id === id,
+  );
   if (!profile) throw new Error(m().launch.profileOff(id));
   return profile;
 }
 
-/**
- * How a person's shell starts Claude for `profile` (a copied resume command): its launcher, or
- * `claude` with `CLAUDE_CONFIG_DIR` set to its folder; `quote` quotes one shell word.
- */
-export function profileShellPrefix(
-  profile: Pick<ClaudeProfile, 'root' | 'command'> | undefined,
-  quote: (word: string) => string,
-): string {
-  if (!profile) return 'claude';
-  const command = profile.command?.trim();
-  // The folder is set for a launcher too, as every launch destination does (`profileLaunch`).
-  const program = command && CLAUDE_PROFILE_COMMAND.test(command) ? quote(command) : 'claude';
-  return `CLAUDE_CONFIG_DIR=${quote(profile.root)} ${program}`;
-}
+export { profileShellPrefix } from '../../src/shared/claude-profiles.js';
 
 /** The target's profile fields (`home`, `executable`): none for the default folder. */
 export async function withProfile(

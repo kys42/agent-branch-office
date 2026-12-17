@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { OfficeService } from '../server/service.js';
 import { discoverClaudeProfiles, profileScanDirs } from '../server/claude-profiles.js';
-import { readClaudeProcesses } from '../server/adapters/claude-live.js';
+import { readClaudeProcesses, readClaudeProcessesCached } from '../server/adapters/claude-live.js';
 import { isSupportFolder, setClaudeProfileRoots } from '../server/adapters/working-location.js';
 import {
   activeClaudeProfiles,
@@ -15,7 +15,12 @@ import {
   profileForPath,
   profileIdFor,
   profileLabelFor,
+  normalizeProfileRoot,
+  resumeProfile,
 } from '../src/shared/claude-profiles.js';
+import { attachCommand } from '../desktop/terminals.js';
+import { TmuxResume, summonSession } from '../desktop/tmux-resume.js';
+import { pendingLaunchKey } from '../desktop/pending-launch.js';
 import {
   launchProfile,
   profileLaunch,
@@ -172,6 +177,33 @@ test('Profile helpers: ids, badges, launcher names and the active list', () => {
   assert.equal(profileBadge(prefs, { provider: 'claude', profile: 'gone' }), 'GONE');
   assert.equal(profileBadge(prefs, { provider: 'claude' }), null);
   assert.equal(profileBadge(prefs, { provider: 'codex', profile: 'h100' }), null);
+  // A folder however it was typed is the folder its files are under.
+  assert.equal(normalizeProfileRoot('/u//./.claude-w/../.claude-work/'), '/u/.claude-work');
+  const typed = activeClaudeProfiles({
+    claudeProfiles: [{ id: 'w', label: 'W', root: '/u/./.claude-work//' }],
+  });
+  assert.equal(profileForPath(typed, '/u/.claude-work/projects/p/a.jsonl')?.id, 'w');
+  // An id given to another folder after its profile was removed never takes the first one's
+  // sessions: the badge falls back to the id, a copied resume is refused.
+  const reused: Pick<Preferences, 'claudeProfiles'> = {
+    claudeProfiles: [{ id: 'work', label: 'NEW', root: '/b/.claude-work' }],
+  };
+  const old = {
+    provider: 'claude' as const,
+    profile: 'work',
+    sourcePath: '/a/.claude-work/projects/p/x.jsonl',
+  };
+  assert.equal(profileBadge(reused, old), 'WORK');
+  assert.equal(
+    profileBadge(reused, { ...old, sourcePath: '/b/.claude-work/projects/p/x.jsonl' }),
+    'NEW',
+  );
+  assert.throws(() => resumeProfile(reused, old, (id) => new Error(`off ${id}`)), /off work/);
+  assert.throws(() => launchProfile(reused, 'claude', old));
+  assert.equal(
+    resumeProfile(reused, { provider: 'claude' }, () => new Error()),
+    undefined,
+  );
 });
 
 test('Sessions of two Claude folders are collected, each with its profile and its own id', async () => {
@@ -263,7 +295,7 @@ test('Sessions of two Claude folders are collected, each with its profile and it
       const file = path.join(h100, 'projects', project, `${B}.jsonl`);
       const read = (
         service as unknown as {
-          readSession(p: string, f: object, m: Map<string, never>): Promise<unknown>;
+          readSession(p: string, f: object, m: Map<string, unknown>): Promise<unknown>;
         }
       ).readSession('claude', { path: file, size: 1, mtime: now }, new Map());
       assert.equal(await read, null);
@@ -339,13 +371,23 @@ test('Live process records are read from every profile folder, each PID once', a
     const b = path.join(temp, 'b');
     await mkdir(a);
     await mkdir(b);
-    const record = (pid: number, sessionId: string) =>
-      JSON.stringify({ pid, sessionId, procStart: 'x', status: 'busy', updatedAt: now });
+    const record = (pid: number, sessionId: string, procStart = 'x') =>
+      JSON.stringify({ pid, sessionId, procStart, status: 'busy', updatedAt: now });
     await writeFile(path.join(a, '101.json'), record(101, 'aaaaaaaa-1111'));
     await writeFile(path.join(b, '202.json'), record(202, 'bbbbbbbb-2222'));
     await writeFile(path.join(b, '101.json'), record(101, 'aaaaaaaa-1111'));
+    // A stale record of a recycled PID never hides the live one in the other folder.
+    await writeFile(path.join(a, '303.json'), record(303, 'cccccccc-old', 'then'));
+    await writeFile(path.join(b, '303.json'), record(303, 'dddddddd-new', 'now'));
     const records = await readClaudeProcesses([a, b, path.join(temp, 'none')]);
-    assert.deepEqual(records.map((r) => r.pid).sort(), [101, 202]);
+    assert.deepEqual(records.map((r) => `${r.pid}:${r.sessionId}`).sort(), [
+      '101:aaaaaaaa-1111',
+      '202:bbbbbbbb-2222',
+      '303:cccccccc-old',
+      '303:dddddddd-new',
+    ]);
+    const cached = await readClaudeProcessesCached([a, b], new Map());
+    assert.equal(cached.length, 4);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -439,6 +481,40 @@ test('A profile launch runs its launcher in its folder; without one, claude in i
     `CLAUDE_CONFIG_DIR='/home/u/.claude-local' claude`,
   );
   assert.equal(profileShellPrefix(undefined, quote), 'claude');
+  // A background job of a profile is attached in its folder.
+  assert.equal(attachCommand('abcd1234'), 'claude attach abcd1234');
+  assert.equal(
+    attachCommand('abcd1234', "/u/.claude-it's"),
+    `CLAUDE_CONFIG_DIR='/u/.claude-it'\\''s' claude attach abcd1234`,
+  );
+});
+
+test("A profile's new tmux slot and pending launch are its own; the default's unchanged", () => {
+  const tmux = new TmuxResume({ platform: 'darwin' } as never) as unknown as {
+    describe(s: object): { token: string; name: string };
+  };
+  const plain = summonSession('/tmp/office-profile-demo', 'claude', 'Ada');
+  const h100 = { ...plain, home: '/home/u/.claude-h100' };
+  assert.notEqual(tmux.describe(plain).token, tmux.describe(h100).token);
+  assert.notEqual(tmux.describe(plain).name, tmux.describe(h100).name);
+  // Its slot is known again as one of our summons from the folder it records.
+  const summoned = (row: object) =>
+    (tmux as unknown as { summoned(r: object, p: string): boolean }).summoned(row, 'claude');
+  const row = { ...tmux.describe(h100), native: '', cwd: plain.cwd, alias: 'Ada' };
+  assert.equal(summoned({ ...row, home: '/home/u/.claude-h100' }), true);
+  assert.equal(summoned({ ...row, home: '' }), false);
+  // Resuming a known conversation is found by its id, whatever the folder.
+  const resume = { provider: 'claude' as const, nativeId: 'abc', cwd: '/tmp/x' };
+  assert.equal(
+    tmux.describe(resume).token,
+    tmux.describe({ ...resume, home: '/home/u/.claude-h100' }).token,
+  );
+  const key = { provider: 'claude', nativeId: 'new', cwd: '/tmp/x', fresh: true, name: 'Ada' };
+  assert.equal(pendingLaunchKey(key), 'new:claude:/tmp/x:Ada');
+  assert.equal(
+    pendingLaunchKey({ ...key, home: '/home/u/.claude-h100' }),
+    'new:claude:/tmp/x:Ada:home:/home/u/.claude-h100',
+  );
 });
 
 test('A new Claude session carries the picked profile; other agents never do', () => {

@@ -39,6 +39,22 @@ export const CLAUDE_PROFILE_LAUNCHER_PREFIX = 'claude-';
 const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 const trimSlash = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p);
 
+/**
+ * An absolute folder written one way (`/a//b/./c/../d/` → `/a/b/d`), as `path.join` writes the
+ * collector's file paths: a profile's folder matches its files however it was typed.
+ */
+export function normalizeProfileRoot(root: string): string {
+  const drive = /^[A-Za-z]:/.exec(root)?.[0] ?? '';
+  const sep = drive ? '\\' : '/';
+  const parts: string[] = [];
+  for (const part of root.slice(drive.length).split(/[\\/]+/)) {
+    if (!part || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  return drive + sep + parts.join(sep);
+}
+
 /** Whether `inner` is `outer` or inside it (folder boundaries only). */
 export function sameOrInside(inner: string, outer: string): boolean {
   const a = trimSlash(inner);
@@ -60,7 +76,7 @@ export function activeClaudeProfiles(
     if (out.length >= CLAUDE_PROFILE_MAX) break;
     if (!p || p.enabled === false || !CLAUDE_PROFILE_ID.test(p.id)) continue;
     if (typeof p.root !== 'string' || !absolute(p.root)) continue;
-    const root = trimSlash(p.root);
+    const root = normalizeProfileRoot(p.root);
     if (defaultRoot && (sameOrInside(root, defaultRoot) || sameOrInside(defaultRoot, root)))
       continue;
     if (out.some((o) => o.id === p.id || sameOrInside(root, o.root) || sameOrInside(o.root, root)))
@@ -70,13 +86,34 @@ export function activeClaudeProfiles(
   return out;
 }
 
+/**
+ * Whether `s` came from `profile`'s folder: its id, and its record inside the folder when the
+ * record's path is known. A profile removed and its id given to another folder never takes the
+ * first folder's sessions (their badge falls back to the id; launching them is refused).
+ */
+export function profileOwns(
+  profile: Pick<ClaudeProfile, 'id' | 'root'>,
+  s: Pick<Session, 'profile'> & Partial<Pick<Session, 'sourcePath' | 'sourcePaths'>>,
+): boolean {
+  if (s.profile !== profile.id) return false;
+  const paths = [s.sourcePath, ...(s.sourcePaths ?? [])].filter(
+    (p): p is string => typeof p === 'string' && absolute(p),
+  );
+  if (!paths.length) return true;
+  const root = normalizeProfileRoot(profile.root);
+  return paths.some((p) => sameOrInside(p, root));
+}
+
 /** The profile a session belongs to (undefined: the default Claude folder, or another agent). */
 export function sessionProfile(
   prefs: Pick<Preferences, 'claudeProfiles'> | null | undefined,
-  s: Pick<Session, 'provider' | 'profile'> | null | undefined,
+  s:
+    | (Pick<Session, 'provider' | 'profile'> & Partial<Pick<Session, 'sourcePath' | 'sourcePaths'>>)
+    | null
+    | undefined,
 ): ClaudeProfile | undefined {
   if (!s?.profile || s.provider !== 'claude') return undefined;
-  return prefs?.claudeProfiles?.find((p) => p.id === s.profile);
+  return prefs?.claudeProfiles?.find((p) => profileOwns(p, s));
 }
 
 /**
@@ -85,10 +122,44 @@ export function sessionProfile(
  */
 export function profileBadge(
   prefs: Pick<Preferences, 'claudeProfiles'> | null | undefined,
-  s: Pick<Session, 'provider' | 'profile'> | null | undefined,
+  s:
+    | (Pick<Session, 'provider' | 'profile'> & Partial<Pick<Session, 'sourcePath' | 'sourcePaths'>>)
+    | null
+    | undefined,
 ): string | null {
   if (!s?.profile || s.provider !== 'claude') return null;
   return sessionProfile(prefs, s)?.label || s.profile.toUpperCase();
+}
+
+/**
+ * How a person's shell starts Claude for `profile` (a copied resume command): `claude`, or with
+ * `CLAUDE_CONFIG_DIR` set to its folder and its launcher when it has one; `quote` quotes a word.
+ */
+export function profileShellPrefix(
+  profile: Pick<ClaudeProfile, 'root' | 'command'> | undefined,
+  quote: (word: string) => string,
+): string {
+  if (!profile) return 'claude';
+  const command = profile.command?.trim();
+  // The folder is set for a launcher too, as every launch destination does.
+  const program = command && CLAUDE_PROFILE_COMMAND.test(command) ? quote(command) : 'claude';
+  return `CLAUDE_CONFIG_DIR=${quote(normalizeProfileRoot(profile.root))} ${program}`;
+}
+
+/**
+ * The profile a copied resume command of `s` runs in: none for the default folder; a session of
+ * a profile turned off, removed or now another folder's is refused (`off`), never sent to the
+ * default folder, where its conversation is not.
+ */
+export function resumeProfile(
+  prefs: Pick<Preferences, 'claudeProfiles'> | null | undefined,
+  s: Pick<Session, 'provider' | 'profile'> & Partial<Pick<Session, 'sourcePath' | 'sourcePaths'>>,
+  off: (id: string) => Error,
+): ClaudeProfile | undefined {
+  if (s.provider !== 'claude' || !s.profile) return undefined;
+  const profile = activeClaudeProfiles(prefs).find((p) => profileOwns(p, s));
+  if (!profile) throw off(s.profile);
+  return profile;
 }
 
 /** Whether badges show (`Preferences.claudeProfileBadge`, missing: on). */

@@ -4310,7 +4310,9 @@ function serially<T>(change: () => Promise<T>): Promise<T> {
   settingsQueue = next.catch(() => undefined);
   return next;
 }
-async function resume(s: Pick<Session, 'provider' | 'nativeId' | 'profile'>): Promise<JumpResult> {
+async function resume(
+  s: Pick<Session, 'provider' | 'nativeId' | 'profile'> & Partial<Pick<Session, 'sourcePath'>>,
+): Promise<JumpResult> {
   if (s.provider === 'codex' && /^[\w-]+$/.test(s.nativeId)) {
     await shell.openExternal(`codex://threads/${s.nativeId}`);
     return { action: 'opened', text: m().desktop.codexOpened };
@@ -4325,10 +4327,7 @@ async function resume(s: Pick<Session, 'provider' | 'nativeId' | 'profile'>): Pr
   if (s.provider === 'claude') {
     // A Claude profile's conversation resumes with its launcher in its folder; one whose
     // profile is off or gone is refused with why, never sent to the default folder.
-    const profile = launchProfile(delivery.latest?.preferences, 'claude', {
-      provider: 'claude',
-      profile: s.profile,
-    });
+    const profile = launchProfile(delivery.latest?.preferences, 'claude', s);
     return {
       action: 'copy',
       text: `${profileShellPrefix(profile, shellQuote)} --resume ${shellQuote(s.nativeId)}`,

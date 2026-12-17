@@ -1470,13 +1470,16 @@ export function Settings({
           </div>
         ))}
       </section>
-      <ClaudeProfiles
-        prefs={p}
-        connector={snapshot.connectors.find((c) => c.provider === 'claude')}
-        privacy={p.privacy}
-        active={category === 'connections'}
-        onPrefs={onPrefs}
-      />
+      {/* The real folders and launchers of this computer: never in the sample office. */}
+      {!demo && (
+        <ClaudeProfiles
+          prefs={p}
+          connector={snapshot.connectors.find((c) => c.provider === 'claude')}
+          privacy={p.privacy}
+          active={category === 'connections'}
+          onPrefs={onPrefs}
+        />
+      )}
       {!demo && (
         <div className="settings-anchor" data-guide-section="federation" tabIndex={-1}>
           <FederationSettings snapshot={snapshot.federation} />

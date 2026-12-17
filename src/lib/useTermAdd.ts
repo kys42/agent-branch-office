@@ -15,11 +15,13 @@ import {
 } from '../shared/term-add';
 import { m } from '../shared/i18n';
 import type { TermGroup } from '../shared/term-list';
-import type { OfficeZone, Session } from '../shared/types';
+import type { OfficeZone, Preferences, Session } from '../shared/types';
 
 /** What the office answered for one opening of the menu (an agent session's projects). */
 interface OfficeAnswer {
   zones: Record<OfficeZone, Session[]> | null;
+  /** The settings the launch sheet reads (its Claude profiles). */
+  prefs?: Preferences;
   officeHidden: boolean;
   /** The office could not be read: said on the agent item only. */
   failed: boolean;
@@ -114,6 +116,7 @@ export function useTermAdd({
           setOffice({
             ticket: mine,
             officeHidden: !!snapshot?.preferences?.privacy,
+            prefs: snapshot?.preferences,
             zones: snapshot?.sessions ? buildOfficeModel(snapshot).zones : null,
             failed: false,
           });
@@ -249,6 +252,8 @@ export function useTermAdd({
     sheet,
     busy,
     headerButton,
+    /** The office's settings from this opening (the launch sheet's Claude profiles). */
+    prefs: office?.prefs,
     /** The menu or the sheet is up: the manager's keys and terminal autofocus wait. */
     overlay: !!menu || !!sheet,
     toggle,

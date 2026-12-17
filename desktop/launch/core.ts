@@ -109,6 +109,7 @@ export function pendingKey(t: LaunchTarget): PendingLaunchTarget {
     fresh: t.kind === 'new',
     fork: t.kind === 'fork',
     name: t.name ?? '',
+    ...(t.home && { home: t.home }),
   };
 }
 

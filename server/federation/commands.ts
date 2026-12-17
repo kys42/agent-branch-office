@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
@@ -11,6 +12,14 @@ import { launchSpecSchema } from '../../src/shared/remote-launch.js';
 import { resumeDirectory } from './wake.js';
 import { launchDirectory, nativePeerLauncher, type PeerLauncher } from './launcher.js';
 import { TargetProbes } from './target-probes.js';
+import { activeClaudeProfiles } from '../../src/shared/claude-profiles.js';
+import type { Preferences } from '../../src/shared/types.js';
+
+/** Where this computer's Claude profiles keep their process records, so their terminals are found. */
+function claudeProfileSessionDirs(prefs: Preferences): string[] {
+  const home = process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude');
+  return activeClaudeProfiles(prefs, home).map((p) => path.join(p.root, 'sessions'));
+}
 
 const inputSchema = z
   .object({
@@ -54,7 +63,10 @@ export class PeerCommands {
     private dir: string,
     private store: OfficeStore,
     private config: () => ExportConfig,
-    private sender = nativePeerSender(() => config().profileDir),
+    private sender = nativePeerSender(
+      () => config().profileDir,
+      () => claudeProfileSessionDirs(store.preferences()),
+    ),
     private launcher: PeerLauncher = nativePeerLauncher(),
   ) {
     this.probes = new TargetProbes(sender);

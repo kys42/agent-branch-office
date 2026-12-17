@@ -216,7 +216,9 @@ const claudeProfileSchema = z
     root: z
       .string()
       .max(1024)
-      .refine((v) => path.isAbsolute(v) && !/[\x00-\x1f\x7f]/.test(v)),
+      .refine((v) => path.isAbsolute(v) && !/[\x00-\x1f\x7f]/.test(v))
+      // Kept written one way (`/a/./b//` → `/a/b`), as the collector's file paths are.
+      .transform((v) => path.resolve(v)),
     command: z.string().regex(CLAUDE_PROFILE_COMMAND).optional(),
     enabled: z.boolean().optional(),
   })
@@ -616,7 +618,9 @@ export class OfficeService extends EventEmitter {
       ...defaultLiveDeps(path.join(claudeHome, 'sessions')),
       extraSessionsDirs: () => this.profiles.map((p) => path.join(p.root, 'sessions')),
     };
-    this.syncProfiles(this.store.preferences());
+    // The settings' profiles from the start (nothing collected yet to drop: `syncProfiles` later).
+    this.profiles = activeClaudeProfiles(this.store.preferences(), claudeHome);
+    setClaudeProfileRoots(this.profiles.map((p) => p.root));
     this.roots = {
       claude: path.join(claudeHome, 'projects'),
       codex: path.join(process.env.CODEX_HOME ?? path.join(home, '.codex'), 'sessions'),
@@ -638,12 +642,15 @@ export class OfficeService extends EventEmitter {
   private readonly home: string;
   /** Takes the settings' Claude profiles: what the next pass reads (`sourceRoots`). */
   private syncProfiles(prefs: Preferences) {
-    const before = this.profiles.map((p) => `${p.id}=${p.root}`).join('|');
-    this.profiles = activeClaudeProfiles(prefs, this.claudeHome);
+    const key = (list: ClaudeProfile[]) => list.map((p) => `${p.id}=${p.root}`).join('|');
+    const next = activeClaudeProfiles(prefs, this.claudeHome);
+    // The same folders keep the same list: a read in flight tells a change by it (`readSession`).
+    if (key(next) === key(this.profiles)) return;
+    this.profiles = next;
     setClaudeProfileRoots(this.profiles.map((p) => p.root));
     // Another set of folders: what the last pass found under the old ones is looked for again,
     // and nothing found under a folder no longer read is read again (`readSession` refuses it).
-    if (this.profiles.map((p) => `${p.id}=${p.root}`).join('|') !== before) {
+    {
       this.scanDue.delete('claude');
       this.activeFiles.delete('claude');
       this.forgetHot('claude');
@@ -1324,12 +1331,15 @@ export class OfficeService extends EventEmitter {
     earlier?: Map<string, Session['events']>,
   ): Promise<Session | null | 'error'> {
     // A Claude file outside the folders read now (a profile just turned off or removed) is not
-    // read: it would come back as the default folder's.
+    // read: it would come back as the default folder's. Its profile is taken now, and the read
+    // is dropped if the profiles change before it ends (`syncProfiles` keeps an unchanged list).
+    const profiles = this.profiles;
     if (
       provider === 'claude' &&
       !this.sourceRoots('claude').some((root) => sameOrInside(file.path, root))
     )
       return null;
+    const owner = provider === 'claude' ? profileForPath(profiles, file.path) : undefined;
     const stamp = `office-v15:${file.size}:${file.mtime}`;
     let cached = this.cache.get(file.path);
     if (!cached) {
@@ -1427,7 +1437,7 @@ export class OfficeService extends EventEmitter {
       // and the lead's transcript can appear after the member's.
       // A Claude profile's session (src/shared/claude-profiles.ts) says so; its revision too,
       // so a session moving between folders is sent again. The default folder's stay as before.
-      const profile = profileForPath(this.profiles, file.path);
+      const profile = owner;
       if (profile)
         s = { ...s, profile: profile.id, revision: hash(`${s.revision}:profile:${profile.id}`) };
       if (s.relation?.team)
@@ -1436,6 +1446,7 @@ export class OfficeService extends EventEmitter {
           profile ? path.join(profile.root, 'projects') : this.roots.claude,
         );
     }
+    if (provider === 'claude' && this.profiles !== profiles) return null;
     // The app's own summarizer runs (#462) are never colleagues, whatever the provider wrote.
     if (isInternalRun(s.cwd, this.internalDirs)) return null;
     return s;

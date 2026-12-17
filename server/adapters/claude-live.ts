@@ -57,6 +57,11 @@ export interface ClaudeProcess {
    * daemon in a pty of its own, with no terminal of ours. A window shows it while attached.
    */
   kind?: 'interactive' | 'bg';
+  /**
+   * The Claude config folder of a record found in a profile's folder (src/shared/claude-profiles.ts),
+   * not the default one's: what `claude attach` needs to find its job. Absent for the default.
+   */
+  configDir?: string;
   /** A background session's short id (the first 8 characters of its session id). */
   jobId?: string;
   /**
@@ -183,8 +188,8 @@ export async function readClaudeProcesses(
   dirs: string | readonly string[],
 ): Promise<ClaudeProcess[]> {
   const found: ClaudeProcess[] = [];
-  const pids = new Set<number>();
-  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
+  const pids = new Set<string>();
+  for (const [index, dir] of (typeof dirs === 'string' ? [dirs] : dirs).entries()) {
     const files = await readdir(dir).catch(() => [] as string[]);
     const records = await Promise.all(
       files
@@ -194,10 +199,12 @@ export async function readClaudeProcesses(
           parseClaudeProcess(name, await readFile(path.join(dir, name), 'utf8').catch(() => '')),
         ),
     );
+    // The same process found twice (a folder linked into another) counts once; a stale record
+    // of a recycled PID never hides the live one in another folder (`verifyProcess` tells them).
     for (const r of records)
-      if (r && !pids.has(r.pid)) {
-        pids.add(r.pid);
-        found.push(r);
+      if (r && !pids.has(`${r.pid}:${r.procStart}`)) {
+        pids.add(`${r.pid}:${r.procStart}`);
+        found.push(index ? { ...r, configDir: path.dirname(dir) } : r);
       }
   }
   return found;
@@ -213,8 +220,8 @@ export async function readClaudeProcessesCached(
 ): Promise<ClaudeProcess[]> {
   const present = new Set<string>();
   const found: ClaudeProcess[] = [];
-  const pids = new Set<number>();
-  for (const dir of typeof dirs === 'string' ? [dirs] : dirs) {
+  const pids = new Set<string>();
+  for (const [index, dir] of (typeof dirs === 'string' ? [dirs] : dirs).entries()) {
     const files = (await readdir(dir).catch(() => [] as string[]))
       .filter((name) => /^\d+\.json$/.test(name))
       .slice(0, 1000);
@@ -234,10 +241,12 @@ export async function readClaudeProcessesCached(
         return record;
       }),
     );
+    // The same process found twice (a folder linked into another) counts once; a stale record
+    // of a recycled PID never hides the live one in another folder (`verifyProcess` tells them).
     for (const r of records)
-      if (r && !pids.has(r.pid)) {
-        pids.add(r.pid);
-        found.push(r);
+      if (r && !pids.has(`${r.pid}:${r.procStart}`)) {
+        pids.add(`${r.pid}:${r.procStart}`);
+        found.push(index ? { ...r, configDir: path.dirname(dir) } : r);
       }
   }
   for (const file of cache.keys()) if (!present.has(file)) cache.delete(file);
