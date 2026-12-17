@@ -335,7 +335,7 @@ test("The card's main button follows the menu: off with the same reason while th
   const menu = await openMenu(page);
   const item = menu.getByRole('menuitem', { name: /로 이동/ }).first();
   await expect(item).toBeDisabled();
-  await expect(menu).toContainText(reason!);
+  await expect(item).toContainText(reason!);
 });
 
 test("The card's main button is on while the screen is shown", async ({ page }) => {
