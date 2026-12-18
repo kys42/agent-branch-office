@@ -87,6 +87,7 @@ test('missing view preferences are the behaviour from before', () => {
     tinyNames: true,
     cardOutputs: true,
     chatOutputs: true,
+    latestOpen: true,
     tinyFinalDot: true,
     dockPill: 'subdued',
     dockPillResetAt: null,
@@ -101,6 +102,7 @@ test('missing view preferences are the behaviour from before', () => {
     tinyNames: false,
     cardOutputs: false,
     chatOutputs: false,
+    latestOpen: false,
     tinyFinalDot: false,
     dockPill: 'hover',
     dockPillResetAt: 5,
@@ -111,6 +113,7 @@ test('missing view preferences are the behaviour from before', () => {
   assert.equal(set.tinyNames, false);
   assert.equal(set.cardOutputs, false);
   assert.equal(set.chatOutputs, false);
+  assert.equal(set.latestOpen, false);
   assert.equal(set.tinyFinalDot, false);
   assert.equal(set.dockPill, 'hover');
   assert.equal(set.dockPillResetAt, 5);

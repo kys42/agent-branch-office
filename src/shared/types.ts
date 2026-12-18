@@ -563,6 +563,8 @@ export interface Preferences {
   cardOutputs?: boolean;
   /** The card's chat shows a chip row of outputs under the message that made them (#358). Missing: on. */
   chatOutputs?: boolean;
+  /** The card's chat shows its newest message open (a very long one folds longer). Missing: on. */
+  latestOpen?: boolean;
   /** Tiny desks' dot also says "a final reply waits". Off: only calls and errors. Missing: on. */
   tinyFinalDot?: boolean;
   /** How the dock's pill shows at rest. Missing: `subdued`. */

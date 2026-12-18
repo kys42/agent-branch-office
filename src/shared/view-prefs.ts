@@ -18,6 +18,8 @@ export interface ViewPrefs {
   cardOutputs: boolean;
   /** The card's chat shows outputs as chips under the message that made them (#358). */
   chatOutputs: boolean;
+  /** The card's chat shows its newest message open; older ones stay folded. */
+  latestOpen: boolean;
   tinyFinalDot: boolean;
   dockPill: DockPillVisibility;
   dockPillResetAt: number | null;
@@ -130,6 +132,7 @@ export function viewPrefs(p?: Partial<Preferences> | null): ViewPrefs {
     tinyNames: p?.tinyNames !== false,
     cardOutputs: p?.cardOutputs !== false,
     chatOutputs: p?.chatOutputs !== false,
+    latestOpen: p?.latestOpen !== false,
     tinyFinalDot: p?.tinyFinalDot !== false,
     dockPill: DOCK_PILL_CHOICES.includes(p?.dockPill as DockPillVisibility)
       ? p!.dockPill!

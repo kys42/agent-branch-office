@@ -175,6 +175,9 @@ export const settings = {
       chatOutputs: 'Outputs in the chat',
       chatOutputsHint:
         'A small chip under the message that made a file. Click to preview it or open it in its app.',
+      latestOpen: 'Open the latest message',
+      latestOpenHint:
+        "In the card's chat the newest message shows in full unless it is very long. Older messages stay folded, and a very long one folds at a longer preview.",
       terminalButton: 'Terminal manager button',
       terminalButtonHint:
         'Puts a terminal icon on the pill of the tiny dock and desk rows. It opens the terminal manager window.',
