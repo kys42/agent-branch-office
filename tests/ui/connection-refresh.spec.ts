@@ -17,6 +17,8 @@ async function card(page: Page) {
       visit: async () => structuredClone(snapshot),
       artifacts: async () => [],
       terminalSend: async () => true,
+      // The desktop app brings a terminal forward (the card's jump button calls it).
+      jump: async () => ({ action: 'focused', text: '' }),
       subscribe: (cb: any) => {
         w.publish = () => cb(structuredClone(snapshot));
         return () => {};

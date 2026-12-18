@@ -1128,6 +1128,7 @@ export function Inspector({
   const pinDrawn = drawn('card-pin');
   const windowDrawn = drawn('card-window');
   const shellDrawn = drawn('shell');
+  const jumpDrawn = drawn('jump');
   /** The built-in terminal's session this run's agent is in, ended after main asks. */
   const endTerminal = async () => {
     const terminals = api.builtinTerminals;
@@ -1596,9 +1597,11 @@ export function Inspector({
                 {resumeLabel}
               </button>
             )}
-            {live && drawn('jump') && (
+            {live && jumpDrawn && (
               <button
                 className="card-action"
+                disabled={!!jumpDrawn.off}
+                title={jumpDrawn.off}
                 onClick={() => void jumpOrCopy(s.id, notify).catch((e) => notify(e.message))}
               >
                 <Terminal size={13} />

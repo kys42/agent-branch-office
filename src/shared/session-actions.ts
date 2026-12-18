@@ -300,16 +300,15 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
               ? off.readOnly
               : null,
     });
-  // Codex's app opens it; its terminal can still be brought forward on its own.
-  if (
-    f.resume === 'codex-app' &&
-    canJumpTo(f.target, { jump: !!f.offers.jump, privacy: f.privacy, demo: f.demo })
-  )
+  // Codex's app opens it; its terminal can still be brought forward on its own (off, as the
+  // main button's jump is, while the screen is hidden or in the demo).
+  if (f.resume === 'codex-app' && f.offers.jump && f.target?.canFocus)
     add({
       id: 'jump',
       group: 'go',
-      label: t.terminal.jumpTo(focusName(f.target!)),
+      label: t.terminal.jumpTo(focusName(f.target)),
       keywords: k.resume,
+      off: f.demo ? off.demo : f.privacy && off.privacy,
     });
   if (f.offers.launch) {
     // Unless the main button already opens the sheet, or the conversation runs where it goes.
