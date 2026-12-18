@@ -1208,6 +1208,7 @@ export default function App() {
             outputVisibility={outputVisibility}
             showOutputs={prefs?.cardOutputs !== false}
             showChatOutputs={prefs?.chatOutputs !== false}
+            openLatest={prefs?.latestOpen !== false}
             onOutputs={() => setView('outputs')}
             sessionBrief={prefs?.sessionBrief}
           />

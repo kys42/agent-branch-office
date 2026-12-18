@@ -156,6 +156,7 @@ export function Inspector({
   outputVisibility = '',
   showOutputs = true,
   showChatOutputs = true,
+  openLatest = true,
   onOutputs,
   sessionBrief,
   veil,
@@ -240,6 +241,8 @@ export function Inspector({
   showOutputs?: boolean;
   /** Settings: the chat shows outputs as chips under the message that made them (`chatOutputs`, #358). */
   showChatOutputs?: boolean;
+  /** Settings: the chat opens its newest message (`latestOpen`). */
+  openLatest?: boolean;
   /** Open the Outputs page (the big office only). */
   onOutputs?: () => void;
   /** What hiding offers for this session (`veilFacts`); the menu hides with `onVeil`. */
@@ -933,6 +936,7 @@ export function Inspector({
             notify={notify}
             compact
             hideProgress={!showProgress}
+            openLatest={openLatest}
             onShowProgress={() => setShowProgress(true)}
             name={privacy ? undefined : sessionName(s)}
             filtersOpen={filtersOpen}

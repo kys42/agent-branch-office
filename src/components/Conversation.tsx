@@ -49,6 +49,7 @@ import { time, date } from '../lib/format';
 import { writeClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { intlLocale } from '../shared/i18n';
+import { expandedNow, latestMessageId, messageFold } from '../shared/latest-expand';
 const NOTHING_PICKED: SharedBubble[] = [];
 function Message({
   event,
@@ -56,6 +57,8 @@ function Message({
   notify,
   expanded,
   onExpand,
+  latest = false,
+  openLatest = false,
   group,
   marked = false,
   onMark,
@@ -69,8 +72,12 @@ function Message({
   /** What the bubbles call each side (the copy's speaker lines read the same). */
   speakers: SpeakerLabels;
   notify: (s: string) => void;
-  expanded: boolean;
-  onExpand: () => void;
+  /** The person's own toggle (true: opened, false: folded); absent: the default below. */
+  expanded: boolean | undefined;
+  onExpand: (open: boolean) => void;
+  /** The newest message, which starts open when `openLatest` (a very long one folds longer). */
+  latest?: boolean;
+  openLatest?: boolean;
   /** Set on a message shown on its own: where the reading position is kept. */
   group?: string;
   /** The message is bookmarked; `onMark` (absent where nothing is kept) toggles it. */
@@ -96,9 +103,16 @@ function Message({
   // A slash command the person typed: the command as a chip, its arguments as the words.
   const slash = requestCommand(event);
   const body = slash ? slash.args : event.text;
-  const folded = clipMarkdown(body, limit);
+  const fold = messageFold({
+    latest,
+    enabled: openLatest,
+    length: body.length,
+    baseLimit: limit,
+  });
+  const folded = clipMarkdown(body, fold.limit);
   const long = folded !== body;
-  const text = expanded || !long ? body : folded;
+  const isOpen = expandedNow(expanded, fold);
+  const text = isOpen || !long ? body : folded;
   const label = bubbleSpeaker(event.kind, speakers);
   return (
     <article
@@ -208,8 +222,12 @@ function Message({
           )}
         </div>
         {long && (
-          <button className="message-expand" aria-expanded={expanded} onClick={onExpand}>
-            {expanded
+          <button
+            className="message-expand"
+            aria-expanded={isOpen}
+            onClick={() => onExpand(!isOpen)}
+          >
+            {isOpen
               ? t.conversation.showLess
               : t.conversation.showMore(body.length.toLocaleString(intlLocale()))}
             <ChevronDown size={13} />
@@ -243,6 +261,7 @@ export function Conversation({
   privacy = false,
   demo = false,
   selection,
+  openLatest = false,
 }: {
   session: Session;
   notices: OfficeNotice[];
@@ -291,6 +310,8 @@ export function Conversation({
   outputs?: SessionOutput[];
   privacy?: boolean;
   demo?: boolean;
+  /** The newest message reads open (Settings: "latest message open"); older ones stay folded. */
+  openLatest?: boolean;
   /**
    * Picking a run of bubbles to copy or hand on (#377), held by the card: `range` while picking,
    * `onRange` to start, move or stop it, `onPicked` told the run's bubbles as shown (the kinds
@@ -312,7 +333,8 @@ export function Conversation({
   const filterRef = useRef(filter);
   filterRef.current = filter;
   const [tools, setTools] = useState(false);
-  const [expanded, setExpanded] = useState(new Set<string>());
+  // The person's own toggles; a message without one follows the default (the newest reads open).
+  const [expanded, setExpanded] = useState(new Map<string, boolean>());
   // Excerpts fill gaps only within what is loaded: an older notice waits for its page, so a
   // message not yet read is never shown as if the record had lost it.
   const events = useMemo(() => {
@@ -329,7 +351,7 @@ export function Conversation({
   useEffect(() => {
     const ids = new Set(events.map((e) => e.id));
     setExpanded((old) => {
-      const kept = new Set([...old].filter((id) => ids.has(id)));
+      const kept = new Map([...old].filter(([id]) => ids.has(id)));
       return kept.size === old.size ? old : kept;
     });
   }, [events]);
@@ -455,12 +477,13 @@ export function Conversation({
     new Date(at).toDateString() === new Date().toDateString()
       ? time(at)
       : `${date(at)} ${time(at)}`;
-  const toggleMessage = (id: string) =>
-    setExpanded((old) => {
-      const next = new Set(old);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
+  const toggleMessage = (id: string, open: boolean) =>
+    setExpanded((old) => new Map(old).set(id, open));
+  // Only the real end of the conversation has a newest message (not a page read back in time).
+  const latestId = useMemo(
+    () => (newer ? null : latestMessageId(shown.filter((g) => !g.work).map((g) => g.events[0]))),
+    [shown, newer],
+  );
   const last = `${groups.at(-1)?.events.at(-1)?.id}:${sent.length}`;
   // A delayed scroll event belongs to us only while it still matches the position we set.
   // Time-based grace periods also swallow the person's first wheel/keyboard input.
@@ -852,8 +875,8 @@ export function Conversation({
                     speakers={speakers}
                     notify={notify}
                     key={e.id + i}
-                    expanded={expanded.has(e.id)}
-                    onExpand={() => toggleMessage(e.id)}
+                    expanded={expanded.get(e.id)}
+                    onExpand={(open) => toggleMessage(e.id, open)}
                     {...markOf(e)}
                   />
                 ))}
@@ -865,8 +888,10 @@ export function Conversation({
               event={g.events[0]}
               speakers={speakers}
               notify={notify}
-              expanded={expanded.has(g.id)}
-              onExpand={() => toggleMessage(g.id)}
+              expanded={expanded.get(g.id)}
+              onExpand={(open) => toggleMessage(g.id, open)}
+              latest={g.events[0].id === latestId}
+              openLatest={openLatest}
               group={g.id}
               continued={runs.get(g.id)?.continued}
               {...markOf(g.events[0])}

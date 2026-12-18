@@ -62,6 +62,7 @@ import {
   IdCard,
   Lightbulb,
   ListFilter,
+  MessageSquare,
   MessageSquareOff,
   WandSparkles,
   type LucideIcon,
@@ -960,6 +961,14 @@ export function Settings({
                 hint={v.desk.chatOutputsHint}
                 checked={view.chatOutputs}
                 onChange={() => onPrefs({ chatOutputs: !view.chatOutputs })}
+              />
+              {/* The newest message in the card's chat reads open; older ones stay folded. */}
+              <SwitchRow
+                icon={MessageSquare}
+                label={v.desk.latestOpen}
+                hint={v.desk.latestOpenHint}
+                checked={view.latestOpen}
+                onChange={() => onPrefs({ latestOpen: !view.latestOpen })}
               />
             </>
           }
