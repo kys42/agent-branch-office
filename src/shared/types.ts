@@ -1555,7 +1555,9 @@ export interface OfficeAPI {
       | import('./card-windows').CardPinAction
       | 'position-on'
       | 'position-off'
-      | 'focus',
+      | 'focus'
+      /** A press elsewhere on the card: made the key window if it is not (no activation). */
+      | 'key',
     target?: CardTarget,
     anchor?: ScreenRect,
   ) => Promise<void>;

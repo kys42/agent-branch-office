@@ -187,6 +187,14 @@ export interface CardFocusState {
   /** The app was activated with an anchor on this Space (`cardActivation` `anchor`). */
   anchored?: boolean;
   /**
+   * The card was the key window right after it asked (`makeKey`, before any activation landed):
+   * `focused` is read 300 ms later, so `key:true` with `focused:false` means something took the
+   * keys back meanwhile. Absent on lines that are not an ask's.
+   */
+  key?: boolean;
+  /** What making it key took (`cardKeyVia`). */
+  keyVia?: CardKeyVia;
+  /**
    * What kind of window each of `away` is (`cardAwayKinds`): the big office, a built-in terminal
    * window, the settings… — kinds only, never a title or what a window shows.
    */
@@ -250,7 +258,16 @@ export function cardReadsSpaces(card: {
  * a path or text typed.
  */
 export function cardFocusLine(
-  event: CardAsk | 'retry' | 'recheck' | 'keys' | 'read' | 'anchor' | 'anchor-yank',
+  event:
+    | CardAsk
+    | 'retry'
+    | 'recheck'
+    | 'keys'
+    | 'read'
+    | 'anchor'
+    | 'anchor-yank'
+    /** A press elsewhere on a card that was not key (`CardWindows.key`). */
+    | 'tap',
   at: number,
   state: CardFocusState | null,
   extra: {
@@ -264,6 +281,9 @@ export function cardFocusLine(
     /** What came of an anchor (#510), and the kinds of windows that called for it. */
     anchor?: CardAnchorOutcome;
     awayKinds?: Record<string, number>;
+    /** A `tap`: what making the card key took, and whether the app was active. */
+    keyVia?: CardKeyVia;
+    appActive?: boolean | null;
   } = {},
 ) {
   return `${JSON.stringify({ t: new Date(at).toISOString(), event, ...extra, ...(state ?? {}) })}\n`;
@@ -334,4 +354,95 @@ export interface CardSpacesRead {
   windows: number | null;
   /** Taken a moment before, as the pointer came onto the card (`recentSpaces`), not by this ask. */
   cached?: boolean;
+}
+
+/**
+ * One way of making a card the key window (desktop/card-windows.ts `makeKey`): `focus`
+ * (`BrowserWindow.focus()`, AppKit's `makeKeyAndOrderFront`), then — a card panel still not key —
+ * `reorder`: ordered in front again first (`showInactive()`, `orderFrontRegardless`), then focused.
+ */
+export type CardKeyStep = 'focus' | 'reorder';
+
+/**
+ * The next step to make a card the key window, or null when there is none to take. Never depends
+ * on the app being active, nor on where its other windows are (#386, #444, #510 hold back the
+ * app's activation only): a card panel is a non-activating window, key and taking the keys while
+ * another app stays active — the focus log shows keys reaching key panels with `appActive:false`
+ * as often as with the app active. A panel already key is left alone (focusing it again only
+ * reorders it, and once took the keys away, #556) unless `refocus`: then it is focused once as
+ * before. Not in a quiet run, nor for a hidden card.
+ */
+export function cardKeyNext(card: {
+  key: boolean;
+  tried: readonly CardKeyStep[];
+  panel: boolean;
+  /**
+   * Focused once even when key: a card in its own window (an ordinary window, whose `focus()`
+   * also asks macOS to activate the app), or a card the app is being activated for just now
+   * (AppKit gives an app being activated's keys to the window focused last).
+   */
+  refocus: boolean;
+  visible: boolean;
+  quiet: boolean;
+}): CardKeyStep | null {
+  if (card.quiet || !card.visible) return null;
+  if (card.key && (!card.refocus || card.tried.length)) return null;
+  if (!card.tried.includes('focus')) return 'focus';
+  if (card.panel && !card.tried.includes('reorder')) return 'reorder';
+  return null;
+}
+
+/**
+ * What making a card key took, for the focus log: it was key already (`already`), `focus()` made
+ * it key (`focus`), it took ordering it in front again (`reorder`), or it is still not key
+ * (`failed`) — then AppKit refused it the keys, whatever the app's activation.
+ */
+export type CardKeyVia = 'already' | 'focus' | 'reorder' | 'failed';
+
+export function cardKeyVia(key: boolean, tried: readonly CardKeyStep[]): CardKeyVia {
+  if (!key) return 'failed';
+  return tried.at(-1) ?? 'already';
+}
+
+/** An edit command a card's page runs itself (`webContents.copy()` and the like). */
+export type CardEditCommand = 'copy' | 'paste' | 'cut' | 'selectAll' | 'undo' | 'redo';
+
+/**
+ * macOS: the edit shortcut (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z, ⇧⌘Z) a card window runs itself, or null to leave
+ * the key alone. With the app active the menu bar's Edit menu runs them (null). With it not
+ * active — a card panel key while another app stays in front, as it may be (`cardKeyNext`) —
+ * macOS shows that app's menu bar and never offers the key to this app's Edit menu, so the
+ * shortcut did nothing in the card: it is run on the page instead, and the key kept from the menu
+ * (`preventDefault`), so it never runs twice. Layout-independent where it matters: `code` is the
+ * physical key, `key` what it types. Never while an input method is composing.
+ */
+export function cardEditCommand(
+  input: {
+    type: string;
+    key: string;
+    code: string;
+    meta: boolean;
+    control: boolean;
+    alt: boolean;
+    shift: boolean;
+    isComposing?: boolean;
+  },
+  app: { platform: NodeJS.Platform; active: boolean | null },
+): CardEditCommand | null {
+  if (app.platform !== 'darwin' || app.active === true) return null;
+  if (input.type !== 'keyDown' || input.isComposing) return null;
+  if (!input.meta || input.control || input.alt) return null;
+  // A Latin letter is what it types (a Dvorak ⌘J stays ⌘J); any other (a Korean 2-set ⌘ㅊ) is
+  // taken by its physical key.
+  const key = input.key.toLowerCase();
+  const latin = /^[a-z]$/.test(key);
+  const is = (letter: string) =>
+    latin ? key === letter : input.code === `Key${letter.toUpperCase()}`;
+  if (is('z')) return input.shift ? 'redo' : 'undo';
+  if (input.shift) return null;
+  if (is('c')) return 'copy';
+  if (is('v')) return 'paste';
+  if (is('x')) return 'cut';
+  if (is('a')) return 'selectAll';
+  return null;
 }

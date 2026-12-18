@@ -738,6 +738,24 @@ test('Pressing the text box asks for the keyboard (another app may still hold it
     .toBe(true);
 });
 
+test('Pressing elsewhere on a card whose window is not key asks to be made key, not activated', async ({
+  page,
+}) => {
+  const aside = await card(page);
+  // The header also moves the card (drag-start/-end): only the keyboard asks count here.
+  const asks = () =>
+    page.evaluate(() =>
+      (window as any).cardCalls.filter((a: string) => a !== 'drag-start' && a !== 'drag-end'),
+    );
+  // The page has the focus (a key window): a press on the title asks for nothing.
+  await aside.locator('.card-head h2').click();
+  expect(await asks()).toEqual([]);
+  // A window that is not key (another app in front): the press asks only for the key window.
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await aside.locator('.card-head h2').click();
+  await expect.poll(asks).toEqual(['key']);
+});
+
 test('Position memory and pinning this card are independent native actions', async ({ page }) => {
   const aside = await card(page);
   const position = aside.getByRole('button', { name: '위치 기억', exact: true });

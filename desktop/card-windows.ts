@@ -42,8 +42,11 @@ import {
 } from '../src/shared/card-brief.js';
 import {
   cardActivation,
+  cardEditCommand,
   cardFocusLine,
   cardFocusRetry,
+  cardKeyNext,
+  cardKeyVia,
   cardMoot,
   cardReadOutcome,
   cardReadsSpaces,
@@ -51,6 +54,8 @@ import {
   cardShowsFirst,
   type CardAsk,
   type CardFocusState,
+  type CardKeyStep,
+  type CardKeyVia,
   type CardOrigin,
   type CardReadOutcome,
   type CardSpacesRead,
@@ -426,8 +431,9 @@ export class CardWindows {
       quiet,
     });
     if (showedFirst) this.showActive(e);
-    e.window.focus();
-    e.window.webContents.focus();
+    // The card is made key whatever came of activating the app: a card panel takes the keys with
+    // another app in front (`cardKeyNext`).
+    const keyVia = this.makeKey(e, activated);
     const attempt: FocusAttempt = {
       why,
       steal,
@@ -441,6 +447,8 @@ export class CardWindows {
       awayKinds: cardAwayKinds(others),
       kept: activation === 'keep',
       ask,
+      key: e.window.isFocused(),
+      keyVia,
     };
     this.asked = attempt;
     if (activation === 'anchor') this.anchor(e, attempt);
@@ -450,6 +458,52 @@ export class CardWindows {
     // under way reads already.
     else this.activateOnceRead(e, attempt, others);
     if (why) this.checkFocus(e, why, attempt);
+  }
+  /**
+   * Makes the card the key window (`cardKeyNext`): focused, and a card panel still not key ordered
+   * in front again and focused once more; then its page takes the focus. Never activates the app
+   * by itself and never waits for it: the Space rules (#386, #444, #510) hold back activation
+   * only, never the keys of a card panel, which reach it while another app stays active.
+   * `activating`: the app is being activated for this ask (`cardKeyNext` `refocus`).
+   */
+  private makeKey(e: Entry, activating = false): CardKeyVia {
+    const tried: CardKeyStep[] = [];
+    const panel = !cardOwnWindow(e.pin);
+    for (;;) {
+      const step = cardKeyNext({
+        key: e.window.isFocused(),
+        tried,
+        panel,
+        refocus: !panel || activating,
+        visible: e.window.isVisible(),
+        quiet,
+      });
+      if (!step) break;
+      tried.push(step);
+      if (step === 'reorder') e.window.showInactive();
+      e.window.focus();
+    }
+    e.window.webContents.focus();
+    return cardKeyVia(e.window.isFocused(), tried);
+  }
+  /**
+   * A press on the card outside a text box (a chat bubble to select and copy, the header): a card
+   * that is not the key window is made key (`makeKey`), with no activation and no anchor — so the
+   * keys (⌘C on the selection) reach it while another app stays active. Logged as a `tap` line
+   * only when the card was not key.
+   */
+  key(sender: WebContents) {
+    const e = this.require(sender);
+    if (quiet || e.window.isDestroyed() || e.window.isFocused()) return;
+    this.cancelHide(e);
+    const keyVia = this.makeKey(e);
+    writeCardFocusLog(
+      cardFocusLine('tap', Date.now(), null, {
+        window: e.window.id,
+        keyVia,
+        appActive: active(),
+      }),
+    );
   }
   /**
    * Activates the app for a card with the anchor (#510): another window of the app may be on
@@ -676,6 +730,8 @@ export class CardWindows {
       ...(attempt.kept ? { kept: true } : {}),
       ...(attempt.anchored ? { anchored: true } : {}),
       ...(attempt.away > 0 ? { awayKinds: attempt.awayKinds } : {}),
+      ...(attempt.key !== undefined ? { key: attempt.key } : {}),
+      ...(attempt.keyVia ? { keyVia: attempt.keyVia } : {}),
     };
   }
   /**
@@ -730,9 +786,13 @@ export class CardWindows {
           if (activation === 'activate') this.noteCached(e, others, why);
           app.focus({ steal: true });
         } else this.activateOnceRead(e, attempt, others, true);
-        this.showActive(e);
-        e.window.focus();
-        e.window.webContents.focus();
+        // A card panel still key is left as it is unless the app is being activated now (focusing
+        // it again only reorders it): only the activation was tried again. One that is not key is
+        // made key again, whatever came of the activation (`makeKey`).
+        const activating = activation === 'activate' || activation === 'keep';
+        if (cardOwnWindow(e.pin) || activating || !e.window.isFocused()) this.showActive(e);
+        attempt.keyVia = this.makeKey(e, activating);
+        attempt.key = e.window.isFocused();
         const after = this.focusState(e, attempt);
         writeCardFocusLog(cardFocusLine('retry', Date.now(), after, via));
         // Activation lands a moment later (`did-become-active`): whether it did. An anchor put
@@ -1001,8 +1061,17 @@ export class CardWindows {
       e.blurs++;
       this.blurred(e);
     });
-    window.webContents.on('before-input-event', (_event, input) => {
+    window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown') e.keys++;
+      // macOS, the app not active (a card panel key over another app): the Edit menu never sees
+      // ⌘C and the like, so the page runs them itself, the menu kept out (`cardEditCommand`).
+      const command = cardEditCommand(input, {
+        platform: process.platform,
+        active: appKitActive(),
+      });
+      if (!command) return;
+      event.preventDefault();
+      window.webContents[command]();
     });
     window.on('closed', () => {
       clearTimeout(e.focusCheck);
@@ -1123,6 +1192,10 @@ export class CardWindows {
     if (action === 'focus') {
       this.cancelHide(e);
       this.focus(e, true, 'press');
+      return;
+    }
+    if (action === 'key') {
+      this.key(sender);
       return;
     }
     if (action === 'close') {
@@ -1391,6 +1464,9 @@ interface FocusAttempt {
   awayKinds?: Record<string, number>;
   /** The keyboard choice it was for (the quick switch window that asked). */
   ask?: KeyboardAsk;
+  /** The card was key right after it asked, and what that took (`CardWindows.makeKey`). */
+  key?: boolean;
+  keyVia?: CardKeyVia;
 }
 
 /** `key` is the quick switch window whose choice `attempt` is, and that choice still stands. */

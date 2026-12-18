@@ -527,6 +527,134 @@ try {
         'a big office maybe on another Space keeps card panels from activating',
       );
     } else console.log('card press held back by another Space skipped: pointer off the card');
+    // A card panel takes the keys with another app in front: activation refused (the big office
+    // on another Space per the stand-in, anchoring stopped by the yank above), a press still makes
+    // the card the key window, and the keys — typing, and ⌘C on a selection — reach it while the
+    // app stays inactive (desktop/card-windows.ts `makeKey`, `cardEditCommand`). Only on a hosted
+    // runner, where another app can be put in front for real; OS keys only when the runner lets
+    // osascript post them (Accessibility), never on a person's Mac.
+    if (hosted) {
+      execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to activate']);
+      await expect
+        .poll(() => app.evaluate(({ app }) => app.isActive()), {
+          message: 'Finder in front: the app is not active',
+        })
+        .toBe(false);
+      // Not key to begin with: the press has to make it key.
+      await bw.evaluate((w) => w.blur());
+      const keyBefore = await bw.evaluate((w) => w.isFocused());
+      await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
+      await b.evaluate(() => window.office.card('focus'));
+      await expect
+        .poll(() => bw.evaluate((w) => w.isFocused()), {
+          message: 'a press makes the card key with activation refused',
+        })
+        .toBe(true);
+      assert.equal(
+        await app.evaluate(({ app }) => app.isActive()),
+        false,
+        'the press keyed the card without activating the app',
+      );
+      assert.equal(await appFocusCalls(), 0, 'activation stays refused');
+      const logged = async () => {
+        if (!(await app.evaluate(({ app }) => app.isPackaged))) return 'unpackaged';
+        const dir = await app.evaluate(({ app }) => app.getPath('logs'));
+        const text = await readFile(path.join(dir, 'card-focus.log'), 'utf8').catch(() => '');
+        const id = await bw.evaluate((w) => w.id);
+        return (
+          text
+            .trim()
+            .split('\n')
+            .map((l) => {
+              try {
+                return JSON.parse(l);
+              } catch {
+                return null;
+              }
+            })
+            .filter((l) => l?.event === 'press' && l.window === id)
+            .at(-1) ?? null
+        );
+      };
+      await expect.poll(async () => (await logged()) !== null).toBe(true);
+      const press = await logged();
+      console.log('card key press (app not active):', JSON.stringify({ keyBefore, press }));
+      if (press !== 'unpackaged') {
+        assert.equal(press.key, true, `the press line says key:true: ${JSON.stringify(press)}`);
+        assert.equal(press.appActive, false, 'logged with the app not active');
+      }
+      const trusted =
+        execFileSync('/usr/bin/osascript', [
+          '-l',
+          'JavaScript',
+          '-e',
+          "ObjC.import('ApplicationServices'); String(!!$.AXIsProcessTrusted())",
+        ])
+          .toString()
+          .trim() === 'true';
+      // Real key presses through the window server (`CGEventPost`): what a person's keys do.
+      const post = (flags, ...codes) =>
+        execFileSync('/usr/bin/osascript', [
+          '-l',
+          'JavaScript',
+          '-e',
+          `ObjC.import('CoreGraphics');
+        function run(argv) {
+          const flags = Number(argv[0]);
+          for (const code of argv.slice(1).map(Number))
+            for (const down of [true, false]) {
+              const e = $.CGEventCreateKeyboardEvent(null, code, down);
+              if (flags) $.CGEventSetFlags(e, flags);
+              $.CGEventPost($.kCGHIDEventTap, e);
+              delay(0.03);
+            }
+        }`,
+          String(flags),
+          ...codes.map(String),
+        ]);
+      const box = b.locator('.card-composer textarea');
+      const draft = await box.inputValue();
+      if (trusted) {
+        await box.focus();
+        await box.evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+        // a, b, c (ANSI key codes).
+        post(0, 0, 11, 8);
+        await expect
+          .poll(() => box.inputValue(), { message: 'typing reaches the key card, app inactive' })
+          .toBe(`${draft}abc`);
+        await box.fill(draft);
+      } else console.log('card typing with the app inactive skipped: osascript may not post keys');
+      // ⌘C on a selection in the card (a chat bubble, else its title) copies it, app inactive.
+      assert.equal(await app.evaluate(({ app }) => app.isActive()), false, 'still not active');
+      await expect.poll(() => bw.evaluate((w) => w.isFocused())).toBe(true);
+      await app.evaluate(({ clipboard }) => clipboard.writeText('card-smoke-clipboard'));
+      const selected = await b.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        const el =
+          document.querySelector('.message-bubble') ?? document.querySelector('.card-head h2');
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return selection.toString().trim();
+      });
+      assert.ok(selected.length > 0, 'something selected in the card');
+      if (trusted) post(1 << 20, 8);
+      else
+        await bw.evaluate((w) =>
+          w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'C', modifiers: ['meta'] }),
+        );
+      await expect
+        .poll(() => app.evaluate(({ clipboard }) => clipboard.readText().trim()), {
+          message: `⌘C copies the card's selection with the app inactive (${trusted ? 'OS keys' : 'page input'})`,
+        })
+        .toBe(selected);
+      await b.evaluate(() => getSelection().removeAllRanges());
+      // Back as the steps below expect it: the app active.
+      await app.evaluate(({ app }) => app.focus({ steal: true }));
+      await expect.poll(() => app.evaluate(({ app }) => app.isActive())).toBe(true);
+    } else console.log('card keys with the app inactive skipped: not a hosted runner');
     // The big office is in fact on this Space (the person came back to it, #486): it still counts
     // as maybe elsewhere since that Space change, but one press reads the real window server and
     // asks to activate the app. Whether macOS then sends the keys to the card is checked by hand
