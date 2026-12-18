@@ -653,9 +653,12 @@ try {
           w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'C', modifiers: ['meta'] }),
         );
         await expect
-          .poll(() => app.evaluate(({ clipboard }) => clipboard.readText().trim()), {
-            message: "⌘C copies the card's selection with the app not active",
-          })
+          .poll(
+            () => app.evaluate(async ({ clipboard }) => String(await clipboard.readText()).trim()),
+            {
+              message: "⌘C copies the card's selection with the app not active",
+            },
+          )
           .toBe(selected);
       } finally {
         await app.evaluate(({ app }) => {
