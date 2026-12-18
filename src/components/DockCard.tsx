@@ -328,6 +328,7 @@ export function DockCard() {
             ])}
             showOutputs={prefs?.cardOutputs !== false}
             showChatOutputs={prefs?.chatOutputs !== false}
+            openLatest={prefs?.latestOpen !== false}
             outputStamp={snapshot?.outputStamp ?? ''}
             outputVisibility={JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders])}
             sessionBrief={prefs?.sessionBrief}

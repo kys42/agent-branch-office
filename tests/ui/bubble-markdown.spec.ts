@@ -202,7 +202,8 @@ test('a table also stays intact in the colleague popup', async ({ page }) => {
   const message = popup.locator('.message-text').filter({ has: page.locator('table') });
   const expand = popup.locator('.message-expand');
   await expect(expand).toBeVisible();
-  await expand.click();
+  // The newest message in the popup starts open (#latest-expanded); fold-by-default ones need a click.
+  if ((await expand.getAttribute('aria-expanded')) === 'false') await expand.click();
   await expect(message.locator('tbody tr')).toHaveCount(8);
   await expect(message.locator('th')).toHaveCount(5);
 });

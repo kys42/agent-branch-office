@@ -170,6 +170,9 @@ export const settings: Messages['settings'] = {
       chatOutputs: '대화 속 산출물',
       chatOutputsHint:
         '대화에서 파일을 만든 메시지 아래에 작은 칩을 둬요. 누르면 미리보기나 기본 앱으로 열려요.',
+      latestOpen: '최근 메시지 펼쳐 보기',
+      latestOpenHint:
+        '카드 대화에서 가장 최근 메시지는 길지 않으면 펼쳐서 보여요. 이전 메시지는 그대로 접혀 있고, 아주 긴 메시지는 더 긴 미리보기까지만 펼쳐요.',
       terminalButton: '터미널 관리 버튼',
       terminalButtonHint:
         '쪼꼬미·데스크 줄의 알약에 터미널 아이콘을 둬요. 누르면 터미널 관리 창이 열려요.',

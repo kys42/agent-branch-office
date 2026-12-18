@@ -240,6 +240,7 @@ const prefsSchema = z
     tinyNames: z.boolean().optional(),
     cardOutputs: z.boolean().optional(),
     chatOutputs: z.boolean().optional(),
+    latestOpen: z.boolean().optional(),
     tinyFinalDot: z.boolean().optional(),
     dockPill: z.enum(['always', 'subdued', 'hover']).optional(),
     dockPillResetAt: z.number().int().min(0).optional(),
