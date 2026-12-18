@@ -457,6 +457,11 @@ test('edit shortcuts run on the page only on macOS with the app not active', () 
   assert.equal(cardEditCommand(key('j', { code: 'KeyC' }), away), null);
   assert.equal(cardEditCommand(key('c', { code: 'KeyI' }), away), 'copy');
   assert.equal(cardEditCommand(key(';', { code: 'KeyZ' }), away), null);
+  // BÉPO: accented Latin letters on the X and Z keys are their own shortcuts.
+  assert.equal(cardEditCommand(key('à', { code: 'KeyX' }), away), null);
+  assert.equal(cardEditCommand(key('ê', { code: 'KeyZ' }), away), null);
+  // Cyrillic (ЙЦУКЕН): с on the C key copies.
+  assert.equal(cardEditCommand(key('с', { code: 'KeyC' }), away), 'copy');
   // A named key on a letter's place (no text) is never taken for the letter.
   assert.equal(cardEditCommand(key('Unidentified', { code: 'KeyC' }), away), null);
 });

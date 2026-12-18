@@ -70,6 +70,8 @@ async function mock(
         cardState: async () => ({ pinned: pin !== 'off', pin, positionRemembered: false }),
         // Main switches the card window to the chosen colleague.
         card: async (action: string, target?: { id: string }) => {
+          // A press outside a text box asks for the key window (`key`): not a card action here.
+          if (action === 'key') return;
           w.cardCalls.push([action, target?.id ?? null]);
           if (action === 'close') w.showCard(null);
           if (action === 'select' && target) w.showCard(target.id);

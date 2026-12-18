@@ -137,6 +137,8 @@ async function card(
         },
         jump: async () => ({ action: 'focused', text: '' }),
         card: async (what: string) => {
+          // A press outside a text box asks for the key window (`key`): not a card action here.
+          if (what === 'key') return;
           w.cardCalls.push(what);
         },
         cardState: async () => ({ pinned: false, positionRemembered: false }),

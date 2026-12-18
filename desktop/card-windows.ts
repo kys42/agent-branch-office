@@ -487,14 +487,16 @@ export class CardWindows {
     return cardKeyVia(e.window.isFocused(), tried);
   }
   /**
-   * A press on the card outside a text box (a chat bubble to select and copy, the header): a card
-   * that is not the key window is made key (`makeKey`), with no activation and no anchor — so the
+   * A press on a card panel outside a text box (a chat bubble to select and copy, the header): a
+   * panel that is not the key window is made key (`makeKey`), with no activation and no anchor — so the
    * keys (⌘C on the selection) reach it while another app stays active. Logged as a `tap` line
    * only when the card was not key.
    */
   key(sender: WebContents) {
     const e = this.require(sender);
-    if (quiet || e.window.isDestroyed() || e.window.isFocused()) return;
+    // A card in its own window is an ordinary window: macOS gives it the keys on a click (and
+    // focusing it would activate the app).
+    if (quiet || cardOwnWindow(e.pin) || e.window.isDestroyed() || e.window.isFocused()) return;
     // A preview's pending dismissal stays: it checks the focus when it fires, so a card made key
     // stays, and one AppKit refused (no blur to come) still goes.
     const keyVia = this.makeKey(e);

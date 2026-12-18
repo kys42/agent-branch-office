@@ -159,6 +159,8 @@ async function memory(
           w.opened.push(url);
         },
         card: async (action: string, target: any) => {
+          // A press outside a text box asks for the key window (`key`): not a card action here.
+          if (action === 'key') return;
           w.cardCalls.push(action);
           if (action === 'select') w.cardListener?.(target);
         },
