@@ -20,6 +20,8 @@ async function card(
     compose?: boolean;
     /** The office arrives only once `window.releaseSnapshot()` is called (a slow first load). */
     holdSnapshot?: boolean;
+    /** Where a send goes is found only once `window.releaseTargets()` is called. */
+    holdTargets?: boolean;
   } = {},
 ) {
   const snapshot = demoSnapshot();
@@ -61,12 +63,25 @@ async function card(
   ];
   await page.setViewportSize({ width: 480, height: 760 });
   await page.addInitScript(
-    ({ s, canSend, terminal, handshakeOnly, artifactCount, compose, holdSnapshot }) => {
+    ({
+      s,
+      canSend,
+      terminal,
+      handshakeOnly,
+      artifactCount,
+      compose,
+      holdSnapshot,
+      holdTargets,
+    }) => {
       const w = window as any;
       w.fixture = s;
       const released = new Promise<void>((resolve) => {
         w.releaseSnapshot = resolve;
         if (!holdSnapshot) resolve();
+      });
+      const targetsFound = new Promise<void>((resolve) => {
+        w.releaseTargets = resolve;
+        if (!holdTargets) resolve();
       });
       w.sent = [];
       w.receipts = [];
@@ -142,8 +157,9 @@ async function card(
           w.sent.push([id, text]);
           return { status: 'sent', message: '보냈어요' };
         },
-        terminals: async (ids: string[]) =>
-          Object.fromEntries(
+        terminals: async (ids: string[]) => {
+          await targetsFound;
+          return Object.fromEntries(
             ids.map((id) => [
               id,
               w.codexPhase
@@ -165,7 +181,8 @@ async function card(
                   ? { kind: 'orca', label: 'Orca', status: 'idle', canSend, canFocus: true }
                   : null,
             ]),
-          ),
+          );
+        },
         handoff: async () => ({ markdown: '# 인수인계', revision: 'r', createdAt: Date.now() }),
         card: async (what: string, target: any) => {
           // A press outside a text box asks for the key window (`key`): not a card action here.
@@ -222,6 +239,7 @@ async function card(
       artifactCount: opts.artifactCount,
       compose: opts.compose ?? false,
       holdSnapshot: opts.holdSnapshot ?? false,
+      holdTargets: opts.holdTargets ?? false,
     },
   );
   await page.addInitScript((id) => ((window as any).cardId = id), id);
@@ -278,6 +296,46 @@ test('Typing while a card opened to write still loads keeps the ask: the box get
   await expect(aside.locator('.card-composer textarea')).toBeFocused();
   await page.keyboard.type('계속');
   await expect(aside.locator('.card-composer textarea')).toHaveValue('계속');
+});
+
+test('Keys typed the moment the chat box appears all stay in it (#556)', async ({ page }) => {
+  const aside = await card(page, { holdSnapshot: true });
+  await expect(page.locator('.dock-card-empty')).toBeVisible();
+  // Two keystrokes in the very task the box is put on the page, before React's passive effects
+  // (the draft store's subscription among them) run, as a loaded machine can deliver them: each
+  // types after what the box shows, as the browser does.
+  await page.evaluate(() => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    const type = (box: HTMLTextAreaElement, key: string) => {
+      setValue.call(box, box.value + key);
+      box.dispatchEvent(new InputEvent('input', { bubbles: true, data: key }));
+    };
+    const watch = new MutationObserver(() => {
+      const box = document.querySelector<HTMLTextAreaElement>(
+        '.card-composer .terminal-send textarea',
+      );
+      if (!box) return;
+      watch.disconnect();
+      box.focus();
+      type(box, '계');
+      type(box, '속');
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    (window as any).releaseSnapshot();
+  });
+  await expect(aside.locator('.card-composer textarea')).toHaveValue('계속');
+});
+
+test('Text typed before the send target is found stays when it is found', async ({ page }) => {
+  const aside = await card(page, { holdTargets: true });
+  const box = aside.locator('.card-composer textarea');
+  await box.click();
+  await page.keyboard.type('계');
+  await expect(box).toHaveValue('계');
+  await page.evaluate(() => (window as any).releaseTargets());
+  await expect(aside.locator('.terminal-send-bar small')).toContainText('Orca');
+  await page.keyboard.type('속');
+  await expect(box).toHaveValue('계속');
 });
 
 test('A card opened to write keeps the caret in its chat box when its window gets the keys late', async ({

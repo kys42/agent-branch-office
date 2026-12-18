@@ -68,9 +68,16 @@ export function useComposerDraft(draftKey?: string) {
   );
   const snapshot = useCallback(() => (key ? read(key) : ''), [key]);
   const saved = useSyncExternalStore(subscribe, snapshot, () => '');
+  // An edit renders this box at once, store listener or not: React puts a controlled box back to
+  // the value it rendered right after the input event, so a keystroke the store's subscription
+  // did not pass on in time (a card still mounting under load) was wiped from the box, and the
+  // next keystroke saved over it (#556).
+  const [, edited] = useState(0);
   const setText = (value: string) => {
-    if (key) write(key, value);
-    else {
+    if (key) {
+      write(key, value);
+      edited((n) => n + 1);
+    } else {
       local.current = value;
       setLocalText(value);
     }
