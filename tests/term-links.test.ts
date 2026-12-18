@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { automountPath, fileLink } from '../src/shared/links.js';
 import { pathsInText, termLinkTarget } from '../src/shared/term-links.js';
 
 test('a terminal link opens a web page or a local file, nothing else', () => {
@@ -25,13 +26,25 @@ test('a terminal link opens a web page or a local file, nothing else', () => {
     kind: 'file',
     path: '/repo/src/App.tsx',
   });
+  // A position after a file: URL too.
+  assert.deepEqual(termLinkTarget('file:///Users/me/app.mjs:12:5'), {
+    kind: 'file',
+    path: '/Users/me/app.mjs',
+  });
+  // file://<host>/…: only main knows this computer's name, so the URL goes on as it is.
+  assert.deepEqual(termLinkTarget('file://My-Mac.local/Users/me/x.html:3'), {
+    kind: 'file',
+    path: 'file://My-Mac.local/Users/me/x.html',
+  });
   for (const raw of [
+    'file:///net/host/share/x.html',
+    'file://evil host/x',
+    '/Network/Servers/x/y.html',
     'codex://threads/1',
     'vscode://file/Users/me/x.ts',
     'javascript:alert(1)',
     'mailto:a@b.c',
     'https://user:pw@example.com',
-    'file://other-host/Users/me/x.html',
     '//server/share/x.html',
     'relative/path.html',
     '',
@@ -71,4 +84,15 @@ test('words, URLs, slash commands and fractions are not paths', () => {
     'C:\\Users\\me',
   ])
     assert.deepEqual(texts(line), [], line);
+});
+
+test('a file: URL naming this computer by its host name is local; others and automounts are not', () => {
+  assert.equal(fileLink('file://My-Mac.local/Users/me/x.html', 'my-mac.local'), '/Users/me/x.html');
+  assert.equal(fileLink('file://My-Mac/Users/me/x.html', 'My-Mac.local'), '/Users/me/x.html');
+  assert.equal(fileLink('file://other/Users/me/x.html', 'My-Mac.local'), null);
+  assert.equal(fileLink('file://My-Mac.local/Users/me/x.html'), null);
+  for (const raw of ['/net/host/x.md', '/NET/host', '/Network/Servers/a.md', 'file:///net/h/x.md'])
+    assert.equal(fileLink(raw), null, raw);
+  assert.equal(fileLink('/network-notes/x.md'), '/network-notes/x.md');
+  assert.equal(automountPath('/Users/me/net/x'), false);
 });

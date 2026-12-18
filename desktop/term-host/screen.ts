@@ -1,7 +1,9 @@
 import serializeModule from '@xterm/addon-serialize';
 import headlessModule, { type Terminal } from '@xterm/headless';
+import type { Terminal as BrowserTerminal } from '@xterm/xterm';
 import unicode11Module from '@xterm/addon-unicode11';
 import { EscapeTail } from './escape-tail.js';
+import { linkedTerminal } from './screen-links.js';
 import { ModeTracker, kittyStackSequence, modeSequences, type TerminalModes } from './modes.js';
 import type { ScreenRead, ScreenRestore } from './protocol.js';
 
@@ -54,7 +56,9 @@ export class HeadlessScreen {
       allowProposedApi: true,
       logLevel: 'off',
     });
-    this.terminal.loadAddon(this.serializer);
+    // Through the link-keeping view (screen-links.ts): a restored screen keeps OSC 8 links.
+    // (Typed for the browser Terminal; it reads only the buffers, as loadAddon would pass.)
+    this.serializer.activate(linkedTerminal(this.terminal) as unknown as BrowserTerminal);
     // Same cell widths as the view (TermChrome): emoji and wide text land in the same columns
     // live and in a restored screen.
     this.terminal.loadAddon(new Unicode11Addon());

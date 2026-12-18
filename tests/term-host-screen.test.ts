@@ -96,3 +96,62 @@ test('the daemon screen uses Unicode 11 widths like the view, so emoji stay two 
   assert.equal(screen.read().lines[0], '😀Xbc');
   screen.dispose();
 });
+
+/** Each OSC 8 link on the screen: its row, columns and target, read from xterm's cells. */
+function linksOf(screen: HeadlessScreen) {
+  const term = (screen as unknown as { terminal: any }).terminal;
+  const buffer = term.buffer.active;
+  const found: string[] = [];
+  for (let y = 0; y < buffer.length; y++) {
+    const line = buffer.getLine(y);
+    let run = '';
+    for (let x = 0; line && x <= line.length; x++) {
+      const cell = x < line.length ? line.getCell(x) : null;
+      const id = cell?.hasExtendedAttrs() ? (cell.extended?.urlId ?? 0) : 0;
+      const uri = id ? term._core._oscLinkService.getLinkData(id)?.uri : '';
+      const at = `${y}:${uri}`;
+      if (uri && !run) run = `${at}@${x}`;
+      if (run && !run.startsWith(`${at}@`)) {
+        found.push(`${run}-${x}`);
+        run = uri ? `${at}@${x}` : '';
+      }
+    }
+  }
+  return found;
+}
+const stripLinks = (ansi: string) => ansi.replace(/\x1b\]8;[^\x07]*\x07/g, '');
+
+test('a restored screen keeps OSC 8 links, text and colours as they were (#552)', async () => {
+  const screen = new HeadlessScreen(20, 4, 50);
+  screen.write(
+    Buffer.from(
+      'old line\r\n' +
+        '\x1b[32m\x1b]8;id=r;file:///Users/me/out/report.html\x07HTML 리포트\x1b]8;;\x07\x1b[0m 열기\r\n' +
+        'a \x1b]8;;https://example.com/x\x07web\x1b]8;;\x07 b \x1b]8;;codex://t/1\x07app\x1b]8;;\x07\r\n' +
+        // Soft-wrapped onto the next row.
+        '\x1b]8;;file:///tmp/long.html\x07' +
+        'x'.repeat(24) +
+        '\x1b]8;;\x07\r\n' +
+        'last\r\nscrolls\r\nmore',
+    ),
+    1,
+  );
+  await parsed(screen);
+  const before = screen.snapshot();
+  assert.match(before.snapshot, /\x1b\]8;id=r;file:\/\/\/Users\/me\/out\/report\.html\x07/);
+  const restored = new HeadlessScreen(20, 4, 50);
+  restored.write(Buffer.from(before.snapshot), 1);
+  await parsed(restored);
+  assert.deepEqual(linksOf(restored), linksOf(screen));
+  assert.deepEqual(linksOf(restored), [
+    '1:file:///Users/me/out/report.html@0-11',
+    '2:https://example.com/x@2-5',
+    '2:codex://t/1@8-11',
+    '3:file:///tmp/long.html@0-20',
+    '4:file:///tmp/long.html@0-4',
+  ]);
+  // The rest of the screen is what the serializer always wrote.
+  assert.equal(stripLinks(restored.snapshot().snapshot), stripLinks(before.snapshot));
+  screen.dispose();
+  restored.dispose();
+});

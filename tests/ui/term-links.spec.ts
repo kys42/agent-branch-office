@@ -56,6 +56,7 @@ async function setup(page: Page, route: '#term' | '#shell' = '#term') {
         term: {
           ...view,
           command: async (c: any) => {
+            if (c.type === 'resize' || c.type === 'attach') w.cols = c.cols;
             w.commands.push(c.type === 'resize' ? 'resize' : c);
             if (c.type === 'attach') {
               return { viewId: VIEW, restore: 'restored-screen ❯', cols: 80, rows: 20 };
@@ -104,12 +105,18 @@ const reports = (page: Page) =>
   );
 const emit = (page: Page, text: string) => page.evaluate((t) => (window as any).emit(t), text);
 
+/** The terminal's width in cells, once the panel has fitted it to the window and told the host. */
+async function columns(page: Page): Promise<number> {
+  await expect.poll(() => page.evaluate(() => (window as any).cols ?? 0)).toBeGreaterThan(0);
+  return page.evaluate(() => (window as any).cols as number);
+}
 /** The middle of a row's `cell`-th cell (0-based), the row found by its text. */
 async function cellAt(page: Page, text: string, cell: number) {
   await expect.poll(() => page.locator('.xterm-rows').innerText()).toContain(text);
   const row = page.locator('.xterm-rows > div').filter({ hasText: text }).first();
   const box = (await row.boundingBox())!;
-  const width = box.width / 80;
+  // The panel fits the terminal to its window: the row is that many cells wide.
+  const width = box.width / (await columns(page));
   return { x: box.x + width * (cell + 0.5), y: box.y + box.height / 2 };
 }
 async function metaClick(page: Page, at: { x: number; y: number }) {
@@ -139,7 +146,9 @@ test('⌘-click on an OSC 8 file link opens the file, and the program never sees
   expect((await opened(page)).files).toHaveLength(1);
 });
 
-test('an OSC 8 web link opens in the browser; other schemes open nothing', async ({ page }) => {
+test('an OSC 8 web link opens in the browser; another scheme stays the program’s', async ({
+  page,
+}) => {
   await setup(page);
   await emit(
     page,
@@ -147,10 +156,42 @@ test('an OSC 8 web link opens in the browser; other schemes open nothing', async
   );
   await metaClick(page, await cellAt(page, 'web-report', 2));
   await expect.poll(() => opened(page)).toEqual({ web: ['https://example.com/r'], files: [] });
-  await metaClick(page, await cellAt(page, 'app-link', 2));
-  await page.waitForTimeout(200);
-  expect(await opened(page)).toEqual({ web: ['https://example.com/r'], files: [] });
   expect(await reports(page)).toEqual([]);
+  // Nothing opens a codex:// link here: the click goes on to the program, which may.
+  await metaClick(page, await cellAt(page, 'app-link', 2));
+  await expect.poll(async () => (await reports(page)).length).toBeGreaterThan(0);
+  expect(await opened(page)).toEqual({ web: ['https://example.com/r'], files: [] });
+});
+
+test('hovering a link shows where it goes, whatever its label says', async ({ page }) => {
+  await setup(page);
+  await emit(page, `\r\n${osc8('file:///Users/me/out/report.html:3', 'open-report')} done`);
+  const tip = page.locator('.term-link-tip');
+  await expect(tip).toHaveCount(0);
+  const at = await cellAt(page, 'open-report', 2);
+  await page.mouse.move(at.x - 1, at.y);
+  await page.mouse.move(at.x, at.y);
+  await expect(tip).toHaveText('/Users/me/out/report.html');
+  await page.mouse.move(at.x, at.y + 60);
+  await expect(tip).toHaveCount(0);
+  // An unopenable link shows nothing.
+  await emit(page, `\r\n${osc8('vscode://file/x', 'editor-link')}`);
+  const other = await cellAt(page, 'editor-link', 2);
+  await page.mouse.move(other.x - 1, other.y);
+  await page.mouse.move(other.x, other.y);
+  await page.waitForTimeout(150);
+  await expect(tip).toHaveCount(0);
+});
+
+test('a path whose wide character wrapped to the next row is one path', async ({ page }) => {
+  await setup(page);
+  // "/tmp/a/" up to the column before the last: "한" (two cells) no longer fits and starts row two,
+  // leaving the last cell empty (padding, not a space).
+  const cols = await columns(page);
+  await emit(page, `\r\n${'x'.repeat(cols - 9)} /tmp/a/한.html`);
+  const at = await cellAt(page, '.html', 3);
+  await metaClick(page, at);
+  await expect.poll(() => opened(page)).toEqual({ web: [], files: ['/tmp/a/한.html'] });
 });
 
 test('⌘-click on a file path printed on the screen opens it', async ({ page }) => {
@@ -163,4 +204,29 @@ test('⌘-click on a file path printed on the screen opens it', async ({ page })
   expect((await opened(page)).files).toEqual([]);
   await metaClick(page, at);
   await expect.poll(() => opened(page)).toEqual({ web: [], files: ['/Users/me/out/x.html'] });
+});
+
+test('a ⌘-click away from the last hovered link is not taken for it', async ({ page }) => {
+  await setup(page);
+  await emit(page, `${TRACK}\r\n${osc8('https://example.com/r', 'web-report')} and more text`);
+  const at = await cellAt(page, 'web-report', 2);
+  await page.mouse.move(at.x - 1, at.y);
+  await page.mouse.move(at.x, at.y);
+  await expect(page.locator('.term-link-tip')).toHaveText('https://example.com/r');
+  // A press that arrives elsewhere with no move in between (the hover is stale there).
+  const away = await cellAt(page, 'web-report', 20);
+  await page.locator('.xterm-screen').evaluate((el, p) => {
+    for (const type of ['mousedown', 'mouseup'])
+      el.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          clientX: p.x,
+          clientY: p.y,
+          metaKey: true,
+          button: 0,
+        }),
+      );
+  }, away);
+  await expect.poll(async () => (await reports(page)).length).toBeGreaterThan(0);
+  expect(await opened(page)).toEqual({ web: [], files: [] });
 });

@@ -17,9 +17,33 @@ export function termLinkTarget(raw: unknown): TermLinkTarget | null {
   if (!text) return null;
   const url = webLink(text);
   if (url) return { kind: 'web', url };
-  // A file: URL is decoded by fileLink; a bare path is taken as written (the screen shows it).
-  const path = fileLink(/^file:/i.test(text) ? text : text.replace(LINE_SUFFIX, ''));
+  if (/^file:/i.test(text)) {
+    const path = fileLink(text);
+    if (path) return { kind: 'file', path: path.replace(LINE_SUFFIX, '') };
+    // file://<host>/…: only main knows this computer's name (`fileLink(raw, os.hostname())`),
+    // so the URL goes as it is and main opens it only when the host is this computer.
+    const host = hostOf(text);
+    return host && fileLink(text, host)
+      ? { kind: 'file', path: text.replace(LINE_SUFFIX, '') }
+      : null;
+  }
+  const path = fileLink(text.replace(LINE_SUFFIX, ''));
   return path ? { kind: 'file', path } : null;
+}
+
+/** A file: URL's host when it is a plain machine name (letters, digits, dots, dashes). */
+function hostOf(text: string): string | null {
+  try {
+    const host = new URL(text).host;
+    return /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252})$/.test(host) ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a link opens, as shown on hover: the address or the path (the label may differ). */
+export function termLinkLabel(target: TermLinkTarget): string {
+  return target.kind === 'web' ? target.url : target.path;
 }
 
 export interface TextPath {

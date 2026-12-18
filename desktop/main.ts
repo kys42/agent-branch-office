@@ -185,7 +185,7 @@ import type {
 import { PROVIDER_IDS } from '../src/shared/types.js';
 import { parseArtifact } from '../src/shared/office.js';
 import { m, setLocale } from '../src/shared/i18n/index.js';
-import { OPENABLE_FILE, fileLink, webLink } from '../src/shared/links.js';
+import { OPENABLE_FILE, automountPath, fileLink, webLink } from '../src/shared/links.js';
 import {
   OUTPUT_EXTENSIONS,
   claudeArtifactLink,
@@ -2647,11 +2647,14 @@ function setupIPC() {
   // Judged by the real path, so a link named like a document can't open what it points to.
   ipcMain.handle('office:open-file', async (e, raw) => {
     trustedFileOpener(e);
-    const named = fileLink(raw);
+    // A file: URL may name this computer by its host name (`ls --hyperlink`, #552).
+    const named = fileLink(raw, os.hostname());
     if (!named) throw new Error(m().desktop.badRequest);
     const given = path.resolve(
       named.startsWith('~/') ? path.join(os.homedir(), named.slice(2)) : named,
     );
+    // Checked again once resolved ("/Users/../net/host" is /net/host): never mount a share.
+    if (automountPath(given)) throw new Error(m().desktop.badRequest);
     const file = await realpath(given).catch(() => null);
     const found = file ? await stat(file).catch(() => null) : null;
     if (!file || !found) return 'missing';

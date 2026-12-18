@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ILink, ILinkProvider, ITerminalOptions, Terminal as XTerm } from '@xterm/xterm';
+import type {
+  IBufferRange,
+  ILink,
+  ILinkProvider,
+  ITerminalOptions,
+  Terminal as XTerm,
+} from '@xterm/xterm';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -10,7 +16,7 @@ import { isMac } from '../lib/platform';
 import { onTermFontSize, setTermFontSize, termFontSize } from '../lib/termFont';
 import { activeTermPalette, onTermTheme } from '../lib/termTheme';
 import { webLink } from '../shared/links';
-import { pathsInText, termLinkTarget } from '../shared/term-links';
+import { pathsInText, termLinkLabel, termLinkTarget } from '../shared/term-links';
 import { macTermKey, nextFontSize, shellQuotePaths, termShortcut } from '../shared/term-keys';
 
 /**
@@ -92,18 +98,32 @@ const openTermLink = (text: string) => {
   else if (target?.kind === 'file') void api.openFile?.(target.path).catch(() => undefined);
 };
 
-/** The link under the pointer, kept by every link's hover/leave so a ⌘-click can claim it. */
+/**
+ * The openable link under the pointer and its cells, kept by every link's hover/leave so a
+ * ⌘-click can claim it once the cell under the pointer is checked to still be inside it.
+ */
 interface Hovered {
-  text: string | null;
+  text: string;
+  range: IBufferRange;
 }
-const tracking = (hovered: Hovered) => ({
-  hover: (_e: MouseEvent, text: string) => {
-    hovered.text = text;
-  },
-  leave: (_e: MouseEvent, text: string) => {
-    if (hovered.text === text) hovered.text = null;
-  },
-});
+interface LinkHover {
+  hover(event: MouseEvent, text: string, range: IBufferRange): void;
+  leave(event: MouseEvent, text: string): void;
+}
+const inRange = (range: IBufferRange, x: number, y: number) =>
+  (y > range.start.y || (y === range.start.y && x >= range.start.x)) &&
+  (y < range.end.y || (y === range.end.y && x <= range.end.x));
+
+/** The buffer cell (1-based, as link ranges count) under a mouse event, or null outside. */
+function cellAt(term: XTerm, e: MouseEvent): { x: number; y: number } | null {
+  const screen = term.element?.querySelector('.xterm-screen');
+  if (!screen || !term.cols || !term.rows) return null;
+  const box = screen.getBoundingClientRect();
+  const col = Math.floor(((e.clientX - box.left) / box.width) * term.cols);
+  const row = Math.floor(((e.clientY - box.top) / box.height) * term.rows);
+  if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
+  return { x: col + 1, y: row + 1 + term.buffer.active.viewportY };
+}
 
 /** At most this many soft-wrapped rows are read as one line when looking for a path. */
 const MAX_WRAPPED_ROWS = 32;
@@ -112,7 +132,7 @@ const MAX_WRAPPED_ROWS = 32;
  * File paths printed on the screen (/Users/…, ~/…, file://…) as links. A path soft-wrapped onto
  * the next rows is one link; wide characters (Korean) take their two cells.
  */
-function pathLinks(term: XTerm, hovered: Hovered): ILinkProvider {
+function pathLinks(term: XTerm, opens: ILink['activate'], track: LinkHover): ILinkProvider {
   return {
     provideLinks(y, callback) {
       const buffer = term.buffer.active;
@@ -125,10 +145,15 @@ function pathLinks(term: XTerm, hovered: Hovered): ILinkProvider {
       for (let row = first; row < first + MAX_WRAPPED_ROWS; row++) {
         const line = buffer.getLine(row);
         if (!line || (row > first && !line.isWrapped)) break;
+        // A wide character that did not fit the row's last cell moved to the next row and left
+        // that cell empty: padding, not a space inside the path. A real space stays.
+        const next = buffer.getLine(row + 1);
+        const padded = !!next?.isWrapped && next.getCell(0)?.getWidth() === 2;
         for (let x = 0; x < line.length; x++) {
           const cell = line.getCell(x);
           const width = cell?.getWidth() ?? 1;
           if (!cell || width === 0) continue;
+          if (padded && x === line.length - 1 && cell.getChars() === '') continue;
           const chars = cell.getChars() || ' ';
           text += chars;
           for (let i = 0; i < chars.length; i++) cells.push({ x, row, width });
@@ -139,14 +164,16 @@ function pathLinks(term: XTerm, hovered: Hovered): ILinkProvider {
         const start = cells[found.start];
         const end = cells[found.end - 1];
         if (!start || !end || start.row > y - 1 || end.row < y - 1) continue;
+        const range = {
+          start: { x: start.x + 1, y: start.row + 1 },
+          end: { x: end.x + end.width, y: end.row + 1 },
+        };
         links.push({
           text: found.text,
-          range: {
-            start: { x: start.x + 1, y: start.row + 1 },
-            end: { x: end.x + end.width, y: end.row + 1 },
-          },
-          activate: (e, linkText) => (!isMac || e.metaKey) && openTermLink(linkText),
-          ...tracking(hovered),
+          range,
+          activate: opens,
+          hover: (e, text) => track.hover(e, text, range),
+          leave: track.leave,
         });
       }
       callback(links.length ? links : undefined);
@@ -172,6 +199,8 @@ export function useTermChrome(): {
   const [result, setResult] = useState<{ index: number; count: number } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [fontNote, setFontNote] = useState(0);
+  /** Where the link under the pointer goes, shown at the terminal's foot. */
+  const [linkTip, setLinkTip] = useState<string | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   /** The query highlighted right now ('' when the find bar is closed), for a theme change. */
   const highlighted = useRef('');
@@ -187,16 +216,29 @@ export function useTermChrome(): {
     // ⌘-click opens a link on a Mac (as in Terminal and iTerm2), so a plain click still selects.
     // Links: bare web addresses, OSC 8 hyperlinks (any scheme reaches termLinkTarget, which
     // opens only web pages and files) and file paths on the screen.
-    const hovered: Hovered = { text: null };
-    const opens = (event: MouseEvent, text: string) =>
-      (!isMac || event.metaKey) && openTermLink(text);
-    term.loadAddon(new WebLinksAddon(opens, tracking(hovered)));
-    term.options.linkHandler = {
-      activate: opens,
-      allowNonHttpProtocols: true,
-      ...tracking(hovered),
+    let hovered: Hovered | null = null;
+    // Only links that open something are tracked: a ⌘-click on any other (codex://, vscode://)
+    // stays the program's. The destination shows while the pointer is on the link, so a label
+    // that says one thing and points at another is seen before the click.
+    const track: LinkHover = {
+      hover: (_e, text, range) => {
+        const target = termLinkTarget(text);
+        if (!target) return;
+        hovered = { text, range };
+        setLinkTip(termLinkLabel(target));
+      },
+      leave: (_e, text) => {
+        if (hovered?.text !== text) return;
+        hovered = null;
+        setLinkTip(null);
+      },
     };
-    const paths = term.registerLinkProvider(pathLinks(term, hovered));
+    const opens = (event: MouseEvent, text: string) =>
+      event.button === 0 && (!isMac || event.metaKey) && openTermLink(text);
+    term.loadAddon(new WebLinksAddon(opens, track));
+    term.options.linkHandler = { activate: opens, allowNonHttpProtocols: true, ...track };
+    // A path opens only through the desktop app: a plain browser has nothing to open it with.
+    const paths = api.openFile ? term.registerLinkProvider(pathLinks(term, opens, track)) : null;
     live.current = { term, search };
     const results = search.onDidChangeResults((r) =>
       setResult({ index: r.resultIndex, count: r.resultCount }),
@@ -301,21 +343,28 @@ export function useTermChrome(): {
     // otherwise get the click too: xterm reports a mousedown to them from its own listener on
     // this element, whatever the ⌘ key. Caught first (capture) and stopped, it reaches neither
     // xterm's mouse report and selection nor its link layer, so the release opens the link here.
-    let pressed: string | null = null;
+    // The hovered link must still cover the cell under the pointer (the screen may have moved
+    // since its hover).
+    const linkUnder = (e: MouseEvent) => {
+      const cell = hovered && cellAt(term, e);
+      return hovered && cell && inRange(hovered.range, cell.x, cell.y) ? hovered : null;
+    };
+    let pressed: Hovered | null = null;
     const onLinkDown = (e: MouseEvent) => {
       pressed = null;
-      if (!isMac || !e.metaKey || e.button !== 0 || !hovered.text) return;
-      pressed = hovered.text;
+      if (!isMac || !e.metaKey || e.button !== 0) return;
+      pressed = linkUnder(e);
+      if (!pressed) return;
       e.preventDefault();
       e.stopImmediatePropagation();
     };
     const onLinkUp = (e: MouseEvent) => {
-      if (pressed === null || e.button !== 0) return;
+      if (!pressed || e.button !== 0) return;
       const link = pressed;
       pressed = null;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (hovered.text === link) openTermLink(link);
+      if (linkUnder(e)?.text === link.text) openTermLink(link.text);
     };
     host?.addEventListener('mousedown', onLinkDown, true);
     host?.addEventListener('mouseup', onLinkUp, true);
@@ -326,7 +375,8 @@ export function useTermChrome(): {
       bound = false;
       host?.removeEventListener('mousedown', onLinkDown, true);
       host?.removeEventListener('mouseup', onLinkUp, true);
-      paths.dispose();
+      paths?.dispose();
+      setLinkTip(null);
       host?.removeEventListener('contextmenu', onMenu);
       host?.removeEventListener('dragover', onDragOver);
       host?.removeEventListener('drop', onDrop);
@@ -449,6 +499,11 @@ export function useTermChrome(): {
             <X size={13} />
           </button>
         </div>
+      )}
+      {linkTip && (
+        <p className="term-link-tip" role="status" title={linkTip}>
+          {linkTip}
+        </p>
       )}
       {fontNote > 0 && (
         <p className="term-font-note" role="status">

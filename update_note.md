@@ -7,6 +7,7 @@
 - **desktop:** `office:open-file`이 독·카드·리더 창 외에 터미널 창(내장 터미널 창·터미널 관리 창·미니 터미널 창, 자기 top frame)도 받는다(`trustedFileOpener`). 무엇을 열지는 그대로 main이 실제 경로로 판단(`OPENABLE_FILE`에 html/htm 이미 포함).
 - **구조:** 분류는 새 `src/shared/term-links.ts`(`termLinkTarget`·`pathsInText`, 순수 함수), `TermChrome`은 연결만. 에이전트별 분기 없음.
 - **테스트:** 단위 — 새 `tests/term-links.test.ts`(web/file/거부 스킴·다른 호스트·네트워크 공유, 글자 속 경로·한글 문장·괄호·URL·슬래시 명령 제외). UI(headless, ko-KR, 별도 포트) — 새 `tests/ui/term-links.spec.ts`(마우스 트래킹 중 OSC 8 파일 링크 ⌘-클릭이 열리고 프로그램에 보고 안 됨, 그냥 클릭은 프로그램 몫, OSC 8 웹 링크·codex:// 링크, 화면 경로 ⌘-클릭). capture 가로채기를 빼면 앞의 두 테스트가 실패하는 것도 확인.
+- **리뷰 반영(PR #553):** ① 열 수 있는 링크에 hover하면 터미널 왼쪽 아래에 실제 목적지(주소·경로)를 보여 준다(OSC 8 라벨과 목적지가 달라도 보이게). ② 데몬 스냅샷이 OSC 8을 보존한다 — `SerializeAddon`은 링크를 버려 세션 전환·창 다시 열기·resync 뒤 Codex 링크가 죽었다. 새 `desktop/term-host/screen-links.ts`가 serializer에 터미널 프록시를 주어 링크 구간마다 OSC 8 여닫는 열을 셀 글자에 붙인다(폭·색 그대로, 내부 상태가 없으면 예전대로). ③ ⌘-클릭 때 hover했던 링크 범위가 지금 포인터 아래 셀을 포함하는지 다시 확인. ④ 2칸 글자가 다음 줄로 넘어가며 남긴 줄 끝 빈 칸은 경로 속 공백으로 읽지 않음(실제 공백은 유지). ⑤ `file:` URL의 `:줄:열`도 뺌. ⑥ 주 버튼만 연다. ⑦ 열 수 없는 링크(codex:// 등)는 추적하지 않아 ⌘-클릭이 프로그램에 그대로 간다(OSC 8 밑줄은 xterm이 항상 그림). ⑧ `file://<호스트>/…`는 main이 `os.hostname()`과 같을 때만 로컬로 연다(`ls --hyperlink`). ⑨ 웹 모드(`openFile` 없음)는 경로 제공자를 등록하지 않음. ⑩ 기존 구멍: `fileLink`와 main의 resolve 뒤 검사가 `/net/`·`/Network/`(macOS automount) 경로를 거부. 테스트: 단위(file: 줄번호·호스트명·automount, 복원된 화면의 링크 위치·나머지 직렬화 동일 — 프록시를 빼면 실패 확인), UI(목적지 표시, codex:// ⌘-클릭은 프로그램 몫, 줄바꿈 패딩·지난 hover — 각각 수정을 빼면 실패 확인).
 
 ## 2026-12-16 — 프로젝트 가리기가 응답 필요 동료까지 가리고, 구역 표지에서 프로젝트 패널 열기 (#540)
 
