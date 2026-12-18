@@ -285,6 +285,24 @@ body.shell-mode {
   font-size: 12px;
   pointer-events: none;
 }
+.term-link-tip {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 5;
+  max-width: calc(100% - 12px);
+  margin: 0;
+  padding: 3px 8px;
+  overflow: hidden;
+  border: 1px solid var(--term-pop-line, #fff2);
+  border-radius: 6px;
+  color: var(--term-fg, #e5e5ea);
+  background: var(--term-pop, #2c2c2e);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
 .term-menu {
   position: fixed;
   z-index: 20;
