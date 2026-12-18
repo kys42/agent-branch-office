@@ -1124,6 +1124,10 @@ export function Inspector({
   const handoffDrawn = drawn('handoff');
   const continueDrawn = drawn('continue');
   const forkDrawn = drawn('fork');
+  const positionDrawn = drawn('card-position');
+  const pinDrawn = drawn('card-pin');
+  const windowDrawn = drawn('card-window');
+  const shellDrawn = drawn('shell');
   /** The built-in terminal's session this run's agent is in, ended after main asks. */
   const endTerminal = async () => {
     const terminals = api.builtinTerminals;
@@ -1377,21 +1381,22 @@ export function Inspector({
                 <Pin size={15} />
               </button>
             )}
-            {onPositionRemember && drawn('card-position') && (
+            {onPositionRemember && positionDrawn && (
               <button
                 className={`icon-btn ${positionRemembered ? 'is-on' : ''}`}
                 aria-label={t.inspector.card.rememberPosition}
                 aria-pressed={positionRemembered}
                 data-tip={
-                  positionRemembered ? t.inspector.card.positionOn : t.inspector.card.positionOff
+                  positionDrawn.off ??
+                  (positionRemembered ? t.inspector.card.positionOn : t.inspector.card.positionOff)
                 }
-                disabled={windowBusy}
+                disabled={!!positionDrawn.off}
                 onClick={() => onPositionRemember(!positionRemembered)}
               >
                 <MapPin size={15} />
               </button>
             )}
-            {drawn('card-pin') && (
+            {pinDrawn && (
               <button
                 className={`icon-btn card-pin ${cardPin !== 'off' ? 'is-on' : ''} ${cardPin === 'top' ? 'is-top' : ''}`}
                 aria-label={t.inspector.card.pinLabel(
@@ -1400,16 +1405,19 @@ export function Inspector({
                 )}
                 aria-pressed={cardPin !== 'off'}
                 data-pin={cardPin}
-                data-tip={`${t.inspector.card.pinStates[cardPin]} → ${
-                  t.inspector.card.pinStates[nextCardPin(cardPin)]
-                } · ${t.inspector.card.pinHints[cardPin]}`}
-                disabled={windowBusy}
+                data-tip={
+                  pinDrawn.off ??
+                  `${t.inspector.card.pinStates[cardPin]} → ${
+                    t.inspector.card.pinStates[nextCardPin(cardPin)]
+                  } · ${t.inspector.card.pinHints[cardPin]}`
+                }
+                disabled={!!pinDrawn.off}
                 onClick={() => changeCardPin(nextCardPin(cardPin))}
               >
                 <CardPinIcon pin={cardPin} />
               </button>
             )}
-            {drawn('card-window') && (
+            {windowDrawn && (
               <button
                 className={`icon-btn card-own-window ${cardOwnWindow(cardPin) ? 'is-on' : ''}`}
                 aria-label={t.inspector.card.windowLabel(
@@ -1417,10 +1425,13 @@ export function Inspector({
                   t.inspector.card.pinStates[cardWindowToggle(cardPin)],
                 )}
                 aria-pressed={cardOwnWindow(cardPin)}
-                data-tip={`${t.inspector.card.pinStates[cardPin]} → ${
-                  t.inspector.card.pinStates[cardWindowToggle(cardPin)]
-                } · ${t.inspector.card.pinHints[cardWindowToggle(cardPin)]}`}
-                disabled={windowBusy}
+                data-tip={
+                  windowDrawn.off ??
+                  `${t.inspector.card.pinStates[cardPin]} → ${
+                    t.inspector.card.pinStates[cardWindowToggle(cardPin)]
+                  } · ${t.inspector.card.pinHints[cardWindowToggle(cardPin)]}`
+                }
+                disabled={!!windowDrawn.off}
                 onClick={() => changeCardPin(cardWindowToggle(cardPin))}
               >
                 <AppWindow size={15} />
@@ -1630,8 +1641,14 @@ export function Inspector({
                 onClose={() => setLaunching(null)}
               />
             )}
-            {drawn('shell') && (
-              <CardShellButton session={s} privacy={privacy} demo={demo} notify={notify} />
+            {shellDrawn && (
+              <CardShellButton
+                session={s}
+                privacy={privacy}
+                demo={demo}
+                notify={notify}
+                off={shellDrawn.off}
+              />
             )}
             {/* Nothing to answer here (no question, plan or prompt read): it happens where it runs. */}
             {calling && !openRequest(s) && (
