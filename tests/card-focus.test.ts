@@ -6,9 +6,12 @@ import {
   cardAnchorOutcome,
   cardAnchors,
   cardAnchorYanked,
+  cardEditCommand,
   cardFocusLine,
   cardFocusLogRolls,
   cardFocusRetry,
+  cardKeyNext,
+  cardKeyVia,
   cardMoot,
   cardReadOutcome,
   cardReadsSpaces,
@@ -376,4 +379,102 @@ test('the Space-switch setting is off only when it reads cleanly as off', () => 
   assert.equal(activationSwitchesSpaces({ failed: true, out: '' }), true);
   assert.equal(activationSwitchesSpaces({ failed: false, out: '' }), true);
   assert.equal(activationSwitchesSpaces({ failed: false, out: 'garbage' }), true);
+});
+
+test('a card panel is made key whatever the app activation: focus, then reorder, then nothing', () => {
+  const panel = {
+    key: false,
+    tried: [] as ('focus' | 'reorder')[],
+    panel: true,
+    refocus: false,
+    visible: true,
+    quiet: false,
+  };
+  assert.equal(cardKeyNext(panel), 'focus');
+  assert.equal(cardKeyNext({ ...panel, tried: ['focus'] }), 'reorder');
+  assert.equal(cardKeyNext({ ...panel, tried: ['focus', 'reorder'] }), null);
+  // Key already: a panel is left alone (focusing it again would only reorder it)…
+  assert.equal(cardKeyNext({ ...panel, key: true }), null);
+  assert.equal(cardKeyNext({ ...panel, key: true, tried: ['focus'] }), null);
+  // …unless the app is being activated for it: focused once, as before.
+  assert.equal(cardKeyNext({ ...panel, key: true, refocus: true }), 'focus');
+  assert.equal(cardKeyNext({ ...panel, key: true, refocus: true, tried: ['focus'] }), null);
+  // A card in its own window (always `refocus`) is focused once and never reordered.
+  const own = { ...panel, panel: false, refocus: true };
+  assert.equal(cardKeyNext({ ...own, key: true }), 'focus');
+  assert.equal(cardKeyNext(own), 'focus');
+  assert.equal(cardKeyNext({ ...own, tried: ['focus'] }), null);
+  // Never in a quiet run, nor for a hidden card.
+  assert.equal(cardKeyNext({ ...panel, quiet: true }), null);
+  assert.equal(cardKeyNext({ ...panel, visible: false }), null);
+});
+
+test('what making a card key took', () => {
+  assert.equal(cardKeyVia(true, []), 'already');
+  assert.equal(cardKeyVia(true, ['focus']), 'focus');
+  assert.equal(cardKeyVia(true, ['focus', 'reorder']), 'reorder');
+  assert.equal(cardKeyVia(false, ['focus', 'reorder']), 'failed');
+  assert.equal(cardKeyVia(false, []), 'failed');
+});
+
+test('edit shortcuts run on the page only on macOS with the app not active', () => {
+  const key = (k: string, more: Partial<Parameters<typeof cardEditCommand>[0]> = {}) => ({
+    type: 'keyDown',
+    key: k,
+    code: `Key${k.toUpperCase()}`,
+    meta: true,
+    control: false,
+    alt: false,
+    shift: false,
+    ...more,
+  });
+  const away = { platform: 'darwin' as const, active: false };
+  assert.equal(cardEditCommand(key('c'), away), 'copy');
+  assert.equal(cardEditCommand(key('v'), away), 'paste');
+  assert.equal(cardEditCommand(key('x'), away), 'cut');
+  assert.equal(cardEditCommand(key('a'), away), 'selectAll');
+  assert.equal(cardEditCommand(key('z'), away), 'undo');
+  assert.equal(cardEditCommand(key('Z', { shift: true, code: 'KeyZ' }), away), 'redo');
+  // Unknown activation (no AppKit answer) counts as not active.
+  assert.equal(cardEditCommand(key('c'), { platform: 'darwin', active: null }), 'copy');
+  // The app active: the Edit menu runs them, never twice.
+  assert.equal(cardEditCommand(key('c'), { platform: 'darwin', active: true }), null);
+  // Not macOS: Chromium and the page handle Ctrl keys as before.
+  assert.equal(cardEditCommand(key('c'), { platform: 'win32', active: false }), null);
+  assert.equal(cardEditCommand(key('c'), { platform: 'linux', active: false }), null);
+  // Only a plain ⌘ press, never key up, another modifier, ⇧ on anything but Z, or a composition.
+  assert.equal(cardEditCommand(key('c', { type: 'keyUp' }), away), null);
+  assert.equal(cardEditCommand(key('c', { meta: false }), away), null);
+  assert.equal(cardEditCommand(key('c', { control: true }), away), null);
+  assert.equal(cardEditCommand(key('c', { alt: true }), away), null);
+  assert.equal(cardEditCommand(key('v', { shift: true }), away), null);
+  assert.equal(cardEditCommand(key('c', { isComposing: true }), away), null);
+  assert.equal(cardEditCommand(key('k'), away), null);
+  assert.equal(cardEditCommand(key('Enter', { code: 'Enter' }), away), null);
+  // A Korean 2-set layout types ㅊ on the C key: taken by the physical key.
+  assert.equal(cardEditCommand(key('ㅊ', { code: 'KeyC' }), away), 'copy');
+  // Dvorak: the physical C key types J, so ⌘J stays ⌘J; ⌘C is the key typing C.
+  assert.equal(cardEditCommand(key('j', { code: 'KeyC' }), away), null);
+  assert.equal(cardEditCommand(key('c', { code: 'KeyI' }), away), 'copy');
+  assert.equal(cardEditCommand(key(';', { code: 'KeyZ' }), away), null);
+  // BÉPO: accented Latin letters on the X and Z keys are their own shortcuts.
+  assert.equal(cardEditCommand(key('à', { code: 'KeyX' }), away), null);
+  assert.equal(cardEditCommand(key('ê', { code: 'KeyZ' }), away), null);
+  // Cyrillic (ЙЦУКЕН): с on the C key copies.
+  assert.equal(cardEditCommand(key('с', { code: 'KeyC' }), away), 'copy');
+  // A named key on a letter's place (no text) is never taken for the letter.
+  assert.equal(cardEditCommand(key('Unidentified', { code: 'KeyC' }), away), null);
+});
+
+test('the focus log line carries whether the card was key right after it asked', () => {
+  const line = JSON.parse(
+    cardFocusLine('tap', 0, null, { window: 4, keyVia: 'reorder', appActive: false }),
+  );
+  assert.deepEqual(line, {
+    t: new Date(0).toISOString(),
+    event: 'tap',
+    window: 4,
+    keyVia: 'reorder',
+    appActive: false,
+  });
 });

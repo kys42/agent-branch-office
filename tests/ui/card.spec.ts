@@ -71,6 +71,7 @@ async function card(
       w.sent = [];
       w.receipts = [];
       w.cardCalls = [];
+      w.keyAsks = 0;
       w.jumps = [];
       w.windowState = { pinned: false, positionRemembered: false };
       w.resumes = [];
@@ -167,6 +168,8 @@ async function card(
           ),
         handoff: async () => ({ markdown: '# 인수인계', revision: 'r', createdAt: Date.now() }),
         card: async (what: string, target: any) => {
+          // A press outside a text box asks for the key window (`key`): not a card action here.
+          if (what === 'key') return void w.keyAsks++;
           w.cardCalls.push(what);
           if (what === 'select') w.cardListener?.(target);
           const pins: Record<string, string> = {
@@ -736,6 +739,22 @@ test('Pressing the text box asks for the keyboard (another app may still hold it
   await expect
     .poll(() => page.evaluate(() => (window as any).cardCalls.includes('focus')))
     .toBe(true);
+});
+
+test('Pressing elsewhere on a card asks only for the key window, never activation', async ({
+  page,
+}) => {
+  const aside = await card(page);
+  await aside.locator('.card-head h2').click();
+  // Main makes the card key if it is not (desktop/card-windows.ts `key`): no `focus` ask.
+  await expect.poll(() => page.evaluate(() => (window as any).keyAsks)).toBe(1);
+  expect(await page.evaluate(() => (window as any).cardCalls)).not.toContain('focus');
+  // A text box still asks for the keyboard as before.
+  await aside.locator('.card-composer textarea').click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).cardCalls.includes('focus')))
+    .toBe(true);
+  expect(await page.evaluate(() => (window as any).keyAsks)).toBe(1);
 });
 
 test('Position memory and pinning this card are independent native actions', async ({ page }) => {

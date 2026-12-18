@@ -146,7 +146,10 @@ export function DockCard() {
       else void api.card?.('close');
     };
     // A press on a text box asks for the keyboard: after another app was used (the card kept
-    // open, or a jump to the terminal) the caret would blink while keys go to that app.
+    // open, or a jump to the terminal) the caret would blink while keys go to that app. A press
+    // anywhere else (a chat bubble to select and copy) makes the card the key window if it is not
+    // (main checks the window itself: the page may have the focus while the window is not key),
+    // with no activation, so ⌘C reaches it while another app stays in front.
     const press = (e: PointerEvent) => {
       // The card menu's button too: it opens on a search box to type into.
       const field =
@@ -154,6 +157,7 @@ export function DockCard() {
           ? e.target.closest('input, textarea, [contenteditable], .card-menu > button')
           : null;
       if (field) void api.card?.('focus');
+      else void api.card?.('key').catch(() => {});
     };
     // The pointer on the card: a press may follow, so the desktop app keeps ready to take the keys
     // at once (it reads which Space its windows are on while the app is not active, #486). Asked
