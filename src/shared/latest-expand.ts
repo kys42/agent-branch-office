@@ -8,6 +8,9 @@
 export const LATEST_OPEN_CHARS = 1200;
 /** A newest message longer than that folds at this many characters (about 3x the usual fold). */
 export const LATEST_PREVIEW_CHARS = 900;
+/** The usual fold also stops at 12 lines; a very long newest message keeps this many. */
+export const BASE_FOLD_LINES = 12;
+export const LATEST_PREVIEW_LINES = 30;
 
 type Kinded = { id: string; kind: string };
 
@@ -27,6 +30,8 @@ export function latestMessageId(events: readonly Kinded[]): string | null {
 export interface MessageFold {
   /** Characters kept while folded. */
   limit: number;
+  /** Lines kept while folded. */
+  lines: number;
   /** Open before the person touches the toggle. */
   open: boolean;
 }
@@ -38,9 +43,13 @@ export function messageFold(opts: {
   baseLimit: number;
 }): MessageFold {
   const { latest, enabled, length, baseLimit } = opts;
-  if (!latest || !enabled) return { limit: baseLimit, open: false };
-  if (length <= LATEST_OPEN_CHARS) return { limit: baseLimit, open: true };
-  return { limit: Math.max(baseLimit, LATEST_PREVIEW_CHARS), open: false };
+  if (!latest || !enabled) return { limit: baseLimit, lines: BASE_FOLD_LINES, open: false };
+  if (length <= LATEST_OPEN_CHARS) return { limit: baseLimit, lines: BASE_FOLD_LINES, open: true };
+  return {
+    limit: Math.max(baseLimit, LATEST_PREVIEW_CHARS),
+    lines: LATEST_PREVIEW_LINES,
+    open: false,
+  };
 }
 
 /** The person's toggle (true: opened, false: folded) beats the default. */

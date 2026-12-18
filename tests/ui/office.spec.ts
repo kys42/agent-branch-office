@@ -57,6 +57,7 @@ test('Live events arrive while expanded messages and unsaved notes survive snaps
   page,
 }) => {
   const snapshot = demoSnapshot();
+  snapshot.preferences.latestOpen = false;
   await page.addInitScript((fixture) => {
     const w = window as any;
     w.fixture = fixture;
@@ -441,11 +442,12 @@ test('Conversation bubbles expand independently and artifacts are actionable lin
     )
     .toBeLessThan(4);
   const more = page.locator('.message-assistant .message-expand');
-  await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await more.click();
+  // The newest message starts open; the person's own toggle works both ways.
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await more.click();
   await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
   // The card's recent work list (newest first): each link opens outside, safely.
   const pr = page.locator(
     '.card-recent .artifact-row[href="https://github.com/example/agent-office/pull/42"]',
@@ -695,6 +697,8 @@ test('Conversation filters public phases, hides tools by default and preserves e
   page,
 }) => {
   const fixture = demoSnapshot();
+  // This test exercises folded text, so the newest message does not start open.
+  fixture.preferences.latestOpen = false;
   const s = fixture.sessions[0];
   s.events.push(
     {

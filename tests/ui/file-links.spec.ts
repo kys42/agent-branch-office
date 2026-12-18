@@ -8,6 +8,8 @@ const TEXT = `실제 평가 연결 확인 2건 모두 100점, 실행 오류 0건
 /** Coco's latest answer names a report file; `desktop` adds the app's file opener. */
 async function open(page: Page, desktop: boolean, remote = false) {
   const snapshot = demoSnapshot();
+  // These tests read the folded form of the newest message first.
+  snapshot.preferences.latestOpen = false;
   const coco = snapshot.sessions[0];
   coco.events = [
     ...coco.events,

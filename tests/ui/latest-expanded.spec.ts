@@ -5,7 +5,10 @@ import type { OfficeEvent } from '../../src/shared/types';
 
 const para = (label: string, n: number) => `${label} ${'가나다라마바사 '.repeat(n)}`.trim();
 
-async function card(page: Page, opts: { latestLen: number; latestOpen?: boolean }) {
+async function card(
+  page: Page,
+  opts: { latestLen: number; latestOpen?: boolean; latestText?: string },
+) {
   await page.setViewportSize({ width: 480, height: 900 });
   const snapshot = demoSnapshot();
   const at = Date.now();
@@ -25,7 +28,7 @@ async function card(page: Page, opts: { latestLen: number; latestOpen?: boolean 
       kind: 'assistant',
       phase: 'final',
       at: at - 2000,
-      text: para('LATEST', opts.latestLen),
+      text: opts.latestText ?? para('LATEST', opts.latestLen),
       sourceRef: 'f',
     },
   ];
@@ -125,4 +128,11 @@ test('an open newest message still follows the bottom', async ({ page }) => {
   await expect
     .poll(() => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThan(2);
+});
+
+test('a very long multiline newest message keeps more lines in its preview', async ({ page }) => {
+  const list = Array.from({ length: 80 }, (_, i) => `- 항목 ${i} 가나다라마바사`).join('\n');
+  await card(page, { latestLen: 0, latestText: list });
+  await expect(toggle(page, 'a2')).toHaveAttribute('aria-expanded', 'false');
+  expect(await msg(page, 'a2').locator('li').count()).toBeGreaterThan(12);
 });

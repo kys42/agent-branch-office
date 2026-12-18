@@ -109,7 +109,7 @@ function Message({
     length: body.length,
     baseLimit: limit,
   });
-  const folded = clipMarkdown(body, fold.limit);
+  const folded = clipMarkdown(body, fold.limit, fold.lines);
   const long = folded !== body;
   const isOpen = expandedNow(expanded, fold);
   const text = isOpen || !long ? body : folded;
