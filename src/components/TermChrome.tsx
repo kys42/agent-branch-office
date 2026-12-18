@@ -1,22 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type {
-  IBufferRange,
-  ILink,
-  ILinkProvider,
-  ITerminalOptions,
-  Terminal as XTerm,
-} from '@xterm/xterm';
+import type { ITerminalOptions, Terminal as XTerm } from '@xterm/xterm';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { WebLinksAddon } from '@xterm/addon-web-links';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isMac } from '../lib/platform';
 import { onTermFontSize, setTermFontSize, termFontSize } from '../lib/termFont';
 import { activeTermPalette, onTermTheme } from '../lib/termTheme';
-import { webLink } from '../shared/links';
-import { pathsInText, termLinkLabel, termLinkTarget } from '../shared/term-links';
+import { bindTermLinks } from './termLinks';
 import { macTermKey, nextFontSize, shellQuotePaths, termShortcut } from '../shared/term-keys';
 
 /**
@@ -81,106 +73,6 @@ const SEARCH_DECORATIONS = {
   },
 };
 
-/** A web link opens in the browser through the window's guarded `window.open` (main's handler). */
-const openWeb = (uri: string) => {
-  const link = webLink(uri);
-  if (link) window.open(link, '_blank', 'noopener,noreferrer');
-};
-
-/**
- * A link's target (#552): a web page through `openWeb`, a file through the desktop app's guarded
- * open (documents in their app — .html in the browser — anything else only shown in Finder).
- * Other schemes open nothing; in a plain browser (no desktop app) a file opens nothing either.
- */
-const openTermLink = (text: string) => {
-  const target = termLinkTarget(text);
-  if (target?.kind === 'web') openWeb(target.url);
-  else if (target?.kind === 'file') void api.openFile?.(target.path).catch(() => undefined);
-};
-
-/**
- * The openable link under the pointer and its cells, kept by every link's hover/leave so a
- * ⌘-click can claim it once the cell under the pointer is checked to still be inside it.
- */
-interface Hovered {
-  text: string;
-  range: IBufferRange;
-}
-interface LinkHover {
-  hover(event: MouseEvent, text: string, range: IBufferRange): void;
-  leave(event: MouseEvent, text: string): void;
-}
-const inRange = (range: IBufferRange, x: number, y: number) =>
-  (y > range.start.y || (y === range.start.y && x >= range.start.x)) &&
-  (y < range.end.y || (y === range.end.y && x <= range.end.x));
-
-/** The buffer cell (1-based, as link ranges count) under a mouse event, or null outside. */
-function cellAt(term: XTerm, e: MouseEvent): { x: number; y: number } | null {
-  const screen = term.element?.querySelector('.xterm-screen');
-  if (!screen || !term.cols || !term.rows) return null;
-  const box = screen.getBoundingClientRect();
-  const col = Math.floor(((e.clientX - box.left) / box.width) * term.cols);
-  const row = Math.floor(((e.clientY - box.top) / box.height) * term.rows);
-  if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
-  return { x: col + 1, y: row + 1 + term.buffer.active.viewportY };
-}
-
-/** At most this many soft-wrapped rows are read as one line when looking for a path. */
-const MAX_WRAPPED_ROWS = 32;
-
-/**
- * File paths printed on the screen (/Users/…, ~/…, file://…) as links. A path soft-wrapped onto
- * the next rows is one link; wide characters (Korean) take their two cells.
- */
-function pathLinks(term: XTerm, opens: ILink['activate'], track: LinkHover): ILinkProvider {
-  return {
-    provideLinks(y, callback) {
-      const buffer = term.buffer.active;
-      let first = y - 1;
-      while (first > 0 && y - 1 - first < MAX_WRAPPED_ROWS && buffer.getLine(first)?.isWrapped)
-        first--;
-      let text = '';
-      /** For each UTF-16 unit of `text`: its cell (0-based x, row) and the cell's width. */
-      const cells: { x: number; row: number; width: number }[] = [];
-      for (let row = first; row < first + MAX_WRAPPED_ROWS; row++) {
-        const line = buffer.getLine(row);
-        if (!line || (row > first && !line.isWrapped)) break;
-        // A wide character that did not fit the row's last cell moved to the next row and left
-        // that cell empty: padding, not a space inside the path. A real space stays.
-        const next = buffer.getLine(row + 1);
-        const padded = !!next?.isWrapped && next.getCell(0)?.getWidth() === 2;
-        for (let x = 0; x < line.length; x++) {
-          const cell = line.getCell(x);
-          const width = cell?.getWidth() ?? 1;
-          if (!cell || width === 0) continue;
-          if (padded && x === line.length - 1 && cell.getChars() === '') continue;
-          const chars = cell.getChars() || ' ';
-          text += chars;
-          for (let i = 0; i < chars.length; i++) cells.push({ x, row, width });
-        }
-      }
-      const links: ILink[] = [];
-      for (const found of pathsInText(text)) {
-        const start = cells[found.start];
-        const end = cells[found.end - 1];
-        if (!start || !end || start.row > y - 1 || end.row < y - 1) continue;
-        const range = {
-          start: { x: start.x + 1, y: start.row + 1 },
-          end: { x: end.x + end.width, y: end.row + 1 },
-        };
-        links.push({
-          text: found.text,
-          range,
-          activate: opens,
-          hover: (e, text) => track.hover(e, text, range),
-          leave: track.leave,
-        });
-      }
-      callback(links.length ? links : undefined);
-    },
-  };
-}
-
 interface Live {
   term: XTerm;
   search: SearchAddon;
@@ -213,32 +105,9 @@ export function useTermChrome(): {
     term.loadAddon(search);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
-    // ⌘-click opens a link on a Mac (as in Terminal and iTerm2), so a plain click still selects.
-    // Links: bare web addresses, OSC 8 hyperlinks (any scheme reaches termLinkTarget, which
-    // opens only web pages and files) and file paths on the screen.
-    let hovered: Hovered | null = null;
-    // Only links that open something are tracked: a ⌘-click on any other (codex://, vscode://)
-    // stays the program's. The destination shows while the pointer is on the link, so a label
-    // that says one thing and points at another is seen before the click.
-    const track: LinkHover = {
-      hover: (_e, text, range) => {
-        const target = termLinkTarget(text);
-        if (!target) return;
-        hovered = { text, range };
-        setLinkTip(termLinkLabel(target));
-      },
-      leave: (_e, text) => {
-        if (hovered?.text !== text) return;
-        hovered = null;
-        setLinkTip(null);
-      },
-    };
-    const opens = (event: MouseEvent, text: string) =>
-      event.button === 0 && (!isMac || event.metaKey) && openTermLink(text);
-    term.loadAddon(new WebLinksAddon(opens, track));
-    term.options.linkHandler = { activate: opens, allowNonHttpProtocols: true, ...track };
-    // A path opens only through the desktop app: a plain browser has nothing to open it with.
-    const paths = api.openFile ? term.registerLinkProvider(pathLinks(term, opens, track)) : null;
+    // Links (termLinks.ts): ⌘-click on a Mac (as in Terminal and iTerm2), so a plain click
+    // still selects.
+    const unlink = bindTermLinks(term, setLinkTip);
     live.current = { term, search };
     const results = search.onDidChangeResults((r) =>
       setResult({ index: r.resultIndex, count: r.resultCount }),
@@ -339,44 +208,12 @@ export function useTermChrome(): {
       term.paste(text);
       term.focus();
     };
-    // A ⌘-click on a link is the link's alone. Programs that track the mouse (Codex, vim) would
-    // otherwise get the click too: xterm reports a mousedown to them from its own listener on
-    // this element, whatever the ⌘ key. Caught first (capture) and stopped, it reaches neither
-    // xterm's mouse report and selection nor its link layer, so the release opens the link here.
-    // The hovered link must still cover the cell under the pointer (the screen may have moved
-    // since its hover).
-    const linkUnder = (e: MouseEvent) => {
-      const cell = hovered && cellAt(term, e);
-      return hovered && cell && inRange(hovered.range, cell.x, cell.y) ? hovered : null;
-    };
-    let pressed: Hovered | null = null;
-    const onLinkDown = (e: MouseEvent) => {
-      pressed = null;
-      if (!isMac || !e.metaKey || e.button !== 0) return;
-      pressed = linkUnder(e);
-      if (!pressed) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
-    const onLinkUp = (e: MouseEvent) => {
-      if (!pressed || e.button !== 0) return;
-      const link = pressed;
-      pressed = null;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (linkUnder(e)?.text === link.text) openTermLink(link.text);
-    };
-    host?.addEventListener('mousedown', onLinkDown, true);
-    host?.addEventListener('mouseup', onLinkUp, true);
     host?.addEventListener('contextmenu', onMenu);
     host?.addEventListener('dragover', onDragOver);
     host?.addEventListener('drop', onDrop);
     return () => {
       bound = false;
-      host?.removeEventListener('mousedown', onLinkDown, true);
-      host?.removeEventListener('mouseup', onLinkUp, true);
-      paths?.dispose();
-      setLinkTip(null);
+      unlink();
       host?.removeEventListener('contextmenu', onMenu);
       host?.removeEventListener('dragover', onDragOver);
       host?.removeEventListener('drop', onDrop);

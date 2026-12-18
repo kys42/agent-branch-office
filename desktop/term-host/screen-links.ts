@@ -3,131 +3,126 @@ import type { IBuffer, IBufferCell, IBufferLine, Terminal } from '@xterm/headles
 /**
  * OSC 8 hyperlinks kept through a restored screen (#552). `SerializeAddon` writes each cell's
  * text and colours but drops its hyperlink, so a link a program printed (Codex's "HTML 리포트
- * 열기") died on every reattach, window reopen or resync. The serializer is given this view
- * of the terminal instead: a cell that starts a link run on its row carries the OSC 8 opener
- * before its text, the run's last cell the closer after it. Widths and colours are the real
- * cell's, so the serializer's layout is unchanged.
+ * 열기") died on every reattach, window reopen or resync. For one serialization the serializer
+ * is given a view of the terminal whose cells carry the OSC 8 opener before the first character
+ * of each link run on a row and the closer after its last one. Runs are counted over the cells
+ * that write a character (an empty cell writes nothing, so it can carry neither), so every
+ * opener has its closer on the same row. Widths and colours are the real cell's: the layout
+ * is the serializer's own.
  *
- * The link of a cell is xterm internal state (`CellData.extended.urlId`, `_oscLinkService`):
- * without it (another xterm build) the screen is serialized as before, without links.
+ * A cell's link is xterm internal state (`CellData.extended.urlId`, `_oscLinkService`): without
+ * it (another xterm build), or with no link ever printed, the real terminal is serialized.
  */
 
 interface LinkData {
   id?: string;
   uri: string;
 }
-interface Internals {
-  _core?: { _oscLinkService?: { getLinkData(id: number): LinkData | undefined } };
+type Cell = IBufferCell & {
+  extended?: { urlId?: number };
+  hasExtendedAttrs(): number | boolean;
+};
+interface Core {
+  _oscLinkService?: {
+    getLinkData(id: number): LinkData | undefined;
+    _dataByLinkId?: Map<number, unknown>;
+  };
+  _inputHandler?: { _curAttrData?: Cell };
 }
-type RawCell = IBufferCell & { extended?: { urlId?: number }; hasExtendedAttrs(): boolean };
+/** A serializer cell: a real cell whose text carries the link sequences set as it is loaded. */
+type Decorated = Cell & { linkBefore?: string; linkAfter?: string };
 
-/** A URI that can be written back inside OSC 8 (no control characters, bounded). */
-const writable = (uri: string) => uri.length <= 4096 && !/[\x00-\x1f\x7f]/.test(uri);
-const OPEN = (link: LinkData) =>
-  `\x1b]8;${link.id && writable(link.id) && !/[;:=]/.test(link.id) ? `id=${link.id}` : ''};${link.uri}\x07`;
 const CLOSE = '\x1b]8;;\x07';
+const urlIdOf = (cell: Cell) => (cell.hasExtendedAttrs() ? (cell.extended?.urlId ?? 0) : 0);
+const coreOf = (terminal: Terminal) => (terminal as unknown as { _core?: Core })._core;
 
+/** The OSC 8 opener for a link, or '' when its URI or id can't be written back safely. */
+function opener(core: Core | undefined, id: number): string {
+  const link = id ? core?._oscLinkService?.getLinkData(id) : undefined;
+  if (!link || link.uri.length > 4096 || /[\x00-\x1f\x7f]/.test(link.uri)) return '';
+  const param = link.id && /^[\x21-\x7e]{1,256}$/.test(link.id) && !/[;:=]/.test(link.id);
+  return `\x1b]8;${param ? `id=${link.id}` : ''};${link.uri}\x07`;
+}
+
+/**
+ * The link the program left open (an OSC 8 not yet closed when the snapshot is taken): reopened
+ * after the restored screen, like its modes, so the rest of its output stays linked.
+ */
+export function openLinkSequence(terminal: Terminal): string {
+  const core = coreOf(terminal);
+  const attr = core?._inputHandler?._curAttrData;
+  return attr && typeof attr.hasExtendedAttrs === 'function' ? opener(core, urlIdOf(attr)) : '';
+}
+
+/** The terminal as the serializer should see it for one serialization (see above). */
 export function linkedTerminal(terminal: Terminal): Terminal {
-  const links = (terminal as unknown as Internals)._core?._oscLinkService;
-  if (!links) return terminal;
+  const core = coreOf(terminal);
+  const service = core?._oscLinkService;
+  if (!service || service._dataByLinkId?.size === 0) return terminal;
 
-  /** What the serializer's cells show beyond their text: set as each one is loaded. */
-  const extra = new WeakMap<object, { before: string; after: string }>();
-  const raw = new WeakMap<object, IBufferCell>();
-  const wrap = (cell: IBufferCell): IBufferCell => {
-    const view = new Proxy(cell, {
-      get(target, key) {
-        if (key === 'getChars')
-          return () => {
-            const e = extra.get(view);
-            const chars = target.getChars();
-            return e && chars ? e.before + chars + e.after : chars;
-          };
-        const value = Reflect.get(target, key, target) as unknown;
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
+  const decorated = (cell: IBufferCell): IBufferCell => {
+    const own = Object.getPrototypeOf(cell) as IBufferCell;
+    (cell as Decorated).getChars = function (this: Decorated) {
+      const chars = own.getChars.call(this);
+      return chars ? (this.linkBefore ?? '') + chars + (this.linkAfter ?? '') : chars;
+    };
+    return cell;
+  };
+
+  const linkedLine = (buffer: IBuffer, line: IBufferLine | undefined) => {
+    if (!line) return line;
+    // The cells that write a character, with their link: the runs are made of these.
+    const scratch = buffer.getNullCell() as Cell;
+    const shown: { x: number; id: number }[] = [];
+    for (let x = 0; x < line.length; x++) {
+      line.getCell(x, scratch);
+      if (scratch.getWidth() > 0 && scratch.getChars() !== '')
+        shown.push({ x, id: urlIdOf(scratch) });
+    }
+    const before = new Map<number, string>();
+    const after = new Map<number, string>();
+    shown.forEach(({ x, id }, i) => {
+      const open = opener(core, id);
+      if (!open) return;
+      if (shown[i - 1]?.id !== id) before.set(x, open);
+      if (shown[i + 1]?.id !== id) after.set(x, CLOSE);
     });
-    raw.set(view, cell);
+    const view = Object.create(line) as IBufferLine;
+    view.getCell = (x: number, cell?: IBufferCell) => {
+      const loaded = line.getCell(x, cell);
+      // Set on every load, links or not: the serializer reuses its cells across rows.
+      if (cell) {
+        (cell as Decorated).linkBefore = before.get(x);
+        (cell as Decorated).linkAfter = after.get(x);
+      }
+      return loaded;
+    };
     return view;
   };
 
-  const linkedLine = (buffer: IBuffer, line: IBufferLine): IBufferLine => {
-    /** Each cell's link (0: none), read once per line; placeholder cells take the previous. */
-    let ids: number[] | null = null;
-    const linkIds = () => {
-      if (ids) return ids;
-      const scratch = buffer.getNullCell() as RawCell;
-      ids = [];
-      for (let x = 0; x < line.length; x++) {
-        line.getCell(x, scratch);
-        ids.push(
-          scratch.getWidth() === 0
-            ? (ids[x - 1] ?? 0)
-            : scratch.hasExtendedAttrs()
-              ? (scratch.extended?.urlId ?? 0)
-              : 0,
-        );
-      }
-      return ids;
+  const linkedBuffer = (buffer: IBuffer): IBuffer => {
+    /** Each row read once per serialization (the serializer asks for a row several times). */
+    const rows = new Map<number, IBufferLine | undefined>();
+    const view = Object.create(buffer) as IBuffer;
+    view.getNullCell = () => decorated(buffer.getNullCell());
+    view.getLine = (y: number) => {
+      if (!rows.has(y)) rows.set(y, linkedLine(buffer, buffer.getLine(y)));
+      return rows.get(y);
     };
-    return new Proxy(line, {
-      get(target, key) {
-        if (key !== 'getCell') {
-          const value = Reflect.get(target, key, target) as unknown;
-          return typeof value === 'function' ? value.bind(target) : value;
-        }
-        return (x: number, cell?: IBufferCell) => {
-          const inner = cell ? raw.get(cell) : undefined;
-          const loaded = target.getCell(x, inner ?? cell);
-          if (!loaded || !cell || !inner) return loaded;
-          const row = linkIds();
-          const id = row[x] ?? 0;
-          const link = id ? links.getLinkData(id) : undefined;
-          let before = '';
-          let after = '';
-          if (link && writable(link.uri)) {
-            if ((row[x - 1] ?? 0) !== id) before = OPEN(link);
-            // The run's last cell: the next one that is not this character's placeholder.
-            if ((row[x + Math.max(1, loaded.getWidth())] ?? 0) !== id) after = CLOSE;
-          }
-          extra.set(cell, { before, after });
-          return cell;
-        };
-      },
-    });
+    return view;
   };
-
-  const linkedBuffer = (buffer: IBuffer): IBuffer =>
-    new Proxy(buffer, {
-      get(target, key) {
-        if (key === 'getNullCell') return () => wrap(target.getNullCell());
-        if (key === 'getLine')
-          return (y: number) => {
-            const line = target.getLine(y);
-            return line && linkedLine(target, line);
-          };
-        const value = Reflect.get(target, key, target) as unknown;
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
 
   const buffers = terminal.buffer;
+  const normal = linkedBuffer(buffers.normal);
+  const alternate = linkedBuffer(buffers.alternate);
   const namespace = {
     get active() {
-      return linkedBuffer(buffers.active);
+      return buffers.active.type === 'alternate' ? alternate : normal;
     },
-    get normal() {
-      return linkedBuffer(buffers.normal);
-    },
-    get alternate() {
-      return linkedBuffer(buffers.alternate);
-    },
+    normal,
+    alternate,
   };
-  return new Proxy(terminal, {
-    get(target, key) {
-      if (key === 'buffer') return namespace;
-      const value = Reflect.get(target, key, target) as unknown;
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
+  const view = Object.create(terminal) as Terminal;
+  Object.defineProperty(view, 'buffer', { value: namespace });
+  return view;
 }

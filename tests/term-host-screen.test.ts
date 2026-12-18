@@ -155,3 +155,42 @@ test('a restored screen keeps OSC 8 links, text and colours as they were (#552)'
   screen.dispose();
   restored.dispose();
 });
+
+test('a link written over half of a wide character ends where its text ends (#552)', async () => {
+  const screen = new HeadlessScreen(20, 4, 10);
+  // "한" (two cells), then one linked cell over its first half: the second half is left empty
+  // but still carries the link. "safe" must not become part of it.
+  screen.write(Buffer.from('한 safe\r\x1b]8;;https://example.com/x\x07x\x1b]8;;\x07'), 1);
+  await parsed(screen);
+  const before = screen.snapshot();
+  assert.equal(before.snapshot.split('\x1b]8;;https').length - 1, 1);
+  assert.equal(before.snapshot.split('\x1b]8;;\x07').length - 1, 1);
+  const restored = new HeadlessScreen(20, 4, 10);
+  restored.write(Buffer.from(before.snapshot), 1);
+  await parsed(restored);
+  assert.deepEqual(linksOf(restored), ['0:https://example.com/x@0-1']);
+  screen.dispose();
+  restored.dispose();
+});
+
+test('a link still open when the snapshot is taken goes on after the restore (#552)', async () => {
+  const screen = new HeadlessScreen(30, 4, 10);
+  screen.write(Buffer.from('pre \x1b]8;;file:///tmp/a.html\x07AB'), 1);
+  await parsed(screen);
+  const restore = screen.snapshot();
+  assert.match(restore.modes, /\x1b\]8;;file:\/\/\/tmp\/a\.html\x07$/);
+  const restored = new HeadlessScreen(30, 4, 10);
+  restored.write(Buffer.from(restore.snapshot + restore.modes), 1);
+  // The rest of the output arrives after the reattach, to both.
+  const rest = 'CD\x1b]8;;\x07 after';
+  screen.write(Buffer.from(rest), 2);
+  restored.write(Buffer.from(rest), 2);
+  await parsed(screen);
+  await parsed(restored);
+  assert.deepEqual(linksOf(screen), ['0:file:///tmp/a.html@4-8']);
+  assert.deepEqual(linksOf(restored), linksOf(screen));
+  // With nothing open, nothing is added to the modes.
+  assert.doesNotMatch(screen.snapshot().modes, /\x1b\]8/);
+  screen.dispose();
+  restored.dispose();
+});

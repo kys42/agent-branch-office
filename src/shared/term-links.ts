@@ -46,25 +46,27 @@ export function termLinkLabel(target: TermLinkTarget): string {
   return target.kind === 'web' ? target.url : target.path;
 }
 
-export interface TextPath {
+export interface TextLink {
   /** Index of the first character in the text. */
   start: number;
   /** Index just past the last character. */
   end: number;
-  /** The path as printed (what a click opens, after termLinkTarget). */
+  /** The link as printed (what a click opens, after termLinkTarget). */
   text: string;
 }
 
 /**
- * Absolute (/a/b), home (~/a) and file:// paths in a line of terminal text. Conservative: a
- * path starts after a space, bracket, quote or other non-word character (never inside a word,
- * a URL or "보고서/초안"), a bare /path needs two parts (so /model, 1/2 and and/or stay text),
- * and trailing sentence punctuation is left out.
+ * Web addresses and absolute (/a/b), home (~/a) and file:// paths in a line of terminal text.
+ * Conservative: a link starts after a space, bracket, quote or other non-word character (never
+ * inside a word, a URL or "보고서/초안"), a bare /path needs two parts (so /model, 1/2 and
+ * and/or stay text), and trailing sentence punctuation is left out.
  */
-const PATH_IN_TEXT =
-  /(?<![\p{L}\p{N}_.~\\/-])(?:file:\/\/[^\s"'`<>|]+|~\/[^\s"'`<>|]+|\/(?![\s/])[^\s"'`<>|/]+\/[^\s"'`<>|]*)/gu;
-const TRAILING = /[.,;:!?'"’”、。，．：；！？]+$/;
-const CLOSERS: Record<string, string> = {
+const LINK_IN_TEXT =
+  /(?<![\p{L}\p{N}_.~\\/-])(?:https?:\/\/[^\s"'`<>|]+|file:\/\/[^\s"'`<>|]+|~\/[^\s"'`<>|]+|\/(?![\s/])[^\s"'`<>|/]+\/[^\s"'`<>|]*)/giu;
+/** Longer than any link that could open (webLink 2048, fileLink 4096): left as text. */
+const MAX_LINK = 4096;
+const TRAILING = new Set('.,;:!?\'"’”、。，．：；！？');
+const OPENER_OF: Record<string, string> = {
   ')': '(',
   ']': '[',
   '}': '{',
@@ -73,28 +75,34 @@ const CLOSERS: Record<string, string> = {
   '』': '『',
 };
 
-/** Drops trailing punctuation and closing brackets the path never opened. */
-function trimPath(path: string): string {
-  let value = path;
-  for (;;) {
-    const before = value;
-    value = value.replace(TRAILING, '');
-    const last = value.at(-1);
-    if (last && CLOSERS[last]) {
-      const open = CLOSERS[last];
-      const opened = value.split(open).length - 1;
-      const closed = value.split(last).length - 1;
-      if (closed > opened) value = value.slice(0, -1);
-    }
-    if (value === before) return value;
+/**
+ * Drops trailing punctuation and closing brackets the link never opened ("(see /a/b)." →
+ * "/a/b", "/run(1)/x" stays), in one pass from the end over counts taken once.
+ */
+function trimLink(link: string): string {
+  const count = new Map<string, number>();
+  for (const ch of link) count.set(ch, (count.get(ch) ?? 0) + 1);
+  let end = link.length;
+  while (end > 0) {
+    const ch = link[end - 1]!;
+    const opener = OPENER_OF[ch];
+    if (TRAILING.has(ch)) end--;
+    else if (opener && (count.get(ch) ?? 0) > (count.get(opener) ?? 0)) {
+      count.set(ch, count.get(ch)! - 1);
+      end--;
+    } else break;
   }
+  return link.slice(0, end);
 }
 
-export function pathsInText(text: string): TextPath[] {
-  const found: TextPath[] = [];
-  for (const match of text.matchAll(PATH_IN_TEXT)) {
-    const raw = trimPath(match[0]);
-    if (!termLinkTarget(raw)) continue;
+/** The links in `text`; file paths only when `files` (a desktop app can open them). */
+export function linksInText(text: string, { files = true } = {}): TextLink[] {
+  const found: TextLink[] = [];
+  for (const match of text.matchAll(LINK_IN_TEXT)) {
+    if (match[0].length > MAX_LINK) continue;
+    const raw = trimLink(match[0]);
+    const target = termLinkTarget(raw);
+    if (!target || (target.kind === 'file' && !files)) continue;
     // A bare path still needs two parts once its punctuation is gone ("/a/." is not one).
     if (raw.startsWith('/') && !/^\/[^/]+\/./.test(raw)) continue;
     found.push({ start: match.index, end: match.index + raw.length, text: raw });

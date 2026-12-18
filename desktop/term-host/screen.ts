@@ -3,7 +3,7 @@ import headlessModule, { type Terminal } from '@xterm/headless';
 import type { Terminal as BrowserTerminal } from '@xterm/xterm';
 import unicode11Module from '@xterm/addon-unicode11';
 import { EscapeTail } from './escape-tail.js';
-import { linkedTerminal } from './screen-links.js';
+import { linkedTerminal, openLinkSequence } from './screen-links.js';
 import { ModeTracker, kittyStackSequence, modeSequences, type TerminalModes } from './modes.js';
 import type { ScreenRead, ScreenRestore } from './protocol.js';
 
@@ -56,9 +56,6 @@ export class HeadlessScreen {
       allowProposedApi: true,
       logLevel: 'off',
     });
-    // Through the link-keeping view (screen-links.ts): a restored screen keeps OSC 8 links.
-    // (Typed for the browser Terminal; it reads only the buffers, as loadAddon would pass.)
-    this.serializer.activate(linkedTerminal(this.terminal) as unknown as BrowserTerminal);
     // Same cell widths as the view (TermChrome): emoji and wide text land in the same columns
     // live and in a restored screen.
     this.terminal.loadAddon(new Unicode11Addon());
@@ -112,11 +109,11 @@ export class HeadlessScreen {
   snapshot(scrollback?: number, budgetBytes = SNAPSHOT_BUDGET_BYTES): ScreenRestore {
     const modes = this.modes();
     let lines = scrollback;
-    let snapshot = this.serializer.serialize({ scrollback: lines, excludeModes: true });
+    let snapshot = this.serialize(lines);
     // Very colourful history can encode to more than a frame holds: keep the newest part.
     while (lines !== 0 && encodedSize(snapshot, budgetBytes) > budgetBytes) {
       lines = Math.floor(Math.min(lines ?? Infinity, this.scrollbackLines) / 2);
-      snapshot = this.serializer.serialize({ scrollback: lines, excludeModes: true });
+      snapshot = this.serialize(lines);
     }
     // Even the visible screen alone is too big (a huge window, a colour per cell): send its text
     // without attributes, which is bounded by its size, rather than a frame the client refuses.
@@ -129,10 +126,21 @@ export class HeadlessScreen {
     }
     return {
       snapshot,
-      modes: modeSequences(modes),
+      // An OSC 8 link still open in the output is reopened after the screen, like the modes.
+      modes: modeSequences(modes) + openLinkSequence(this.terminal),
       cols: this.terminal.cols,
       rows: this.terminal.rows,
     };
+  }
+
+  /**
+   * The screen as ANSI through the link-keeping view (screen-links.ts), made for this one
+   * serialization: a restored screen keeps its OSC 8 links. (The addon is typed for the browser
+   * Terminal; it reads only the buffers and size, as loadAddon would give it.)
+   */
+  private serialize(scrollback: number | undefined) {
+    this.serializer.activate(linkedTerminal(this.terminal) as unknown as BrowserTerminal);
+    return this.serializer.serialize({ scrollback, excludeModes: true });
   }
 
   /**

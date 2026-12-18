@@ -230,3 +230,32 @@ test('a ⌘-click away from the last hovered link is not taken for it', async ({
   await expect.poll(async () => (await reports(page)).length).toBeGreaterThan(0);
   expect(await opened(page)).toEqual({ web: [], files: [] });
 });
+
+test('a spot the program redrew since the hover opens what it shows now, never the old link', async ({
+  page,
+}) => {
+  await setup(page);
+  await emit(page, `${TRACK}\r\n${osc8('file:///tmp/old/a.html', 'the-report')} x`);
+  const at = await cellAt(page, 'the-report', 2);
+  await page.mouse.move(at.x - 1, at.y);
+  await page.mouse.move(at.x, at.y);
+  const tip = page.locator('.term-link-tip');
+  await expect(tip).toHaveText('/tmp/old/a.html');
+  // The program redraws that row with another link; the pointer does not move.
+  await emit(page, `\r\x1b[2K${osc8('file:///tmp/new/b.html', 'new-report')} x`);
+  await expect(tip).toHaveText('/tmp/new/b.html');
+  await page.locator('.xterm-screen').evaluate((el, p) => {
+    for (const type of ['mousedown', 'mouseup'])
+      el.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          clientX: p.x,
+          clientY: p.y,
+          metaKey: true,
+          button: 0,
+        }),
+      );
+  }, at);
+  await expect.poll(() => opened(page)).toEqual({ web: [], files: ['/tmp/new/b.html'] });
+  expect(await reports(page)).toEqual([]);
+});
