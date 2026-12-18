@@ -54,8 +54,17 @@ export function openLinkSequence(terminal: Terminal): string {
   return attr && typeof attr.hasExtendedAttrs === 'function' ? opener(core, urlIdOf(attr)) : '';
 }
 
+/**
+ * Link sequences one serialization may add (each run carries its whole URI). Past this the
+ * view gives up (`LinkBudgetExceeded`) as the rows are read, before the serializer has built a
+ * large string, and the screen is serialized without links.
+ */
+export const LINK_BUDGET_BYTES = 1024 * 1024;
+export class LinkBudgetExceeded extends Error {}
+
 /** The terminal as the serializer should see it for one serialization (see above). */
-export function linkedTerminal(terminal: Terminal): Terminal {
+export function linkedTerminal(terminal: Terminal, budget = LINK_BUDGET_BYTES): Terminal {
+  let spent = 0;
   const core = coreOf(terminal);
   const service = core?._oscLinkService;
   if (!service || service._dataByLinkId?.size === 0) return terminal;
@@ -84,9 +93,13 @@ export function linkedTerminal(terminal: Terminal): Terminal {
     shown.forEach(({ x, id }, i) => {
       const open = opener(core, id);
       if (!open) return;
-      if (shown[i - 1]?.id !== id) before.set(x, open);
+      if (shown[i - 1]?.id !== id) {
+        before.set(x, open);
+        spent += open.length + CLOSE.length;
+      }
       if (shown[i + 1]?.id !== id) after.set(x, CLOSE);
     });
+    if (spent > budget) throw new LinkBudgetExceeded();
     const view = Object.create(line) as IBufferLine;
     view.getCell = (x: number, cell?: IBufferCell) => {
       const loaded = line.getCell(x, cell);

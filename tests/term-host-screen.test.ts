@@ -194,3 +194,27 @@ test('a link still open when the snapshot is taken goes on after the restore (#5
   screen.dispose();
   restored.dispose();
 });
+
+test('links whose sequences would swell the snapshot are left out, not the screen (#552)', async () => {
+  const screen = new HeadlessScreen(200, 50, 0);
+  // Every other cell its own run of a 3,000-character link: ~15 MB of sequences.
+  const uri = `https://example.com/${'a'.repeat(3000)}`;
+  let out = '';
+  for (let y = 0; y < 50; y++) {
+    for (let x = 0; x < 100; x++) out += `\x1b]8;;${uri}\x07L\x1b]8;;\x07.`;
+    if (y < 49) out += '\r\n';
+  }
+  screen.write(Buffer.from(out), 1);
+  await parsed(screen);
+  const started = performance.now();
+  const { snapshot } = screen.snapshot(0);
+  assert.ok(performance.now() - started < 2000);
+  assert.doesNotMatch(snapshot, /\x1b\]8/);
+  assert.ok(snapshot.length < 100_000, String(snapshot.length));
+  assert.match(snapshot.replace(/\x1b\[[0-9;]*m/g, ''), /L\.L\./);
+  // Serialized with its attributes (not the attribute-less last resort for oversized screens).
+  assert.match(snapshot, /\x1b\[4mL/);
+  // Nothing keeps the serializer (or the view it was given) between snapshots.
+  assert.ok(!Object.values(screen).some((v) => v?.constructor?.name === 'SerializeAddon'));
+  screen.dispose();
+});

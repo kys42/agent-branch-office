@@ -53,6 +53,8 @@ export interface TextLink {
   end: number;
   /** The link as printed (what a click opens, after termLinkTarget). */
   text: string;
+  /** Index just past the candidate before its trailing punctuation was left out. */
+  reach: number;
 }
 
 /**
@@ -105,7 +107,12 @@ export function linksInText(text: string, { files = true } = {}): TextLink[] {
     if (!target || (target.kind === 'file' && !files)) continue;
     // A bare path still needs two parts once its punctuation is gone ("/a/." is not one).
     if (raw.startsWith('/') && !/^\/[^/]+\/./.test(raw)) continue;
-    found.push({ start: match.index, end: match.index + raw.length, text: raw });
+    found.push({
+      start: match.index,
+      end: match.index + raw.length,
+      text: raw,
+      reach: match.index + match[0].length,
+    });
   }
   return found;
 }

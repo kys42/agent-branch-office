@@ -25,13 +25,15 @@ function openTermLink(text: string) {
   else if (target?.kind === 'file') void api.openFile?.(target.path).catch(() => undefined);
 }
 
-/** At most this many soft-wrapped rows are read as one line. */
-const MAX_WRAPPED_ROWS = 32;
+/** Soft-wrapped rows read on each side of the asked row (a longer line is read in part). */
+const WRAP_SPAN = 16;
 
 /**
  * The text links of the line (soft-wrapped rows joined) that row `y` (1-based buffer row) is
- * part of, with their cells. Wide characters take their two cells; the empty last cell a wide
- * character left when it moved on to the next row is padding, not a space.
+ * part of, with their cells: up to WRAP_SPAN rows on each side of it, and a link cut by where
+ * the reading stopped is left out rather than given in part. Wide characters take their two
+ * cells; the empty last cell a wide character left when it moved on to the next row is
+ * padding, not a space.
  */
 function lineLinks(
   term: XTerm,
@@ -40,13 +42,18 @@ function lineLinks(
 ): { text: string; range: IBufferRange }[] {
   const buffer = term.buffer.active;
   let first = y - 1;
-  while (first > 0 && y - 1 - first < MAX_WRAPPED_ROWS && buffer.getLine(first)?.isWrapped) first--;
+  while (first > 0 && y - 1 - first < WRAP_SPAN && buffer.getLine(first)?.isWrapped) first--;
+  let last = y - 1;
+  while (last - (y - 1) < WRAP_SPAN && buffer.getLine(last + 1)?.isWrapped) last++;
+  /** Whether the line goes on above / below what is read. */
+  const cutAbove = !!buffer.getLine(first)?.isWrapped;
+  const cutBelow = !!buffer.getLine(last + 1)?.isWrapped;
   let text = '';
   /** For each UTF-16 unit of `text`: its cell (0-based x, row) and the cell's width. */
   const cells: { x: number; row: number; width: number }[] = [];
-  for (let row = first; row < first + MAX_WRAPPED_ROWS; row++) {
+  for (let row = first; row <= last; row++) {
     const line = buffer.getLine(row);
-    if (!line || (row > first && !line.isWrapped)) break;
+    if (!line) break;
     const next = buffer.getLine(row + 1);
     const padded = !!next?.isWrapped && next.getCell(0)?.getWidth() === 2;
     for (let x = 0; x < line.length; x++) {
@@ -60,6 +67,7 @@ function lineLinks(
     }
   }
   return linksInText(text, { files }).flatMap((found) => {
+    if ((cutAbove && found.start === 0) || (cutBelow && found.reach === text.length)) return [];
     const start = cells[found.start];
     const end = cells[found.end - 1];
     if (!start || !end) return [];
@@ -126,8 +134,9 @@ function linkAt(term: XTerm, x: number, y: number, files: boolean): string | nul
 export function bindTermLinks(term: XTerm, onTip: (tip: string | null) => void): () => void {
   // A path opens only through the desktop app: a plain browser has nothing to open it with.
   const files = !!api.openFile;
-  const opens = (event: MouseEvent, text: string) =>
-    event.button === 0 && (!isMac || event.metaKey) && openTermLink(text);
+  // xterm's own activation opens nothing: its cached link may be one the program has redrawn
+  // since. Every link opens from the checked click below, on every system.
+  const inert = () => {};
   let tip: string | null = null;
   const hover = (_e: MouseEvent, text: string) => {
     const target = termLinkTarget(text);
@@ -139,25 +148,26 @@ export function bindTermLinks(term: XTerm, onTip: (tip: string | null) => void):
     tip = null;
     onTip(null);
   };
-  term.options.linkHandler = { activate: opens, hover, leave, allowNonHttpProtocols: true };
+  term.options.linkHandler = { activate: inert, hover, leave, allowNonHttpProtocols: true };
   const provider = term.registerLinkProvider({
     provideLinks(y, callback) {
       const links: ILink[] = lineLinks(term, y, files)
         .filter(({ range }) => range.start.y <= y && range.end.y >= y)
-        .map(({ text, range }) => ({ text, range, activate: opens, hover, leave }));
+        .map(({ text, range }) => ({ text, range, activate: inert, hover, leave }));
       callback(links.length ? links : undefined);
     },
   });
 
-  // A ⌘-click on a link is the link's alone. Programs that track the mouse (Codex, vim) would
-  // otherwise get the click too: xterm reports a mousedown to them from its own listener on
-  // term.element, whatever the ⌘ key. Caught first (capture) and stopped, it reaches neither
-  // xterm's mouse report and selection nor its link layer, and the release opens the link here.
-  // The link is read again from the buffer at the click, and claimed only when it is still the
-  // openable link whose destination the hover showed: a program may have redrawn that spot
-  // since, and a codex:// link (never shown) keeps its click for the program.
+  // The one place a link opens. A link click (⌘-click on a Mac, a plain click elsewhere) is the
+  // link's alone: programs that track the mouse (Codex, vim) would otherwise get it too, as
+  // xterm reports a mousedown to them from its own listener on term.element whatever the ⌘ key.
+  // Caught first (capture) and stopped, it reaches neither xterm's mouse report and selection
+  // nor its link layer, and the release opens the link here. The link is read again from the
+  // buffer at the click, and claimed only when it is still the openable link whose destination
+  // the hover showed: a program may have redrawn that spot since, and a codex:// link (never
+  // shown) keeps its click for the program.
   const claim = (e: MouseEvent) => {
-    if (!isMac || !e.metaKey || e.button !== 0 || !tip) return null;
+    if ((isMac && !e.metaKey) || e.button !== 0 || !tip) return null;
     const cell = cellAt(term, e);
     const link = cell && linkAt(term, cell.x, cell.y, files);
     return link === tip ? link : null;

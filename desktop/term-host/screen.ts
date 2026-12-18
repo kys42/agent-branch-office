@@ -3,7 +3,7 @@ import headlessModule, { type Terminal } from '@xterm/headless';
 import type { Terminal as BrowserTerminal } from '@xterm/xterm';
 import unicode11Module from '@xterm/addon-unicode11';
 import { EscapeTail } from './escape-tail.js';
-import { linkedTerminal, openLinkSequence } from './screen-links.js';
+import { LinkBudgetExceeded, linkedTerminal, openLinkSequence } from './screen-links.js';
 import { ModeTracker, kittyStackSequence, modeSequences, type TerminalModes } from './modes.js';
 import type { ScreenRead, ScreenRestore } from './protocol.js';
 
@@ -35,7 +35,6 @@ const { Unicode11Addon } = unicode11Module;
 /** One session's headless terminal: what the program has drawn, and in which input modes. */
 export class HeadlessScreen {
   private readonly terminal: Terminal;
-  private readonly serializer = new SerializeAddon();
   private readonly modeTracker: ModeTracker;
   private readonly tail = new EscapeTail();
   private pendingBytes = 0;
@@ -134,13 +133,24 @@ export class HeadlessScreen {
   }
 
   /**
-   * The screen as ANSI through the link-keeping view (screen-links.ts), made for this one
-   * serialization: a restored screen keeps its OSC 8 links. (The addon is typed for the browser
-   * Terminal; it reads only the buffers and size, as loadAddon would give it.)
+   * The screen as ANSI through the link-keeping view (screen-links.ts): a restored screen keeps
+   * its OSC 8 links, unless their sequences would pass the view's budget (then without links).
+   * The addon is made for this one serialization, so nothing holds on to the view. (It is typed
+   * for the browser Terminal; it reads only the buffers and size, as loadAddon would give it.)
    */
   private serialize(scrollback: number | undefined) {
-    this.serializer.activate(linkedTerminal(this.terminal) as unknown as BrowserTerminal);
-    return this.serializer.serialize({ scrollback, excludeModes: true });
+    const options = { scrollback, excludeModes: true };
+    const run = (terminal: Terminal) => {
+      const addon = new SerializeAddon();
+      addon.activate(terminal as unknown as BrowserTerminal);
+      return addon.serialize(options);
+    };
+    try {
+      return run(linkedTerminal(this.terminal));
+    } catch (e) {
+      if (!(e instanceof LinkBudgetExceeded)) throw e;
+      return run(this.terminal);
+    }
   }
 
   /**

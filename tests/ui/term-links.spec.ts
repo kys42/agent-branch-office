@@ -259,3 +259,74 @@ test('a spot the program redrew since the hover opens what it shows now, never t
   await expect.poll(() => opened(page)).toEqual({ web: [], files: ['/tmp/new/b.html'] });
   expect(await reports(page)).toEqual([]);
 });
+
+test('a click between a redraw and its render opens nothing (xterm’s cached link never opens)', async ({
+  page,
+}) => {
+  await setup(page);
+  await emit(page, `${TRACK}\r\n${osc8('file:///tmp/old/a.html', 'the-report')} x`);
+  const at = await cellAt(page, 'the-report', 2);
+  await page.mouse.move(at.x - 1, at.y);
+  await page.mouse.move(at.x, at.y);
+  await expect(page.locator('.term-link-tip')).toHaveText('/tmp/old/a.html');
+  // The redraw is parsed (the buffer has the new link) but not drawn yet: xterm's link layer
+  // still holds the old one under the pointer when the ⌘-click comes.
+  await page.locator('.xterm-screen').evaluate(async (el, p) => {
+    (window as any).emit(`\r\x1b[2K\x1b]8;;file:///tmp/new/b.html\x07the-report\x1b]8;;\x07 x`);
+    await new Promise((r) => setTimeout(r, 0));
+    for (const type of ['mousedown', 'mouseup'])
+      el.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          clientX: p.x,
+          clientY: p.y,
+          metaKey: true,
+          button: 0,
+        }),
+      );
+  }, at);
+  await expect.poll(async () => (await reports(page)).length).toBeGreaterThan(0);
+  expect(await opened(page)).toEqual({ web: [], files: [] });
+});
+
+test('a path at the end of a very long wrapped line is found; one longer than the reading is not', async ({
+  page,
+}) => {
+  await setup(page);
+  const cols = await columns(page);
+  await emit(page, `\r\n${'x'.repeat(cols * 40)} /tmp/long/end.html`);
+  const at = await cellAt(page, '/tmp/long/end.html', 3);
+  await metaClick(page, at);
+  await expect.poll(() => opened(page)).toEqual({ web: [], files: ['/tmp/long/end.html'] });
+
+  // A 40-row path: five rows above its end, the reading stops before its start.
+  await emit(page, `\r\n/tmp/${'a'.repeat(cols * 40)}.html\r\n`);
+  const rows = page.locator('.xterm-rows > div');
+  await expect.poll(() => page.locator('.xterm-rows').innerText()).toContain('aaa.html');
+  const texts = await rows.allInnerTexts();
+  const end = texts.findLastIndex((t) => t.includes('aaa.html'));
+  const box = (await rows.nth(end - 5).boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.move(box.x + 30, box.y + box.height / 2);
+  await page.waitForTimeout(200);
+  await expect(page.locator('.term-link-tip')).toHaveCount(0);
+});
+
+test.describe('elsewhere than a Mac', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+  });
+  test('a plain click opens a link once, through the same checked path', async ({ page }) => {
+    await setup(page);
+    await emit(page, `${TRACK}\r\n${osc8('https://example.com/r', 'web-report')} x`);
+    const at = await cellAt(page, 'web-report', 2);
+    await page.mouse.move(at.x - 1, at.y);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => opened(page)).toEqual({ web: ['https://example.com/r'], files: [] });
+    await page.waitForTimeout(200);
+    expect((await opened(page)).web).toHaveLength(1);
+    expect(await reports(page)).toEqual([]);
+  });
+});
