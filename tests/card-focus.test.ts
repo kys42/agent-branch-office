@@ -456,6 +456,9 @@ test('edit shortcuts run on the page only on macOS with the app not active', () 
   // Dvorak: the physical C key types J, so ⌘J stays ⌘J; ⌘C is the key typing C.
   assert.equal(cardEditCommand(key('j', { code: 'KeyC' }), away), null);
   assert.equal(cardEditCommand(key('c', { code: 'KeyI' }), away), 'copy');
+  assert.equal(cardEditCommand(key(';', { code: 'KeyZ' }), away), null);
+  // A named key on a letter's place (no text) is never taken for the letter.
+  assert.equal(cardEditCommand(key('Unidentified', { code: 'KeyC' }), away), null);
 });
 
 test('the focus log line carries whether the card was key right after it asked', () => {

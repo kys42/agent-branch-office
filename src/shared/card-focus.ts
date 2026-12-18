@@ -432,12 +432,13 @@ export function cardEditCommand(
   if (app.platform !== 'darwin' || app.active === true) return null;
   if (input.type !== 'keyDown' || input.isComposing) return null;
   if (!input.meta || input.control || input.alt) return null;
-  // A Latin letter is what it types (a Dvorak ⌘J stays ⌘J); any other (a Korean 2-set ⌘ㅊ) is
-  // taken by its physical key.
+  // A key typing ASCII is what it types (a Dvorak ⌘J stays ⌘J, its ⌘; on the Z key is no undo);
+  // one typing another script (a Korean 2-set ⌘ㅊ) is taken by its physical key.
   const key = input.key.toLowerCase();
-  const latin = /^[a-z]$/.test(key);
+  const ascii = /^[\x20-\x7e]$/.test(key);
+  const script = key.length === 1 && !ascii;
   const is = (letter: string) =>
-    latin ? key === letter : input.code === `Key${letter.toUpperCase()}`;
+    ascii ? key === letter : script && input.code === `Key${letter.toUpperCase()}`;
   if (is('z')) return input.shift ? 'redo' : 'undo';
   if (input.shift) return null;
   if (is('c')) return 'copy';

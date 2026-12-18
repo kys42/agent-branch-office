@@ -495,7 +495,8 @@ export class CardWindows {
   key(sender: WebContents) {
     const e = this.require(sender);
     if (quiet || e.window.isDestroyed() || e.window.isFocused()) return;
-    this.cancelHide(e);
+    // A preview's pending dismissal stays: it checks the focus when it fires, so a card made key
+    // stays, and one AppKit refused (no blur to come) still goes.
     const keyVia = this.makeKey(e);
     writeCardFocusLog(
       cardFocusLine('tap', Date.now(), null, {

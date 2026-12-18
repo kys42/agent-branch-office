@@ -542,7 +542,28 @@ try {
         .toBe(false);
       // Not key to begin with: the press has to make it key.
       await bw.evaluate((w) => w.blur());
-      const keyBefore = await bw.evaluate((w) => w.isFocused());
+      await expect
+        .poll(() => bw.evaluate((w) => w.isFocused()), { message: 'the card starts not key' })
+        .toBe(false);
+      const pressLines = async () => {
+        if (!(await app.evaluate(({ app }) => app.isPackaged))) return null;
+        const dir = await app.evaluate(({ app }) => app.getPath('logs'));
+        const text = await readFile(path.join(dir, 'card-focus.log'), 'utf8').catch(() => '');
+        const id = await bw.evaluate((w) => w.id);
+        return text
+          .trim()
+          .split('\n')
+          .map((l) => {
+            try {
+              return JSON.parse(l);
+            } catch {
+              return null;
+            }
+          })
+          .filter((l) => l?.event === 'press' && l.window === id);
+      };
+      // Earlier presses of this card are logged already: only a line after them is this press's.
+      const before = (await pressLines())?.length ?? 0;
       await app.evaluate(() => (globalThis.cardAppFocusCalls = 0));
       await b.evaluate(() => window.office.card('focus'));
       await expect
@@ -556,30 +577,13 @@ try {
         'the press keyed the card without activating the app',
       );
       assert.equal(await appFocusCalls(), 0, 'activation stays refused');
-      const logged = async () => {
-        if (!(await app.evaluate(({ app }) => app.isPackaged))) return 'unpackaged';
-        const dir = await app.evaluate(({ app }) => app.getPath('logs'));
-        const text = await readFile(path.join(dir, 'card-focus.log'), 'utf8').catch(() => '');
-        const id = await bw.evaluate((w) => w.id);
-        return (
-          text
-            .trim()
-            .split('\n')
-            .map((l) => {
-              try {
-                return JSON.parse(l);
-              } catch {
-                return null;
-              }
-            })
-            .filter((l) => l?.event === 'press' && l.window === id)
-            .at(-1) ?? null
-        );
-      };
-      await expect.poll(async () => (await logged()) !== null).toBe(true);
-      const press = await logged();
-      console.log('card key press (app not active):', JSON.stringify({ keyBefore, press }));
-      if (press !== 'unpackaged') {
+      const lines = await pressLines();
+      if (lines) {
+        await expect
+          .poll(async () => (await pressLines()).length, { message: 'the press is logged' })
+          .toBeGreaterThan(before);
+        const press = (await pressLines()).at(-1);
+        console.log('card key press (app not active):', JSON.stringify(press));
         assert.equal(press.key, true, `the press line says key:true: ${JSON.stringify(press)}`);
         assert.equal(press.appActive, false, 'logged with the app not active');
       }
