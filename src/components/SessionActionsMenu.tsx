@@ -31,6 +31,7 @@ import { menuItems } from './CardMenu';
 import {
   filterSessionActions,
   firstRunnable,
+  menuSearches,
   shownGroups,
   type SessionAction,
   type SessionActionId,
@@ -69,10 +70,11 @@ const ICONS: Partial<Record<SessionActionId, LucideIcon>> = {
 };
 
 /**
- * The card menu's body (#card-session-actions): a search, then every action the session has
- * (`sessionActions`), grouped. Typing filters; ↓ goes into the list, ↑ from its first item back
- * to the search; Enter in the search runs the first match that can run. An action that is off
- * says why under its name.
+ * The card menu's body (#card-session-actions): the actions it is given — the session's actions
+ * the card does not already show by itself (`cardMenuActions`) — grouped, under a search when
+ * they are many (`menuSearches`). Typing filters; ↓ goes into the list, ↑ from its first item back to the
+ * search; Enter in the search runs the first match that can run. An action that is off says why
+ * under its name.
  */
 export function SessionActionsMenu({
   actions,
@@ -88,7 +90,8 @@ export function SessionActionsMenu({
   const [query, setQuery] = useState('');
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const shown = filterSessionActions(t, actions, query);
+  const searches = menuSearches(actions);
+  const shown = searches ? filterSessionActions(t, actions, query) : actions;
   const run = (action: SessionAction) => {
     if (action.off) return;
     close();
@@ -114,6 +117,11 @@ export function SessionActionsMenu({
   };
   const inList = (e: KeyboardEvent<HTMLDivElement>) => {
     const items = menuItems(list.current);
+    if (!search.current) {
+      // No search: the office's own shortcuts (j/k, /) still never take the menu's keys.
+      if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) e.stopPropagation();
+      return;
+    }
     if (e.key === 'ArrowUp' && document.activeElement === items[0]) {
       e.preventDefault();
       e.stopPropagation();
@@ -129,21 +137,23 @@ export function SessionActionsMenu({
   };
   return (
     <>
-      <label className="card-menu-search">
-        <Search size={13} aria-hidden />
-        <input
-          ref={search}
-          data-menu-start
-          type="search"
-          value={query}
-          placeholder={a.search}
-          aria-label={a.searchLabel}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={fromSearch}
-        />
-      </label>
+      {searches && (
+        <label className="card-menu-search">
+          <Search size={13} aria-hidden />
+          <input
+            ref={search}
+            data-menu-start
+            type="search"
+            value={query}
+            placeholder={a.search}
+            aria-label={a.searchLabel}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={fromSearch}
+          />
+        </label>
+      )}
       <div className="card-menu-scroll" ref={list} onKeyDown={inList}>
         {shownGroups(shown).map((group) => {
           const items = shown.filter((x) => x.group === group);

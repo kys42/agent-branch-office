@@ -31,19 +31,22 @@ export function CardShellButton({
   privacy,
   demo,
   notify,
+  off,
 }: {
   session: Session;
   privacy: boolean;
   demo: boolean;
   notify?: (message: string) => void;
+  /** Why it cannot open now: the card's shared action's `off`. */
+  off?: string;
 }) {
   const { t } = useI18n();
   if (!canOpenMiniShell() || demo || !canOpenShell(session)) return null;
   return (
     <button
       className="card-action"
-      disabled={privacy}
-      title={privacy ? t.shell.openHidden : t.shell.openIn(session.cwd!)}
+      disabled={privacy || !!off}
+      title={off ?? (privacy ? t.shell.openHidden : t.shell.openIn(session.cwd!))}
       onClick={() => open({ id: session.id, cwd: session.cwd! }, notify)}
     >
       <SquareTerminal size={13} />
