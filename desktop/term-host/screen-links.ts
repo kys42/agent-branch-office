@@ -64,7 +64,16 @@ export class LinkBudgetExceeded extends Error {}
 
 /** The terminal as the serializer should see it for one serialization (see above). */
 export function linkedTerminal(terminal: Terminal, budget = LINK_BUDGET_BYTES): Terminal {
+  /** Bytes of link sequences this serialization adds, as encoded (UTF-8, like the frame). */
   let spent = 0;
+  /** Each link's opener and the bytes a run of it adds, made once per serialization. */
+  const openers = new Map<number, { open: string; bytes: number }>();
+  const openerOf = (id: number) => {
+    const open = opener(core, id);
+    const link = { open, bytes: open ? Buffer.byteLength(open) + CLOSE.length : 0 };
+    openers.set(id, link);
+    return link;
+  };
   const core = coreOf(terminal);
   const service = core?._oscLinkService;
   if (!service || service._dataByLinkId?.size === 0) return terminal;
@@ -91,11 +100,12 @@ export function linkedTerminal(terminal: Terminal, budget = LINK_BUDGET_BYTES): 
     const before = new Map<number, string>();
     const after = new Map<number, string>();
     shown.forEach(({ x, id }, i) => {
-      const open = opener(core, id);
-      if (!open) return;
+      if (!id) return;
+      const link = openers.get(id) ?? openerOf(id);
+      if (!link.open) return;
       if (shown[i - 1]?.id !== id) {
-        before.set(x, open);
-        spent += open.length + CLOSE.length;
+        before.set(x, link.open);
+        spent += link.bytes;
       }
       if (shown[i + 1]?.id !== id) after.set(x, CLOSE);
     });

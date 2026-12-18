@@ -312,6 +312,19 @@ test('a path at the end of a very long wrapped line is found; one longer than th
   await expect(page.locator('.term-link-tip')).toHaveCount(0);
 });
 
+test('a one-cell OSC 8 link at a row’s end (no hover from xterm) still opens', async ({ page }) => {
+  await setup(page);
+  const cols = await columns(page);
+  const label = 'last-cell-row';
+  await emit(
+    page,
+    `${TRACK}\r\n${label}${' '.repeat(cols - label.length - 1)}${osc8('https://example.com/end', 'E')}`,
+  );
+  await metaClick(page, await cellAt(page, label, cols - 1));
+  await expect.poll(() => opened(page)).toEqual({ web: ['https://example.com/end'], files: [] });
+  expect(await reports(page)).toEqual([]);
+});
+
 test.describe('elsewhere than a Mac', () => {
   test.use({
     userAgent:
@@ -328,5 +341,18 @@ test.describe('elsewhere than a Mac', () => {
     await page.waitForTimeout(200);
     expect((await opened(page)).web).toHaveLength(1);
     expect(await reports(page)).toEqual([]);
+  });
+
+  test('Shift-click on a link selects, as xterm forces it, and opens nothing', async ({ page }) => {
+    await setup(page);
+    await emit(page, `\r\n${osc8('https://example.com/r', 'web-report')} x`);
+    const at = await cellAt(page, 'web-report', 2);
+    await page.mouse.move(at.x - 1, at.y);
+    await page.mouse.move(at.x, at.y);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.up('Shift');
+    await page.waitForTimeout(200);
+    expect(await opened(page)).toEqual({ web: [], files: [] });
   });
 });

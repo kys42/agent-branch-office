@@ -43,18 +43,21 @@ function lineLinks(
   const buffer = term.buffer.active;
   let first = y - 1;
   while (first > 0 && y - 1 - first < WRAP_SPAN && buffer.getLine(first)?.isWrapped) first--;
+  // Rows past the end are asked for by index only up to `buffer.length`: xterm keeps them in a
+  // ring, and one index too far is the oldest row.
+  const below = (row: number) => (row + 1 < buffer.length ? buffer.getLine(row + 1) : undefined);
   let last = y - 1;
-  while (last - (y - 1) < WRAP_SPAN && buffer.getLine(last + 1)?.isWrapped) last++;
+  while (last - (y - 1) < WRAP_SPAN && below(last)?.isWrapped) last++;
   /** Whether the line goes on above / below what is read. */
   const cutAbove = !!buffer.getLine(first)?.isWrapped;
-  const cutBelow = !!buffer.getLine(last + 1)?.isWrapped;
+  const cutBelow = !!below(last)?.isWrapped;
   let text = '';
   /** For each UTF-16 unit of `text`: its cell (0-based x, row) and the cell's width. */
   const cells: { x: number; row: number; width: number }[] = [];
   for (let row = first; row <= last; row++) {
     const line = buffer.getLine(row);
     if (!line) break;
-    const next = buffer.getLine(row + 1);
+    const next = below(row);
     const padded = !!next?.isWrapped && next.getCell(0)?.getWidth() === 2;
     for (let x = 0; x < line.length; x++) {
       const cell = line.getCell(x);
@@ -119,11 +122,20 @@ type LinkCell = { hasExtendedAttrs?(): number | boolean; extended?: { urlId?: nu
  * a cell is xterm internal state; without it only text links are found.
  */
 function linkAt(term: XTerm, x: number, y: number, files: boolean): string | null {
+  return (
+    oscAt(term, x, y) ??
+    lineLinks(term, y, files).find((link) => inRange(link.range, x, y))?.text ??
+    null
+  );
+}
+
+/** The OSC 8 target of the cell at (x, y), 1-based, or null. */
+function oscAt(term: XTerm, x: number, y: number): string | null {
   const cell = term.buffer.active.getLine(y - 1)?.getCell(x - 1) as LinkCell | undefined;
   const id = cell?.hasExtendedAttrs?.() ? (cell.extended?.urlId ?? 0) : 0;
-  const osc = id ? (term as unknown as OscInternals)._core?._oscLinkService?.getLinkData(id) : null;
-  if (osc) return osc.uri;
-  return lineLinks(term, y, files).find((link) => inRange(link.range, x, y))?.text ?? null;
+  return id
+    ? ((term as unknown as OscInternals)._core?._oscLinkService?.getLinkData(id)?.uri ?? null)
+    : null;
 }
 
 /**
@@ -166,11 +178,20 @@ export function bindTermLinks(term: XTerm, onTip: (tip: string | null) => void):
   // buffer at the click, and claimed only when it is still the openable link whose destination
   // the hover showed: a program may have redrawn that spot since, and a codex:// link (never
   // shown) keeps its click for the program.
+  // A click xterm takes as a forced selection (Option-click on a Mac, Shift elsewhere) selects
+  // text, on a link too. xterm gives a one-cell OSC 8 link at a row's end no hover: with none
+  // shown, the cell's own OSC 8 target is read instead.
+  const forcesSelection = (e: MouseEvent) =>
+    isMac ? e.altKey && !!term.options.macOptionClickForcesSelection : e.shiftKey;
   const claim = (e: MouseEvent) => {
-    if ((isMac && !e.metaKey) || e.button !== 0 || !tip) return null;
+    if ((isMac && !e.metaKey) || e.button !== 0 || forcesSelection(e)) return null;
     const cell = cellAt(term, e);
-    const link = cell && linkAt(term, cell.x, cell.y, files);
-    return link === tip ? link : null;
+    if (!cell) return null;
+    if (!tip) {
+      const osc = oscAt(term, cell.x, cell.y);
+      return osc && termLinkTarget(osc) ? osc : null;
+    }
+    return linkAt(term, cell.x, cell.y, files) === tip ? tip : null;
   };
   let pressed: string | null = null;
   const onDown = (e: MouseEvent) => {

@@ -4,6 +4,11 @@ import { HeadlessScreen } from '../desktop/term-host/screen';
 import { fakeTermHost } from '../desktop/term-host/fakes';
 import { TermHostError } from '../desktop/term-host/client';
 import { TERM_HOST_PROTOCOL } from '../desktop/term-host/protocol';
+import { LinkBudgetExceeded, linkedTerminal } from '../desktop/term-host/screen-links';
+import serializeModule from '@xterm/addon-serialize';
+import type { Terminal } from '@xterm/headless';
+
+const { SerializeAddon } = serializeModule;
 
 /** The `screen` request (#401): what the app's composer reads of a built-in terminal. */
 
@@ -216,5 +221,22 @@ test('links whose sequences would swell the snapshot are left out, not the scree
   assert.match(snapshot, /\x1b\[4mL/);
   // Nothing keeps the serializer (or the view it was given) between snapshots.
   assert.ok(!Object.values(screen).some((v) => v?.constructor?.name === 'SerializeAddon'));
+  screen.dispose();
+});
+
+test('the link budget counts encoded bytes, not UTF-16 units (#552)', async () => {
+  const screen = new HeadlessScreen(20, 2, 0);
+  // ~340 UTF-16 units, ~940 bytes once encoded.
+  const uri = `https://example.com/${'한'.repeat(300)}`;
+  screen.write(Buffer.from(`\x1b]8;;${uri}\x07L\x1b]8;;\x07`), 1);
+  await parsed(screen);
+  const terminal = (screen as unknown as { terminal: Terminal }).terminal;
+  const serialize = (budget: number) => {
+    const addon = new SerializeAddon();
+    addon.activate(linkedTerminal(terminal, budget) as never);
+    return addon.serialize({ scrollback: 0, excludeModes: true });
+  };
+  assert.match(serialize(2000), /\x1b\]8;;https/);
+  assert.throws(() => serialize(600), LinkBudgetExceeded);
   screen.dispose();
 });
