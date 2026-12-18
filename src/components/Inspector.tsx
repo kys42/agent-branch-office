@@ -89,6 +89,7 @@ import { nowState } from '../shared/now-state';
 import { CardMenu } from './CardMenu';
 import { SessionActionsMenu } from './SessionActionsMenu';
 import {
+  cardAction,
   cardTabs,
   remoteWakes,
   resumeKind,
@@ -98,7 +99,6 @@ import {
   type SessionActionId,
 } from '../shared/session-actions';
 import { useBriefPanel } from '../lib/useBriefPanel';
-import { forksConversation } from '../shared/antigravity';
 import { canOpenMiniShell, openMiniShell } from '../lib/miniShell';
 import { canOpenShell } from '../shared/mini-shell';
 import { briefSettings } from '../shared/brief';
@@ -1093,6 +1093,8 @@ export function Inspector({
     target: locatable ? live : undefined,
     resume: howResume,
     tab,
+    // The big office's card has handing over and the pin in its header; the card window not.
+    surface: { head: !movable },
     offers: {
       jump: !!api.jump,
       launch: canLaunch,
@@ -1116,6 +1118,9 @@ export function Inspector({
     },
   });
   const resumeOff = actions.find((x) => x.id === 'resume')?.off;
+  /** What the card draws by itself, as the shared list has it (its menu lists the rest). */
+  const drawn = (id: SessionActionId) => cardAction(actions, id);
+  const handoffDrawn = drawn('handoff');
   /** The built-in terminal's session this run's agent is in, ended after main asks. */
   const endTerminal = async () => {
     const terminals = api.builtinTerminals;
@@ -1347,29 +1352,29 @@ export function Inspector({
             </span>
           </div>
           <div className="card-head-tools">
-            {!movable && !s.remote && (
-              <>
-                <button
-                  className="icon-btn"
-                  aria-label={busy ? t.inspector.gathering : t.inspector.packHandoff}
-                  data-tip={t.inspector.packHandoff}
-                  disabled={busy || privacy}
-                  onClick={handoff}
-                >
-                  <PackageOpen size={15} />
-                </button>
-                <button
-                  className={`icon-btn ${colleague.pinned ? 'gold' : ''}`}
-                  aria-label={colleague.pinned ? t.inspector.unpin : t.inspector.pin}
-                  aria-pressed={colleague.pinned}
-                  data-tip={colleague.pinned ? t.inspector.unpin : t.inspector.pinTitle}
-                  onClick={() => onPin(colleague)}
-                >
-                  <Pin size={15} />
-                </button>
-              </>
+            {handoffDrawn && (
+              <button
+                className="icon-btn"
+                aria-label={busy ? t.inspector.gathering : t.inspector.packHandoff}
+                data-tip={t.inspector.packHandoff}
+                disabled={!!handoffDrawn.off}
+                onClick={handoff}
+              >
+                <PackageOpen size={15} />
+              </button>
             )}
-            {onPositionRemember && !cardOwnWindow(cardPin) && (
+            {drawn('pin') && (
+              <button
+                className={`icon-btn ${colleague.pinned ? 'gold' : ''}`}
+                aria-label={colleague.pinned ? t.inspector.unpin : t.inspector.pin}
+                aria-pressed={colleague.pinned}
+                data-tip={colleague.pinned ? t.inspector.unpin : t.inspector.pinTitle}
+                onClick={() => onPin(colleague)}
+              >
+                <Pin size={15} />
+              </button>
+            )}
+            {onPositionRemember && drawn('card-position') && (
               <button
                 className={`icon-btn ${positionRemembered ? 'is-on' : ''}`}
                 aria-label={t.inspector.card.rememberPosition}
@@ -1383,7 +1388,7 @@ export function Inspector({
                 <MapPin size={15} />
               </button>
             )}
-            {onCardPin && !cardOwnWindow(cardPin) && (
+            {drawn('card-pin') && (
               <button
                 className={`icon-btn card-pin ${cardPin !== 'off' ? 'is-on' : ''} ${cardPin === 'top' ? 'is-top' : ''}`}
                 aria-label={t.inspector.card.pinLabel(
@@ -1401,7 +1406,7 @@ export function Inspector({
                 <CardPinIcon pin={cardPin} />
               </button>
             )}
-            {onCardPin && (
+            {drawn('card-window') && (
               <button
                 className={`icon-btn card-own-window ${cardOwnWindow(cardPin) ? 'is-on' : ''}`}
                 aria-label={t.inspector.card.windowLabel(
@@ -1418,10 +1423,10 @@ export function Inspector({
                 <AppWindow size={15} />
               </button>
             )}
-            {briefShown(sessionBrief, s, privacy) && (
+            {drawn('brief') && (
               <BriefToggle placement={movable ? 'drawer' : 'beside'} settings={sessionBrief} />
             )}
-            {onExpand && (
+            {drawn('expand') && (
               <button
                 className="icon-btn"
                 aria-label={t.inspector.expand}
@@ -1570,10 +1575,9 @@ export function Inspector({
                 {resumeLabel}
               </button>
             )}
-            {codexApp && live?.canFocus && (
+            {live && drawn('jump') && (
               <button
                 className="card-action"
-                disabled={demo}
                 onClick={() => void jumpOrCopy(s.id, notify).catch((e) => notify(e.message))}
               >
                 <Terminal size={13} />
@@ -1583,7 +1587,7 @@ export function Inspector({
             {/* Continuing in a terminal, unless the main action already does (it opens the sheet)
                 or the conversation runs where the main action goes (continuing it again only
                 says it is open). A fork is always offered: it never touches the original. */}
-            {canLaunch && (!sheetFallback || !!inOrca) && !live?.canFocus && (
+            {drawn('continue') && (
               <button
                 className="card-action"
                 data-solid
@@ -1594,7 +1598,7 @@ export function Inspector({
                 {t.launchSheet.cardContinue}
               </button>
             )}
-            {canLaunch && forksConversation(s) && (
+            {drawn('fork') && (
               <button
                 className="card-action"
                 data-solid
@@ -1614,7 +1618,9 @@ export function Inspector({
                 onClose={() => setLaunching(null)}
               />
             )}
-            <CardShellButton session={s} privacy={privacy} demo={demo} notify={notify} />
+            {drawn('shell') && (
+              <CardShellButton session={s} privacy={privacy} demo={demo} notify={notify} />
+            )}
             {/* Nothing to answer here (no question, plan or prompt read): it happens where it runs. */}
             {calling && !openRequest(s) && (
               <span className="card-calling-note">{t.inspector.card.callingNote}</span>

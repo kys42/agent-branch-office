@@ -15,9 +15,10 @@ import { projectVeilIds, veilToggle, waitingAmong, type OfficeModel } from './of
 import { projectKey } from './office';
 
 /**
- * Everything the person can do with one colleague's session, in one list: the card's menu draws
- * all of it (with a search), and the other views — the desk's hover tools, the big office's list
- * and roster rows, the card's own buttons — ask the same rules for the few they show. Whether an
+ * Everything the person can do with one colleague's session, in one list: the card draws its own
+ * buttons, tabs and action row from it (marked `onCard`) and its menu lists the rest, and the
+ * other views — the desk's hover tools, the big office's list and roster rows — ask the same
+ * rules for the few they show. Whether an
  * action applies (the agent, a read-only Antigravity app conversation, a remote office's
  * colleague, the screen hidden, the demo, the browser) is decided here, never in a view: an
  * action that never applies is left out, one that cannot run now is listed off with its reason.
@@ -78,6 +79,11 @@ export interface SessionAction {
   note?: string;
   /** More words it is found by (the label and group are searched too). */
   keywords: string;
+  /**
+   * The card shows it already — a header button, a tab, the action row — drawn from this very
+   * entry: its menu leaves it out (#554).
+   */
+  onCard?: boolean;
 }
 
 /**
@@ -190,6 +196,12 @@ export interface SessionActionFacts {
   resume: ResumeKind;
   /** The tab the card shows now. */
   tab?: CardTab;
+  /**
+   * The card these actions are drawn on: what it shows by itself is marked `onCard` (see
+   * `CARD_DRAWN`). `head`: its header carries handing over and the pin too (the big office's
+   * card; the card window keeps those two in its menu). Absent: nothing is marked.
+   */
+  surface?: { head: boolean };
   /** What this window offers: absent or false, the action is not listed. */
   offers: {
     /** The desktop app can bring a terminal forward (`api.jump`). */
@@ -219,6 +231,30 @@ export interface SessionActionFacts {
   };
 }
 
+/**
+ * What the card draws as its own buttons whenever the list has them: the main button (or wake),
+ * the action row, the header's window, brief and expand buttons, and the tabs. The header's
+ * handing over and pin join them where it carries those (`surface.head`).
+ */
+const CARD_DRAWN: ReadonlySet<SessionActionId> = new Set<SessionActionId>([
+  'resume',
+  'wake',
+  'jump',
+  'continue',
+  'fork',
+  'shell',
+  'expand',
+  'brief',
+  'tab-history',
+  'tab-overview',
+  'tab-notes',
+  'tab-outputs',
+  'card-position',
+  'card-pin',
+  'card-window',
+]);
+const CARD_HEAD: ReadonlySet<SessionActionId> = new Set<SessionActionId>(['handoff', 'pin']);
+
 /** Whether personal changes (pin, hide, names, zone…) apply: never to a remote office's colleague. */
 const remoteOff = (t: Messages, s: Session) => (s.remote ? t.sessionActions.off.remote : undefined);
 
@@ -229,12 +265,19 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
   const k = a.keywords;
   const off = a.off;
   const out: SessionAction[] = [];
-  const add = (action: Omit<SessionAction, 'off'> & { off?: string | false | null }) => {
-    const { off: why, ...rest } = action;
-    out.push(why ? { ...rest, off: why } : rest);
-  };
   const readOnly = s.provider === 'antigravity' && antigravityReadOnly(s.nativeId ?? '');
   const personal = remoteOff(t, s);
+  // A remote office's colleague has no handing over or pin in the card's header.
+  const drawn = (id: SessionActionId) =>
+    !!f.surface && (CARD_DRAWN.has(id) || (f.surface.head && !s.remote && CARD_HEAD.has(id)));
+  const add = (action: Omit<SessionAction, 'off' | 'onCard'> & { off?: string | false | null }) => {
+    const { off: why, ...rest } = action;
+    out.push({
+      ...rest,
+      ...(why ? { off: why } : {}),
+      ...(drawn(rest.id) ? { onCard: true } : {}),
+    });
+  };
 
   // Open, go, continue. A remote Codex chat that can be woken there offers that instead.
   if (f.offers.wake) add({ id: 'wake', group: 'go', label: t.tmux.wake, keywords: k.resume });
@@ -506,6 +549,17 @@ export function veilFacts(
     projectWaiting: projectVeil ? waitingAmong(model, projectVeil) : 0,
   };
 }
+
+/** The card menu's list: what the card does not already show by itself. */
+export const cardMenuActions = (actions: SessionAction[]) => actions.filter((x) => !x.onCard);
+
+/** The action `id` when the card draws its own button for it (whose `off` the button follows). */
+export const cardAction = (actions: SessionAction[], id: SessionActionId) =>
+  actions.find((x) => x.id === id && x.onCard);
+
+/** A menu this short is read at a glance: no search box, the arrow keys only. */
+export const MENU_SEARCH_MIN = 7;
+export const menuSearches = (actions: SessionAction[]) => actions.length >= MENU_SEARCH_MIN;
 
 /** Whether an action matches an already normalized query: its label, group and words. */
 export function sessionActionMatches(t: Messages, action: SessionAction, q: string) {

@@ -5,8 +5,11 @@ import { messagesFor } from '../src/shared/i18n/index.js';
 import { buildOfficeModel } from '../src/shared/office-model.js';
 import {
   canJumpTo,
+  cardAction,
+  cardMenuActions,
   filterSessionActions,
   firstRunnable,
+  menuSearches,
   remoteWakes,
   resumeKind,
   resumeLabel,
@@ -360,4 +363,74 @@ test('English labels come from the same list', () => {
   assert.equal(list.find((a) => a.id === 'veil')?.label, 'Hide');
   assert.equal(list.find((a) => a.id === 'veil-project')?.label, 'Hide this project');
   assert.equal(list.find((a) => a.id === 'tab-history')?.label, 'Show the conversation');
+});
+
+test("the card's menu leaves out what the card already shows by itself", () => {
+  const menuIds = (f: SessionActionFacts) =>
+    cardMenuActions(sessionActions(ko, f)).map((a) => a.id);
+  // Without a card surface nothing is marked: every action stays listed.
+  assert.deepEqual(menuIds(facts()), ids(facts()));
+  // The card window: its main button, action row, tabs, brief, expand and window buttons show.
+  const windowCard = facts({ surface: { head: false } });
+  const listed = menuIds(windowCard);
+  for (const id of [
+    'resume',
+    'fork',
+    'expand',
+    'brief',
+    'tab-history',
+    'tab-overview',
+    'tab-notes',
+    'tab-outputs',
+    'card-position',
+    'card-pin',
+    'card-window',
+  ])
+    assert.ok(!listed.includes(id as never), id);
+  // What the card has no button for stays: hiding, archiving, names, copying, handing over.
+  for (const id of [
+    'reveal',
+    'veil',
+    'veil-project',
+    'pin',
+    'archive',
+    'zone',
+    'rename',
+    'retitle',
+    'pet',
+    'desk',
+    'handoff',
+    'copy-resume',
+    'copy-path',
+  ])
+    assert.ok(listed.includes(id as never), id);
+  // The window group is all on the card's header: the menu has none of it.
+  assert.ok(!cardMenuActions(sessionActions(ko, windowCard)).some((a) => a.group === 'window'));
+  // The big office's card has handing over and the pin in its header too.
+  const head = menuIds(facts({ surface: { head: true } }));
+  assert.ok(!head.includes('handoff') && !head.includes('pin'));
+  assert.ok(head.includes('veil') && head.includes('archive'));
+  // ...but never for a remote office's colleague, whose header has neither.
+  const remote = facts({
+    surface: { head: true },
+    session: make('r1', { remote: { label: '집', send: true } as never }),
+  });
+  assert.ok(menuIds(remote).includes('pin') && menuIds(remote).includes('handoff'));
+  // The card draws its button from the same entry, off with the same reason.
+  const hidden = sessionActions(ko, facts({ surface: { head: false }, privacy: true }));
+  assert.equal(cardAction(hidden, 'resume')!.off, ko.sessionActions.off.privacy);
+  assert.equal(cardAction(hidden, 'veil'), undefined);
+  // Continuing is the card's own row button when offered; copying the command stays listed.
+  const sleeping = facts({ surface: { head: false }, target: null, resume: 'copy' });
+  assert.ok(cardAction(sessionActions(ko, sleeping), 'continue'));
+  assert.ok(!menuIds(sleeping).includes('continue'));
+  // The built-in terminal's end has no button on the card: listed.
+  const builtin = facts({ surface: { head: false }, target: terminal({ kind: 'builtin' }) });
+  assert.ok(menuIds(builtin).includes('end'));
+});
+
+test('a short menu drops its search box', () => {
+  const list = sessionActions(ko, facts());
+  assert.equal(menuSearches(list.slice(0, 6)), false);
+  assert.equal(menuSearches(list.slice(0, 7)), true);
 });

@@ -129,19 +129,33 @@ const openMenu = async (page: Page) => {
   return aside.getByRole('menu', { name: '카드 메뉴' });
 };
 
-test('The card menu finds everything the session can do, grouped, and hides it from there', async ({
+test('The card menu lists what the card has no button for, grouped, and hides it from there', async ({
   page,
 }) => {
   const aside = await card(page);
   const menu = await openMenu(page);
   const search = menu.getByRole('searchbox', { name: '이 세션에서 할 수 있는 일 찾기' });
   await expect(search).toBeFocused();
-  for (const group of ['열기·이동', '정리', '이름·꾸미기', '복사·인계', '이 카드'])
+  for (const group of ['열기·이동', '정리', '이름·꾸미기', '복사·인계'])
     await expect(menu.getByRole('group', { name: group })).toBeVisible();
+  // The card's own buttons, tabs and action row are not repeated there.
+  await expect(menu.getByRole('group', { name: '이 카드' })).toHaveCount(0);
+  await expect(
+    aside.locator('.card-actions').getByRole('button', { name: 'Orca로 이동' }),
+  ).toBeVisible();
+  await expect(aside.getByRole('tab', { name: '기억 메모' })).toBeVisible();
   for (const name of [
     'Orca로 이동',
     '큰 사무실에서 보기',
     '대화 보기',
+    '작업 정보 보기',
+    '기억 메모 보기',
+    '산출물 보기',
+    '복제해서 새로',
+    '이 폴더에서 미니 터미널 열기',
+  ])
+    await expect(menu.getByRole('menuitem', { name, exact: true })).toHaveCount(0);
+  for (const name of [
     '가리기',
     '이 프로젝트 모두 가리기',
     '사무실에 고정',
@@ -203,16 +217,10 @@ test('The menu works from the keyboard and Esc gives the keys back to the chat b
   // Pressing its button asked for the keyboard (on a Mac another app may hold it); Esc closed
   // only the menu, never the card.
   expect(await page.evaluate(() => (window as any).cardCalls)).toEqual(['focus']);
-  // Pinning from the menu, then the tab items switch the card's tab.
+  // Pinning from the menu (the card window's header has no pin button of its own).
   const again = await openMenu(page);
   await again.getByRole('menuitem', { name: '사무실에 고정' }).click();
   await expect.poll(() => page.evaluate(() => (window as any).pins.length)).toBe(1);
-  const tabs = await openMenu(page);
-  await tabs.getByRole('menuitem', { name: '작업 정보 보기' }).click();
-  await expect(aside.getByRole('tab', { name: '작업 정보' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
 });
 
 test('An agent in the built-in terminal can be ended from the menu; main asks first', async ({
@@ -254,9 +262,11 @@ test("A remote office's teammate keeps the menu; what cannot apply says why", as
   const pin = menu.getByRole('menuitem', { name: /사무실에 고정/ });
   await expect(pin).toBeDisabled();
   await expect(pin).toContainText('다른 사무실의 동료라 여기서는 할 수 없어요');
-  await expect(menu.getByRole('menuitem', { name: '대화 보기' })).toBeEnabled();
+  await expect(menu.getByRole('menuitem', { name: '실행 경로 복사' })).toBeEnabled();
   // Enter skips what is off and runs the first that can.
-  await menu.getByRole('searchbox').fill('고정');
+  // (인수인계 꾸리기, off for a remote teammate, comes before 실행 경로 복사 of its group.)
+  await menu.getByRole('searchbox').fill('인계');
+  await expect(menu.getByRole('menuitem').first()).toBeDisabled();
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).pins)).toEqual([]);
@@ -308,6 +318,10 @@ test("The big office's card menu hides the colleague and its project the same wa
   await aside.getByRole('button', { name: '카드 메뉴', exact: true }).click();
   const menu = aside.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: '이 프로젝트 모두 가리기' })).toBeVisible();
+  // Its header has handing over and the pin: the menu leaves them to it.
+  await expect(aside.getByRole('button', { name: '인수인계 꾸리기' })).toBeVisible();
+  for (const name of ['인수인계 꾸리기', '사무실에 고정', '큰 사무실에서 보기', '대화 보기'])
+    await expect(menu.getByRole('menuitem', { name, exact: true })).toHaveCount(0);
   // Typing on an item searches the menu; the office's own keys (j/k: next colleague) stay out.
   const name = await aside.locator('.card-head h2').textContent();
   await page.keyboard.press('ArrowDown');
@@ -320,7 +334,7 @@ test("The big office's card menu hides the colleague and its project the same wa
   await expect.poll(() => veils.at(-1)).toEqual([['demo:1'], true]);
 });
 
-test("The card's main button follows the menu: off with the same reason while the screen is hidden", async ({
+test("The card's main button keeps the shared rule: off with its reason while the screen is hidden", async ({
   page,
 }) => {
   const aside = await card(page, {
@@ -330,12 +344,10 @@ test("The card's main button follows the menu: off with the same reason while th
   });
   const main = aside.locator('.card-actions .card-action').first();
   await expect(main).toBeDisabled();
-  const reason = await main.getAttribute('title');
-  expect(reason).toBeTruthy();
+  expect(await main.getAttribute('title')).toBe('화면을 가린 동안은 쓸 수 없어요');
+  // The card shows it already: the menu does not list it again.
   const menu = await openMenu(page);
-  const item = menu.getByRole('menuitem', { name: /로 이동/ }).first();
-  await expect(item).toBeDisabled();
-  await expect(item).toContainText(reason!);
+  await expect(menu.getByRole('menuitem', { name: /로 이동/ })).toHaveCount(0);
 });
 
 test("The card's main button is on while the screen is shown", async ({ page }) => {
