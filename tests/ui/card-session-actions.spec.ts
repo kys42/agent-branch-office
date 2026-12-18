@@ -223,6 +223,26 @@ test('The menu works from the keyboard and Esc gives the keys back to the chat b
   await expect.poll(() => page.evaluate(() => (window as any).pins.length)).toBe(1);
 });
 
+test('While bubbles are picked the action row is out of sight: the menu lists its actions', async ({
+  page,
+}) => {
+  const aside = await card(page);
+  await aside.locator('.conversation-message .message-bubble').first().click({ button: 'right' });
+  await page
+    .getByRole('menu', { name: '말풍선 메뉴' })
+    .getByRole('menuitem', { name: '여기부터 선택' })
+    .click();
+  await expect(aside.locator('.bubble-share-bar')).toBeVisible();
+  await expect(aside.locator('.card-actions')).toBeHidden();
+  const menu = await openMenu(page);
+  await expect(menu.getByRole('menuitem', { name: 'Orca로 이동', exact: true })).toHaveCount(1);
+  // The header and the tabs are still in sight: not repeated.
+  await expect(menu.getByRole('menuitem', { name: '기억 메모 보기', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: '큰 사무실에서 보기', exact: true })).toHaveCount(
+    0,
+  );
+});
+
 test('An agent in the built-in terminal can be ended from the menu; main asks first', async ({
   page,
 }) => {

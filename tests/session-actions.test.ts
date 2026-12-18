@@ -424,6 +424,15 @@ test("the card's menu leaves out what the card already shows by itself", () => {
   const sleeping = facts({ surface: { head: false }, target: null, resume: 'copy' });
   assert.ok(cardAction(sessionActions(ko, sleeping), 'continue'));
   assert.ok(!menuIds(sleeping).includes('continue'));
+  // While bubbles are picked their bar hides the action row: its actions are listed again,
+  // the header's and the tabs' are not.
+  const picking = cardMenuActions(sessionActions(ko, windowCard), { rowHidden: true }).map(
+    (x) => x.id,
+  );
+  assert.ok(picking.includes('resume') && picking.includes('fork'));
+  assert.ok(!picking.includes('tab-notes') && !picking.includes('card-window'));
+  assert.equal(cardAction(sessionActions(ko, windowCard), 'fork')!.onCard, 'row');
+  assert.equal(cardAction(sessionActions(ko, windowCard), 'expand')!.onCard, 'head');
   // The built-in terminal's end has no button on the card: listed.
   const builtin = facts({ surface: { head: false }, target: terminal({ kind: 'builtin' }) });
   assert.ok(menuIds(builtin).includes('end'));

@@ -29,7 +29,6 @@ import {
 import { useI18n } from '../lib/i18n';
 import { menuItems } from './CardMenu';
 import {
-  cardMenuActions,
   filterSessionActions,
   firstRunnable,
   menuSearches,
@@ -71,9 +70,9 @@ const ICONS: Partial<Record<SessionActionId, LucideIcon>> = {
 };
 
 /**
- * The card menu's body (#card-session-actions): the session's actions (`sessionActions`) the card
- * does not already show by itself (`cardMenuActions`), grouped, under a search when they are many
- * (`menuSearches`). Typing filters; ↓ goes into the list, ↑ from its first item back to the
+ * The card menu's body (#card-session-actions): the actions it is given — the session's actions
+ * the card does not already show by itself (`cardMenuActions`) — grouped, under a search when
+ * they are many (`menuSearches`). Typing filters; ↓ goes into the list, ↑ from its first item back to the
  * search; Enter in the search runs the first match that can run. An action that is off says why
  * under its name.
  */
@@ -91,9 +90,8 @@ export function SessionActionsMenu({
   const [query, setQuery] = useState('');
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const listed = cardMenuActions(actions);
-  const searches = menuSearches(listed);
-  const shown = searches ? filterSessionActions(t, listed, query) : listed;
+  const searches = menuSearches(actions);
+  const shown = searches ? filterSessionActions(t, actions, query) : actions;
   const run = (action: SessionAction) => {
     if (action.off) return;
     close();

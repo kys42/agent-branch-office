@@ -80,11 +80,14 @@ export interface SessionAction {
   /** More words it is found by (the label and group are searched too). */
   keywords: string;
   /**
-   * The card shows it already — a header button, a tab, the action row — drawn from this very
-   * entry: its menu leaves it out (#554).
+   * Where the card shows it already — its header, its tabs, its action row — drawn from this very
+   * entry: its menu leaves it out while that place is in sight (#554, `cardMenuActions`).
    */
-  onCard?: boolean;
+  onCard?: CardPlace;
 }
+
+/** The card's own places for actions: the header's buttons, the tabs, the action row. */
+export type CardPlace = 'head' | 'tabs' | 'row';
 
 /**
  * How the card's main button continues a conversation, per agent and place: Codex's desktop app
@@ -232,27 +235,27 @@ export interface SessionActionFacts {
 }
 
 /**
- * What the card draws as its own buttons whenever the list has them: the main button (or wake),
- * the action row, the header's window, brief and expand buttons, and the tabs. The header's
- * handing over and pin join them where it carries those (`surface.head`).
+ * What the card draws as its own buttons whenever the list has them, and where: the main button
+ * (or wake) and the rest of the action row, the header's window, brief and expand buttons, and
+ * the tabs. The header's handing over and pin join them where it carries those (`surface.head`).
  */
-const CARD_DRAWN: ReadonlySet<SessionActionId> = new Set<SessionActionId>([
-  'resume',
-  'wake',
-  'jump',
-  'continue',
-  'fork',
-  'shell',
-  'expand',
-  'brief',
-  'tab-history',
-  'tab-overview',
-  'tab-notes',
-  'tab-outputs',
-  'card-position',
-  'card-pin',
-  'card-window',
-]);
+const CARD_DRAWN: Partial<Record<SessionActionId, CardPlace>> = {
+  resume: 'row',
+  wake: 'row',
+  jump: 'row',
+  continue: 'row',
+  fork: 'row',
+  shell: 'row',
+  expand: 'head',
+  brief: 'head',
+  'tab-history': 'tabs',
+  'tab-overview': 'tabs',
+  'tab-notes': 'tabs',
+  'tab-outputs': 'tabs',
+  'card-position': 'head',
+  'card-pin': 'head',
+  'card-window': 'head',
+};
 const CARD_HEAD: ReadonlySet<SessionActionId> = new Set<SessionActionId>(['handoff', 'pin']);
 
 /** Whether personal changes (pin, hide, names, zone…) apply: never to a remote office's colleague. */
@@ -268,15 +271,14 @@ export function sessionActions(t: Messages, f: SessionActionFacts): SessionActio
   const readOnly = s.provider === 'antigravity' && antigravityReadOnly(s.nativeId ?? '');
   const personal = remoteOff(t, s);
   // A remote office's colleague has no handing over or pin in the card's header.
-  const drawn = (id: SessionActionId) =>
-    !!f.surface && (CARD_DRAWN.has(id) || (f.surface.head && !s.remote && CARD_HEAD.has(id)));
+  const drawn = (id: SessionActionId): CardPlace | undefined =>
+    !f.surface
+      ? undefined
+      : (CARD_DRAWN[id] ?? (f.surface.head && !s.remote && CARD_HEAD.has(id) ? 'head' : undefined));
   const add = (action: Omit<SessionAction, 'off' | 'onCard'> & { off?: string | false | null }) => {
     const { off: why, ...rest } = action;
-    out.push({
-      ...rest,
-      ...(why ? { off: why } : {}),
-      ...(drawn(rest.id) ? { onCard: true } : {}),
-    });
+    const place = drawn(rest.id);
+    out.push({ ...rest, ...(why ? { off: why } : {}), ...(place ? { onCard: place } : {}) });
   };
 
   // Open, go, continue. A remote Codex chat that can be woken there offers that instead.
@@ -550,8 +552,12 @@ export function veilFacts(
   };
 }
 
-/** The card menu's list: what the card does not already show by itself. */
-export const cardMenuActions = (actions: SessionAction[]) => actions.filter((x) => !x.onCard);
+/**
+ * The card menu's list: what the card does not already show by itself. While bubbles are picked
+ * their bar stands where the action row is (`rowHidden`): the row's actions are listed then.
+ */
+export const cardMenuActions = (actions: SessionAction[], o: { rowHidden?: boolean } = {}) =>
+  actions.filter((x) => !x.onCard || (x.onCard === 'row' && o.rowHidden));
 
 /** The action `id` when the card draws its own button for it (whose `off` the button follows). */
 export const cardAction = (actions: SessionAction[], id: SessionActionId) =>

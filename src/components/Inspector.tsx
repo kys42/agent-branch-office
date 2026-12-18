@@ -90,6 +90,7 @@ import { CardMenu } from './CardMenu';
 import { SessionActionsMenu } from './SessionActionsMenu';
 import {
   cardAction,
+  cardMenuActions,
   cardTabs,
   remoteWakes,
   resumeKind,
@@ -1121,6 +1122,8 @@ export function Inspector({
   /** What the card draws by itself, as the shared list has it (its menu lists the rest). */
   const drawn = (id: SessionActionId) => cardAction(actions, id);
   const handoffDrawn = drawn('handoff');
+  const continueDrawn = drawn('continue');
+  const forkDrawn = drawn('fork');
   /** The built-in terminal's session this run's agent is in, ended after main asks. */
   const endTerminal = async () => {
     const terminals = api.builtinTerminals;
@@ -1356,7 +1359,7 @@ export function Inspector({
               <button
                 className="icon-btn"
                 aria-label={busy ? t.inspector.gathering : t.inspector.packHandoff}
-                data-tip={t.inspector.packHandoff}
+                data-tip={handoffDrawn.off ?? t.inspector.packHandoff}
                 disabled={!!handoffDrawn.off}
                 onClick={handoff}
               >
@@ -1441,7 +1444,14 @@ export function Inspector({
               className="session-actions"
               returnFocus={composerBox}
             >
-              {(close) => <SessionActionsMenu actions={actions} onRun={runAction} close={close} />}
+              {(close) => (
+                // While bubbles are picked their bar hides the action row: its actions are listed.
+                <SessionActionsMenu
+                  actions={cardMenuActions(actions, { rowHidden: !!range })}
+                  onRun={runAction}
+                  close={close}
+                />
+              )}
             </CardMenu>
             <button
               className="icon-btn"
@@ -1587,22 +1597,24 @@ export function Inspector({
             {/* Continuing in a terminal, unless the main action already does (it opens the sheet)
                 or the conversation runs where the main action goes (continuing it again only
                 says it is open). A fork is always offered: it never touches the original. */}
-            {drawn('continue') && (
+            {continueDrawn && (
               <button
                 className="card-action"
                 data-solid
-                disabled={privacy}
+                disabled={!!continueDrawn.off}
+                title={continueDrawn.off}
                 onClick={() => setLaunching('resume')}
               >
                 <Terminal size={13} />
                 {t.launchSheet.cardContinue}
               </button>
             )}
-            {drawn('fork') && (
+            {forkDrawn && (
               <button
                 className="card-action"
                 data-solid
-                disabled={privacy}
+                disabled={!!forkDrawn.off}
+                title={forkDrawn.off}
                 onClick={() => setLaunching('fork')}
               >
                 <GitFork size={13} />
