@@ -1195,6 +1195,17 @@ function trustedReader(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFr
   if (readerWindows.owns(e.sender) && e.senderFrame === e.sender.mainFrame) return;
   trusted(e);
 }
+/**
+ * Opening a file named in session text (`office:open-file`) also trusts the terminal windows
+ * (built-in, terminal manager, mini terminal): a ⌘-clicked path or OSC 8 file link (#552).
+ * What opens is still main's call (documents in their app, anything else only revealed).
+ */
+function trustedFileOpener(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) {
+  const terminal =
+    shellWindows.owns(e.sender) || termWindows.owns(e.sender) || termManager.owns(e.sender);
+  if (terminal && e.senderFrame === e.sender.mainFrame) return;
+  trustedReader(e);
+}
 /** The built-in terminal's view IPC trusts its own windows (and the terminal manager) only. */
 function trustedTerm(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) {
   if (
@@ -2635,7 +2646,7 @@ function setupIPC() {
   // else (an app, a script, any folder — X.app is one) is only shown in its folder, never run.
   // Judged by the real path, so a link named like a document can't open what it points to.
   ipcMain.handle('office:open-file', async (e, raw) => {
-    trustedReader(e);
+    trustedFileOpener(e);
     const named = fileLink(raw);
     if (!named) throw new Error(m().desktop.badRequest);
     const given = path.resolve(

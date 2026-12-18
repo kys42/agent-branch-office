@@ -1,3 +1,13 @@
+## 2026-12-18 — 내장 터미널: OSC 8·파일 경로 링크를 ⌘-클릭으로 브라우저/기본 앱에서 열기 (#552)
+
+- **증상:** 내장 터미널의 Codex 세션에서 `HTML 리포트 열기` 같은 링크를 누르면 Codex 자기 사이드바로만 열렸다. 웹 브라우저에서 보고 싶었다.
+- **원인:** `TermChrome`이 `WebLinksAddon`(화면 글자 속 http(s) 주소)만 썼다. OSC 8 하이퍼링크는 xterm `linkHandler`가 없어 http(s) 외에는 무시됐고, 파일 경로(/Users/…, ~/…, file://…)는 링크가 아니었다. Codex는 마우스 트래킹을 켜 두므로 클릭이 그대로 Codex에 보고됐다.
+- **바꾼 것:** 일반 터미널(iTerm2·Terminal의 ⌘-클릭)처럼 — OSC 8 링크(`linkHandler`, 비-http 스킴도 받아서 판단), 화면 글자 속 파일 경로(새 링크 제공자, 소프트 줄바꿈·한글 폭·끝 문장부호 처리)를 ⌘-클릭으로 연다. http(s)는 `webLink` 확인 뒤 기존처럼 브라우저, 파일 경로·`file://`는 `fileLink` → `office:open-file`(문서는 기본 앱 — .html은 브라우저 — 그 밖은 Finder에서 보여 주기만). `:줄:열` 꼬리는 뺀다. codex://·vscode://·javascript: 등 다른 스킴은 열지 않는다. 맥이 아니면 기존 WebLinksAddon 규칙(그냥 클릭).
+- **⌘-클릭은 프로그램에 안 감:** xterm은 마우스 트래킹 중이면 `term.element`의 mousedown에서 ⌘와 상관없이 클릭을 보고한다. `term.element`에 capture 단계 mousedown/mouseup을 걸어, ⌘·왼쪽 버튼이며 링크 위(모든 링크 hover/leave로 추적)면 멈추고 놓을 때 여기서 연다 — Codex 사이드바가 같이 열리지 않는다.
+- **desktop:** `office:open-file`이 독·카드·리더 창 외에 터미널 창(내장 터미널 창·터미널 관리 창·미니 터미널 창, 자기 top frame)도 받는다(`trustedFileOpener`). 무엇을 열지는 그대로 main이 실제 경로로 판단(`OPENABLE_FILE`에 html/htm 이미 포함).
+- **구조:** 분류는 새 `src/shared/term-links.ts`(`termLinkTarget`·`pathsInText`, 순수 함수), `TermChrome`은 연결만. 에이전트별 분기 없음.
+- **테스트:** 단위 — 새 `tests/term-links.test.ts`(web/file/거부 스킴·다른 호스트·네트워크 공유, 글자 속 경로·한글 문장·괄호·URL·슬래시 명령 제외). UI(headless, ko-KR, 별도 포트) — 새 `tests/ui/term-links.spec.ts`(마우스 트래킹 중 OSC 8 파일 링크 ⌘-클릭이 열리고 프로그램에 보고 안 됨, 그냥 클릭은 프로그램 몫, OSC 8 웹 링크·codex:// 링크, 화면 경로 ⌘-클릭). capture 가로채기를 빼면 앞의 두 테스트가 실패하는 것도 확인.
+
 ## 2026-12-16 — 프로젝트 가리기가 응답 필요 동료까지 가리고, 구역 표지에서 프로젝트 패널 열기 (#540)
 
 - **증상:** 큰 사무실 `w3` 구역 표지에서 "이 프로젝트 모두 가리기"를 눌러도 일회용 테스트 세션 17개 중 '응답 필요'(불러요·플랜 승인 대기) 8개가 남았다. 프로젝트 이름을 눌러도 확대만 되고 프로젝트 단위로 할 수 있는 일이 없었다.

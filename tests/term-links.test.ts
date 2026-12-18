@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { pathsInText, termLinkTarget } from '../src/shared/term-links.js';
+
+test('a terminal link opens a web page or a local file, nothing else', () => {
+  assert.deepEqual(termLinkTarget('https://example.com/a?b=1'), {
+    kind: 'web',
+    url: 'https://example.com/a?b=1',
+  });
+  assert.deepEqual(termLinkTarget('file:///Users/me/out/%EB%A6%AC%ED%8F%AC%ED%8A%B8.html'), {
+    kind: 'file',
+    path: '/Users/me/out/리포트.html',
+  });
+  assert.deepEqual(termLinkTarget('file://localhost/tmp/x.html'), {
+    kind: 'file',
+    path: '/tmp/x.html',
+  });
+  assert.deepEqual(termLinkTarget('/Users/me/report.html'), {
+    kind: 'file',
+    path: '/Users/me/report.html',
+  });
+  assert.deepEqual(termLinkTarget('~/notes/today.md'), { kind: 'file', path: '~/notes/today.md' });
+  // A compiler-style position is not part of the file name.
+  assert.deepEqual(termLinkTarget('/repo/src/App.tsx:12:5'), {
+    kind: 'file',
+    path: '/repo/src/App.tsx',
+  });
+  for (const raw of [
+    'codex://threads/1',
+    'vscode://file/Users/me/x.ts',
+    'javascript:alert(1)',
+    'mailto:a@b.c',
+    'https://user:pw@example.com',
+    'file://other-host/Users/me/x.html',
+    '//server/share/x.html',
+    'relative/path.html',
+    '',
+    undefined,
+  ])
+    assert.equal(termLinkTarget(raw), null, String(raw));
+});
+
+const texts = (line: string) => pathsInText(line).map((p) => p.text);
+
+test('file paths in terminal text, with the sentence around them left out', () => {
+  assert.deepEqual(texts('HTML 리포트: /Users/me/out/report.html 를 열어 보세요.'), [
+    '/Users/me/out/report.html',
+  ]);
+  assert.deepEqual(texts('저장했습니다(/Users/me/검수 보고서.md).'), ['/Users/me/검수']);
+  assert.deepEqual(texts('see (/tmp/a/b.html), then ~/x/y.md.'), ['/tmp/a/b.html', '~/x/y.md']);
+  assert.deepEqual(texts('“/Users/me/a.html”'), ['/Users/me/a.html']);
+  assert.deepEqual(texts('경로:/Users/me/a.html。'), ['/Users/me/a.html']);
+  assert.deepEqual(texts('open file:///Users/me/a.html now'), ['file:///Users/me/a.html']);
+  assert.deepEqual(texts('/repo/src/App.tsx:12:5 error'), ['/repo/src/App.tsx:12:5']);
+  // A bracket that belongs to the path stays.
+  assert.deepEqual(texts('/tmp/run(1)/x.log'), ['/tmp/run(1)/x.log']);
+  const [found] = pathsInText('→ /tmp/a/b.html');
+  assert.equal(found?.start, 2);
+  assert.equal(found?.end, 2 + '/tmp/a/b.html'.length);
+});
+
+test('words, URLs, slash commands and fractions are not paths', () => {
+  for (const line of [
+    'https://example.com/a/b/c',
+    '보고서/초안/최종',
+    'and/or 1/2 2026/12/18',
+    '/model /status /compact',
+    './src/app.ts ../x/y',
+    'a//b/c',
+    '/tmp/',
+    'C:\\Users\\me',
+  ])
+    assert.deepEqual(texts(line), [], line);
+});
