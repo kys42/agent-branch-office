@@ -399,7 +399,29 @@ try {
           timeout: 5_000,
           message: 'a press held back by a window on another Space activates with the anchor',
         })
-        .not.toBeNull();
+        .not.toBeNull()
+        .catch(async (error) => {
+          // What the card and the focus log said, so the cause is in the run's output.
+          const state = await app.evaluate(({ app, BrowserWindow, screen }, id) => {
+            const w = BrowserWindow.fromId(id);
+            const at = screen.getCursorScreenPoint();
+            const r = w.getBounds();
+            return {
+              active: app.isActive(),
+              key: w.isFocused(),
+              pointerOn:
+                at.x >= r.x && at.x < r.x + r.width && at.y >= r.y && at.y < r.y + r.height,
+              read: globalThis.agentOfficeCardRead ?? null,
+            };
+          }, bId);
+          console.log('anchored press failed:', JSON.stringify(state));
+          if (await app.evaluate(({ app }) => app.isPackaged)) {
+            const dir = await app.evaluate(({ app }) => app.getPath('logs'));
+            const text = await readFile(path.join(dir, 'card-focus.log'), 'utf8').catch(() => '');
+            console.log('card focus log at failure:\n' + text.split('\n').slice(-12).join('\n'));
+          }
+          throw error;
+        });
       const anchor = await anchorNoted();
       // The real window server (not the stand-in) lists the anchor on the Space on screen.
       const pid = await app.evaluate(() => process.pid);
