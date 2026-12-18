@@ -689,9 +689,12 @@ try {
         });
       }
       await b.evaluate(() => getSelection().removeAllRanges());
-      // Back as the steps below expect it: the app active.
+      // Back as the steps below expect it: the app active, its `did-become-active` delivered
+      // (a late one would undo the stand-in resign below), and the stand-in readings above aged
+      // out of the 2 s a reading is reused for (`recentSpaces`).
       await app.evaluate(({ app }) => app.focus({ steal: true }));
       await expect.poll(() => app.evaluate(({ app }) => app.isActive())).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 2500));
     } else console.log('card keys with the app inactive skipped: not a hosted runner');
     // The big office is in fact on this Space (the person came back to it, #486): it still counts
     // as maybe elsewhere since that Space change, but one press reads the real window server and
