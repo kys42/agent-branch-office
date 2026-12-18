@@ -17,17 +17,18 @@ export function webLink(raw: unknown): string | null {
 
 /**
  * A file on this computer named by a link in session text ("[report](/Users/me/x.md)",
- * "~/notes.md", file:///…, C:\…): the path to offer, or null. Opening it is the desktop app's
+ * "~/notes.md", file:///…, C:\…): the path to offer, or null. A file: URL names this computer
+ * with no host, "localhost", or `localHost` (this computer's name, known to main only). Opening it is the desktop app's
  * call on the person's click (documents open, anything else is only shown in its folder).
  */
-export function fileLink(raw: unknown): string | null {
+export function fileLink(raw: unknown, localHost?: string): string | null {
   if (typeof raw !== 'string') return null;
   let value = raw.trim();
   if (!value || value.length > 4096 || value.includes('\0')) return null;
   if (/^file:/i.test(value)) {
     try {
       const url = new URL(value);
-      if (url.host && url.host !== 'localhost') return null;
+      if (url.host && url.host !== 'localhost' && !sameHost(url.host, localHost)) return null;
       value = decodeURIComponent(url.pathname);
       // file:///C:/x → C:/x
       if (/^\/[A-Za-z]:\//.test(value)) value = value.slice(1);
@@ -38,9 +39,28 @@ export function fileLink(raw: unknown): string | null {
   // Checked again after decoding: no NUL, and never a network share (two leading slashes or
   // backslashes of any mix): resolving one would reach out to that host.
   if (value.includes('\0') || /^[\\/]{2}/.test(value)) return null;
+  if (automountPath(value)) return null;
   if (value.startsWith('/') || value.startsWith('~/') || /^[A-Za-z]:[\\/]/.test(value))
     return value;
   return null;
+}
+
+/**
+ * A path under macOS's automount points (/net/<host>/…, /Network/…): looking one up mounts a
+ * share from another computer, so such a path is never opened or even checked.
+ */
+export function automountPath(path: string): boolean {
+  return /^\/(?:net|network)(?:\/|$)/i.test(path);
+}
+
+/**
+ * A file: URL's host that names this computer (`ls --hyperlink` writes file://<hostname>/…):
+ * the name main reads from the system, compared without case and with or without ".local".
+ */
+function sameHost(host: string, localHost: string | undefined): boolean {
+  if (!localHost) return false;
+  const bare = (name: string) => name.toLowerCase().replace(/\.local$/, '');
+  return bare(host) === bare(localHost);
 }
 
 /**

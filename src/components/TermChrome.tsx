@@ -2,14 +2,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ITerminalOptions, Terminal as XTerm } from '@xterm/xterm';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { WebLinksAddon } from '@xterm/addon-web-links';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isMac } from '../lib/platform';
 import { onTermFontSize, setTermFontSize, termFontSize } from '../lib/termFont';
 import { activeTermPalette, onTermTheme } from '../lib/termTheme';
-import { webLink } from '../shared/links';
+import { bindTermLinks } from './termLinks';
 import { macTermKey, nextFontSize, shellQuotePaths, termShortcut } from '../shared/term-keys';
 
 /**
@@ -74,12 +73,6 @@ const SEARCH_DECORATIONS = {
   },
 };
 
-/** A web link opens in the browser through the window's guarded `window.open` (main's handler). */
-const openWeb = (uri: string) => {
-  const link = webLink(uri);
-  if (link) window.open(link, '_blank', 'noopener,noreferrer');
-};
-
 interface Live {
   term: XTerm;
   search: SearchAddon;
@@ -98,6 +91,8 @@ export function useTermChrome(): {
   const [result, setResult] = useState<{ index: number; count: number } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [fontNote, setFontNote] = useState(0);
+  /** Where the link under the pointer goes, shown at the terminal's foot. */
+  const [linkTip, setLinkTip] = useState<string | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   /** The query highlighted right now ('' when the find bar is closed), for a theme change. */
   const highlighted = useRef('');
@@ -110,8 +105,9 @@ export function useTermChrome(): {
     term.loadAddon(search);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
-    // ⌘-click opens a link on a Mac (as in Terminal and iTerm2), so a plain click still selects.
-    term.loadAddon(new WebLinksAddon((event, uri) => (!isMac || event.metaKey) && openWeb(uri)));
+    // Links (termLinks.ts): ⌘-click on a Mac (as in Terminal and iTerm2), so a plain click
+    // still selects.
+    const unlink = bindTermLinks(term, setLinkTip);
     live.current = { term, search };
     const results = search.onDidChangeResults((r) =>
       setResult({ index: r.resultIndex, count: r.resultCount }),
@@ -217,6 +213,7 @@ export function useTermChrome(): {
     host?.addEventListener('drop', onDrop);
     return () => {
       bound = false;
+      unlink();
       host?.removeEventListener('contextmenu', onMenu);
       host?.removeEventListener('dragover', onDragOver);
       host?.removeEventListener('drop', onDrop);
@@ -339,6 +336,11 @@ export function useTermChrome(): {
             <X size={13} />
           </button>
         </div>
+      )}
+      {linkTip && (
+        <p className="term-link-tip" role="status" title={linkTip}>
+          {linkTip}
+        </p>
       )}
       {fontNote > 0 && (
         <p className="term-font-note" role="status">
