@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ITerminalOptions, Terminal as XTerm } from '@xterm/xterm';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isMac } from '../lib/platform';
 import { onTermFontSize, setTermFontSize, termFontSize } from '../lib/termFont';
 import { activeTermPalette, onTermTheme } from '../lib/termTheme';
 import { bindTermLinks } from './termLinks';
+import { FindBar } from './FindBar';
 import { macTermKey, nextFontSize, shellQuotePaths, termShortcut } from '../shared/term-keys';
 
 /**
@@ -284,57 +284,26 @@ export function useTermChrome(): {
     <>
       {finding && (
         <div className="term-find" role="search">
-          <input
-            ref={findInput}
-            autoFocus
+          <FindBar
+            inputRef={findInput}
             value={query}
+            onChange={(text) => {
+              setQuery(text);
+              find(false, text);
+            }}
+            onStep={(backward) => find(backward)}
+            onClose={closeFind}
+            label={v.find}
             placeholder={v.findPlaceholder}
-            aria-label={v.find}
-            spellCheck={false}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              find(false, e.target.value);
-            }}
-            // Capture phase: the panel stops terminal keys from bubbling to the page's shortcuts,
-            // which also keeps them from React's bubbling handlers.
-            onKeyDownCapture={(e) => {
-              // Composing Korean: Enter finishes the syllable, not a search step.
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                find(e.shiftKey);
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                closeFind();
-              }
-            }}
+            count={
+              query && result
+                ? result.count
+                  ? v.matches(result.index, result.count)
+                  : v.noMatch
+                : ''
+            }
+            names={{ prev: v.findPrev, next: v.findNext, close: v.findClose }}
           />
-          <span className="term-find-count" aria-live="polite">
-            {query && result
-              ? result.count
-                ? v.matches(result.index, result.count)
-                : v.noMatch
-              : ''}
-          </span>
-          <button
-            type="button"
-            aria-label={v.findPrev}
-            title={v.findPrev}
-            onClick={() => find(true)}
-          >
-            <ChevronUp size={13} />
-          </button>
-          <button
-            type="button"
-            aria-label={v.findNext}
-            title={v.findNext}
-            onClick={() => find(false)}
-          >
-            <ChevronDown size={13} />
-          </button>
-          <button type="button" aria-label={v.findClose} title={v.findClose} onClick={closeFind}>
-            <X size={13} />
-          </button>
         </div>
       )}
       {linkTip && (

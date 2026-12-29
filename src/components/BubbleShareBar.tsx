@@ -24,6 +24,7 @@ export function BubbleShareBar({
   targets,
   handBlock,
   demo,
+  finding,
   notify,
   onHanded,
   onDone,
@@ -38,6 +39,8 @@ export function BubbleShareBar({
   /** Why handing on is not possible here (the setting is off, nobody can take it); else empty. */
   handBlock: string;
   demo: boolean;
+  /** The card's find row is open: Esc is its own first. */
+  finding: boolean;
   notify: (message: string) => void;
   /** The bubbles are in that colleague's chat box: open its card. */
   onHanded: (id: string) => void;
@@ -61,8 +64,9 @@ export function BubbleShareBar({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing) return;
-      // Another menu open (the card's, a bubble's) closes on its own first.
-      if (!open && (e.target as Element | null)?.closest?.('[role="menu"]')) return;
+      // Another menu open (the card's, a bubble's) or the card's find row closes on its own first,
+      // whichever of the two listens first.
+      if (!open && (finding || (e.target as Element | null)?.closest?.('[role="menu"]'))) return;
       e.preventDefault();
       e.stopPropagation();
       if (!open) return onDone();
@@ -71,7 +75,7 @@ export function BubbleShareBar({
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [open, onDone]);
+  }, [open, finding, onDone]);
   useEffect(() => {
     if (!open) return;
     menuItems(list.current)[0]?.focus();

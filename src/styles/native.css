@@ -343,6 +343,9 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+.message-text .message-agent-line.is-open {
+  -webkit-line-clamp: none;
+}
 /* A slash command the person typed (`/work-manager`): a chip above its arguments. */
 .message-text .message-command {
   display: inline-block;
@@ -1333,6 +1336,71 @@ body.card-mode:not(.is-mac) .dock-card {
 .conversation-filters-block {
   display: contents;
 }
+/* Finding (#576): the terminals' find bar (.term-find) across the top, in the card's colours. It
+   takes its own room, so a match at the very top is not under it. */
+.conversation-sticky.is-finding {
+  gap: 6px;
+  height: auto;
+}
+.conversation-find {
+  --term-pop: var(--bg-1);
+  --term-pop-line: var(--line-2);
+  --term-fg: var(--text);
+  --term-muted: var(--text-3);
+  --term-hover: var(--bg-3);
+  position: static;
+  align-self: stretch;
+  flex-direction: column;
+  align-items: stretch;
+  max-width: none;
+  margin-top: 6px;
+  box-shadow: var(--shadow-pop);
+}
+.conversation-find-row,
+.conversation-find-back {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.conversation-find-back {
+  flex-wrap: wrap;
+  /* The same with a button in it or not. */
+  min-height: 23px;
+  gap: 2px 8px;
+  padding: 2px 4px 3px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.term-find .conversation-find-back button {
+  display: inline;
+  width: auto;
+  height: auto;
+  padding: 1px 0;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--accent);
+}
+.term-find .conversation-find-back button:hover {
+  background: none;
+  text-decoration: underline;
+}
+/* The words found, painted by the browser over the messages (lib/find-marks.ts): every match as
+   the app's searches mark theirs (`mark`), the current one solid and underlined. */
+::highlight(card-find) {
+  background-color: rgba(255, 204, 0, 0.38);
+}
+.message-user .message-text::highlight(card-find),
+.message-user .message-text *::highlight(card-find) {
+  color: #1d1d1f;
+  background-color: #ffe48a;
+}
+::highlight(card-find-current),
+.message-user .message-text::highlight(card-find-current),
+.message-user .message-text *::highlight(card-find-current) {
+  color: #1d1d1f;
+  background-color: #ffa726;
+  text-decoration: underline 2px;
+}
 .card-filter-button {
   flex: none;
   width: 26px;
@@ -1341,6 +1409,10 @@ body.card-mode:not(.is-mac) .dock-card {
   place-items: center;
   border-radius: 8px;
   color: var(--text-2);
+}
+/* Finding and the filters stand together: the tabs need the room. */
+.card-find-button {
+  margin-right: -8px;
 }
 .card-filter-button:hover,
 .card-filter-button.active {
@@ -1833,22 +1905,33 @@ body.card-mode:not(.is-mac) .dock-card {
   }
 }
 /* In the big office too, once the tabs need the word's room (a fourth tab, a very narrow card). */
-@container card-tabs (max-width: 416px) {
+@container card-tabs (max-width: 430px) {
   .inspector-tabs:has(> :nth-child(4)) ~ .card-progress-switch span {
     display: none;
   }
 }
-@container card-tabs (max-width: 345px) {
-  .inspector-card .inspector-tabs:has(> :nth-child(4)) button {
+@container card-tabs (max-width: 372px) {
+  .inspector-card .inspector-tabs button {
     padding: 0 8px;
+  }
+}
+@container card-tabs (max-width: 350px) {
+  .inspector-card .inspector-tabs:has(> :nth-child(4)) {
+    gap: 0;
+  }
+  .inspector-card .inspector-tabs:has(> :nth-child(4)) button {
+    padding: 0 5px;
+  }
+  .inspector-tabs:has(> :nth-child(4)) ~ .card-filter-button {
+    width: 22px;
   }
 }
 @container card-tabs (max-width: 320px) {
   .inspector-card .inspector-tabs:has(> :nth-child(4)) button {
-    padding: 0 6px;
+    padding: 0 4px;
   }
 }
-@container card-tabs (max-width: 300px) {
+@container card-tabs (max-width: 316px) {
   .card-progress-switch span {
     display: none;
   }
