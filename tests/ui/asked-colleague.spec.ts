@@ -53,7 +53,11 @@ function office(): Snapshot {
     } as OfficeNotice,
   ];
   // Read as soon as the card is in sight: a card opened out of sight shows at once here.
-  Object.assign(snapshot.preferences, { privacy: false, readDwellSeconds: 0 });
+  Object.assign(snapshot.preferences, {
+    privacy: false,
+    readDwellSeconds: 0,
+    zoneRules: [{ id: 'zone', name: '실험', match: 'path', value: '/tmp/team-b' }],
+  });
   return snapshot;
 }
 
@@ -62,7 +66,12 @@ async function open(page: Page, url = '/') {
     const w = window as any;
     w.receipts = [];
     w.selected = [];
+    w.saved = [];
     w.office = {
+      preferences: async (p: any) => {
+        w.saved.push(p);
+        return structuredClone(s);
+      },
       snapshot: async () => structuredClone(s),
       detail: async (id: string) => structuredClone(s.sessions.find((x: any) => x.id === id)),
       visit: async () => structuredClone(s),
@@ -148,6 +157,34 @@ test('A note typed in the card and not saved keeps the card until it is saved', 
   await page.locator('.office-pet[data-session-id="run-0"]').click();
   await page.waitForTimeout(300);
   await expect(card(page)).toContainText('동료 0');
+});
+
+test('Asked for the colleague whose card is open already, nothing has to wait', async ({
+  page,
+}) => {
+  await open(page);
+  await page.locator('.office-pet[data-session-id="run-1"]').click();
+  await card(page).getByRole('tab', { name: '기억 메모' }).click();
+  await card(page).locator('#notes').fill('아직 저장 안 한 메모');
+  await ask(page, 'run-1');
+  await page.waitForTimeout(300);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await expect(card(page).locator('#notes')).toHaveValue('아직 저장 안 한 메모');
+});
+
+test('A settings field that saves as it is left is saved when a colleague asked for opens', async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('tablist', { name: '설정 분류' }).getByRole('tab', { name: '공간' }).click();
+  await page.getByLabel('실험 구역 이름').fill('새 이름');
+  await ask(page, 'run-1');
+  await expect(card(page)).toContainText('동료 1');
+  await expect(page.locator('.office-pet').first()).toBeVisible();
+  expect(await page.evaluate(() => (window as any).saved)).toEqual([
+    { zoneRules: [{ id: 'zone', name: '새 이름', match: 'path', value: '/tmp/team-b' }] },
+  ]);
 });
 
 test('A colleague asked for while in the sample office: back in the live one, at its card', async ({

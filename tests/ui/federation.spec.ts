@@ -168,10 +168,14 @@ test('remote office settings save a named color preset', async ({ page }) => {
   });
   await page.getByRole('button', { name: '사무실 연결 관리' }).click();
   const card = page.locator('.federation-settings form');
+  await expect(page.locator('[data-unsaved]')).toHaveCount(0);
   await card.getByRole('radio', { name: '민트' }).check();
+  // Changed and not saved: a colleague asked for from outside waits (src/lib/unfinished.ts).
+  await expect(page.locator('[data-unsaved]')).toHaveCount(1);
   await card.getByRole('button', { name: '저장' }).click();
   await expect.poll(() => page.evaluate(() => (window as any).colorUpdate?.color)).toBe('mint');
   await expect(card.getByRole('radio', { name: '민트' })).toBeChecked();
+  await expect(page.locator('[data-unsaved]')).toHaveCount(0);
 });
 
 test('office switcher scopes project zones and roster; remote chat names its destination', async ({

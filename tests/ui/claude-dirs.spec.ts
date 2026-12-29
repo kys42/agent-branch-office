@@ -53,7 +53,10 @@ test('Settings › 연결 lists extra Claude folders: added by path, removed, hi
   expect(await page.evaluate(() => (window as any).saved)).toEqual([]);
 
   await input.fill('/data/claude-work/./');
+  // Typed and not added yet: a colleague asked for from outside waits (src/lib/unfinished.ts).
+  await expect(page.locator('[data-unsaved]')).toHaveCount(1);
   await box.getByRole('button', { name: '폴더 추가' }).click();
+  await expect(page.locator('[data-unsaved]')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).saved.at(-1))).toEqual({
     claudeExtraDirs: ['/data/claude-work'],
   });

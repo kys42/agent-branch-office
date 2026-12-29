@@ -369,7 +369,8 @@ test('The highlighted colleague stays so when another of its runs speaks for it'
 }) => {
   const s = fixture();
   const [first, second] = byActivity(s);
-  // A persona: its runs are one colleague, shown for the latest of them.
+  // A persona: its runs are one colleague, shown for the latest of them. The new run is not the
+  // first in the list: a highlight that lost its row would go there.
   second.actor = { id: 'openclaw:persona', name: '페르소나', source: 'fixture' };
   await open(page, s);
   const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
@@ -377,15 +378,18 @@ test('The highlighted colleague stays so when another of its runs speaks for it'
   await expect(selected).toContainText(sessionName(first));
   await page.keyboard.press('ArrowDown');
   await expect(selected).toContainText('페르소나');
-  await page.evaluate((id) => {
-    const w = window as any;
-    const run = w.fixture.sessions.find((x: any) => x.id === id);
-    const at = Date.now() + 1000;
-    w.fixture.sessions.push({ ...run, id: 'run-new', nativeId: 'run-new', updatedAt: at });
-    w.publish();
-  }, second.id);
-  // The latest now, so first in the list.
-  await expect(dialog.getByRole('option').first()).toContainText('페르소나');
+  await page.evaluate(
+    ({ id, at }) => {
+      const w = window as any;
+      const run = w.fixture.sessions.find((x: any) => x.id === id);
+      const next = { ...run, id: 'run-new', nativeId: 'run-new', title: '새 실행', updatedAt: at };
+      w.fixture.sessions.push(next);
+      w.publish();
+    },
+    { id: second.id, at: first.updatedAt - 1000 },
+  );
+  await expect(dialog.getByRole('option').first()).toContainText(sessionName(first));
+  await page.waitForTimeout(200);
   await expect(selected).toContainText('페르소나');
   await page.keyboard.press('Enter');
   await expect.poll(() => calls(page)).toEqual([['select', 'run-new']]);
