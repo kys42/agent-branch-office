@@ -75,10 +75,10 @@ const sameCut = (a: string, b: string, cut: boolean) => {
   return n > 0 && a.slice(0, n) === b.slice(0, n);
 };
 
-/** One begins as the other does. */
+/** Both have words, and one begins as the other does. */
 const alike = (a: string, b: string) => {
   const [x, y] = [squash(a), squash(b)];
-  return x.startsWith(y) || y.startsWith(x);
+  return !!x && !!y && (x.startsWith(y) || y.startsWith(x));
 };
 
 const NONE: Reconciled = { bubbles: [], keys: new Map() };
@@ -125,8 +125,15 @@ export function reconcileLive(
           : at,
       reply.startedAt - EARLY_MS,
     );
-    const mayBe = (e: OfficeEvent) => !keys.has(e.id) && e.at >= from && e.at <= until;
     let rest = reply.text;
+    // Recorded once the next one began, in words that may be that one's: this one's only when
+    // they are exactly its own.
+    const nexts = (e: OfficeEvent) =>
+      !!next &&
+      e.at > next.startedAt &&
+      squash(e.text) !== squash(rest) &&
+      alike(next.text, e.text);
+    const mayBe = (e: OfficeEvent) => !keys.has(e.id) && e.at >= from && e.at <= until && !nexts(e);
     let part = 0;
     const key = () => `live:${reply.id}${part ? `:${part}` : ''}`;
     const take = (e: OfficeEvent) => {
@@ -158,12 +165,7 @@ export function reconcileLive(
     if (reply.state === 'dropped' || stop !== undefined || !rest.trim()) continue;
     if (reply.state === 'done') {
       const near = said.find(
-        (e) =>
-          mayBe(e) &&
-          e.at >= reply.startedAt &&
-          e.at >= reply.updatedAt - NEAR_MS &&
-          // Not the next one's, by its words.
-          !(next && e.at > next.startedAt && alike(next.text, e.text)),
+        (e) => mayBe(e) && e.at >= reply.startedAt && e.at >= reply.updatedAt - NEAR_MS,
       );
       if (near) take(near);
       if (near || recent.some((e) => e.at > reply.updatedAt + NEAR_MS)) continue;

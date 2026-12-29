@@ -18,7 +18,7 @@ interface Entry {
  * Whether a session may tell what it writes: only while every location known for it is resolved
  * and open. Those are the folder it was launched in, where its conversations work by the
  * collector (and the folder of their last record), and the folder it reported itself, until the
- * record goes on after that report. Anything not resolved yet counts as closed.
+ * record of the conversation it is in now goes on after that report. Anything not resolved yet counts as closed.
  */
 export function mayTell(
   { provider, launch, nativeIds = [], reported }: Source,
@@ -26,7 +26,8 @@ export function mayTell(
   open: (project: string) => boolean,
 ): boolean {
   const conversations = nativeIds.map((nativeId) => locate({ provider, nativeId }));
-  const outdated = !!reported && conversations.some((c) => c?.at && c.at > reported.at);
+  const now = conversations[0]?.at;
+  const outdated = !!reported && !!now && now > reported.at;
   const folders = [
     launch,
     ...(reported && !outdated ? [reported.cwd] : []),

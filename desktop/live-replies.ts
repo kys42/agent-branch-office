@@ -85,7 +85,10 @@ export interface Source {
   provider: Provider;
   /** The folder it was launched in. */
   launch?: string;
-  /** Its conversations: the ones it was launched with, or the one it went on to. */
+  /**
+   * Its conversations, the one it is in now first: with those it was launched with (a fork's
+   * original), or alone once it went on to another.
+   */
   nativeIds?: string[];
   /** The folder its last part was told from, and when. */
   reported?: { cwd: string; at: number };
@@ -252,13 +255,19 @@ export class LiveReplies {
       const ids = launched(argv);
       if (!ids) return false;
       // Another conversation than it was launched with (`/clear`): that one only.
-      const nativeIds = nativeId && !ids.includes(nativeId) ? [nativeId] : ids;
+      const others = nativeId && ids.includes(nativeId) ? ids.filter((x) => x !== nativeId) : [];
+      const nativeIds = nativeId ? [nativeId, ...others] : ids;
       return this.allowed({ provider, launch: cwd, nativeIds, reported, record });
     });
   }
 
   private allowed(who: Source): boolean {
     return this.options.allowed?.(who) ?? true;
+  }
+
+  /** Whether what was told from this folder, in this conversation, may be read by itself. */
+  private ownPlace(provider: Provider, nativeId: string, cwd?: string, record?: string): boolean {
+    return !!cwd && this.allowed({ provider, launch: cwd, nativeIds: [nativeId], record });
   }
 
   private sessions(): LiveTerminal[] {
@@ -280,10 +289,11 @@ export class LiveReplies {
     if (this.terminals)
       for (const id of this.told.keys())
         if (!sessions.some((s) => s.id === id)) this.told.delete(id);
-    // A message told from a folder left out since goes too, wherever its session is now.
+    // A message told from a folder or conversation left out since goes too, wherever its session
+    // is now.
     this.keep(
-      (m, provider) =>
-        may.has(m.terminal) && this.allowed({ provider, launch: m.cwd, record: m.record }),
+      (m, provider, nativeId) =>
+        may.has(m.terminal) && this.ownPlace(provider, nativeId, m.cwd, m.record),
     );
     for (const id of may)
       if (!marked.has(id))
@@ -295,10 +305,11 @@ export class LiveReplies {
   }
 
   /** Lets go at once of every message that does not pass. */
-  private keep(pass: (m: Message, provider: Provider) => boolean) {
+  private keep(pass: (m: Message, provider: Provider, nativeId: string) => boolean) {
     for (const [key, list] of this.talks) {
       const provider = key.slice(0, key.indexOf(':')) as Provider;
-      const kept = list.filter((m) => pass(m, provider));
+      const nativeId = key.slice(provider.length + 1);
+      const kept = list.filter((m) => pass(m, provider, nativeId));
       if (kept.length === list.length) continue;
       for (const m of list) if (!kept.includes(m)) this.forget(`${key}:${m.id}`);
       this.put(key, kept);
@@ -365,7 +376,7 @@ export class LiveReplies {
       this.told.set(terminal, { nativeId, record, reported });
       const session = this.sessions().find((s) => s.id === terminal);
       const key = `${provider}:${nativeId}`;
-      if (!session || !this.open(session)) {
+      if (!session || !this.open(session) || !this.ownPlace(provider, nativeId, cwd, record)) {
         // Its start is lost: nothing of it can show later.
         this.forget(`${key}:${batch.message}`);
         return undefined;

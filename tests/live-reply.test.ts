@@ -554,6 +554,8 @@ test('May tell: only while every known location is resolved and open', () => {
     assert.equal(may({ nativeIds: ['talk'], reported: { cwd, at: 200 } }), false);
     assert.equal(may({ nativeIds: ['fresh'], reported: { cwd, at: 200 } }), false);
     assert.equal(may({ nativeIds: ['talk'], reported: { cwd, at: 50 } }), true);
+    // Only by its own record: a fork's original going on says nothing of the fork.
+    assert.equal(may({ nativeIds: ['fresh', 'talk'], reported: { cwd, at: 50 } }), false);
   }
 });
 
@@ -914,11 +916,58 @@ test('Clocks apart: the first one’s record may come after the next one began',
   assert.deepEqual(drawn([x, y], same.slice(0, 1)), ['네']);
   // The next one's is never taken for a first one the record has in other words.
   assert.equal(reconcileLive([a, b], [e2]).keys.get('e2'), 'live:m2');
+  // Nor for one that only begins alike.
+  const c = live('m1', 'OK, checking', 1000, { state: 'done', updatedAt: T + 1100 });
+  const d = live('m2', 'OK', 1200, { state: 'done', updatedAt: T + 1250 });
+  assert.deepEqual([...reconcileLive([c, d], [said('e', 'OK', 1300)]).keys], [['e', 'live:m2']]);
   // One that was stopped has none to wait for.
   assert.equal(
     reconcileLive([{ ...x, state: 'dropped' }, y], same.slice(1)).keys.get('e2'),
     'live:m2',
   );
+});
+
+test('A late part from a folder left out, or without one, is never handed on', (t) => {
+  const dir = temp(t);
+  const seen: string[] = [];
+  const live: LiveReplies = new LiveReplies({
+    dir,
+    adapters: [claudeLiveReplies],
+    // The record went on since, back in the open folder.
+    allowed: (who) =>
+      mayTell(
+        who,
+        (p) => (p.nativeId ? { projects: [], cwd: '/x', at: Infinity } : { projects: [p.cwd!] }),
+        (project) => project !== '/secret',
+      ),
+  });
+  live.listen(true);
+  t.after(() => live.stop());
+  live.alive([session('ao-1')]);
+  live.onChange = (provider, id) => seen.push(...live.of(provider, id).map((r) => r.text));
+  const say = (n: number, cwd?: string) => {
+    writeFileSync(
+      path.join(dir, `ao-1.${n}`),
+      JSON.stringify(event({ message_id: `m${n}`, cwd, delta: `${n}\n` })),
+    );
+    live.scan();
+  };
+  say(1, '/secret');
+  say(2, undefined);
+  assert.deepEqual([seen, live.of('claude', SID)], [[], []]);
+  assert.deepEqual(readdirSync(dir), ['ao-1.on']);
+  say(3, '/x');
+  assert.deepEqual(seen, ['3\n']);
+});
+
+test('After /clear, what the conversation before said goes once that one is left out', (t) => {
+  const o = office(t);
+  o.part({ delta: 'a\n' });
+  o.part({ session_id: 'next', message_id: 'm2', delta: 'b\n' });
+  assert.deepEqual([o.texts().length, o.texts('next').length], [1, 1]);
+  o.out.add(SID);
+  o.live.refresh();
+  assert.deepEqual([o.texts().length, o.texts('next').length], [0, 1]);
 });
 
 test('The hook’s launches are told apart, with the conversations they name', () => {
