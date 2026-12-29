@@ -1,5 +1,10 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { parseRecords } from '../server/adapters/normalize.js';
+import { OfficeStore } from '../server/store.js';
 import { demoSnapshot } from '../src/lib/demo.js';
 import {
   builtinListing,
@@ -246,6 +251,12 @@ test('the manager marks read only final replies of the session it shows', () => 
 
 /** One colleague per case, each with a terminal of its own (its helpers have none). */
 const HOUR = 3_600_000;
+const askUser = {
+  type: 'tool_use',
+  id: 'toolu-ask',
+  name: 'AskUserQuestion',
+  input: { questions: [{ question: '어느 색?', options: [{ label: '빨강' }] }] },
+};
 const helperOf = (host: string, id: string, patch: Partial<Session> = {}) =>
   session(id, {
     parentId: host,
@@ -258,15 +269,20 @@ const call = (id: string, patch: Partial<OfficeNotice> = {}) =>
   notice(id, `call:${id}`, { kind: 'attention', phase: undefined, ...patch });
 const CASES: Record<string, { sessions: Session[]; notices?: OfficeNotice[] }> = {
   'waiting now': { sessions: [session('now', { status: 'call' })] },
-  'waiting since before the off-work time': {
-    sessions: [session('old', { status: 'call', updatedAt: now - 5 * HOUR })],
+  // Gone home the store says `sleep`, never `call`: what still waits is the unread question.
+  'a question unread past the off-work time': {
+    sessions: [session('old', { status: 'sleep', updatedAt: now - 5 * HOUR })],
     notices: [call('old', { at: now - 5 * HOUR })],
   },
-  'the same, pinned to its desk': {
+  'one gone home with nothing unread': {
+    sessions: [session('home', { status: 'sleep', updatedAt: now - 5 * HOUR })],
+    notices: [call('home', { at: now - 5 * HOUR, seenAt: now })],
+  },
+  'waiting that long, pinned to its desk': {
     sessions: [session('pin', { status: 'call', updatedAt: now - 5 * HOUR, pinned: true })],
   },
   'an unread result past the off-work time': {
-    sessions: [session('late', { updatedAt: now - 5 * HOUR })],
+    sessions: [session('late', { status: 'sleep', updatedAt: now - 5 * HOUR })],
     notices: [notice('late', 'rl', { at: now - 5 * HOUR })],
   },
   'resting in the office with an unread result': {
@@ -285,12 +301,18 @@ const CASES: Record<string, { sessions: Session[]; notices?: OfficeNotice[] }> =
     sessions: [session('back', { status: 'call', updatedAt: now - 60_000, hiddenAt: now - HOUR })],
     notices: [call('back', { at: now - 60_000 })],
   },
-  archived: { sessions: [session('arch', { status: 'call', archived: true })] },
+  'archived with an unread question': {
+    sessions: [session('arch', { status: 'leave', archived: true })],
+    notices: [call('arch')],
+  },
   'a helper waiting in its colleague’s terminal': {
     sessions: [session('host'), helperOf('host', 'help')],
   },
   'a helper waiting while its colleague is off work': {
-    sessions: [session('hostz', { updatedAt: now - 5 * HOUR }), helperOf('hostz', 'helpz')],
+    sessions: [
+      session('hostz', { status: 'sleep', updatedAt: now - 5 * HOUR }),
+      helperOf('hostz', 'helpz'),
+    ],
   },
   'a helper hidden on its own': {
     sessions: [
@@ -310,40 +332,138 @@ const CASES: Record<string, { sessions: Session[]; notices?: OfficeNotice[] }> =
   },
 };
 
-test('the marks are the office’s own count, whatever the case', () => {
-  /** Lists a terminal per colleague and compares it with what the office counts. */
+/** What the office's own model says of a conversation, read off its fields. */
+const fields = (office: Snapshot, id: string): TermNews | null => {
+  const v = buildOfficeModel(office, now).view(id);
+  if (!v || v.veiled || v.zone === 'archive') return null;
+  return v.needsPerson ? 'calling' : v.group === 'results' ? 'result' : null;
+};
+/** The marks with a terminal per conversation, helpers' too. */
+const marks = (office: Snapshot) =>
+  withOfficeNews(
+    office.sessions.map((s) => row(`t-${s.id}`, [s.id])),
+    office,
+    { now },
+  ).map((r) => [r.agents[0].id, rowNews(r)] as const);
+
+test('the marks are the office model’s own, whatever the case', () => {
   const same = (name: string, office: Snapshot) => {
-    const rows = withOfficeNews(
-      office.sessions.filter((s) => !s.relation).map((s) => row(`t-${s.id}`, [s.id])),
-      office,
-      { now },
+    const told = marks(office);
+    assert.deepEqual(
+      told,
+      office.sessions.map((s) => [s.id, fields(office, s.id)]),
+      name,
     );
-    const { attention, results } = buildOfficeModel(office, now).counts;
-    assert.deepEqual(newsCounts(rows), { calling: attention, result: results }, name);
-    return attention + results;
+    return told.filter(([, news]) => news).map(([id]) => id);
   };
-  let told = 0;
-  for (const [name, { sessions, notices }] of Object.entries(CASES))
-    told += same(name, officeOf(sessions, notices));
-  // The cases do tell something: some count and some do not.
-  assert.ok(told >= 5 && told < Object.keys(CASES).length, String(told));
-  const everyone = (preferences?: Partial<Preferences>) =>
-    officeOf(
-      Object.values(CASES).flatMap((c) => c.sessions),
-      Object.values(CASES).flatMap((c) => c.notices ?? []),
-      preferences,
-    );
-  assert.equal(same('all of them together', everyone()), told);
-  // By the person's own hours, too.
-  assert.ok(same('a longer off-work time', everyone({ standbyHours: 12 })) > told);
+  const alone = Object.entries(CASES).flatMap(([name, { sessions, notices }]) =>
+    same(name, officeOf(sessions, notices)),
+  );
+  const everyone = officeOf(
+    Object.values(CASES).flatMap((c) => c.sessions),
+    Object.values(CASES).flatMap((c) => c.notices ?? []),
+  );
+  assert.deepEqual(same('all of them together', everyone), alone);
+  // Who that is: those gone home too, nobody hidden or archived; a helper's call at both.
+  assert.deepEqual(alone, [
+    'now',
+    'old',
+    'pin',
+    'late',
+    'rest',
+    'back',
+    'host',
+    'help',
+    // Its colleague went home: the question is the helper's alone.
+    'helpz',
+  ]);
+  // More than the office's own numbers, which leave the lounge out (STATUS-POLICY §3).
+  const { attention, results } = buildOfficeModel(everyone, now).counts;
+  assert.ok(alone.length > attention + results);
 });
 
-test('a helper’s call is told where the helper runs, else at its colleague', () => {
+test('a helper’s call is told at its colleague, with or without a terminal of its own', () => {
   const office = officeOf([session('host'), helperOf('host', 'help')]);
   const told = (rows: BuiltinSessionRow[]) => withOfficeNews(rows, office, { now }).map(rowNews);
   assert.deepEqual(told([row('1', ['host'])]), ['calling']);
-  // A teammate with a terminal of its own: there, and not at its lead too.
-  assert.deepEqual(told([row('1', ['host']), row('2', ['help'])]), [null, 'calling']);
+  assert.deepEqual(told([row('1', ['host']), row('2', ['help'])]), ['calling', 'calling']);
+});
+
+test('the off-work time changes no mark, by the real store’s own clock', async () => {
+  const start = Date.now();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-term-news-'));
+  mock.timers.enable({ apis: ['Date'], now: start });
+  const store = new OfficeStore(dir);
+  try {
+    const line = (id: string, n: number, type: string, message: object) => ({
+      sessionId: id,
+      cwd: '/tmp/term-news',
+      uuid: `${id}-${n}`,
+      timestamp: new Date(start - 3_000 + n * 1_000).toISOString(),
+      type,
+      message: { ...message, id: `m-${id}-${n}` },
+    });
+    const parsed = [
+      ['asks', 'tool_use', askUser],
+      ['done', 'end_turn', { type: 'text', text: '끝' }],
+    ].map(([id, stop_reason, content]) =>
+      parseRecords(
+        [
+          line(id as string, 0, 'user', { role: 'user', content: '색을 골라 주세요' }),
+          line(id as string, 1, 'assistant', {
+            role: 'assistant',
+            stop_reason,
+            content: [content],
+          }),
+        ],
+        {
+          provider: 'claude',
+          sourcePath: `/tmp/term-news/${id}.jsonl`,
+          mtime: start,
+          now: start,
+        },
+      ),
+    );
+    store.upsert(parsed, 'claude');
+    const [asks, done] = parsed.map((s) => s.id);
+    const at = (age: number) => {
+      mock.timers.setTime(Math.max(...parsed.map((s) => s.updatedAt)) + age);
+      const office: Snapshot = {
+        ...demoSnapshot(),
+        noticeStats: undefined,
+        sessions: store.list(),
+        notices: store.noticeView().notices,
+        preferences: store.preferences() as Preferences,
+      };
+      const rows = withOfficeNews([row('1', [asks]), row('2', [done])], office, {
+        now: Date.now(),
+      });
+      return {
+        zones: [asks, done].map((id) => office.sessions.find((s) => s.id === id)?.zone),
+        news: rows.map(rowNews),
+      };
+    };
+    for (const hours of [4, 1]) {
+      store.preferences({ standbyHours: hours });
+      assert.deepEqual(at(hours * HOUR - 5_000), {
+        zones: ['office', 'office'],
+        news: ['calling', 'result'],
+      });
+      assert.deepEqual(at(hours * HOUR + 5_000), {
+        zones: ['waiting', 'waiting'],
+        news: ['calling', 'result'],
+      });
+    }
+    // Archived by age: nobody waits there any more.
+    assert.deepEqual(at(7 * 24 * HOUR + 5_000), {
+      zones: ['archive', 'archive'],
+      news: [null, null],
+    });
+  } finally {
+    store.close();
+    mock.timers.reset();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('the finished list: hidden, before the office answered, or with its news', () => {
