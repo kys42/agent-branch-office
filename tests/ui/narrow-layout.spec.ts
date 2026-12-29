@@ -248,6 +248,8 @@ test.describe('in English', () => {
       test(`longer words overlap nothing: menu ${folded ? 'folded' : 'shown'}, columns ${JSON.stringify(widths ?? 'as they come')}`, async ({
         page,
       }) => {
+        // The time of day is in the bottom row: not whatever hour the test happens to run at.
+        await page.clock.setFixedTime(new Date('2026-12-29T06:40:00'));
         await page.setViewportSize({ width: 1440, height: 900 });
         await open(page, { folded, widths });
         await page.locator('.session-row', { hasText: NAME }).click();
@@ -270,7 +272,7 @@ for (const locale of ['ko-KR', 'en-US'])
   test.describe(`the stage's bottom row (${locale})`, () => {
     test.use({ locale });
     for (const records of [false, true])
-      for (const phase of ['05:40', '13:00'])
+      for (const phase of ['06:40', '13:00'])
         test(`keeps its buttons apart zoomed onto a zone or not, ${records ? 'with' : 'without'} lists, at ${phase}`, async ({
           page,
         }) => {
