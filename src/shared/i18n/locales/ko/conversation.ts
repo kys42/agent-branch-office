@@ -50,6 +50,18 @@ export const conversation: Messages['conversation'] = {
   bookmarked: '북마크했어요 · 기억 서랍에서 모아 볼 수 있어요',
   unbookmarked: '북마크를 해제했어요',
   newEntries: '새 기록 보기',
+  find: {
+    label: '대화에서 찾기',
+    openTip: (keys) => `대화에서 찾기 (${keys})`,
+    next: (keys) => `다음 (Enter, ${keys})`,
+    prev: (keys) => `이전 (Shift+Enter, ${keys})`,
+    older: '이전 대화에서 더 찾기',
+    reading: '이전 대화에서 찾는 중…',
+    stop: '그만 찾기',
+    notIn: (n) => `이전 대화 ${n}개에는 없어요`,
+    goOn: '계속 찾기',
+    end: '대화 처음까지 찾아봤어요 · 더 없어요',
+  },
   share: {
     startHere: '여기부터 선택',
     menuLabel: '말풍선 메뉴',

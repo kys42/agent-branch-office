@@ -271,17 +271,24 @@ function endsWhole(text: string, [start, end]: Range) {
   return !marks || (matched + marks).normalize('NFC').startsWith(matched.normalize('NFC'));
 }
 
+const rangesOf = (text: string, pattern: RegExp) =>
+  [...text.matchAll(pattern)]
+    .map((m): Range => [m.index, m.index + m[0].length])
+    .filter((range) => endsWhole(text, range));
+
+/** Where `text` holds the words as typed (finding inside one text: no match by a single word). */
+export function phraseRanges(text: string, query: string): Range[] {
+  const q = searchNorm(query);
+  return q && text ? rangesOf(text, patternsFor(q).phrase) : [];
+}
+
 /** Where to mark `text`, in its own characters: the words as typed, else each word it holds. */
 export function matchRanges(text: string, query: string): Range[] {
   const q = searchNorm(query);
   if (!q || !text) return [];
   const { phrase, words } = patternsFor(q);
-  const find = (pattern: RegExp) =>
-    [...text.matchAll(pattern)]
-      .map((m): Range => [m.index, m.index + m[0].length])
-      .filter((range) => endsWhole(text, range));
-  const whole = find(phrase);
-  return whole.length ? whole : find(words);
+  const whole = rangesOf(text, phrase);
+  return whole.length ? whole : rangesOf(text, words);
 }
 
 /** `text` cut into marked and plain pieces. */

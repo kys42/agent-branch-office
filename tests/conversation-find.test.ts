@@ -1,0 +1,331 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { conversationGroups, messageShown } from '../src/shared/conversation.js';
+import {
+  FIND_BACK_PAGES,
+  FIND_BACK_SIZE,
+  findBack,
+  findEntries,
+  FindIndex,
+  findStepKey,
+  holdSpot,
+  isFindKey,
+  matchCount,
+  newestSpot,
+  olderSpot,
+  retypedSpot,
+  showBack,
+  spotIndex,
+  stepSpot,
+  type FindEntry,
+  type FindSpot,
+  type ReadBack,
+} from '../src/shared/conversation-find.js';
+import { detailPage, type LoadedConversation } from '../src/shared/conversation-pages.js';
+import { matchRanges, phraseRanges } from '../src/shared/search-match.js';
+import { markdownText } from '../src/lib/markdown-text.js';
+import { demoSnapshot } from '../src/lib/demo.js';
+import type { OfficeEvent, Session } from '../src/shared/types.js';
+
+const key = (code: string, over = {}) => ({
+  key: '',
+  code,
+  metaKey: false,
+  ctrlKey: false,
+  altKey: false,
+  shiftKey: false,
+  ...over,
+});
+const say = (id: string, text: string, over: Partial<OfficeEvent> = {}): OfficeEvent => ({
+  id,
+  kind: 'assistant',
+  phase: 'final',
+  at: Number(id.replace(/\D/g, '')),
+  text,
+  sourceRef: 'f',
+  ...over,
+});
+const entry = (n: number, body: string, lead: string[] = []): FindEntry => ({
+  key: `e${n}`,
+  id: `e${n}`,
+  at: n,
+  lead,
+  body,
+});
+const plain = () => new FindIndex((text) => text.split('\n'));
+
+test('find keys: ⌘ on a Mac, Ctrl elsewhere, by the physical key; plain F is not one', () => {
+  assert.equal(isFindKey(key('KeyF', { metaKey: true }), true), true);
+  // A Korean layout reports another `key` for the same key.
+  assert.equal(isFindKey(key('KeyF', { metaKey: true, key: 'ㄹ' }), true), true);
+  assert.equal(isFindKey(key('KeyF', { ctrlKey: true }), false), true);
+  for (const [over, mac] of [
+    [{}, true],
+    [{}, false],
+    [{ ctrlKey: true }, true],
+    [{ metaKey: true }, false],
+    [{ metaKey: true, shiftKey: true }, true],
+    [{ metaKey: true, altKey: true }, true],
+    [{ metaKey: true, ctrlKey: true }, true],
+    [{ metaKey: true, isComposing: true }, true],
+  ] as const)
+    assert.equal(isFindKey(key('KeyF', over), mac), false, JSON.stringify([over, mac]));
+  assert.equal(findStepKey(key('KeyG', { metaKey: true }), true), 1);
+  assert.equal(findStepKey(key('KeyG', { metaKey: true, shiftKey: true }), true), -1);
+  assert.equal(findStepKey(key('KeyG', { ctrlKey: true, shiftKey: true }), false), -1);
+  assert.equal(findStepKey(key('KeyG'), true), 0);
+  assert.equal(findStepKey(key('KeyF', { metaKey: true }), true), 0);
+});
+
+test('phraseRanges finds the words as typed: any case, Korean in pieces, no single words', () => {
+  assert.deepEqual(phraseRanges('Banana, banana', 'BANANA'), [
+    [0, 6],
+    [8, 14],
+  ]);
+  const pieces = '한글'.normalize('NFD');
+  assert.deepEqual(phraseRanges(`쓴 ${pieces}`, '한글'), [[2, 2 + pieces.length]]);
+  assert.deepEqual(phraseRanges('한글', pieces), [[0, 2]]);
+  assert.deepEqual(phraseRanges('a.b (c)', '.b (c)'), [[1, 7]]);
+  assert.deepEqual(phraseRanges('하나 그리고 둘', '하나 둘'), []);
+  assert.deepEqual(phraseRanges('하나', ' '), []);
+  // The app's search still marks each word when they are apart.
+  assert.equal(matchRanges('하나 그리고 둘', '하나 둘').length, 2);
+});
+
+test('markdownText reads a message as its bubble shows it, a line per block', () => {
+  const md = [
+    '# 제목',
+    '**굵게** 이어서 `code` [링크](https://example.com/x)',
+    '다음 줄',
+    '',
+    '- 하나',
+    '- 둘',
+    '',
+    '| 가 | 나 |',
+    '| - | - |',
+    '| 1 | 2 |',
+    '',
+    '![그림](https://example.com/a.png)',
+    '',
+    '```ts',
+    'const a = 1;',
+    '```',
+    '',
+    'A &amp; B <b>raw</b>',
+  ].join('\n');
+  assert.deepEqual(
+    markdownText(md).map((l) => l.trim()),
+    [
+      '제목',
+      '굵게 이어서 code 링크\n다음 줄',
+      '하나',
+      '둘',
+      '가',
+      '나',
+      '1',
+      '2',
+      'const a = 1;',
+      'A & B <b>raw</b>',
+    ],
+  );
+  assert.deepEqual(markdownText(''), []);
+});
+
+test('entries are what the view shows, once each, with the lines above their words', () => {
+  const events = [
+    say('e1', '/review 이 PR', { kind: 'user', phase: undefined }),
+    say('e2', '진행 메모', { phase: 'commentary' }),
+    say('e3', 'ls', { kind: 'tool', phase: undefined }),
+    say('e4', '끝'),
+  ];
+  const ids = (view: Parameters<typeof conversationGroups>[1]) =>
+    findEntries(conversationGroups(events, view)).map((e) => e.id);
+  assert.deepEqual(ids({ filter: 'all', tools: false, hideProgress: false }), ['e1', 'e2', 'e4']);
+  assert.deepEqual(ids({ filter: 'all', tools: true, hideProgress: true }), ['e1', 'e3', 'e4']);
+  assert.deepEqual(ids({ filter: 'reply', tools: true, hideProgress: false }), ['e4']);
+  const [typed] = findEntries(
+    conversationGroups(events, { filter: 'all', tools: false, hideProgress: false }),
+    (id) => (id === 'e1' ? 'live:1' : id),
+  );
+  const shown = messageShown(events[0]);
+  assert.equal(typed.key, 'live:1');
+  assert.equal(typed.id, 'e1');
+  assert.deepEqual(typed.lead, shown.command ? [shown.command] : []);
+  assert.equal(typed.body, shown.body);
+});
+
+test('the index reads in turns, newest first, and reads a text once', () => {
+  const entries = [entry(1, '바나나'), entry(2, '사과'), entry(3, '바나나 바나나', ['바나나 줄'])];
+  const read: string[] = [];
+  let clock = 0;
+  const index = new FindIndex(
+    (text) => {
+      read.push(text);
+      clock += 10;
+      return [text];
+    },
+    () => clock,
+  );
+  assert.equal(index.readSome(entries, 5), false);
+  assert.deepEqual(read, ['바나나 바나나']);
+  assert.deepEqual(index.hits(entries, '바나나'), [{ key: 'e3', at: 3, count: 3 }]);
+  assert.equal(index.readSome(entries, 100), true);
+  assert.deepEqual(index.hits(entries, '바나나'), [
+    { key: 'e1', at: 1, count: 1 },
+    { key: 'e3', at: 3, count: 3 },
+  ]);
+  assert.deepEqual(index.hits(entries, '사과'), [{ key: 'e2', at: 2, count: 1 }]);
+  assert.equal(index.readSome([...entries, entry(4, '포도')], 0), true);
+  assert.deepEqual(read, ['바나나 바나나', '사과', '바나나', '포도']);
+});
+
+test('texts gone from the conversation are let go of once they are many', () => {
+  let reads = 0;
+  const index = new FindIndex((text) => (reads++, [text]));
+  const last = [entry(1, '남는 글')];
+  index.readSome(last, Infinity);
+  for (let i = 0; i <= FIND_BACK_PAGES * FIND_BACK_SIZE * 2; i++)
+    index.readSome([entry(2, `쓰는 중 ${i}`)], Infinity);
+  index.tidy(last);
+  const before = reads;
+  index.readSome(last, Infinity);
+  assert.equal(reads, before);
+  index.readSome([entry(2, '쓰는 중 0')], Infinity);
+  assert.equal(reads, before + 1);
+});
+
+const hits = [
+  { key: 'a', at: 1, count: 2 },
+  { key: 'b', at: 5, count: 1 },
+  { key: 'c', at: 9, count: 3 },
+];
+const spot = (key: string, at: number, n: number): FindSpot => ({ key, at, n });
+
+test('stepping starts at the newest, goes down with next and round at both ends', () => {
+  assert.equal(matchCount(hits), 6);
+  assert.deepEqual(newestSpot(hits), spot('c', 9, 2));
+  assert.equal(spotIndex(hits, newestSpot(hits)), 5);
+  assert.equal(spotIndex(hits, null), -1);
+  const walk = (from: FindSpot, dir: 1 | -1) => {
+    const seen: number[] = [];
+    let at = from;
+    for (let i = 0; i < 6; i++) {
+      const next = stepSpot(hits, at, dir)!;
+      at = next.spot;
+      seen.push(next.wrapped ? -spotIndex(hits, at) : spotIndex(hits, at));
+    }
+    return seen;
+  };
+  assert.deepEqual(walk(spot('a', 1, 0), 1), [1, 2, 3, 4, 5, -0]);
+  assert.deepEqual(walk(spot('c', 9, 2), -1), [4, 3, 2, 1, 0, -5]);
+  assert.deepEqual(stepSpot(hits, null, 1), { spot: spot('c', 9, 2), wrapped: false });
+  assert.equal(stepSpot([], spot('a', 1, 0), 1), null);
+  const one = [{ key: 'a', at: 1, count: 1 }];
+  assert.deepEqual(stepSpot(one, spot('a', 1, 0), -1), { spot: spot('a', 1, 0), wrapped: true });
+});
+
+test('the current match holds while the conversation changes', () => {
+  const more = [{ key: 'z', at: 0, count: 1 }, ...hits, { key: 'd', at: 12, count: 4 }];
+  assert.deepEqual(holdSpot(more, spot('b', 5, 0)), spot('b', 5, 0));
+  assert.deepEqual(holdSpot(hits, spot('c', 9, 7)), spot('c', 9, 2));
+  assert.deepEqual(holdSpot(hits, spot('gone', 6, 0)), spot('b', 5, 0));
+  assert.deepEqual(holdSpot(hits, spot('gone', 0, 0)), spot('a', 1, 1));
+  assert.equal(holdSpot([], spot('a', 1, 0)), null);
+});
+
+test('after earlier messages came in, the match right above is next', () => {
+  assert.deepEqual(olderSpot(hits, spot('b', 5, 0)), spot('a', 1, 1));
+  assert.deepEqual(olderSpot(hits, spot('c', 9, 1)), spot('c', 9, 0));
+  assert.equal(olderSpot(hits, spot('a', 1, 0)), null);
+  assert.deepEqual(olderSpot(hits, spot('', Infinity, 0)), spot('c', 9, 2));
+});
+
+test('more of the same words stay at the same place; other words start at the newest', () => {
+  const index = plain();
+  const entries = [
+    entry(1, '바나나 껍질'),
+    entry(2, '바나나 우유\n바나나 껍질'),
+    entry(3, '바나나 우유'),
+  ];
+  index.readSome(entries, Infinity);
+  const retype = (from: FindSpot, was: string, words: string) =>
+    retypedSpot(index.hits(entries, words), from, {
+      lines: index.lines(entries.find((e) => e.key === from.key)!),
+      was,
+      words,
+    });
+  assert.deepEqual(retype(spot('e2', 2, 0), '바나나', '바나나 우유'), spot('e2', 2, 0));
+  assert.deepEqual(retype(spot('e2', 2, 0), '바나나 우유', '바나나'), spot('e2', 2, 0));
+  // Its own words do not go on that way: the nearest one above.
+  assert.deepEqual(retype(spot('e2', 2, 0), '바나나', '바나나 껍질'), spot('e1', 1, 0));
+  assert.deepEqual(retype(spot('e1', 1, 0), '바나나', '우유'), spot('e3', 3, 0));
+  assert.equal(retype(spot('e1', 1, 0), '바나나', '바나나 주스'), null);
+});
+
+// ── Earlier pages ──
+
+function record(n: number, words: Record<number, string> = {}) {
+  const events = Array.from({ length: n }, (_, i) => say(`m${i}`, words[i] ?? `말 ${i}`));
+  const s: Session = { ...demoSnapshot().sessions[0], events };
+  const { olderEvents, newerEvents: _, notices = [], ...session } = detailPage(s);
+  let view: LoadedConversation = { session, older: !!olderEvents, notices, paged: false };
+  const kept: { current: ReadBack | null } = { current: null };
+  const reads: string[] = [];
+  const back = (word: string, signal = new AbortController().signal) =>
+    findBack({
+      view: () => view,
+      kept,
+      detail: async (_id, page) => {
+        reads.push(page.before!);
+        return detailPage(s, page);
+      },
+      holds: async (page) => page.events.some((e) => e.text.includes(word)),
+      signal,
+    });
+  return { back, kept, reads, view: () => view, set: (v: LoadedConversation) => (view = v) };
+}
+
+test('looking back shows nothing until a page holds the words, then every page up to it', async () => {
+  const r = record(700, { 300: '먼옛날' });
+  const found = await r.back('먼옛날');
+  assert.equal(found.result, 'found');
+  assert.deepEqual(r.reads, ['m660', 'm460']);
+  assert.equal(r.view().session.events[0].id, 'm660');
+  const shown = showBack(r.view(), found as Extract<typeof found, { result: 'found' }>);
+  assert.equal(shown.session.events[0].id, 'm260');
+  assert.ok(shown.session.events.some((e) => e.text === '먼옛날'));
+  assert.equal(shown.older, true);
+  // The conversation was read back by scrolling meanwhile: its pages are not put in twice.
+  const moved = { ...r.view(), session: { ...r.view().session, events: [say('m9', '다른')] } };
+  assert.equal(showBack(moved, found as Extract<typeof found, { result: 'found' }>), moved);
+});
+
+test('one press reads a bounded stretch; the next goes on, and other words reuse what was read', async () => {
+  const r = record(40 + FIND_BACK_PAGES * FIND_BACK_SIZE + 250);
+  assert.deepEqual(await r.back('없는말'), {
+    result: 'more',
+    read: FIND_BACK_PAGES * FIND_BACK_SIZE,
+  });
+  assert.equal(r.reads.length, FIND_BACK_PAGES);
+  assert.deepEqual(await r.back('없는말'), { result: 'end' });
+  assert.equal(r.reads.length, FIND_BACK_PAGES + 2);
+  assert.equal((await r.back('말 100')).result, 'found');
+  assert.equal(r.reads.length, FIND_BACK_PAGES + 2);
+});
+
+test('a stopped look keeps nothing half read; the next one is not fooled by it', async () => {
+  const r = record(700);
+  const run = new AbortController();
+  const looking = r.back('없는말', run.signal);
+  run.abort();
+  assert.deepEqual(await looking, { result: 'stopped' });
+  assert.deepEqual(r.kept.current?.pages, []);
+  assert.deepEqual(await r.back('없는말'), { result: 'end' });
+  assert.deepEqual(r.reads, ['m660', 'm660', 'm460', 'm260', 'm60']);
+});
+
+test('nothing earlier: there is nothing to read', async () => {
+  const r = record(10);
+  assert.deepEqual(await r.back('말'), { result: 'end' });
+  assert.deepEqual(r.reads, []);
+});

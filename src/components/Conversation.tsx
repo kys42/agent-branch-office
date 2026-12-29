@@ -22,21 +22,34 @@ import {
   BookmarkCheck,
   ListChecks,
 } from 'lucide-react';
-import type { OfficeEvent, OfficeNotice, Session, SessionOutput } from '../shared/types';
+import type {
+  OfficeEvent,
+  OfficeNotice,
+  Session,
+  SessionDetail,
+  SessionOutput,
+} from '../shared/types';
 import { CHIPS_AT_END, placeOutputChips } from '../shared/outputs';
 import { OutputChips } from './Outputs';
 import { BubbleMenu } from './BubbleMenu';
 import { isRemoteId } from '../shared/federation';
 import { clipMarkdown } from '../shared/activity';
-import { agentLine, agentMessage, eventText } from '../shared/agent-messages';
-import { requestCommand } from '../shared/claude-commands';
+import { eventText } from '../shared/agent-messages';
 import { PROVIDERS } from '../shared/types';
 import {
+  conversationGroups,
   conversationKind,
-  retainedConversation,
+  loadedConversation,
+  messageShown,
   CONVERSATION_LABELS,
   type ConversationFilter,
 } from '../shared/conversation';
+import {
+  findEntries,
+  type BackResult,
+  type FindEntry,
+  type FindSpot,
+} from '../shared/conversation-find';
 import {
   bubbleSpeaker,
   pickInRange,
@@ -53,8 +66,29 @@ import { intlLocale } from '../shared/i18n';
 import { expandedNow, latestMessageId, messageFold } from '../shared/latest-expand';
 import { ownKeys, reconcileLive, type LiveBubble, type LiveReply } from '../shared/live-reply';
 import { useHeldText } from '../lib/useHeldText';
+import { drawnMatches, liveRange } from '../lib/find-marks';
+import { api } from '../lib/api';
+import { ConversationFind } from './ConversationFind';
 const NOTHING_PICKED: SharedBubble[] = [];
+const NO_ENTRIES: FindEntry[] = [];
+/** Kept clear under a found match: the "new entries" button sits there. */
+const FIND_FOOT = 44;
 const NO_BUBBLES: LiveBubble[] = [];
+/** Scrolls the boxes a match sits in sideways (a long line of code, a wide table) to show it. */
+function showAcross(range: Range, scroller: Element) {
+  for (
+    let box = range.startContainer.parentElement;
+    box && box !== scroller;
+    box = box.parentElement
+  ) {
+    if (box.scrollWidth <= box.clientWidth || getComputedStyle(box).overflowX === 'visible')
+      continue;
+    const at = range.getBoundingClientRect();
+    const view = box.getBoundingClientRect();
+    if (at.left < view.left || at.right > view.right)
+      box.scrollLeft += at.left - view.left - Math.max(0, view.width - at.width) / 2;
+  }
+}
 function Message({
   event,
   speakers,
@@ -107,12 +141,7 @@ function Message({
   const work = event.kind === 'tool' || event.kind === 'result';
   const limit = work ? 200 : 300;
   // Folded at about `limit` characters (never through a link); "more" only if anything is left.
-  // A slash command the person typed: the command as a chip, its arguments as the words.
-  const slash = requestCommand(event);
-  // Another agent's message: who stopped and why (or its summary) on a line above its words.
-  const note = agentMessage(event);
-  const line = note && agentLine(event);
-  const body = slash ? slash.args : note ? note.body : event.text;
+  const { command, line, body } = messageShown(event);
   const fold = messageFold({
     latest,
     enabled: openLatest,
@@ -177,7 +206,7 @@ function Message({
       <div className="message-meta">
         <b>{label}</b>
         {/* An agent message's own label already says what it is. */}
-        {!note && (
+        {event.kind !== 'agent' && (
           <span className={`message-category category-${conversationKind(event)}`}>
             {writing ? t.conversation.writing : CONVERSATION_LABELS[conversationKind(event)]}
           </span>
@@ -225,13 +254,13 @@ function Message({
           </small>
         )}
         <div className="message-text" ref={box}>
-          {slash && (
-            <code className="message-command" title={slash.command}>
-              {slash.command}
+          {command && (
+            <code className="message-command" title={command}>
+              {command}
             </code>
           )}
           {line && (
-            <p className="message-agent-line" title={line}>
+            <p className={`message-agent-line${expanded ? ' is-open' : ''}`} title={line}>
               {line}
             </p>
           )}
@@ -283,6 +312,7 @@ export function Conversation({
   selection,
   openLatest = false,
   writing,
+  find,
 }: {
   session: Session;
   notices: OfficeNotice[];
@@ -345,6 +375,18 @@ export function Conversation({
     onRange: (range: BubbleRange | null) => void;
     onPicked: (bubbles: SharedBubble[]) => void;
   };
+  /**
+   * The find row is open (#576), held by the card: `asked` changes each time it is asked for, and
+   * `older` reads back for a page that holds the words, showing nothing before one does.
+   */
+  find?: {
+    asked: number;
+    older?: (
+      holds: (page: SessionDetail) => Promise<boolean>,
+      signal: AbortSignal,
+    ) => Promise<BackResult>;
+    onClose: () => void;
+  };
 }) {
   const { t } = useI18n();
   const root = useRef<HTMLDivElement>(null);
@@ -358,19 +400,10 @@ export function Conversation({
   const [tools, setTools] = useState(false);
   // The person's own toggles; a message without one follows the default (the newest reads open).
   const [expanded, setExpanded] = useState(new Map<string, boolean>());
-  // Excerpts fill gaps only within what is loaded: an older notice waits for its page, so a
-  // message not yet read is never shown as if the record had lost it.
-  const events = useMemo(() => {
-    const first = older ? session.events[0]?.at : undefined;
-    const last = newer ? session.events.at(-1)?.at : undefined;
-    return retainedConversation(
-      session.events,
-      notices.filter(
-        (n) => (first === undefined || n.at >= first) && (last === undefined || n.at <= last),
-      ),
-      session.provider,
-    );
-  }, [session.events, notices, older, newer, session.provider]);
+  const events = useMemo(
+    () => loadedConversation(session.events, notices, { provider: session.provider, older, newer }),
+    [session.events, notices, older, newer, session.provider],
+  );
   // Replies being written, less what the record already shows. The message of the record that
   // takes a live bubble's place keeps that bubble's key: the same element goes on, so nothing
   // blinks or jumps and a selection stays. Kept for as long as the conversation is open.
@@ -394,19 +427,10 @@ export function Conversation({
       events.filter((e) => conversationKind(e) === kind).length,
     ]),
   );
-  const groups = useMemo(() => {
-    const out: { id: string; events: OfficeEvent[]; work: boolean }[] = [];
-    for (const e of events) {
-      const category = conversationKind(e);
-      const work = category === 'work';
-      if (work ? !tools || filter !== 'all' : filter !== 'all' && category !== filter) continue;
-      if (hideProgress && category === 'progress' && filter === 'all') continue;
-      const last = out.at(-1);
-      if (work && last?.work) last.events.push(e);
-      else out.push({ id: e.id, events: [e], work });
-    }
-    return out;
-  }, [events, filter, tools, hideProgress]);
+  const groups = useMemo(
+    () => conversationGroups(events, { filter, tools, hideProgress }),
+    [events, filter, tools, hideProgress],
+  );
   const shown = useMemo(() => groups.slice(-count), [groups, count]);
   // What is drawn: the record's, then what is still being written.
   const rows: ((typeof shown)[number] & { writing?: boolean })[] = [
@@ -569,6 +593,11 @@ export function Conversation({
           12,
       );
   };
+  // Finding is at a match: new messages come in below without moving to them.
+  const holding = useRef(false);
+  /** The conversation followed its end when finding took over, and nobody has moved it since. */
+  const stayed = useRef(false);
+  const following = () => follow.current && !holding.current;
   // Showing older messages keeps the one the person was reading where it was.
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const keepPosition = () => {
@@ -666,13 +695,15 @@ export function Conversation({
       // The person scrolls on their own: their position is theirs again.
       scrolledByPerson.current = true;
       follow.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+      stayed.current = false;
       if (follow.current) setNewBelow(false);
-      if (follow.current) anchor.current = null;
+      if (following()) anchor.current = null;
       else keepPosition();
       reachTop();
     };
     const readBack = () => {
       programmaticTop.current = null;
+      stayed.current = false;
       follow.current = false;
       scrolledByPerson.current = true;
       keepPosition();
@@ -693,6 +724,7 @@ export function Conversation({
     };
     const onTouch = () => {
       programmaticTop.current = null;
+      stayed.current = false;
       follow.current = false;
     };
     scroller.addEventListener('scroll', onScroll);
@@ -700,7 +732,7 @@ export function Conversation({
     scroller.addEventListener('keydown', onKey as EventListener);
     scroller.addEventListener('touchstart', onTouch, { passive: true });
     const observer = new ResizeObserver(() => {
-      if (follow.current) scrollBottom();
+      if (following()) scrollBottom();
     });
     observer.observe(scroller);
     // Context cards above the conversation mount asynchronously; follow them too.
@@ -719,11 +751,15 @@ export function Conversation({
       mutations.disconnect();
     };
   }, []);
+  const drawnLast = useRef<string | null>(null);
   useEffect(() => {
+    // Opened at a found match: what is below it is not new.
+    const opening = drawnLast.current === null;
+    drawnLast.current = last;
     if (pending.current) return;
     const raf = requestAnimationFrame(() => {
-      if (follow.current) scrollBottom();
-      else setNewBelow(true);
+      if (following()) scrollBottom();
+      else if (!opening) setNewBelow(true);
     });
     return () => cancelAnimationFrame(raf);
   }, [last]);
@@ -732,9 +768,14 @@ export function Conversation({
   // nothing else moves the reading position.
   const pending = useRef<{ eventId: string; at: number } | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  const drawnFilter = useRef(filter);
   useEffect(() => {
+    const changed = drawnFilter.current !== filter;
+    drawnFilter.current = filter;
     if (pending.current) return;
-    const raf = requestAnimationFrame(scrollBottom);
+    const raf = requestAnimationFrame(() => {
+      if (changed || !holding.current) scrollBottom();
+    });
     return () => cancelAnimationFrame(raf);
   }, [filter]);
   const marks = useMemo(() => new Set(bookmarked), [bookmarked]);
@@ -794,6 +835,116 @@ export function Conversation({
     const timer = setTimeout(() => setFocused(null), 2400);
     return () => clearTimeout(timer);
   }, [focused]);
+  // Finding words (#576): all the conversation shows, also what its button, a fold or a folded
+  // group keeps out of sight, the reply being written and what was just sent.
+  const finding = !!find;
+  const entries = useMemo(
+    () =>
+      finding
+        ? [
+            ...findEntries(groups, keyOf),
+            ...bubbles.map((b) => ({ key: b.key, id: b.key, at: b.at, lead: [], body: b.text })),
+            ...(filter === 'all' ? sent : [])
+              .filter((p) => p.text)
+              .map((p) => ({ key: p.id, id: p.id, at: p.at, lead: [p.text], body: '' })),
+          ]
+        : NO_ENTRIES,
+    [finding, groups, bubbles, filter, sent],
+  );
+  const messageOf = (id: string) =>
+    root.current?.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`);
+  /** The match to bring into view, until its message is drawn and open. */
+  const landing = useRef<{ spot: FindSpot; words: string } | null>(null);
+  const settle = () => {
+    const scroller = root.current?.closest('.inspector-scroll');
+    const want = landing.current;
+    if (!want || !scroller) return;
+    const { spot, words } = want;
+    const id = entries.find((e) => e.key === spot.key)?.id;
+    if (id === undefined) return void (landing.current = null);
+    const index = groups.findIndex((g) => g.events.some((e) => e.id === id));
+    if (index >= 0 && groups.length - index > count) return setCount(groups.length - index + 4);
+    const el = messageOf(id);
+    const text = el?.querySelector('.message-text');
+    if (!el || !text) return;
+    const group = el.closest('details');
+    if (group) group.open = true;
+    const drawn = drawnMatches(text, words)[spot.n];
+    const range = drawn && liveRange(drawn);
+    // Behind "show more", or past the lines an agent's one line keeps: opened. A message open only
+    // as the newest one stays open too, so it does not fold over the match when the next arrives.
+    const fold = el.querySelector('.message-expand')?.getAttribute('aria-expanded');
+    const line = range?.startContainer.parentElement?.closest('.message-agent-line');
+    const cut =
+      !!line && range!.getBoundingClientRect().bottom > line.getBoundingClientRect().bottom + 1;
+    if ((fold === 'true' || (fold === 'false' && !range) || cut) && !expanded.get(spot.key)) {
+      toggleMessage(spot.key, true);
+      if (fold !== 'true') return;
+    }
+    landing.current = null;
+    if (!holding.current) stayed.current = follow.current;
+    holding.current = true;
+    follow.current = false;
+    if (range) showAcross(range, scroller);
+    const at = (range ?? el).getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    const cover = root.current!.querySelector('.conversation-sticky')?.getBoundingClientRect();
+    const top = Math.max(view.top, cover?.bottom ?? 0) + 8;
+    const bottom = view.bottom - FIND_FOOT;
+    if (at.top < top || at.bottom > bottom) {
+      const room = Math.max(0, bottom - top - at.height) / 2;
+      moveScroll(scroller, scroller.scrollTop + at.top - top - room);
+      stayed.current = false;
+      // Being taken there is not scrolling there: it reads no earlier page by itself.
+      scrolledByPerson.current = false;
+    }
+    const own = el.closest<HTMLElement>('[data-group-id]');
+    anchor.current = own && {
+      id: own.dataset.groupId!,
+      top: own.getBoundingClientRect().top,
+    };
+  };
+  useLayoutEffect(settle);
+  const land = (spot: FindSpot, words: string) => {
+    landing.current = { spot, words };
+    settle();
+  };
+  /** Finding lets go: the end is followed again if the reader is there, or never left it. */
+  const release = () => {
+    landing.current = null;
+    if (!holding.current) return;
+    holding.current = false;
+    const scroller = root.current?.closest('.inspector-scroll');
+    if (!scroller) return;
+    follow.current =
+      stayed.current || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+    if (!follow.current) return;
+    anchor.current = null;
+    setNewBelow(false);
+    scrollBottom();
+  };
+  // The row takes its room at the top without moving what is being read.
+  const sticky = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = sticky.current;
+    const scroller = root.current?.closest('.inspector-scroll');
+    if (!finding || !el || !scroller) return;
+    let height = 0;
+    const make = (next: number) => {
+      if (next === height) return;
+      moveScroll(scroller, scroller.scrollTop + next - height);
+      height = next;
+      if (!following()) keepPosition();
+    };
+    make(el.offsetHeight);
+    const watch = new ResizeObserver(() => make(el.offsetHeight));
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      make(0);
+      release();
+    };
+  }, [finding]);
   const markOf = (e: OfficeEvent) => ({
     marked: marks.has(e.id),
     onMark: onBookmark && ((on: boolean) => onBookmark(e.id, on)),
@@ -823,7 +974,34 @@ export function Conversation({
       }}
     >
       {/* One sticky block: the folded filters and, opened, the filters themselves. */}
-      <div className={compact ? 'conversation-sticky' : 'conversation-filters-block'}>
+      <div
+        ref={sticky}
+        className={`${compact ? 'conversation-sticky' : 'conversation-filters-block'}${finding ? ' is-finding' : ''}`}
+      >
+        {find && (
+          <ConversationFind
+            entries={entries}
+            paths={!api.openFile || isRemoteId(session.id)}
+            asked={find.asked}
+            older={older}
+            findOlder={find.older}
+            entriesOf={(page) =>
+              findEntries(
+                conversationGroups(
+                  loadedConversation(page.events, page.notices ?? [], {
+                    provider: session.provider,
+                    older: page.olderEvents,
+                  }),
+                  { filter, tools, hideProgress },
+                ),
+              )
+            }
+            notify={notify}
+            onLand={land}
+            onRelease={release}
+            onClose={find.onClose}
+          />
+        )}
         {(!compact || filtersOpen) && (
           <div className="conversation-toolbar">
             <div
@@ -979,6 +1157,7 @@ export function Conversation({
             key={p.id}
             className="conversation-message message-user message-pending"
             data-message-category="request"
+            data-event-id={p.id}
           >
             <div className="message-meta">
               <span>{t.conversation.you}</span>
@@ -1025,6 +1204,8 @@ export function Conversation({
           className="new-messages"
           onClick={() => {
             follow.current = true;
+            // Also from a found match: its place is let go of until the next step.
+            holding.current = false;
             if (newer) onLatest?.();
             scrollBottom();
             setNewBelow(false);

@@ -61,8 +61,9 @@ export function BubbleShareBar({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing) return;
-      // Another menu open (the card's, a bubble's) closes on its own first.
-      if (!open && (e.target as Element | null)?.closest?.('[role="menu"]')) return;
+      // Another menu open (the card's, a bubble's) or the find row closes on its own first.
+      if (!open && (e.target as Element | null)?.closest?.('[role="menu"], [role="search"]'))
+        return;
       e.preventDefault();
       e.stopPropagation();
       if (!open) return onDone();
