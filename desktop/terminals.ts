@@ -633,6 +633,19 @@ export async function ownsTerminal(pid: number, deps: TerminalDeps): Promise<boo
 export const MAX_SEND_LENGTH = 4000;
 /** A refusal the person can act on, shown as is. Other failures are reported generically. */
 export class TerminalInputError extends Error {}
+/** It may have gone out all the same: never sent again unasked, and said so (`maybeSent`). */
+export class UnconfirmedSendError extends TerminalInputError {
+  readonly maybeSent = true;
+}
+/** A known failure, and not one of those that may have gone in all the same. */
+export const surelyNotSent = (error: unknown): error is TerminalInputError =>
+  error instanceof TerminalInputError && !(error instanceof UnconfirmedSendError);
+/**
+ * A failed send as it is reported: a known one in its own words; anything else (no answer, a
+ * process that died) may have delivered it, `unconfirmed` says so.
+ */
+export const sendFailure = (error: unknown, unconfirmed: string): TerminalInputError =>
+  error instanceof TerminalInputError ? error : new UnconfirmedSendError(unconfirmed);
 
 /** Read-only recovery after a send error: no key, paste, clipboard write or Enter. */
 export async function inspectTerminalDraft(
@@ -789,6 +802,8 @@ async function submitDraftNow(
       { confirm: true },
     );
   } catch (error) {
+    // Enter may have gone in all the same (#575): said as not known.
+    if (error instanceof UnconfirmedSendError) throw error;
     // Enter itself failed: the text is still in the box, as it was.
     if (error instanceof TerminalInputError)
       throw new TerminalInputError(
@@ -1221,7 +1236,11 @@ export function promptHost(host: TerminalHost, deps: TerminalDeps): PromptHost {
   };
 }
 
-async function orcaSend(host: { handle: string }, input: string[], deps: TerminalDeps) {
+async function orcaSend(
+  host: Extract<TerminalHost, { kind: 'orca' }>,
+  input: string[],
+  deps: TerminalDeps,
+) {
   let out: string;
   try {
     // `--flag=value` is the only form Orca reads for a value that starts with `--`.
@@ -1235,12 +1254,12 @@ async function orcaSend(host: { handle: string }, input: string[], deps: Termina
     if (!/"accepted"\s*:\s*false/.test(out)) throw error;
   }
   const send = JSON.parse(out)?.result?.send;
-  if (send?.accepted !== true) {
-    const reason = typeof send?.refusedReason === 'string' ? ` (${send.refusedReason})` : '';
-    const message = m().desktop.terminal.orcaRefused(reason);
-    // Only an explicit refusal says the bytes never reached the terminal.
-    throw send?.accepted === false ? new Undelivered(message) : new TerminalInputError(message);
-  }
+  if (send?.accepted === true) return;
+  // Only an explicit refusal says the bytes never reached the terminal.
+  if (send?.accepted !== false)
+    throw new UnconfirmedSendError(m().desktop.terminal.unconfirmed(hostName(host)));
+  const reason = typeof send.refusedReason === 'string' ? ` (${send.refusedReason})` : '';
+  throw new Undelivered(m().desktop.terminal.orcaRefused(reason));
 }
 
 /**
@@ -1574,7 +1593,8 @@ async function deliver(
     if (!saved) throw error;
     const reason =
       error instanceof TerminalInputError ? error.message : t.unconfirmed(hostName(host));
-    throw new TerminalInputError(
+    const sure = surelyNotSent(error);
+    throw new (sure ? TerminalInputError : UnconfirmedSendError)(
       reason === t.backupFailed || reason === t.backupFailedLater || reason.includes(backupNotice)
         ? reason
         : `${reason} ${backupNotice}`,
@@ -1635,6 +1655,8 @@ async function deliver(
       await options.beforeSend?.();
       await pressEnter(host, deps);
     } catch (error) {
+      // Enter may have gone in: not known, never "not submitted" (#575).
+      if (error instanceof UnconfirmedSendError) throw error;
       // The text is in the prompt: a blind resend would type it twice.
       if (error instanceof TerminalInputError) throw new TerminalInputError(t.notSubmitted(where));
       throw error;

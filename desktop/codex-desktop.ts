@@ -2,7 +2,7 @@ import net from 'node:net';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { cleanInput, TerminalInputError } from './terminals.js';
+import { cleanInput, TerminalInputError, UnconfirmedSendError } from './terminals.js';
 import { m } from '../src/shared/i18n/index.js';
 import type { Duplex } from 'node:stream';
 import { windowsCodexPipe } from './codex-windows-pipe.js';
@@ -356,11 +356,8 @@ export async function sendToCodexDesktop(
   } catch (error) {
     // Refused by the last word before sending (nothing dispatched): its own reason, as is.
     if (!dispatched && error instanceof TerminalInputError) throw error;
-    throw new TerminalInputError(
-      dispatched
-        ? m().desktop.terminal.codexDesktopUnconfirmed
-        : m().desktop.terminal.codexDesktopUnavailable,
-    );
+    if (dispatched) throw new UnconfirmedSendError(m().desktop.terminal.codexDesktopUnconfirmed);
+    throw new TerminalInputError(m().desktop.terminal.codexDesktopUnavailable);
   } finally {
     ipc?.close();
   }

@@ -88,6 +88,21 @@ terminal_title = ["session-id", "thread-name", "project"]
 - **팝업 모드:** 펫·한 줄 사무실·바닥 책상에서 말풍선을 누르면 그 자리에서 펼쳐지고, 보낼 수 있으면 같은 답장 버튼·칸이 붙는다. 책상 도구의 "터미널로 이동"은 이동할 수 있는 세션에만 보인다. 책상이나 "팝업으로 보기"는 업무 카드(오른쪽 패널과 같은 Inspector)를 띄운다([기능 정책서](../golden/FEATURE-POLICY.md)).
 - **비용:** Claude 세션 기록 폴더 읽기 1초, 전체 프로세스 표 1초, Orca 터미널 목록(CLI 1회) 5초, PID 시작 시각 확인 30초, 호스트 확인 15초씩 재사용한다. 보내기·이동은 모두 새로 확인한다. 실패한 프로세스 조사는 기억하지 않는다.
 
+## OS 알림에서 답장 (#575)
+
+제품 규칙은 [기능 정책](../golden/FEATURE-POLICY.md#os-알림에서-답장-575). 새 전송 경로는 없다. 알림은 `sendMessage`(카드·모바일과 같은 함수)를 부를 뿐이고, 에이전트마다 다른 점은 그 안의 어댑터에 있다.
+
+- **순수 규칙** `src/shared/notify-reply.ts`: `mayReply`(칸을 붙여도 되는 알림인지), `replyStop`(잠금 → 설정 → 화면 숨기기 → 사무실에 없음 → 열린 대화상자 순으로 막는 이유), `replyCard`(글이 들어갈 카드, 사무실에 없으면 `null`). main은 세션 정보를 캐시하므로 사무실에서 빠진 대화도 터미널은 찾을 수 있다. 그래서 `replyStop`이 대화가 없는 것 자체를 막는다.
+- **알림** `desktop/notify.ts`: `mayReply`인 것만 `takes`를 최대 `NOTIFY_REPLY_LOOK_MS`(0.8초) 기다린다. 그동안 읽었거나 숨겨졌으면 `revalidateNotifications`로 거른다. Electron `Notification`은 `system`으로 주입받아 테스트가 Electron 없이 돈다. 기록 모드(`record`)는 `hasReply`와 `reply(text)`를 남긴다.
+- **흐름** `desktop/notify-reply.ts`의 `NotifyReplies.answer`: 글을 먼저 디스크에 적고 → 막는 이유·길이 확인 → `sendMessage(id, text, undefined, authorized)`. `authorized`가 `replyStop`을 다시 보므로, 글자를 치기 직전과 Enter 직전에 한 번씩 더 확인한다. 이 값이 있으면 잠든 세션도 화면에 묻지 않고 깨운다(다른 기기의 보내기와 같다).
+- **갔는지 모르는 실패**는 `UnconfirmedSendError`(`maybeSent`)로 구분한다. 터미널·Codex 대기열·Codex Desktop이 던진다. Orca는 `accepted: false`라고 답한 것만 확실한 거절이고, `accepted`가 없는 답은 모르는 것으로 본다(붙여 넣기·Enter·그대로 보내기 모두). `TerminalInputError`를 잡아 말을 바꾸는 곳은 `UnconfirmedSendError`를 먼저 그대로 넘긴다. main의 마지막 처리는 `sendFailure`로, 아는 실패가 아니면 모두 모르는 것으로 바꾼다. 그 밖의 실패는 "보내지 않았어요"다. 어느 쪽도 다시 시도하지 않는다.
+- **글 보관** `desktop/reply-shelf.ts`: `<userData>/notification-replies.json`(0600). 보내면 지우고, 못 보냈거나 보내는 중에 앱이 꺼졌으면 남는다. 아직 알리지 않은 결과는 `tell`(`maybe` 갔을 수 있음, `not` 가지 않음)로 같이 적는다. 보내기 전에 `maybe`로 적고, 알림의 `seen(true)`(`confirmShown`)가 온 뒤에 지운다. 그 전에 앱이 꺼지면 다음 실행의 첫 `officeChanged`가 다시 알린다. `tell`이 있는 글은 입력칸에 주지 않는다. `seen(false)`(실패하거나 10초 안에 뜨지 않음)면 `tell`을 단 채로 준다. 창은 그 표시를 초안 옆(`office:reply-draft-note:v1:<초안 key>`)에 글과 함께 저장하고 카드가 한 줄로 보여 준다. 큰 사무실이나 카드 창이 `keptReplies.list()`로 받아 그 카드의 입력칸 초안(`office:reply-draft:v1:live:<id>`) 아래에 붙이고 `done(key)`를 부르면 지운다. 쓴 때(`at`)를 같이 적고 30일(`SHELF_KEEP_MS`)이 지나면 시작할 때와 `officeChanged`마다 지운다. `at`이 없는 항목은 처음 읽은 때부터 세고 그 시각을 바로 적는다. 한 창에 준 것은 10초 동안 다른 창에 주지 않는다. 그 카드가 열린 창이 있으면 그 창에만 준다(`takesKept`: 포커스된 창, 카드 창, 큰 사무실 순). 초안은 통째로 저장되므로, 숨은 창이 붙이는 순간 다른 창에서 입력하면 한쪽이 사라질 수 있기 때문이다. 붙인 글의 key는 초안 옆(`office:reply-draft-applied:v1`, 최근 200개)에 적어, `done`이 닿지 않아 다시 받아도 붙이지 않고 `done`만 부른다. 화면 숨기기 중이거나 그 동료가 사무실에 없으면 아무 창에도 주지 않고(`handOut`), 사무실이 바뀔 때마다(`officeChanged`) 다시 본다.
+- **종료:** `before-quit`이 `NotifyReplies.close()`를 최대 `NOTIFY_REPLY_QUIT_MS`(5초) 기다린다. 그동안 `authorized`가 아직 입력하지 않은 것을 막고, `sendMessage`의 `signal`을 끊어 깨우는 중이거나 깨우기를 기다리는 보내기를 약 1초 안에 그만두게 한다(`cancelled`, 새 세션도 시작하지 않는다). 결과는 알림 대신 `tell`로 파일에 남긴다.
+- **보낸 글만 지우기** `src/lib/useComposerDraft.ts`: 입력칸에 글을 붙이면(#377 넘기기, 이 답장) 저장에 성공한 뒤에 붙이기 전의 글을 `office:reply-draft-joined:v1:<초안 key>`에 적는다. 보내기가 끝나면 `clearSentDraft`가 보낸 글과 입력칸이 같으면 비우고, 적어 둔 글과 같으면 그 앞부분만 지운다. 사람이 고쳐서 입력칸이 그 글로 시작하지 않게 되면 기록을 버리므로, 보내지 않은 글은 지우지 않는다. 지운 앞부분은 `office:reply-draft-cut:v1:<초안 key>`에 남긴다. 그 전에 시작한 전체 보내기가 나중에 끝나면(두 보내기가 겹친 경우) 남은 글도 간 것이므로 같이 지운다. 사람이 입력칸을 고치거나 입력칸이 비면 이 기록을 버린다.
+- **잠금**은 `powerMonitor`의 `lock-screen`/`unlock-screen`과 `getSystemIdleState`로 본다.
+- **Electron 44.10.0 사실**(타입 정의·문서·소스 확인): `hasReply`·`replyPlaceholder`는 macOS·Windows, `reply` 이벤트는 `details.reply`(두 번째 인자는 폐기 예정). macOS 알림은 서명된 앱에서만 뜨고 서명이 없으면 `failed`가 온다. 답장 동작에는 잠금 해제 조건이 없다. 답장은 `Notification` 객체가 살아 있을 때만 오므로, 앱을 끌 때와 최근 20개(`LIVE_MAX`)에서 밀려날 때 칸이 있는 알림을 닫고(참조를 놓은 알림은 객체가 수거될 때 어차피 알림 센터에서 지워진다) 비정상 종료로 남은 것은 다음 시작에 지운다. 남은 알림에 답장해 앱이 켜지면(`ready`의 `launchInfo`) 보내지 않고 카드에 둔다.
+- **확인하지 못한 것:** 실제 macOS 알림의 답장 칸 모양·잠금 화면 동작·이벤트 순서는 서명된 앱에서 직접 봐야 한다([QA](QA.md)).
+
 ## 이동
 
 업무 카드의 재개 버튼이 대상이 있으면 "Orca로 이동"/"tmux로 이동"이 된다(`office:jump`).

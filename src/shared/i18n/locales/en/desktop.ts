@@ -30,6 +30,25 @@ export const desktop = {
         : finals
           ? `${n} new updates · ${finals} final ${finals === 1 ? 'reply' : 'replies'}`
           : `${n} updates need your attention`,
+    /** Replying from a notification (#575). */
+    replyPlaceholder: 'Write a follow-up',
+    replyNotSent: "Your reply wasn't sent.",
+    replyMaybeSent: "Couldn't confirm your reply was sent.",
+    /** Where the words are now. */
+    replyKept: {
+      card: "It's in the card's message box.",
+      hidden: "It goes in the card's message box once screen content is no longer hidden.",
+      gone: "It's kept until this teammate is back in the office (30 days at most), then goes in the card's message box.",
+    },
+    replyStop: {
+      locked: 'The screen was locked.',
+      off: '‘Reply from notifications’ is off in Settings.',
+      privacy: "Replies aren't sent from notifications while screen content is hidden.",
+      gone: "This conversation isn't in the office right now.",
+      closed: 'It was written while the app was closing or closed.',
+      interrupted:
+        'The app quit while it was being sent. Check the conversation before sending again.',
+    },
   },
   untrustedWindow: 'This window is not allowed.',
   unsupportedLink: 'Unsupported result link.',
