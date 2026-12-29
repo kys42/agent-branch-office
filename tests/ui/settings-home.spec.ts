@@ -486,7 +486,7 @@ test('a hidden setting on another page leads to the page of the switch above it'
   await expect(setting(page, 'builtin-terminal')).toBeFocused();
 });
 
-test('Back, a link and the palette put the results away and show their page', async ({ page }) => {
+test('Back puts the results away and shows its page', async ({ page }) => {
   await settingsOffice(page);
   await openSettings(page);
   await row(page, 'look').locator('.settings-nav-row').click();
@@ -494,13 +494,21 @@ test('Back, a link and the palette put the results away and show their page', as
   await page.locator('.settings-back').click();
   await expect(search(page)).toHaveValue('');
   await expect(row(page, 'look').locator('.settings-nav-row')).toBeFocused();
+});
+
+test('a link puts the results away and shows its part', async ({ page }) => {
+  await settingsOffice(page);
+  await openSettings(page);
   await search(page).fill('알림');
   await page.evaluate(() => (window as any).openAt('glass'));
   await expect(search(page)).toHaveValue('');
   await expect(setting(page, 'glass')).toBeFocused();
+});
 
+test('the palette puts the results away and shows its page', async ({ page }) => {
+  await settingsOffice(page);
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '설정', exact: true }).click();
+  await page.locator('.source-icon.icon-settings').click();
   await search(page).fill('알림');
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByRole('dialog').getByRole('combobox').fill('글자와');
@@ -533,9 +541,7 @@ test('a Korean word finished as it stood is searched again, so Enter opens nothi
   await expect(root(page)).toHaveAttribute('data-page', 'home');
 });
 
-test('a page keeps its tag, Korean breaks between words, and one bar says the title', async ({
-  page,
-}) => {
+test('Korean breaks between words on a narrow window', async ({ page }) => {
   await settingsOffice(page);
   await page.setViewportSize({ width: 400, height: 800 });
   await openSettings(page);
@@ -560,6 +566,11 @@ test('a page keeps its tag, Korean breaks between words, and one bar says the ti
     });
   expect(starts.length).toBeGreaterThan(0);
   expect(starts.every((before) => before === ' ')).toBe(true);
+});
+
+test('a page keeps the tag of its menu', async ({ page }) => {
+  await settingsOffice(page);
+  await openSettings(page);
   for (const [menu, tag] of [
     ['brief', '베타'],
     ['terminal', '실험'],
@@ -568,11 +579,14 @@ test('a page keeps its tag, Korean breaks between words, and one bar says the ti
     await goPage(page, menu);
     await expect(pane(page).locator('.settings-head em')).toHaveText(tag);
   }
+});
 
-  await page.setViewportSize({ width: 1280, height: 800 });
+test('the settings have one name, said once on the big office page', async ({ page }) => {
+  await settingsOffice(page);
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '설정', exact: true }).click();
+  await page.locator('.source-icon.icon-settings').click();
   await expect(pane(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: '설정', exact: true })).toBeVisible();
   await expect(page.getByText('연결과 설정')).toHaveCount(0);
   await expect(page.locator('.settings-bar').getByText('설정', { exact: true })).toHaveCount(0);
 });
