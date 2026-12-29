@@ -558,6 +558,43 @@ export function veilFacts(
 export const cardMenuActions = (actions: SessionAction[], o: { rowHidden?: boolean } = {}) =>
   actions.filter((x) => !x.onCard || (x.onCard === 'row' && o.rowHidden));
 
+/** The name's room in a card's header before its buttons fold into the menu, in pixels. */
+export const HEAD_NAME_MIN = 92;
+/** A header button with its gap, and what the avatar, the gaps and the way back take. */
+const HEAD_BUTTON = 32;
+const HEAD_AVATAR = 58;
+const HEAD_BACK = 36;
+/** Which header buttons go into the menu first; the card's pin, its most used, goes last. */
+const HEAD_FOLDS: SessionActionId[] = [
+  'handoff',
+  'card-position',
+  'expand',
+  'card-window',
+  'brief',
+  'pin',
+  'card-pin',
+];
+
+/**
+ * The actions of a card whose header is `width` wide inside its padding: buttons that would
+ * squeeze the name under `HEAD_NAME_MIN` lose their place in the header, one by one, and so are
+ * listed in the menu instead. The menu and close buttons always stay.
+ */
+export function foldHead(actions: SessionAction[], width: number, back: boolean): SessionAction[] {
+  if (!width) return actions;
+  const head = HEAD_FOLDS.filter((id) => actions.some((x) => x.id === id && x.onCard === 'head'));
+  // The menu and close, without the gap after the last button.
+  const fixed = HEAD_AVATAR + (back ? HEAD_BACK : 0) + 2 * HEAD_BUTTON - 2;
+  const room = Math.max(0, Math.floor((width - fixed - HEAD_NAME_MIN) / HEAD_BUTTON));
+  const folded = new Set(head.slice(0, Math.max(0, head.length - room)));
+  if (!folded.size) return actions;
+  return actions.map((x) => {
+    if (!folded.has(x.id)) return x;
+    const { onCard: _, ...rest } = x;
+    return rest;
+  });
+}
+
 /** The action `id` when the card draws its own button for it (whose `off` the button follows). */
 export const cardAction = (actions: SessionAction[], id: SessionActionId) =>
   actions.find((x) => x.id === id && x.onCard);
