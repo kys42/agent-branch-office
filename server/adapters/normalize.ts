@@ -219,7 +219,7 @@ export function localCommand(text: string): { line?: string } | undefined {
 export function cleanTitle(value: unknown): string {
   // A title taken from a record's first words may start with an agent's message, cut short.
   const words = String(value ?? '');
-  const text = cleanPrompt(splitAgentMessages(words, { cut: true, excerpt: true })?.rest ?? words);
+  const text = cleanPrompt(splitAgentMessages(words, { title: true })?.rest ?? words);
   // A DB title can be a truncated prefix without its closing context tag.
   return /^\s*(?:#{1,3}\s*)?<(?:in-app-browser-context|environment_context|external_codex_apps_open_page|INSTRUCTIONS)\b/i.test(
     text,
@@ -372,13 +372,29 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
    * The messages of other agents a user-role record holds (`AgentSplit`), as events of their
    * own. The session answers them, but nothing here is the person's request.
    */
-  const agentNotes = (r: Obj, at: number, split: AgentSplit | undefined, withPerson: boolean) => {
+  const agentNotes = (
+    r: Obj,
+    at: number,
+    split: AgentSplit | undefined,
+    withPerson: boolean,
+    /** The record's words as an older version read them: a record without an id is known by them. */
+    words: string,
+  ) => {
+    const id = r.uuid ?? r.id ?? hash(`${at}:user:${words}`);
+    // Redacted whole, then clipped: a clipped secret would no longer be recognized.
+    const clip = (s: string | undefined, max: number) =>
+      s ? redact(s, 100_000).slice(0, max) : undefined;
     split?.agents.forEach((part, i) => {
+      const from = clip(part.agent.from, 120);
+      const lead = clip(part.agent.lead, 1000);
+      const idle = clip(part.agent.idle, 80);
+      const agent = {
+        ...(from ? { from } : {}),
+        ...(lead ? { lead } : {}),
+        ...(idle ? { idle } : {}),
+      };
       const suffix = agentEventId('', i, withPerson);
-      const from = part.agent.from && redact(part.agent.from);
-      const lead = part.agent.lead && redact(part.agent.lead);
-      const agent = { ...part.agent, ...(from ? { from } : {}), ...(lead ? { lead } : {}) };
-      const e = add(r, at, 'agent', part.text, undefined, suffix, { agent });
+      const e = add({ ...r, uuid: id }, at, 'agent', part.text, undefined, suffix, { agent });
       if (!e) return;
       given ||= (agentMessage(e)?.body || e.text).slice(0, 140);
       set('think', t.reason.afterAgent);
@@ -563,7 +579,13 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
             ? splitCodexNotes(contentText(p.content))
             : undefined;
         if (notes) {
-          agentNotes({ ...r, id: p.id ?? r.id }, at, notes, false);
+          agentNotes(
+            { ...r, id: p.id ?? r.id },
+            at,
+            notes,
+            false,
+            cleanPrompt(contentText(p.content)),
+          );
           continue;
         }
         const text =
@@ -629,11 +651,12 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
       // Another agent's message waits in the same queue.
       const split = opt.provider === 'claude' ? agentSplit(queued.prompt) : undefined;
       const text = human ? cleanPrompt(split ? split.rest : contentText(queued.prompt)) : '';
-      agentNotes(r, at, split, !!text);
+      const words = split ? cleanPrompt(contentText(queued.prompt)) : text;
+      agentNotes(r, at, split, !!text, words);
       // Older records may leave out the origin; a hand-back still reads as one.
       if (text && !text.startsWith('<task-notification')) {
         if (!title) title = text.slice(0, 140);
-        add(r, at, 'user', text);
+        add(r, at, 'user', text, undefined, '', {}, words);
         set('think', t.reason.afterUser);
       }
     }
@@ -653,7 +676,8 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         role === 'user'
           ? cleanPrompt(split ? split.rest : contentText(m.content))
           : contentText(m.content);
-      agentNotes(r, at, split, !!text && !r.isMeta);
+      const words = split ? cleanPrompt(contentText(m.content)) : text;
+      agentNotes(r, at, split, !!text && !r.isMeta, words);
       const local = r.type === 'user' && role === 'user' ? localCommand(text) : undefined;
       if (local?.line && !r.isMeta) localLine(r, at, local.line);
       // Neither a local command nor a compaction summary (written by the model, not the person)
@@ -667,7 +691,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         // The command is kept as the redacted text shows it: never a hidden secret.
         const command = slash ? redact(slash.command) : '';
         // Identified by the record's own words, as before it was read as typed.
-        add(r, at, 'user', typed, undefined, '', command ? { command } : {}, text);
+        add(r, at, 'user', typed, undefined, '', command ? { command } : {}, words);
         set('think', t.reason.afterUser);
       }
       // Stopped by the person: the turn ended without a final answer, as Codex's turn_aborted.

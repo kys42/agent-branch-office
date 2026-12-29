@@ -432,6 +432,105 @@ test('The revision moves only for a record that holds agent messages', () => {
   assert.notEqual(s.revision, t.revision);
 });
 
+const LONG = `${PRE}${team('긴 본문 '.repeat(300))}\n\n${TRAILER}\n짧은 부탁`;
+const HEADER =
+  '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.';
+
+test('The upgrade survives a bookmarked notice header and a request past the excerpt', () =>
+  withStore((open) => {
+    let store = open();
+    const base = parse([user('seed', 0, '처음 요청'), reply('r', 5, '답')]);
+    const quote = '<agent-message from="w">example</agent-message> explain this';
+    const events = [old('h', HEADER), old('long', LONG, 2), old('q', quote, 3), base.events[1]];
+    store.upsert([{ ...base, events }], 'claude');
+    store.db.exec('DELETE FROM notices');
+    const put = store.db.prepare('INSERT INTO notices VALUES(?,?,?,?)');
+    for (const e of [events[1], events[2]]) {
+      const n = oldNotice(e, base.id);
+      put.run(n.id, n.sessionId, n.at, JSON.stringify(n));
+    }
+    const saved = [store.bookmark(base.id, 'h'), store.bookmark(base.id, 'r:text')];
+    store.db
+      .prepare("UPDATE bookmarks SET data=json_set(data,'$.context.request',json(?)) WHERE id=?")
+      .run(JSON.stringify({ eventId: 'h', kind: 'user', at: 1, text: HEADER }), saved[1].id);
+    store.db.exec("DELETE FROM settings WHERE key='agent_messages_version'");
+    store = open();
+    assert.deepEqual(
+      notices(store).map((n) => [n.eventId, n.text, n.seenAt, n.dismissedAt]),
+      [
+        ['long', '짧은 부탁', now - 1000, now - 500],
+        ['q', quote, now - 1000, now - 500],
+      ],
+    );
+    const rows = store.db.prepare('SELECT id,data FROM bookmarks').all() as {
+      id: string;
+      data: string;
+    }[];
+    for (const r of rows) assert.equal(JSON.parse(r.data).id, r.id);
+    const reply2 = JSON.parse(rows.find((r) => r.id === saved[1].id)!.data);
+    assert.equal(reply2.context.request, undefined);
+  }));
+
+test('A re-read message past the kept window takes its old request notice with it', () =>
+  withStore((open) => {
+    const store = open();
+    const s = parse([user('u', 1, '요청'), reply('r', 3, '답')]);
+    const before = [old('t', '끝', -9), old('m', '끝\n내 말', -8)];
+    store.upsert([{ ...s, revision: 'old', events: [...before, ...s.events] }], 'claude');
+    store.db.prepare('DELETE FROM notices').run();
+    for (const e of before) {
+      const n = oldNotice(e, s.id);
+      store.db
+        .prepare('INSERT INTO notices VALUES(?,?,?,?)')
+        .run(n.id, n.sessionId, n.at, JSON.stringify(n));
+    }
+    const read = parse([user('t', -9, team('끝')), user('m', -8, `${team('끝')}\n내 말`)]).events;
+    store.upsert([s], 'claude', false, new Map([[s.id, read]]));
+    assert.deepEqual(
+      notices(store)
+        .filter((n) => n.kind === 'request' && n.seenAt)
+        .map((n) => [n.eventId, n.text, n.dismissedAt]),
+      [['m', '내 말', now - 500]],
+    );
+  }));
+
+test('Codex notices without an id stay apart, and folded excerpts of them are read', () => {
+  const rec = (who: string) => ({
+    type: 'response_item',
+    timestamp: new Date(now).toISOString(),
+    payload: {
+      type: 'message',
+      role: 'user',
+      content: [
+        {
+          type: 'input_text',
+          text: `<subagent_notification>\n{"agent_path":"/root/${who}","status":{"completed":"ok"}}\n</subagent_notification>`,
+        },
+      ],
+    },
+  });
+  const s = parse([rec('a'), rec('b')], 'codex');
+  assert.deepEqual(
+    s.events.map((e) => e.agent?.from),
+    ['a', 'b'],
+  );
+  const full = rec('scout').payload.content[0].text;
+  for (const text of [
+    messageExcerpt(full, 800),
+    messageExcerpt(full.replace('ok', 'ok '.repeat(400)), 800),
+  ]) {
+    const [e] = agentEvents([{ ...old('n', text), excerpt: true }], 'codex', true);
+    assert.deepEqual([e.kind, e.agent?.from], ['agent', 'scout']);
+  }
+});
+
+test('A token in the state field is hidden too', () => {
+  const secret = 'sk-' + 'b'.repeat(60);
+  const body = JSON.stringify({ type: 'idle_notification', from: 'w', idleReason: secret });
+  const s = parse([user('u', 1, team(body, 'teammate_id="w"'))]);
+  assert.ok(!JSON.stringify(s).includes('bbbbbbbb'));
+});
+
 // ── Peers ────────────────────────────────────────────────────────────────────
 
 test('An older reader gets a work-log note its strict schema takes; a new one gets the message', () => {
@@ -450,6 +549,12 @@ test('An older office’s events, whole or cut, read as agent messages', () => {
   assert.equal(e.kind, 'agent');
   assert.equal(e.agent?.from, 'worker');
   assert.deepEqual(agentEvents([old('u', RAW)], 'openclaw'), [old('u', RAW)]);
+  // A short event is flagged an excerpt in a snapshot too: a quote in it is still a quote.
+  const quote = {
+    ...old('u', '<agent-message from="w">a</agent-message> 이게 뭐야'),
+    excerpt: true,
+  };
+  assert.deepEqual(agentEvents([quote], 'claude'), [quote]);
   // Already read: unchanged, the same array.
   const read = agentEvents([old('u', RAW)], 'claude');
   assert.equal(agentEvents(read, 'claude'), read);

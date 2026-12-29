@@ -21,7 +21,7 @@ import type { AgentNote, OfficeEvent, Session } from './types';
 import { summarizeActivity } from './activity';
 import { CANONICAL, canonical } from './canonical';
 import { m } from './i18n';
-import { CODEX_SUBAGENT_NOTE } from './codex-records';
+import { CODEX_SUBAGENT_CUT, CODEX_SUBAGENT_NOTE } from './codex-records';
 
 export interface AgentPart {
   text: string;
@@ -38,11 +38,12 @@ export interface ReadOptions {
   excerpt?: boolean;
   /** The stored text was cut: a message without its end runs to the end. */
   cut?: boolean;
+  /** A title made of a record's first words: cut, its line breaks possibly folded. */
+  title?: boolean;
 }
 
 /** Stored event text stops here (`redact`). */
 const STORED_LIMIT = 6000;
-const FROM_MAX = 120;
 /** A summary or reason longer than this belongs in the body, not in the line above it. */
 const LEAD_MAX = 300;
 
@@ -82,7 +83,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** A sender's name; an address (a socket path, a session link) is none. */
 const senderName = (s: string | undefined) => {
   const name = oneLine(s ?? '');
-  return name && !/[/\\:]/.test(name) ? name.slice(0, FROM_MAX) : undefined;
+  return name && !/[/\\:]/.test(name) ? name : undefined;
 };
 
 /** One message as shown: `lead` heads the text (kept in it, so search and copies have it). */
@@ -126,7 +127,7 @@ function idleNote(body: string, from: string | undefined, o: ReadOptions): Agent
   return agentPart(field('result'), {
     from: from ?? senderName(field('from')),
     lead: field('failureReason') || field('summary'),
-    idle: oneLine(field('idleReason')).slice(0, 40) || 'idle',
+    idle: oneLine(field('idleReason')) || 'idle',
   });
 }
 function messagePart(body: string, attrs: Map<string, string>, o: ReadOptions): AgentPart {
@@ -184,10 +185,12 @@ function readOne(text: string, o: ReadOptions): { part?: AgentPart; rest: string
     const [head, tag, list] = open;
     const start = head.length;
     const end = closing(at, tag, start);
-    if (end < 0 && !o.cut) return undefined;
-    // On its own lines, as the CLI writes it: on one line among other words it is a quote.
-    if (!known && !o.excerpt && (at[start] !== '\n' || (end >= 0 && at[end - 1] !== '\n')))
-      return undefined;
+    if (end < 0 && !o.cut && !o.title) return undefined;
+    // On lines of its own, as the CLI writes it (a folded excerpt has a space there): on one line
+    // among other words it is a quote.
+    const apart = (c: string) => (o.excerpt || (o.title && end < 0) ? /\s/ : /\n/).test(c);
+    const opened = start === at.length || apart(at[start]);
+    if (!known && !(opened && (end < 0 || apart(at[end - 1])))) return undefined;
     const attrs = new Map(
       [...list.matchAll(/([\w-]+)="([^"\n]*)"/g)].map((m) => [m[1], unescape(m[2])]),
     );
@@ -199,7 +202,7 @@ function readOne(text: string, o: ReadOptions): { part?: AgentPart; rest: string
     return { part, rest: after.slice(trailer(after) ?? 0) };
   }
   if (!preamble) {
-    const header = (o.excerpt ? FRAME_FOLDED : FRAME_LINES).exec(text)?.[0].length;
+    const header = (text.includes('\n') ? FRAME_LINES : FRAME_FOLDED).exec(text)?.[0].length;
     if (header) return { rest: text.slice(header) };
     return o.cut && o.excerpt && text.startsWith('[SYSTEM NOTIFICATION - NOT USER INPUT]')
       ? { rest: '' }
@@ -238,16 +241,27 @@ export function splitAgentMessages(text: string, o: ReadOptions = {}): AgentSpli
 }
 
 /** Codex's record of a subagent that finished or failed (`<subagent_notification>` JSON). */
-export function splitCodexNotes(text: string): AgentSplit | undefined {
+export function splitCodexNotes(text: string, o: ReadOptions = {}): AgentSplit | undefined {
   const json = CODEX_SUBAGENT_NOTE.exec(text)?.[1];
-  if (!json) return undefined;
-  let note: { agent_path?: unknown; agent_id?: unknown; status?: unknown };
+  if (!json) {
+    // An excerpt that stops inside it: who, and how it ended.
+    const head = o.excerpt && o.cut && CODEX_SUBAGENT_CUT.exec(text)?.[1];
+    if (!head) return undefined;
+    const field = (name: string) =>
+      new RegExp(String.raw`"${name}"\s*:\s*"((?:[^"\\]|\\.)*)`).exec(head)?.[1];
+    const errored = field('errored');
+    const status = errored !== undefined ? { errored } : { completed: field('completed') ?? head };
+    return codexNote({ agent_path: field('agent_?path'), status });
+  }
   try {
-    note = JSON.parse(json);
+    const note = JSON.parse(json);
+    return codexNote({ ...note, agent_path: note.agent_path ?? note.agentpath });
   } catch {
     return undefined;
   }
-  const status = note?.status;
+}
+function codexNote(note: { agent_path?: unknown; status?: unknown }): AgentSplit | undefined {
+  const status = note.status;
   if (!status) return undefined;
   const [state, words] =
     typeof status === 'string' ? [status, ''] : (Object.entries(status)[0] ?? ['idle', '']);
@@ -260,7 +274,7 @@ export function splitCodexNotes(text: string): AgentSplit | undefined {
       agentPart(failed ? '' : said, {
         from: senderName(from),
         ...(failed ? { lead: said } : {}),
-        idle: failed ? 'failed' : state === 'completed' ? 'available' : oneLine(state).slice(0, 40),
+        idle: failed ? 'failed' : state === 'completed' ? 'available' : oneLine(state),
       }),
     ],
     rest: '',
@@ -287,7 +301,12 @@ type Stored = Pick<OfficeEvent, 'id' | 'kind' | 'text' | 'agent' | 'command' | '
  * Events an older version (or peer) kept as the person's, with the agents' messages in them as
  * events of their own. Everything else is returned as it is.
  */
-export function agentEvents<T extends Stored>(events: T[], provider: string | undefined): T[] {
+export function agentEvents<T extends Stored>(
+  events: T[],
+  provider: string | undefined,
+  /** These are retained notice excerpts (`messageExcerpt`), not records whole or merely cut. */
+  folded = false,
+): T[] {
   const read = provider && READERS[provider];
   if (!read) return events;
   let changed = false;
@@ -297,8 +316,7 @@ export function agentEvents<T extends Stored>(events: T[], provider: string | un
     const cut = e.excerpt
       ? e.text.endsWith('…') || e.text.length >= 2000
       : e.text.length >= STORED_LIMIT;
-    // A folded excerpt has no line left; a remote one is only cut.
-    const split = read(e.text, { cut, excerpt: !!e.excerpt && !e.text.includes('\n') });
+    const split = read(e.text, { cut, excerpt: folded });
     if (!split) return [e];
     changed = true;
     return [
@@ -317,7 +335,7 @@ export function agentEvents<T extends Stored>(events: T[], provider: string | un
 export function withAgentMessages(s: Session): Session {
   const events = agentEvents(s.events, s.provider);
   const read = READERS[s.provider];
-  const named = !!read?.(s.title, { cut: true, excerpt: true });
+  const named = !!read?.(s.title, { title: true });
   const asked =
     s.activity?.kind === 'request' &&
     (events !== s.events || !!read?.(s.activity.text, { cut: true, excerpt: true }));

@@ -7,6 +7,7 @@ import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { migrateAgentRows } from './agent-rows.js';
 import { recordId } from '../src/shared/agent-messages.js';
+import { messageExcerpt } from '../src/shared/activity.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
   usageSince,
@@ -23,6 +24,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { officeDataDir } from './data-dir.js';
 import type {
+  OfficeEvent,
   Bookmark,
   BookmarkPage,
   BookmarkQuery,
@@ -345,7 +347,11 @@ export class OfficeStore {
       for (const [id, x] of staged) this.flushStaged(id, x);
       for (const s of sessions) {
         const overflow = earlier?.get(s.id);
-        if (overflow?.length) this.archive.retain({ ...s, events: overflow }, s);
+        if (overflow?.length) {
+          this.archive.retain({ ...s, events: overflow }, s);
+          if (overflow.some((e) => e.kind === 'agent'))
+            this.settleAgentNotices(s.id, overflow, this.noticesOnDisk(s.id, s));
+        }
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
         // Only a new conversation turn can undo an explicit archive. Metadata and
@@ -831,12 +837,40 @@ export class OfficeStore {
     if (staged.notices.has(n.id)) staged.notices.set(n.id, n);
     else staged.disk?.set(n.id, n);
   }
+  /**
+   * Requests an older version told of that were another agent's message (`kind: 'agent'`): such a
+   * notice goes. One whose record also holds the person's words keeps them, with its receipts,
+   * and is never news again.
+   */
+  private settleAgentNotices(sessionId: string, events: OfficeEvent[], io: NoticeIO) {
+    const split = new Set<string>();
+    for (const e of events) {
+      if (e.kind !== 'agent') continue;
+      split.add(recordId(e.id));
+      for (const id of [e.id, e.legacyId]) {
+        const old = id && io.get(`${sessionId}::${id}`);
+        if (old && old.kind === 'request') io.del(old.id);
+      }
+    }
+    if (!split.size) return;
+    for (const e of events) {
+      if (e.kind !== 'user' || !split.has(e.id)) continue;
+      const text = messageExcerpt(e.text, 800);
+      const version = noticeContentVersion('request', text, e.at);
+      const seen = io.versions().get(e.id);
+      const old = io.get(`${sessionId}::${e.id}`);
+      if (!old && seen === undefined) continue; // Never told of: it can still be news.
+      if (old && old.version !== version) io.put({ ...old, text, version });
+      if (seen !== version) io.setVersion(e.id, version);
+    }
+  }
   private ingestNotices(s: Session, io: NoticeIO, standbyHours = DEFAULT_PREFS.standbyHours!) {
     const now = Date.now();
     const cursor = io.cursor();
     // A conversation first seen within minutes of its start is live, not history: its first
     // request and replies are news (the arrival plays), unlike an old session found on scan.
     const born = cursor === undefined && now - s.startedAt < NEW_SESSION_MS;
+    this.settleAgentNotices(s.id, s.events, io);
     const all = noticeCandidates(s, now, cursor === undefined && !born);
     // Parser upgrades must not turn already-read messages into fresh notices.
     // Transfer ONLY when the old ordinal key has exactly the same content version.
@@ -862,16 +896,6 @@ export class OfficeStore {
     // (`OfficeEvent.command`): the same request in other words, so its receipts stay and it is
     // never news again. A record's words never change otherwise.
     const commands = new Set(s.events.filter((e) => e.command).map((e) => e.id));
-    // So does one whose record also held another agent's message: only the person's words are left.
-    // A notice of such a message alone goes: the person asked nothing.
-    for (const e of s.events) {
-      if (e.kind !== 'agent') continue;
-      commands.add(recordId(e.id));
-      for (const id of [e.id, e.legacyId]) {
-        const old = id && io.get(`${s.id}::${id}`);
-        if (old && old.kind === 'request') io.del(old.id);
-      }
-    }
     for (const n of all) {
       if (n.kind !== 'request' || !commands.has(n.eventId)) continue;
       const before = versions.get(n.eventId);

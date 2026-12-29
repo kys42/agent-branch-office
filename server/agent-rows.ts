@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { agentEvents, recordId, withAgentMessages } from '../src/shared/agent-messages.js';
+import { messageExcerpt } from '../src/shared/activity.js';
+import { agentEvents, withAgentMessages } from '../src/shared/agent-messages.js';
 import { noticeContentVersion } from '../src/shared/notices.js';
 import type { Bookmark, OfficeEvent, OfficeNotice, Session } from '../src/shared/types.js';
 
@@ -83,7 +84,7 @@ function notices(db: DatabaseSync) {
   const read = db.prepare('SELECT data FROM notices WHERE rowid=?');
   const write = db.prepare('UPDATE notices SET data=? WHERE rowid=?');
   const session = db.prepare('SELECT data FROM sessions WHERE id=?');
-  const held = db.prepare('SELECT 1 FROM archive_events WHERE session_id=? AND event_id=?');
+  const held = db.prepare('SELECT data FROM archive_events WHERE session_id=? AND event_id=?');
   for (const { row } of ids(db, 'notices')) {
     const n = JSON.parse(String(read.get(row)!.data)) as OfficeNotice;
     if (n.kind !== 'request') continue;
@@ -95,21 +96,30 @@ function notices(db: DatabaseSync) {
       excerpt: true,
       sourceRef: `notice:${n.id}`,
     };
-    const parts = agentEvents([e], providerOf(n.sessionId));
-    if (parts[0] === e) continue;
-    const mine = parts.find((p) => p.kind === 'user');
+    // The record itself, already read right above, says it best: an excerpt may stop before the
+    // person's words, or fold a quote.
     const stored = session.get(n.sessionId);
-    const events = stored ? (JSON.parse(String(stored.data)) as Session).events : [];
-    // The excerpt can be all that is left of the message: the archive keeps it then.
-    const kept =
-      events.some((x) => recordId(x.id) === n.eventId) || !!held.get(n.sessionId, n.eventId);
-    if (!kept) for (const p of parts) if (p.kind === 'agent') keepEvent(db, n.sessionId, p);
+    const inRow = stored ? (JSON.parse(String(stored.data)) as Session).events : [];
+    const inArchive = held.get(n.sessionId, n.eventId);
+    const whole =
+      inRow.find((x) => x.id === n.eventId) ??
+      (inArchive && (JSON.parse(String(inArchive.data)) as OfficeEvent));
+    let mine: string | undefined;
+    if (whole) mine = whole.kind === 'user' ? messageExcerpt(whole.text, 800) : undefined;
+    else {
+      const parts = agentEvents([e], providerOf(n.sessionId), true);
+      if (parts[0] === e) continue;
+      mine = parts.find((p) => p.kind === 'user')?.text;
+      // The excerpt is all that is left of the message: the archive keeps it.
+      for (const p of parts) if (p.kind === 'agent') keepEvent(db, n.sessionId, p);
+    }
+    if (mine === n.text) continue;
     if (mine)
       write.run(
         JSON.stringify({
           ...n,
-          text: mine.text,
-          version: noticeContentVersion('request', mine.text, n.at),
+          text: mine,
+          version: noticeContentVersion('request', mine, n.at),
         }),
         row,
       );
@@ -123,18 +133,23 @@ function bookmarks(db: DatabaseSync) {
   for (const { row } of ids(db, 'bookmarks')) {
     const b = JSON.parse(String(read.get(row)!.data)) as Bookmark;
     const provider = b.source.provider;
-    // A mixed record's bookmark is the person's words; its message is in the conversation.
-    const line = <T extends Bookmark | Bookmark['context']['progress'][number]>(l: T): T => {
-      const parts = agentEvents([{ ...l, id: l.eventId }], provider);
-      const { id: _id, ...own } = parts.at(-1)!;
+    // A mixed record's bookmark is the person's words; its message is in the conversation. An
+    // automated notice leaves nothing: undefined.
+    const line = <T extends Bookmark | Bookmark['context']['progress'][number]>(
+      l: T,
+    ): T | undefined => {
+      const part = agentEvents([{ ...l, id: l.eventId }], provider).at(-1);
+      if (!part) return undefined;
+      const { id: _id, ...own } = part;
       return own as unknown as T;
     };
-    const next = line(b);
+    // What the person saved stays, whatever it was; Bookmark's own id is not its event's.
+    const next: Bookmark = { ...(line(b) ?? b), id: b.id };
     const asked = b.context.request && line(b.context.request);
     next.context =
       asked?.kind === 'agent'
         ? { ...b.context, request: undefined, progress: [asked, ...b.context.progress] }
-        : { ...b.context, ...(asked ? { request: asked } : {}) };
+        : { ...b.context, request: asked };
     write.run(JSON.stringify(next), row);
   }
 }
