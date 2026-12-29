@@ -135,7 +135,7 @@ try {
   );
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].unmaximize());
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1050, 740));
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   // The Windows note lives in the settings' '도구와 기록' page.
   await page.locator('[data-settings-page="data"]').click();
   await page.locator('.windows-support-note').waitFor();

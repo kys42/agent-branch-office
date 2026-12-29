@@ -197,9 +197,14 @@ export async function goPage(page: Page, route: string) {
 }
 /** Opens every fold on the page in sight. */
 export const unfold = (page: Page) =>
-  pane(page)
-    .locator('details')
-    .evaluateAll((els) => els.forEach((el) => ((el as HTMLDetailsElement).open = true)));
+  pane(page).evaluateAll((panes) =>
+    panes.forEach((pane) => {
+      pane.querySelectorAll('details').forEach((el) => (el.open = true));
+      pane
+        .querySelectorAll<HTMLButtonElement>('.setting-info[aria-expanded=false]')
+        .forEach((el) => el.click());
+    }),
+  );
 /** From the big office: its settings page, at one menu (or a screen under it). */
 export async function officeSettings(page: Page, route: string) {
   await page.locator('.source-icon.icon-settings').click();

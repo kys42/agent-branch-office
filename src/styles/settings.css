@@ -5,6 +5,9 @@
   --settings-warn: #a85b00;
   container-type: inline-size;
   --settings-bar-top: 0px;
+  /* Korean breaks between words, never inside one; only a word too long for the line does. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 @media (prefers-color-scheme: dark) {
   .settings-page {
@@ -43,11 +46,6 @@
 }
 .settings-popup .settings-body {
   padding-bottom: 32px;
-}
-.settings-title {
-  flex: none;
-  font-size: calc(15px * var(--read-scale));
-  font-weight: 650;
 }
 .settings-back {
   display: inline-flex;
@@ -321,6 +319,9 @@
   align-items: center;
   gap: 2px 6px;
 }
+.settings-nav-text > span.settings-nav-warn {
+  color: var(--settings-warn);
+}
 .settings-nav-name em {
   padding: 1px 6px;
   border-radius: 5px;
@@ -388,6 +389,10 @@
 }
 .setting-item > .setting-row > div:first-child {
   flex: 1 1 200px;
+}
+/* In line, so the info button follows its last word. */
+.setting-item > .setting-row > div:first-child > b {
+  display: inline;
 }
 .setting-item .setting-row b {
   font-size: calc(13px * var(--read-scale));
@@ -457,40 +462,45 @@
   flex: none;
   margin-top: 0.2em;
 }
-.setting-item > .setting-more {
-  margin: -8px 14px 11px;
+/* The long text's button: small beside the name, bigger to press, and no taller a row for it. */
+.setting-info {
+  position: relative;
+  top: -1.5px;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -4px 0 -4px 3px;
+  border-radius: 50%;
+  vertical-align: middle;
+  color: var(--text-3);
 }
-.setting-more > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  border-radius: 4px;
-  font-size: calc(12px * var(--read-scale));
+.setting-info::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.setting-info:is(:hover, [aria-expanded='true']) {
   color: var(--accent-2);
-  cursor: pointer;
-  list-style: none;
+  background: var(--bg-3);
 }
-.setting-more > summary::-webkit-details-marker,
+.settings-page .setting-info:focus-visible {
+  outline-offset: 0;
+}
+.setting-item > p.setting-more {
+  margin: -4px 14px 12px;
+  max-width: 62em;
+  line-height: 1.6;
+}
 .settings-advanced > summary::-webkit-details-marker {
   display: none;
 }
-.setting-more > summary:hover {
-  text-decoration: underline;
-}
-.setting-more > summary svg,
 .settings-advanced > summary svg {
   flex: none;
   transition: transform 0.15s var(--ease-out);
 }
-.setting-more[open] > summary svg,
 .settings-advanced[open] > summary svg {
   transform: rotate(90deg);
-}
-.setting-more > p {
-  margin-top: 4px;
-  max-width: 62em;
-  line-height: 1.6;
-  color: var(--text-2);
 }
 .settings-advanced > summary {
   display: flex;
@@ -732,11 +742,10 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .setting-item,
-  .setting-more > summary svg,
   .settings-advanced > summary svg {
     transition: none;
   }
 }
-.reduce-motion :is(.setting-item, .setting-more svg, .settings-advanced svg) {
+.reduce-motion :is(.setting-item, .settings-advanced svg) {
   transition: none;
 }

@@ -6,7 +6,7 @@ export interface SettingText {
   hint?: string;
   /** What must be read before turning it on: always in sight. */
   warn?: string;
-  /** The rest, behind 'Learn more'. */
+  /** The rest, behind the info button. */
   more?: string;
   /** Other words people search for. Never shown. */
   keywords?: string;
@@ -93,40 +93,41 @@ const pages: Record<SettingsPage, { label: string; hint: string; keywords: strin
 const items: Record<SettingId, SettingText> = {
   brief: {
     label: 'Use session briefs',
-    hint: 'While off, nothing runs and nothing is sent.',
+    hint: 'A light AI model sums up your recently active conversations.',
     warn: "When on, recent messages go to the AI you pick (Claude or Codex) and count toward that account's usage.",
-    more: 'A light model keeps a short brief of each recently active session beside its conversation: goal, status, decisions, next steps and what waits for you. It uses your existing CLI login, and tool output is never sent. Hooks your organization manages for Claude Code still run and may see it. Off by default.',
+    more: 'A light model keeps a short brief of each recently active session: goal, status, decisions, next steps and what waits for you. It uses your existing CLI login, and tool output is never sent. Hooks your organization manages for Claude Code still run and may see it. Off by default; while off, nothing runs and nothing is sent.',
     keywords: 'summary pinboard',
   },
   'brief-engine': {
     label: 'Summarizer',
-    hint: 'Uses the CLI you are already logged in to. No API key.',
+    hint: 'The AI that writes briefs, through the CLI you are logged in to. No API key.',
     keywords: 'engine claude codex ai',
   },
   'brief-model': {
     label: 'Model',
-    hint: 'Leave empty for the default model.',
+    hint: 'The model that writes briefs. Empty uses the default.',
     keywords: 'haiku llm',
   },
   'brief-triggers': {
     label: 'When it updates',
-    hint: 'When the agent finishes an answer, and when you send a message.',
+    hint: 'A brief is redone when the agent finishes an answer or you send a message.',
     more: 'After your message it updates goal, scope and questions first. Events within 30 seconds share one update.',
     keywords: 'interval refresh trigger',
   },
   'brief-sections': {
     label: 'What the panel shows',
-    hint: 'Pick the parts to show.',
+    hint: 'Pick the parts the brief panel shows.',
     keywords: 'goal status decisions next steps questions references',
   },
   'brief-collapsed': {
     label: 'Start folded',
-    hint: 'The panel opens folded.',
+    hint: 'The brief panel is folded when you open a conversation.',
     keywords: 'collapse expand',
   },
   'brief-usage': {
     label: 'Brief usage',
-    hint: 'Recorded from each run. Claude reports its cost; Codex reports tokens only.',
+    hint: 'Tokens and cost spent on briefs. Codex reports tokens only.',
+    more: 'Recorded from what the engine reports for each run.',
     keywords: 'cost price tokens money',
   },
   'builtin-terminal': {
@@ -137,14 +138,13 @@ const items: Record<SettingId, SettingText> = {
   },
   'builtin-terminal-window': {
     label: 'Open the window on start',
-    hint: 'Off, it runs in the background without a window.',
-    more: 'A session started in the built-in terminal shows its window right away. One started with this off opens from the list of running sessions or with Go to terminal.',
+    hint: 'A new session shows its terminal right away. Off, it runs in the background.',
+    more: 'One started with this off opens from the list of running sessions or with Go to terminal.',
     keywords: 'background automatic',
   },
   'builtin-terminal-open-in': {
     label: 'Go to terminal opens',
-    hint: 'One manager window, or a window per session.',
-    more: 'The terminal manager keeps one window and draws only the session you look at, so it stays light. The other choice opens a window for each session.',
+    hint: 'All in one manager window (lighter), or a window for each session.',
     keywords: 'own window',
   },
   'builtin-terminal-sleep': {
@@ -165,55 +165,54 @@ const items: Record<SettingId, SettingText> = {
   },
   'term-font-size': {
     label: 'Terminal text size',
-    hint: 'Kept on this computer.',
-    more: 'Text size of the mini and built-in terminal windows. ⌘= / ⌘- in a terminal change it too, and ⌘0 brings back the default (12px).',
+    hint: 'Text size in the mini and built-in terminal windows.',
+    more: '⌘= / ⌘- in a terminal change it too, and ⌘0 brings back the default (12px). Kept on this computer.',
     keywords: 'font zoom',
   },
   'term-theme': {
     label: 'Terminal theme',
-    hint: 'Kept on this computer.',
-    more: 'Colours of the mini and built-in terminal windows and the terminal manager. The terminal and the list and bar around it change together; highlights follow Settings › Text & colour › Accent colour.',
+    hint: 'Colours of the terminal windows and the terminal manager.',
+    more: 'Applies to the mini and built-in terminals. The terminal and the list and bar around it change together; highlights follow Settings › Text & colour › Accent colour. Kept on this computer.',
     keywords: 'dark light solarized color',
   },
   'tmux-skip': {
     label: 'Start without permission prompts',
-    warn: 'Commands and file edits run without asking. Turn this on only for projects you trust.',
+    warn: 'New sessions run commands and edit files without asking. Turn this on only for projects you trust.',
     more: 'Starting a new session, continuing or forking one from the Start a session sheet (Orca, tmux, Terminal or a copied command) runs Claude Code with --dangerously-skip-permissions and Codex with --dangerously-bypass-approvals-and-sandbox (--yolo). A terminal already running picks it up on its next start.',
     keywords: 'skip permissions yolo approvals bypass',
   },
   'builtin-terminal-restore': {
     label: 'Restore sessions after a restart',
-    hint: 'Lists the sessions that were open again, as asleep.',
+    hint: 'After a restart, sessions that were open stay listed, as asleep.',
     more: 'When the Mac restarts or the terminal daemon stops and starts again, the sessions open before it that can be continued are listed as asleep (before restart). Nothing starts by itself: opening one continues the same conversation in the same folder. Sessions you ended, or that ended by themselves, are not restored.',
     keywords: 'reboot daemon recover',
   },
   'builtin-terminal-restore-resume': {
     label: 'Resume restored sessions',
-    hint: 'Whether restored sessions start again.',
-    more: 'When sessions open before a restart come back as asleep: ask once whether to resume them all, always resume them one after another, or leave them asleep.',
+    hint: 'Ask once, always resume them one after another, or leave them asleep.',
     keywords: 'restart continue automatic',
   },
   'builtin-terminal-on-top': {
     label: 'Keep above other windows',
-    hint: 'A terminal opened from a floating window floats too.',
+    hint: 'A terminal opened from a floating window floats above other windows too.',
     more: "On, the terminal manager and a session's own window float above other windows and on every desktop when the window they were opened from floats. Off, they open as ordinary windows other windows can cover, on the current desktop only, so opening one over a full-screen app may switch desktops. The window's own Keep on top toggle still works.",
     keywords: 'always on top float pin',
   },
   'builtin-terminal-preview': {
     label: 'Terminal manager preview',
-    hint: 'What shows under the sessions you are not looking at.',
+    hint: 'What the terminal manager shows under each session in its list.',
     more: 'The latest message shows the latest reply of the conversation there, or a few rows of its screen when none is linked.',
     keywords: 'latest message screen',
   },
   'builtin-terminal-fold-asleep': {
     label: 'Fold asleep sessions',
-    hint: 'One line per project in the terminal manager.',
-    more: "Each project's asleep sessions fold into one ‘Asleep N’ line at its bottom. Press it to open them; each project remembers whether it is open. The selected session, one waking up and ended ones are never folded.",
+    hint: 'The terminal manager gathers each project’s asleep sessions into one line.',
+    more: 'Press the line to open it; each project remembers whether it is open. The selected session, one waking up and ended ones are never folded.',
     keywords: 'collapse sleeping hide',
   },
   'builtin-terminal-daemon-update': {
     label: 'Terminal host updates',
-    hint: 'What happens to the earlier host after an app update.',
+    hint: 'When the program that runs your terminals moves to a new app version.',
     more: 'After an app update the earlier terminal host keeps running. Automatically: moves to the new one once every session is quiet and can be resumed, and says so and waits otherwise. Ask first: only says so.',
     keywords: 'daemon version automatic',
   },
@@ -240,19 +239,18 @@ const items: Record<SettingId, SettingText> = {
   },
   'quick-switch': {
     label: 'Use quick switch',
-    hint: 'A shortcut opens the session switcher from any app.',
-    more: 'Works while the desk pet, row or floor is on screen.',
+    hint: 'A shortcut finds a session from any app while the pet, row or floor is shown.',
     keywords: 'quick session switch',
   },
   'quick-switch-keys': {
     label: 'Quick switch shortcut',
-    hint: 'Change it to the keys you like.',
+    hint: 'The keys that open the session switcher.',
     keywords: 'keys hotkey option command keyboard',
   },
   mobile: {
     label: 'Enable web access',
-    hint: 'Devices on your tailnet connect with the access code.',
-    more: 'View agents, read conversations and send messages while this app is running.',
+    hint: 'Opens the office in a browser on devices in your tailnet.',
+    more: 'They connect with the access code. View agents, read conversations and send messages while this app is running.',
     keywords: 'mobile web server tailscale phone',
   },
   'mobile-address': {
@@ -272,13 +270,13 @@ const items: Record<SettingId, SettingText> = {
   },
   federation: {
     label: 'Use connected offices',
-    hint: 'Each computer opens its own office with its projects inside.',
-    more: 'Chat reaches only the agents the other office allows. While this is off, no remote connection runs.',
+    hint: 'See the offices of your other computers here, with their projects.',
+    more: 'Each computer opens its own office. Chat reaches only the agents the other office allows. While this is off, no remote connection runs.',
     keywords: 'remote beta multiple',
   },
   'federation-import': {
     label: 'Add connection file',
-    hint: 'Choose the connection.json made on the other computer.',
+    hint: 'Connects with the connection.json made on the other computer.',
     warn: 'The file holds connection credentials. Keep it private.',
     keywords: 'import json register',
   },
@@ -289,18 +287,18 @@ const items: Record<SettingId, SettingText> = {
   },
   'notify-finals': {
     label: 'Final replies',
-    hint: 'When a teammate finishes and sends its final reply.',
+    hint: 'Notifies you when a teammate finishes and sends its final reply.',
+    more: "Nothing shows for a teammate whose card you're looking at, and hidden screen content keeps notifications free of names and messages. Calls and errors work the same way.",
     keywords: 'notification done complete',
   },
   'notify-calls': {
     label: 'Calls and errors',
-    hint: 'When a teammate waits on a question or permission, or hits an error.',
+    hint: 'Notifies you when a teammate waits for your answer or hits an error.',
     keywords: 'notification waiting failure',
   },
   'notify-sound': {
     label: 'Play a sound',
-    hint: 'Uses the system notification sound.',
-    more: "Nothing shows for a teammate whose card you're looking at, and hidden screen content keeps notifications free of names and messages.",
+    hint: 'Notifications come with the system sound.',
     keywords: 'notification audio mute',
   },
   'read-on-open': {
@@ -311,35 +309,33 @@ const items: Record<SettingId, SettingText> = {
   },
   'read-dwell': {
     label: 'Wait before marking read',
-    hint: 'How long the card stays open first.',
+    hint: 'A card open this long marks its replies read.',
     keywords: 'seconds dwell time',
   },
   'live-reply': {
     label: 'Show replies as they are written',
-    hint: 'The chat shows a reply before it is finished.',
-    more: "Only for Claude sessions started in this app's built-in terminal.",
+    hint: 'Replies of Claude sessions started in the built-in terminal appear as written.',
     keywords: 'live streaming realtime typing',
   },
   'latest-open': {
     label: 'Open the latest message',
-    hint: 'The newest message shows in full.',
+    hint: 'The newest message of a conversation shows in full.',
     more: 'Older messages stay folded, and a very long one folds at a longer preview.',
     keywords: 'expand unfold long',
   },
   'chat-outputs': {
     label: 'Outputs in the chat',
-    hint: 'A small chip under the message that made a file.',
-    more: 'Click it to preview the file or open it in its app.',
+    hint: 'A chip under the message that made a file opens its preview or its app.',
     keywords: 'files documents artifacts attachments',
   },
   'card-outputs': {
     label: 'Outputs tab',
-    hint: 'Lists the documents and pages this teammate created.',
+    hint: 'A tab on the work card lists the documents and pages it created.',
     keywords: 'outputs on the work card files artifacts',
   },
   'restore-pinned': {
     label: 'Reopen pinned cards',
-    hint: 'They come back where they were when the app starts again.',
+    hint: 'Pinned cards come back where they were when the app starts again.',
     more: 'Teammates moved to the Lounge or the Archive open too; ones whose records are gone are skipped.',
     keywords: 'pin restore restart',
   },
@@ -348,11 +344,15 @@ const items: Record<SettingId, SettingText> = {
     hint: 'Counts who waits, has results, works or stands by. Off, one short summary.',
     keywords: 'count badge',
   },
-  'pet-name': { label: 'Name tag', hint: 'When the name shows under the pet.', keywords: 'always' },
+  'pet-name': {
+    label: 'Name tag',
+    hint: 'When the name shows under the pet.',
+    keywords: 'always',
+  },
   'pet-groups': {
     label: 'What it counts (every pill)',
-    hint: 'Shared by the pet, row, floor and tiny pills.',
-    more: 'The groups the numbers pills count. The pet arrows step through these teammates only.',
+    hint: 'The groups to count, shared by the pet, row, floor and tiny pills.',
+    more: 'The pet arrows step through these teammates only.',
     keywords: 'numbers pill groups waiting results',
   },
   'pet-turn-effect': {
@@ -378,7 +378,7 @@ const items: Record<SettingId, SettingText> = {
   },
   'dock-hide-read': {
     label: 'Fold read replies',
-    hint: 'A final reply you read leaves its bubble; hovering brings it back.',
+    hint: 'A final reply you read loses its bubble; hovering brings it back.',
     keywords: 'hide bubble',
   },
   'dock-terminal-button': {
@@ -413,18 +413,17 @@ const items: Record<SettingId, SettingText> = {
   },
   'tiny-tally': {
     label: 'Numbers pill',
-    hint: 'Coloured dots and small numbers. Off, just the headcount.',
-    more: 'Hover a number to see who.',
+    hint: 'Coloured dots and numbers; hover to see who. Off, just the headcount.',
     keywords: 'count badge',
   },
   'tiny-names': {
     label: 'Names on tiny desks',
-    hint: 'Off, the name shows on hover.',
+    hint: 'Names always show. Off, they show on hover.',
     keywords: 'name tag',
   },
   'tiny-final-dot': {
     label: 'Final replies on tiny dots',
-    hint: 'Off, tiny desks only get a dot for calls and errors.',
+    hint: 'A dot for final replies too. Off, only for calls and errors.',
     keywords: 'red dot badge',
   },
   'tiny-effects': {
@@ -459,36 +458,33 @@ const items: Record<SettingId, SettingText> = {
   },
   characters: {
     label: 'Customize characters',
-    hint: 'Pick a default character, colour and accessory for each tool.',
-    more: 'To change one teammate only, customize it from its work card.',
+    hint: "Each tool's default character, colour and accessory. One teammate: from its work card.",
     keywords: 'pet hat color avatar little colleagues',
   },
   desks: {
     label: 'Decorate desks',
-    hint: 'Each project can have its own look.',
-    more: "Pick a desk top, monitor, chair and items. From a work card you can dress one teammate's desk only.",
+    hint: 'Desk top, monitor, chair and items per project. One teammate: from its work card.',
     keywords: 'chair monitor item top',
   },
   'reduced-motion': {
     label: 'Reduce motion',
-    hint: 'Teammates keep you company quietly at their desks.',
+    hint: 'Characters and desk effects hold still.',
     keywords: 'animation still',
   },
   'text-size': {
     label: 'Text size',
-    hint: 'For reading text: cards, bubbles, lists and settings.',
+    hint: 'The size of reading text in cards, bubbles, lists and settings.',
     more: 'Work cards (conversation, info, notes), speech bubbles, the roster, the memory drawer and bookmarks, the command palette and settings. Tab names, desks, tiny desks, name plates and the dock window keep their size; dock bubbles grow up to Large to fit the window.',
     keywords: 'font zoom bigger smaller large',
   },
   'reading-font': {
     label: 'Font',
-    hint: 'The font of the same reading text.',
-    more: 'Name plates and badges keep their pixel lettering; code stays monospaced.',
+    hint: 'The font of reading text. Name plates, badges and code keep theirs.',
     keywords: 'typeface pretendard monospace',
   },
   accent: {
     label: 'Accent colour',
-    hint: 'Your chat bubbles, primary buttons, picked items and links.',
+    hint: 'The colour of your chat bubbles, main buttons, picked items and links.',
     more: 'Also focus rings. Applies to the work card popup, the big office, the dock, mini terminals and the mobile page. Status colours (working, done…) and the pixel office keep theirs.',
     keywords: 'theme color blue green purple orange pink teal',
   },
@@ -505,19 +501,18 @@ const items: Record<SettingId, SettingText> = {
   },
   standby: {
     label: 'Off duty after',
-    hint: 'Counted from the last activity. Then they go to the Lounge.',
+    hint: 'Teammates quiet for this long leave their desk for the Lounge.',
     more: 'Every timer counts from the last activity. Once work wraps up, teammates go from Standing by → Resting → Off duty. Pinned teammates keep their desks.',
     keywords: 'lounge time resting',
   },
   'auto-archive': {
     label: 'Archive automatically',
-    hint: 'Moves teammates quiet for long to the Archive.',
-    more: 'When off, teammates stay in the Lounge. You can still archive them yourself.',
+    hint: 'Archives teammates quiet for long. Off, they wait in the Lounge until you do.',
     keywords: 'move clean up',
   },
   'archive-days': {
     label: 'Archive after',
-    hint: 'Counted from the last activity. Must come after off duty.',
+    hint: 'Quiet for this long, they move to the Archive. Must come after off duty.',
     keywords: 'days',
   },
   'helper-desks': {
@@ -534,12 +529,12 @@ const items: Record<SettingId, SettingText> = {
   },
   bubble: {
     label: 'Keep speech bubbles',
-    hint: 'How long a reply bubble stays.',
+    hint: 'How long a reply bubble stays over a desk.',
     keywords: 'time hours disappear',
   },
   ready: {
     label: 'Show Standing by for',
-    hint: 'After work finishes. Must be shorter than going off duty.',
+    hint: 'How long they stand by after finishing. Must be shorter than off duty.',
     keywords: 'minutes status resting',
   },
   'helper-stack': {
@@ -564,36 +559,33 @@ const items: Record<SettingId, SettingText> = {
   },
   'max-sessions': {
     label: 'Recent records to load',
-    hint: 'How many sessions to read per tool.',
+    hint: 'How many recent sessions to read from each tool.',
     more: 'Recent files are checked frequently. Older files are imported in batches and kept when this limit changes. Large files may be partial.',
     keywords: 'limit number sessions',
   },
   storage: {
     label: 'Archive data and backups',
-    hint: 'Backed up once a day; the latest seven are kept.',
-    more: 'Backups include conversations and settings.',
+    hint: 'Conversations and settings are backed up once a day; the latest seven stay.',
     keywords: 'disk space size restore clean db rescan tokens',
   },
   'claude-dirs': {
     label: 'Extra Claude folders',
-    hint: 'Reads sessions from your other config folders like the default one.',
-    more: 'For Claude Code run with another CLAUDE_CONFIG_DIR.',
+    hint: 'Also reads Claude Code sessions run with another CLAUDE_CONFIG_DIR.',
     keywords: 'config directory path account',
   },
   mcp: {
     label: 'Connect with MCP',
-    hint: 'Lets agents read these records. Read-only.',
+    hint: "Lets agents read this office's records over MCP. Read-only.",
     keywords: 'memory server tools',
   },
   privacy: {
     label: 'Hide screen content',
-    hint: 'Masks titles, projects and conversations.',
-    more: "Only the display changes; it doesn't block OS screen capture.",
+    hint: "Masks titles, projects and conversations. Doesn't block OS screen capture.",
     keywords: 'presentation screen sharing mask',
   },
   pause: {
     label: 'Pause collecting',
-    hint: 'Existing records stay viewable.',
+    hint: 'Stops reading new records. Existing ones stay viewable.',
     keywords: 'stop suspend',
   },
   exclude: {
@@ -609,25 +601,22 @@ const items: Record<SettingId, SettingText> = {
   },
   language: {
     label: 'Language',
-    hint: "System language falls back to English when it isn't supported.",
+    hint: "The app's language. A system language it doesn't have falls back to English.",
     keywords: 'korean english translation locale',
   },
   'update-startup': {
     label: 'Check for a new version on launch',
-    hint: 'Asks GitHub once when the app opens.',
-    more: 'The installed app asks whether a newer release is out, without sending any office data. Turn this off and no request is made.',
+    hint: 'Asks GitHub once when the app opens. No office data is sent.',
     keywords: 'update automatic',
   },
   'update-preview': {
     label: 'Also get preview updates',
-    hint: 'New features sooner, maybe less polished.',
-    more: 'Also tells you about preview builds released between stable versions.',
+    hint: 'Also tells you about builds between stable versions. They may be less polished.',
     keywords: 'beta channel',
   },
   'update-check': {
     label: 'Check for updates',
-    hint: 'Asks GitHub once right now.',
-    more: 'Works even with the launch check off. No office data is sent.',
+    hint: 'Asks GitHub for a newer version now. No office data is sent.',
     keywords: 'new version latest',
   },
   'app-health': {
@@ -654,7 +643,6 @@ export const settingsMenu = {
   emptyHint: 'Try another word, like bubble, shortcut or backup.',
   blocked: (label: string) => `Shows once ‘${label}’ is on`,
   back: (place: string) => `${place}, back`,
-  more: 'Learn more',
   moreAbout: (label: string) => `Learn more: ${label}`,
   advanced: 'Advanced',
   advancedCount: (n: number) => `${n}`,
@@ -665,9 +653,19 @@ export const settingsMenu = {
     screens: 'Everyday screens',
     data: 'Data & app',
   },
+  /** Always in sight on the home's brief row while it is off. */
+  briefWarn: 'When on, recent messages go to an AI · counts toward usage',
+  /** In the terminal menu's place on Windows, which has no built-in terminal. */
+  terminalPrompts: {
+    label: 'Terminal permission prompts',
+    hint: 'Whether new sessions ask before they act',
+    keywords: 'terminal permissions approvals skip yolo',
+  },
   tags: { beta: 'Beta', experimental: 'Experimental' },
   /** A menu's state now, at the end of its row. */
   states: {
+    promptsSkipped: 'Runs without asking',
+    promptsAsked: 'Asks first',
     on: 'On',
     off: 'Off',
     allOn: 'All on',

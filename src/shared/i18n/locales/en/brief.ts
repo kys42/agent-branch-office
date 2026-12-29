@@ -62,7 +62,9 @@ export const brief = {
     engine: 'Summarizer',
     model: 'Model',
     modelHint: (fallback: string) =>
-      fallback ? `Empty uses ${fallback}.` : "Empty uses the CLI's own default model.",
+      fallback
+        ? `The model that writes briefs. Empty uses ${fallback}.`
+        : "The model that writes briefs. Empty uses the CLI's own default.",
     modelInvalid: 'Letters, numbers and . : / @ - _ only.',
     display: 'What the panel shows',
     usage: 'Usage',

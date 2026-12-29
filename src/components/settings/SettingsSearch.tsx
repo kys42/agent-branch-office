@@ -3,16 +3,17 @@ import { Search, X } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import { LOCALES, messagesFor, type Locale } from '../../shared/i18n';
 import { matchRanges, searchExcerpt, searchNorm } from '../../shared/search-match';
-import { type SettingId, type SettingsRoute, type SettingsTarget } from '../../shared/settings';
+import type { SettingId, SettingsEnv, SettingsRoute, SettingsTarget } from '../../shared/settings';
 import { searchSettings, type SettingHit, type SettingsHits } from '../../shared/settings-search';
 import { Highlight } from '../Highlight';
+import { menuText } from '../../shared/settings-text';
 import { useSettings } from './context';
 import { PAGE_ICONS } from './icons';
 
 const MENUS = (Object.keys(LOCALES) as Locale[]).map((l) => messagesFor(l).settingsMenu);
 export interface PickedSetting extends SettingsTarget {
   setting?: SettingId;
-  /** What was typed is in the text behind 'Learn more': open that too. */
+  /** What was typed is in the text behind the info button: open that too. */
   more?: boolean;
 }
 
@@ -37,7 +38,8 @@ export function useSettingsSearch({
   const { env, prefs } = useSettings();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const composing = useRef(false);
+  // State, not a ref: the end of a composition with the text unchanged must search again.
+  const [composing, setComposing] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -50,16 +52,16 @@ export function useSettingsSearch({
     const none = !hits.pages.length && !hits.settings.length;
     // A half-typed syllable (브맆 on the way to 브리핑) keeps the last results instead of
     // flashing "nothing found".
-    if (none && composing.current && searchNorm(query) && shown.current.query) return shown.current;
+    if (none && composing && searchNorm(query) && shown.current.query) return shown.current;
     shown.current = { query: none ? '' : query, hits };
     return { query, hits };
-  }, [query, menu, env, prefs]);
+  }, [query, composing, menu, env, prefs]);
   const { hits } = found;
   const targets: { key: string; target: PickedSetting }[] = [
     ...hits.pages.map((page) => ({ key: page as string, target: { route: { page } } })),
     ...hits.settings.map((hit) => ({
       key: `item-${hit.id}`,
-      target: { route: hit.route, setting: hit.blockedBy ?? hit.id, more: hit.inMore },
+      target: hit.target,
     })),
   ];
   const at = Math.min(active, targets.length - 1);
@@ -116,9 +118,9 @@ export function useSettingsSearch({
         autoComplete="off"
         spellCheck={false}
         value={query}
-        onCompositionStart={() => (composing.current = true)}
+        onCompositionStart={() => setComposing(true)}
         onCompositionEnd={(e) => {
-          composing.current = false;
+          setComposing(false);
           // The finished word may differ from what the last results answered.
           change(e.currentTarget.value);
         }}
@@ -177,7 +179,7 @@ export function useSettingsSearch({
             <div className="settings-list" role="presentation">
               {hits.pages.map((page) => {
                 const Icon = PAGE_ICONS[page];
-                const { label, hint } = menu.pages[page];
+                const { label, hint } = menuText(page, menu, env);
                 return option(
                   page,
                   <>
@@ -213,12 +215,20 @@ export function useSettingsSearch({
       </div>
     </div>
   );
-  return { field, results, typed, input: input as RefObject<HTMLInputElement | null> };
+  return {
+    field,
+    results,
+    typed,
+    /** Puts the results away without picking one. */
+    clear: () => change(''),
+    input: input as RefObject<HTMLInputElement | null>,
+  };
 }
 
 /** A setting found: its name, the text that matched, and where it is. */
 function Result({ hit, query }: { hit: SettingHit; query: string }) {
   const { t } = useI18n();
+  const { env } = useSettings();
   const menu = t.settingsMenu;
   const { label, hint, warn, more } = menu.items[hit.id];
   // The line that shows why it was found; its own line when a hidden word did.
@@ -234,7 +244,7 @@ function Result({ hit, query }: { hit: SettingHit; query: string }) {
         <Highlight text={line} query={query} />
       </span>
       <small>
-        {placeOf(hit.route, t)}
+        {placeOf(hit.route, t, env)}
         {hit.blockedBy && ` · ${menu.blocked(menu.items[hit.blockedBy].label)}`}
       </small>
     </span>
@@ -243,8 +253,8 @@ function Result({ hit, query }: { hit: SettingHit; query: string }) {
 
 type T = ReturnType<typeof useI18n>['t'];
 /** '화면별 표시 › 쪼꼬미' */
-export const placeOf = (route: SettingsRoute, t: T) =>
+export const placeOf = (route: SettingsRoute, t: T, env: SettingsEnv) =>
   [
-    t.settingsMenu.pages[route.page].label,
+    menuText(route.page, t.settingsMenu, env).label,
     ...(route.view ? [t.settings.views.modes[route.view].title] : []),
   ].join(' › ');

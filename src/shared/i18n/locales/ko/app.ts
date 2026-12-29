@@ -13,7 +13,7 @@ export const app: Messages['app'] = {
     memory: { title: '기억 서랍', short: '기억' },
     outputs: { title: '산출물', short: '산출물' },
     activity: { title: '활동 기록', short: '활동' },
-    settings: { title: '연결과 설정', short: '설정' },
+    settings: { title: '설정', short: '설정' },
   },
   mainMenu: '주 메뉴',
   sidebarToggle: '왼쪽 메뉴',

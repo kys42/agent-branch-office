@@ -26,7 +26,8 @@ export const palette: Messages['palette'] = {
     search: '옮겨 갈 세션 찾기',
     placeholder: '동료 이름, 프로젝트, 기억하는 단어, 설정…',
     settingTitle: '빠른 세션 전환 단축키',
-    keysHint: (inside) => `어느 앱에서든 열려요. 데스크나 카드 안에서는 ${inside}로도 열려요.`,
+    keysHint: (inside) =>
+      `세션 전환 창을 여는 키예요. 데스크나 카드 안에서는 ${inside}로도 열려요.`,
     record: '바꾸기',
     recording: '새 키를 누르세요…',
     recordHint: (modifiers) => `${modifiers} 중 하나 이상을 함께 누르세요. Esc는 취소예요.`,
@@ -49,7 +50,7 @@ export const palette: Messages['palette'] = {
     outputsKeywords: '산출물 결과물 파일 문서 마크다운 html pdf 아티팩트 outputs files',
     activity: '활동 기록',
     activityKeywords: '타임라인',
-    settings: '연결과 설정',
+    settings: '설정',
     settingsKeywords: '퇴근 보관 수집 연결',
     settingsWindow: '설정 창 열기',
     settingsWindowHint: '작업 옆에 띄워 두는 설정 창',

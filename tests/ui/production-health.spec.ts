@@ -53,7 +53,7 @@ test('installation identity is on demand, permissions are explicit, support copy
   page,
 }) => {
   await desktop(page);
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   expect(await page.evaluate(() => (window as any).healthCalls)).toBe(0);
   await goPage(page, 'app');
   await expect(page.getByText('개발자 서명 확인됨', { exact: true })).toBeVisible();
@@ -123,7 +123,7 @@ test('installation failures can be retried and temporary builds stay distinct at
   await page.evaluate(() => {
     (window as any).failHealth = true;
   });
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await goPage(page, 'app');
   await expect(page.getByText('설치 정보를 읽지 못했어요.')).toBeVisible();
   await page.evaluate(() => {

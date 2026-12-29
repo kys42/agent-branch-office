@@ -78,6 +78,7 @@ import { OutputsPage } from './components/Outputs';
 import type { BookmarkFocus } from './shared/bookmarks';
 import { Settings, type SettingsSection } from './components/Settings';
 import { PAGE_ICONS } from './components/settings/icons';
+import { menuText } from './shared/settings-text';
 import { settingsEnv } from './lib/settings-env';
 import { pageOffered, SETTINGS_PAGES } from './shared/settings';
 import { isAttentionNotice } from './shared/notices';
@@ -613,7 +614,7 @@ export default function App() {
   for (const page of SETTINGS_PAGES) {
     if (!pageOffered(page, menuEnv)) continue;
     const Icon = PAGE_ICONS[page];
-    const { label, hint, keywords } = t.settingsMenu.pages[page];
+    const { label, hint, keywords } = menuText(page, t.settingsMenu, menuEnv);
     actions.push({
       id: `settings-${page}`,
       label,

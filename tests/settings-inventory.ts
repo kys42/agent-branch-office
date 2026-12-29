@@ -36,7 +36,7 @@ export const OLD_CONTROLS: OldControl[] = [
   { was: '일반 › 터미널과 답하기 › 권한 확인 없이', id: 'tmux-skip', find: SWITCH },
   { was: '일반 › 터미널과 답하기 › 질문·플랜 답하기', id: 'answer-questions', find: SWITCH },
   { was: '일반 › 터미널과 답하기 › 권한 확인 답하기', id: 'answer-permissions', find: SWITCH },
-  { was: '일반 › 이 컴퓨터 안에서만', id: 'local-data', find: '.setting-more' },
+  { was: '일반 › 이 컴퓨터 안에서만', id: 'local-data', find: '.setting-info' },
   // 터미널
   { was: '터미널 › 내장 터미널', id: 'builtin-terminal', find: SWITCH },
   { was: '터미널 › 시작할 때 창 열기', id: 'builtin-terminal-window', find: SWITCH },
@@ -182,7 +182,7 @@ export const OLD_CONTROLS: OldControl[] = [
   { was: '기록 › 세션 브리핑 › 켜기', id: 'brief', find: SWITCH },
   { was: '기록 › 세션 브리핑 › 요약 엔진', id: 'brief-engine', find: 'select' },
   { was: '기록 › 세션 브리핑 › 모델', id: 'brief-model', find: 'input' },
-  { was: '기록 › 세션 브리핑 › 갱신 시점', id: 'brief-triggers', find: '.setting-more' },
+  { was: '기록 › 세션 브리핑 › 갱신 시점', id: 'brief-triggers', find: '.setting-info' },
   {
     was: '기록 › 세션 브리핑 › 패널에 보일 것',
     id: 'brief-sections',

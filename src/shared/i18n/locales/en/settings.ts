@@ -93,7 +93,7 @@ export const settings = {
   /** Reading final replies by opening a card (#228). */
   reading: {
     now: 'Right away',
-    nowHint: 'Browsing teammates with J/K marks each one read as soon as its card opens.',
+    nowHint: 'Replies are read as soon as the card opens, also when browsing with J/K.',
     seconds: (n: number) => `${n} ${n === 1 ? 'second' : 'seconds'}`,
   },
   /** Helper desks (#228). */

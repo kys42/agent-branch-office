@@ -128,7 +128,7 @@ test('Quick switch finds settings and dock commands by search, and runs them in 
   await box.fill('설정');
   await expect(commands.getByRole('option', { name: /설정 창 열기/ })).toBeVisible();
   // Only what works from the dock: none of the big office's own views.
-  await expect(commands.getByRole('option', { name: /연결과 설정/ })).toHaveCount(0);
+  await expect(commands.getByRole('option', { name: '설정', exact: true })).toHaveCount(0);
   await box.fill('바닥');
   const floor = commands.getByRole('option', { name: /데스크 보기 바꾸기 · 바닥/ });
   await expect(floor).toBeVisible();

@@ -45,7 +45,7 @@ export const guide = {
   connecting: 'Checking your local connections…',
   demoConnection: 'This is the sample office. It does not read your local sessions.',
   empty:
-    'No teammates yet? Start a conversation in one of your coding tools, then check Connections & Settings. You can try the sample office first.',
+    'No teammates yet? Start a conversation in one of your coding tools, then check Settings. You can try the sample office first.',
   connectionAction: 'Check connections',
   demoAction: 'Try a sample office',
   safety:

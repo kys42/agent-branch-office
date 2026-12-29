@@ -1,5 +1,5 @@
-import { useId, type ReactNode } from 'react';
-import { ChevronRight, TriangleAlert } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { ChevronRight, Info, TriangleAlert } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import {
   advancedSettings,
@@ -12,8 +12,8 @@ import { Toggle } from '../Toggle';
 import { useSettings } from './context';
 
 /**
- * One setting: its name, a line, its control on the right, and the rest under 'Learn more'. What
- * to say comes from the `settingsMenu` catalog and whether it shows from the registry, by its id;
+ * One setting: its name, a line, its control on the right, and the rest behind an info button beside
+ * the name. What to say comes from the `settingsMenu` catalog and whether it shows from the registry, by its id;
  * a warning (`warn`) is always in sight.
  */
 export function Row({
@@ -38,6 +38,7 @@ export function Row({
   const { t } = useI18n();
   const { env, prefs } = useSettings();
   const name = useId();
+  const [open, setOpen] = useState(false);
   if (!settingShown(id, env, prefs)) return null;
   const text = t.settingsMenu.items[id];
   const line = hint ?? text.hint;
@@ -52,6 +53,18 @@ export function Row({
       <div className={`setting-row${wide ? ' setting-row-wide' : ''}`}>
         <div>
           <b id={name}>{text.label}</b>
+          {text.more && (
+            <button
+              type="button"
+              className="setting-info"
+              aria-label={t.settingsMenu.moreAbout(text.label)}
+              aria-expanded={open}
+              aria-controls={`${name}-more`}
+              onClick={() => setOpen(!open)}
+            >
+              <Info size={14} aria-hidden="true" />
+            </button>
+          )}
           {line && <p>{line}</p>}
           {text.warn && (
             <p className="setting-warn">
@@ -62,23 +75,13 @@ export function Row({
         </div>
         {children}
       </div>
-      {text.more && <More label={text.label}>{text.more}</More>}
+      {text.more && (
+        <p className="setting-more" id={`${name}-more`} hidden={!open}>
+          {text.more}
+        </p>
+      )}
       {below}
     </div>
-  );
-}
-
-/** Long text, out of the way until asked for. */
-export function More({ label, children }: { label: string; children: ReactNode }) {
-  const { t } = useI18n();
-  return (
-    <details className="setting-more">
-      <summary aria-label={t.settingsMenu.moreAbout(label)}>
-        {t.settingsMenu.more}
-        <ChevronRight size={12} aria-hidden="true" />
-      </summary>
-      <p>{children}</p>
-    </details>
   );
 }
 

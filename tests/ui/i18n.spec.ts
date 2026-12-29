@@ -15,7 +15,7 @@ test.describe('English system', () => {
     await expect(page).toHaveTitle(/Agent Branch Office/);
     expect(await visibleText(page)).not.toMatch(hangul);
 
-    await page.getByRole('button', { name: 'Connections & Settings' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     expect((await visibleText(page)).replace('한국어', '')).not.toMatch(hangul);
     // Every menu's page follows the language too (#578).
     for (const menu of [
@@ -59,7 +59,7 @@ test.describe('English system', () => {
     await page.getByRole('button', { name: '우리 사무실' }).click();
     await expect(page.getByRole('button', { name: /^코코, / })).toBeVisible();
     await expect(page.getByRole('complementary', { name: '동료 목록' })).toBeVisible();
-    await page.getByRole('button', { name: '연결과 설정' }).click();
+    await page.getByRole('button', { name: '설정', exact: true }).click();
     // The page comes back to the menu last open.
     await expect(page.locator('.settings-page')).toHaveAttribute('data-page', 'character');
     await goPage(page, 'app');

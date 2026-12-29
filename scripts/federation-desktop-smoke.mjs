@@ -57,7 +57,7 @@ try {
     (await page.evaluate(() => window.office.federation({ action: 'state' }))).enabled,
     false,
   );
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.locator('[data-settings-page="federation"]').click();
   await page.getByRole('switch', { name: '여러 사무실 연결 사용' }).click();
   await page.locator('.federation-settings input[type=file]').setInputFiles(readOnlyFile);
@@ -96,7 +96,7 @@ try {
   await page.evaluate((id) => window.office.window('main', id), summary.remoteId);
   await page.locator('.remote-source').waitFor();
   assert.equal(await page.locator('.card-composer textarea').count(), 0);
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.getByRole('switch', { name: '여러 사무실 연결 사용' }).click();
   await poll(page, async () => !(await window.office.snapshot()).sessions.some((s) => s.remote));
   const preferences = JSON.parse(

@@ -5,10 +5,12 @@ import {
   SETTING_IDS,
   SETTINGS_NEEDS,
   SETTINGS_PAGES,
+  settingItem,
   type SettingId,
   type SettingsEnv,
 } from '../src/shared/settings';
 import { searchSettings } from '../src/shared/settings-search';
+import { menuText } from '../src/shared/settings-text';
 import { settingsState, type SettingsStateInput } from '../src/shared/settings-state';
 import type { Preferences } from '../src/shared/types';
 
@@ -93,6 +95,55 @@ test('A setting whose feature is off says which switch brings it back', () => {
     find('재우기까지', 'ko', p).settings.find((s) => s.id === 'builtin-terminal-sleep-minutes');
   assert.equal(hit(prefs())?.blockedBy, 'builtin-terminal');
   assert.equal(hit(prefs({ builtinTerminal: true }))?.blockedBy, null);
+});
+
+test('Picking a hidden setting goes to the page of the switch above it', () => {
+  const hit = (p: Preferences) =>
+    find('터미널 관리 버튼', 'ko', p).settings.find((s) => s.id === 'dock-terminal-button')!;
+  assert.deepEqual(hit(prefs()).target, {
+    route: { page: 'terminal' },
+    setting: 'builtin-terminal',
+  });
+  assert.deepEqual(hit(prefs({ builtinTerminal: true })).target, {
+    route: { page: 'views', view: 'dock' },
+    setting: 'dock-terminal-button',
+    more: false,
+  });
+});
+
+test('Each line says what its own setting changes: no two on a page say the same', () => {
+  for (const l of [ko, en])
+    for (const page of SETTINGS_PAGES) {
+      const lines = SETTING_IDS.filter(
+        (id) => settingItem(id).page === page && !settingItem(id).view,
+      )
+        .map((id) => l.settingsMenu.items[id].hint)
+        .filter(Boolean);
+      assert.equal(new Set(lines).size, lines.length, page);
+    }
+});
+
+test('On Windows the terminal menu is about permission prompts, never a terminal that is on', () => {
+  const windows = env({ builtin: false, builtinList: false, terminalManager: false });
+  for (const l of [ko, en]) {
+    const text = menuText('terminal', l.settingsMenu, windows);
+    assert.equal(text.label, l.settingsMenu.terminalPrompts.label);
+    assert.equal(text.tag, null);
+    for (const skip of [true, false]) {
+      const state = settingsState(
+        'terminal',
+        l,
+        now({ env: windows, prefs: prefs({ tmuxSkipPermissions: skip }) }),
+      );
+      const { promptsSkipped, promptsAsked } = l.settingsMenu.states;
+      assert.equal(state, skip ? promptsSkipped : promptsAsked);
+    }
+    assert.equal(
+      menuText('terminal', l.settingsMenu, env()).label,
+      l.settingsMenu.pages.terminal.label,
+    );
+  }
+  assert.ok(find('권한', 'ko', prefs(), windows).pages.includes('terminal'));
 });
 
 test('What this window cannot do is not found', () => {

@@ -206,7 +206,7 @@ test('the settings pages save each choice', async ({ page }) => {
   const dwell = reading.getByRole('combobox', { name: '읽음까지 머무는 시간' });
   await expect(dwell).toHaveValue('1.5');
   await expect(dwell.locator('option')).toHaveText(['바로', '1.5초', '3초', '5초']);
-  const nowHint = reading.getByText('J/K로 동료를 넘겨 볼 때도 카드가 열리는 즉시 읽음 처리돼요.');
+  const nowHint = reading.getByText('카드가 열리는 즉시 읽음으로 바꿔요. J/K로 넘겨 볼 때도 그래요.');
   await expect(nowHint).toHaveCount(0);
   await dwell.selectOption('0');
   // Right away: browsing with J/K reads each card it passes.

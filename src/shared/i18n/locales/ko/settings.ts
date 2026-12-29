@@ -90,7 +90,7 @@ export const settings: Messages['settings'] = {
   },
   reading: {
     now: '바로',
-    nowHint: 'J/K로 동료를 넘겨 볼 때도 카드가 열리는 즉시 읽음 처리돼요.',
+    nowHint: '카드가 열리는 즉시 읽음으로 바꿔요. J/K로 넘겨 볼 때도 그래요.',
     seconds: (n) => `${n}초`,
   },
   helpers: {

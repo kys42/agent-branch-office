@@ -117,10 +117,13 @@ test('warnings are in sight, long text is folded', async ({ page }) => {
     await openSettings(page, section);
     await page.reload();
     await expect(setting(page, id).locator('.setting-warn')).toBeVisible();
-    const more = setting(page, id).locator('.setting-more');
-    await expect(more.locator('p')).toBeHidden();
-    await more.locator('summary').click();
-    await expect(more.locator('p')).toBeVisible();
+    const more = setting(page, id).locator('.setting-info');
+    const text = setting(page, id).locator('.setting-more');
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(text).toBeHidden();
+    await more.click();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await expect(text).toBeVisible();
   }
 });
 
@@ -406,11 +409,11 @@ test('the big office page has the same home, comes back to the last page, and th
 }) => {
   await settingsOffice(page);
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await expect(root(page)).toHaveAttribute('data-page', 'home');
   await pane(page).locator('[data-settings-page="chat"]').click();
   await page.locator('.source-icon.icon-office').click();
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await expect(root(page)).toHaveAttribute('data-page', 'chat');
 
   await page.keyboard.press('ControlOrMeta+k');
@@ -424,8 +427,152 @@ test('the big office page has the same home, comes back to the last page, and th
 
 test('a browser with the sample office shows only what it can do', async ({ page }) => {
   await page.goto('/?demo=1&lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await expect(row(page, 'look')).toBeVisible();
   for (const menu of ['terminal', 'reply', 'quick', 'phone', 'federation'])
     await expect(row(page, menu)).toHaveCount(0);
+});
+
+test('the long text waits behind an info button beside the name, and only where there is more', async ({
+  page,
+}) => {
+  await settingsOffice(page);
+  await openSettings(page, 'look');
+  // No line of text asks to be read under every setting.
+  await expect(pane(page).getByText('더 알아보기', { exact: true })).toHaveCount(0);
+  const size = setting(page, 'text-size');
+  const info = size.getByRole('button', { name: '글자 크기 더 알아보기' });
+  const [name, icon] = [await size.locator('b').first().boundingBox(), await info.boundingBox()];
+  expect(icon!.x).toBeGreaterThan(name!.x + name!.width - 1);
+  expect(Math.abs(icon!.y + icon!.height / 2 - (name!.y + name!.height / 2))).toBeLessThan(5);
+  // Easy to hit: a press a little outside the icon counts.
+  await page.mouse.click(icon!.x + icon!.width / 2, icon!.y - 3);
+  await expect(info).toHaveAttribute('aria-expanded', 'true');
+  await expect(size.locator('.setting-more')).toBeVisible();
+  await info.press('Enter');
+  await expect(size.locator('.setting-more')).toBeHidden();
+  // What one line says has no button.
+  await expect(setting(page, 'reading-font').locator('.setting-info')).toHaveCount(0);
+  // A word only the long text has: the result opens it.
+  await search(page).fill('독 창 크기');
+  await page.locator('[data-result="item-text-size"]').click();
+  await expect(size.locator('.setting-more')).toBeVisible();
+});
+
+test('while the brief is off its home row warns that messages go out, consent or not', async ({
+  page,
+}) => {
+  await settingsOffice(page, {
+    prefs: { sessionBrief: { enabled: false, noticeSeen: true, engine: 'claude' } },
+  });
+  await openSettings(page);
+  const warn = row(page, 'brief').getByText('켜면 최근 메시지를 AI에 보내요 · 사용량 포함');
+  const toggle = row(page, 'brief').getByRole('switch');
+  await expect(warn).toBeVisible();
+  await expect(toggle).toHaveAccessibleDescription(/최근 메시지를 AI에 보내요/);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(warn).toHaveCount(0);
+});
+
+test('a hidden setting on another page leads to the page of the switch above it', async ({
+  page,
+}) => {
+  await settingsOffice(page);
+  await openSettings(page);
+  await search(page).fill('터미널 관리 버튼');
+  await page.locator('[data-result="item-dock-terminal-button"]').click();
+  await expect(root(page)).toHaveAttribute('data-page', 'terminal');
+  await expect(setting(page, 'builtin-terminal')).toBeFocused();
+});
+
+test('Back, a link and the palette put the results away and show their page', async ({ page }) => {
+  await settingsOffice(page);
+  await openSettings(page);
+  await row(page, 'look').locator('.settings-nav-row').click();
+  await search(page).fill('알림');
+  await page.locator('.settings-back').click();
+  await expect(search(page)).toHaveValue('');
+  await expect(row(page, 'look').locator('.settings-nav-row')).toBeFocused();
+  await search(page).fill('알림');
+  await page.evaluate(() => (window as any).openAt('glass'));
+  await expect(search(page)).toHaveValue('');
+  await expect(setting(page, 'glass')).toBeFocused();
+
+  await page.goto('/?lang=ko');
+  await page.getByRole('button', { name: '설정', exact: true }).click();
+  await search(page).fill('알림');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('dialog').getByRole('combobox').fill('글자와');
+  await page.getByRole('option', { name: /글자와 색/ }).click();
+  await expect(search(page)).toHaveValue('');
+  await expect(pane(page).locator('h1')).toHaveText('글자와 색');
+});
+
+test('a Korean word finished as it stood is searched again, so Enter opens nothing stale', async ({
+  page,
+}) => {
+  await settingsOffice(page);
+  await openSettings(page);
+  await search(page).focus();
+  const cdp = await page.context().newCDPSession(page);
+  const compose = (text: string) =>
+    cdp.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+  await compose('알림');
+  await expect(page.locator('[data-result="notifications"]')).toBeVisible();
+  await compose('알림ㅋ');
+  await expect(page.locator('[data-result="notifications"]')).toBeVisible();
+  await cdp.send('Input.insertText', { text: '알림ㅋ' });
+  await expect(search(page)).toHaveValue('알림ㅋ');
+  await expect(page.locator('.settings-none')).toBeVisible();
+  await search(page).press('Enter');
+  await expect(root(page)).toHaveAttribute('data-page', 'home');
+});
+
+test('a page keeps its tag, Korean breaks between words, and one bar says the title', async ({
+  page,
+}) => {
+  await settingsOffice(page);
+  await page.setViewportSize({ width: 400, height: 800 });
+  await openSettings(page);
+  // Every line of the brief's description starts at a word.
+  const starts = await row(page, 'brief')
+    .locator('[id$="-hint"]')
+    .evaluate((el) => {
+      const node = el.firstChild!;
+      const text = node.textContent!;
+      const range = document.createRange();
+      const out: string[] = [];
+      let last = -1;
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === ' ') continue;
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const { top } = range.getBoundingClientRect();
+        if (last >= 0 && top > last + 4) out.push(text[i - 1]);
+        last = top;
+      }
+      return out;
+    });
+  expect(starts.length).toBeGreaterThan(0);
+  expect(starts.every((before) => before === ' ')).toBe(true);
+  for (const [menu, tag] of [
+    ['brief', '베타'],
+    ['terminal', '실험'],
+    ['federation', '베타'],
+  ]) {
+    await goPage(page, menu);
+    await expect(pane(page).locator('.settings-head em')).toHaveText(tag);
+  }
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?lang=ko');
+  await page.getByRole('button', { name: '설정', exact: true }).click();
+  await expect(pane(page)).toBeVisible();
+  await expect(page.getByText('연결과 설정')).toHaveCount(0);
+  await expect(page.locator('.settings-bar').getByText('설정', { exact: true })).toHaveCount(0);
 });

@@ -8,6 +8,7 @@ import { notifyPreferences } from './notify-plan';
 import { defaultPetLook, petLook } from './pets';
 import { cardReadSettings } from './card-reads';
 import type { SettingsEnv, SettingsPage } from './settings';
+import { promptsOnly } from './settings-text';
 import { textPrefs } from './text-prefs';
 import type { AnswerSettings, Connector, Preferences } from './types';
 import { PROVIDER_IDS } from './types';
@@ -45,8 +46,8 @@ export function settingsState(
     case 'quick':
       return null;
     case 'terminal':
-      // On Windows only starting without prompts is here, and it has no switch on the home.
-      return env.builtin ? null : p.tmuxSkipPermissions ? s.on : s.off;
+      // On Windows only starting without prompts is here: say that, not that a terminal is on.
+      return !promptsOnly(env) ? null : p.tmuxSkipPermissions ? s.promptsSkipped : s.promptsAsked;
     case 'reply': {
       const on = [
         ...(env.send && now.terminalSend ? [s.replyParts.send] : []),

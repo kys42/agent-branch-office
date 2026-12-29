@@ -61,7 +61,9 @@ export const brief: Messages['brief'] = {
     engine: '요약 엔진',
     model: '모델',
     modelHint: (fallback) =>
-      fallback ? `비워 두면 기본값(${fallback})을 써요.` : '비워 두면 CLI의 기본 모델을 써요.',
+      fallback
+        ? `브리핑을 쓸 모델이에요. 비워 두면 기본값(${fallback})을 써요.`
+        : '브리핑을 쓸 모델이에요. 비워 두면 CLI의 기본 모델을 써요.',
     modelInvalid: '영문·숫자와 . : / @ - _ 만 쓸 수 있어요.',
     display: '패널에 보일 것',
     usage: '사용량',

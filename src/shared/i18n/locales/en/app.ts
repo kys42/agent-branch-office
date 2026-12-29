@@ -11,7 +11,7 @@ export const app = {
     memory: { title: 'Memory Drawer', short: 'Memory' },
     outputs: { title: 'Outputs', short: 'Outputs' },
     activity: { title: 'Activity', short: 'Activity' },
-    settings: { title: 'Connections & Settings', short: 'Settings' },
+    settings: { title: 'Settings', short: 'Settings' },
   },
   mainMenu: 'Main menu',
   sidebarToggle: 'Sidebar',

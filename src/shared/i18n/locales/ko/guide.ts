@@ -46,7 +46,7 @@ export const guide: Messages['guide'] = {
   connecting: '이 컴퓨터의 연결을 확인하고 있어요…',
   demoConnection: '샘플 사무실이에요. 실제 로컬 세션을 읽지 않아요.',
   empty:
-    '아직 동료가 없나요? 코딩 도구에서 대화를 시작한 뒤 연결·설정을 확인해보세요. 먼저 샘플 사무실을 둘러봐도 좋아요.',
+    '아직 동료가 없나요? 코딩 도구에서 대화를 시작한 뒤 설정을 확인해보세요. 먼저 샘플 사무실을 둘러봐도 좋아요.',
   connectionAction: '연결 확인하기',
   demoAction: '샘플 사무실 둘러보기',
   safety:

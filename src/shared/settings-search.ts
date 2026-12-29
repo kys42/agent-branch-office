@@ -12,17 +12,23 @@ import {
   type SettingsEnv,
   type SettingsPage,
   type SettingsRoute,
+  type SettingsTarget,
 } from './settings';
+import { menuText } from './settings-text';
 import type { Preferences } from './types';
 
 type Menu = Messages['settingsMenu'];
 export interface SettingHit {
   id: SettingId;
+  /** Where it is. */
   route: SettingsRoute;
-  /** Hidden now: the switch that brings it back, where picking it goes instead. */
+  /** Hidden now: the switch that brings it back. */
   blockedBy: SettingId | null;
-  /** Only the text behind 'Learn more' says what was typed: picking it opens that too. */
+  /** Only the text behind the info button says what was typed. */
   inMore: boolean;
+  /** Where picking it goes: the setting (its long text open when that is what matched), or the
+   * switch that brings it back, on the switch's own page. */
+  target: SettingsTarget & { more?: boolean };
 }
 export interface SettingsHits {
   pages: SettingsPage[];
@@ -60,11 +66,15 @@ export function searchSettings(
   if (!q) return { pages: [], settings: [] };
   const pages = SETTINGS_PAGES.flatMap((page) => {
     if (!pageOffered(page, env)) return [];
+    const text = menuText(page, shown, env);
     const tier = tierOf(
-      [shown.pages[page].label],
+      [text.label],
       [
-        shown.pages[page].hint,
-        ...all.flatMap((l) => [l.pages[page].label, l.pages[page].keywords]),
+        text.hint,
+        ...all.flatMap((l) => {
+          const { label, keywords } = menuText(page, l, env);
+          return [label, keywords];
+        }),
       ],
       '',
       q,
@@ -74,7 +84,7 @@ export function searchSettings(
   const settings = SETTING_IDS.flatMap((id) => {
     if (!settingOffered(id, env)) return [];
     const text = shown.items[id];
-    const place = shown.pages[settingItem(id).page].label;
+    const place = menuText(settingItem(id).page, shown, env).label;
     const tier = tierOf(
       [text.label],
       [
@@ -88,12 +98,14 @@ export function searchSettings(
     if (tier === null) return [];
     const inMore =
       tier === MORE && searchWords(q).some((w) => searchNorm(text.more ?? '').includes(w));
-    return [{ id, route: settingRoute(id), blockedBy: settingBlockedBy(id, prefs), inMore, tier }];
+    const blockedBy = settingBlockedBy(id, prefs);
+    const target = blockedBy
+      ? { route: settingRoute(blockedBy), setting: blockedBy }
+      : { route: settingRoute(id), setting: id, more: inMore };
+    return [{ id, route: settingRoute(id), blockedBy, inMore, target, tier }];
   });
   return {
     pages: pages.sort((a, b) => a.tier - b.tier).map((x) => x.page),
-    settings: settings
-      .sort((a, b) => a.tier - b.tier)
-      .map(({ id, route, blockedBy, inMore }) => ({ id, route, blockedBy, inMore })),
+    settings: settings.sort((a, b) => a.tier - b.tier).map(({ tier: _, ...hit }) => hit),
   };
 }

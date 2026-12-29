@@ -13,15 +13,10 @@ import {
   type SettingsPage,
 } from '../../shared/settings';
 import { settingsState } from '../../shared/settings-state';
+import { menuText } from '../../shared/settings-text';
 import { Toggle } from '../Toggle';
 import { usePageActive, useSettings } from './context';
 import { PAGE_ICONS } from './icons';
-
-const TAGS: Partial<Record<SettingsPage, 'beta' | 'experimental'>> = {
-  brief: 'beta',
-  terminal: 'experimental',
-  federation: 'beta',
-};
 
 /** The phone's and the other offices' state, read again each time the home comes into sight. */
 function useConnections() {
@@ -57,8 +52,13 @@ export function SettingsHome() {
   const now = useSettings();
   const { env, prefs, onPrefs } = now;
   const connections = useConnections();
-  const switches: Partial<Record<SettingsPage, { on: boolean; toggle: () => void }>> = {
-    brief: { on: briefSettings(prefs.sessionBrief).enabled, toggle: now.toggleBrief },
+  const switches: Partial<Record<SettingsPage, HomeSwitch>> = {
+    // Conversation text leaves the computer once it is on: said before the switch is pressed.
+    brief: {
+      on: briefSettings(prefs.sessionBrief).enabled,
+      toggle: now.toggleBrief,
+      warn: menu.briefWarn,
+    },
     ...(env.builtin
       ? {
           terminal: {
@@ -107,6 +107,13 @@ export function SettingsHome() {
   });
 }
 
+interface HomeSwitch {
+  on: boolean;
+  toggle: () => void;
+  /** In sight while it is off. */
+  warn?: string;
+}
+
 /**
  * One menu. The button covers the whole row (its `::after`), and the switch sits above it: two
  * controls side by side, never one inside the other.
@@ -118,15 +125,15 @@ function HomeRow({
 }: {
   page: SettingsPage;
   state: string | null;
-  control?: { on: boolean; toggle: () => void };
+  control?: HomeSwitch;
 }) {
   const { t } = useI18n();
-  const { open } = useSettings();
+  const { env, open } = useSettings();
   const id = useId();
   const menu = t.settingsMenu;
-  const { label, hint } = menu.pages[page];
+  const { label, hint, tag } = menuText(page, menu, env);
+  const warn = control && !control.on ? control.warn : undefined;
   const Icon = PAGE_ICONS[page];
-  const tag = TAGS[page];
   return (
     <div className="settings-home-row" data-settings-row={page}>
       <button
@@ -134,7 +141,7 @@ function HomeRow({
         className="settings-nav-row"
         data-settings-page={page}
         aria-labelledby={`${id}-name`}
-        aria-describedby={`${id}-hint ${id}-state`}
+        aria-describedby={`${id}-hint ${warn ? `${id}-warn ` : ''}${id}-state`}
         onClick={() => open({ page })}
       >
         <span className="settings-icon" aria-hidden="true">
@@ -143,15 +150,27 @@ function HomeRow({
         <span className="settings-nav-text">
           <span className="settings-nav-name">
             <b id={`${id}-name`}>{label}</b>
-            {tag && <em>{menu.tags[tag]}</em>}
+            {tag && <em>{tag}</em>}
           </span>
           <span id={`${id}-hint`}>{hint}</span>
+          {warn && (
+            <span id={`${id}-warn`} className="settings-nav-warn">
+              {warn}
+            </span>
+          )}
         </span>
         <span className="settings-value" id={`${id}-state`}>
           {state}
         </span>
       </button>
-      {control && <Toggle checked={control.on} label={label} onChange={control.toggle} />}
+      {control && (
+        <Toggle
+          checked={control.on}
+          label={label}
+          describedBy={warn && `${id}-warn`}
+          onChange={control.toggle}
+        />
+      )}
       <ChevronRight className="settings-chevron" size={16} aria-hidden="true" />
     </div>
   );

@@ -157,7 +157,7 @@ try {
     await window.office.federation({ action: 'enable', enabled: true });
     await window.office.federation({ action: 'add', peer });
   }, peer);
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.getByRole('tab', { name: '연결', exact: true }).click();
   assert.equal(await page.locator('select[name=codexHostId]').inputValue(), '');
   await page.waitForFunction(async () =>

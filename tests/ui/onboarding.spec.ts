@@ -139,7 +139,7 @@ test('setup actions reach the matching settings section and work cards and pets 
     await expect(page.locator(`[data-guide-section="${section}"]`)).toBeFocused();
   }
   await page.getByRole('button', { name: '우리 사무실', exact: true }).click();
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await expect(page.locator('[data-guide-section="privacy"]')).not.toBeFocused();
   await expect(page.locator('.settings-page h1:visible')).toBeInViewport();
   await menu.click();

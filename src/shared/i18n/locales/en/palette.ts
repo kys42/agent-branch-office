@@ -26,7 +26,7 @@ export const palette = {
     settingTitle: 'Quick switch shortcut',
     /** Under the shortcut in Settings. */
     keysHint: (inside: string) =>
-      `Opens from any app. Inside the dock or a card, ${inside} opens it too.`,
+      `The keys that open the session switcher. Inside the dock or a card, ${inside} opens it too.`,
     record: 'Change',
     recording: 'Press the new keys…',
     recordHint: (modifiers: string) => `Use at least one of ${modifiers}. Esc cancels.`,
@@ -49,7 +49,7 @@ export const palette = {
     outputsKeywords: 'outputs files documents markdown html pdf artifacts deliverables',
     activity: 'Activity',
     activityKeywords: 'timeline history log',
-    settings: 'Connections & Settings',
+    settings: 'Settings',
     settingsKeywords: 'off duty archive collection connections preferences',
     settingsWindow: 'Open settings window',
     settingsWindowHint: 'A window that stays open beside your work',

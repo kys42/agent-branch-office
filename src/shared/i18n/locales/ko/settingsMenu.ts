@@ -17,7 +17,6 @@ export const settingsMenu: Messages['settingsMenu'] = {
   emptyHint: '다른 낱말로 찾아보세요. 예: 말풍선, 단축키, 백업',
   blocked: (label) => `‘${label}’${object(label)} 켜면 나와요`,
   back: (place) => `${place}, 뒤로`,
-  more: '더 알아보기',
   moreAbout: (label) => `${label} 더 알아보기`,
   advanced: '고급',
   advancedCount: (n) => `${n}개`,
@@ -28,8 +27,18 @@ export const settingsMenu: Messages['settingsMenu'] = {
     screens: '평소 쓰는 화면',
     data: '데이터와 앱',
   },
+  /** 꺼져 있는 동안 홈의 브리핑 줄에 늘 보여요. */
+  briefWarn: '켜면 최근 메시지를 AI에 보내요 · 사용량 포함',
+  /** 내장 터미널이 없는 Windows에서 그 메뉴 자리에 나와요. */
+  terminalPrompts: {
+    label: '터미널 권한 확인',
+    hint: '세션을 띄울 때 권한을 물을지 정해요',
+    keywords: '터미널 권한 승인 생략 욜로',
+  },
   tags: { beta: '베타', experimental: '실험' },
   states: {
+    promptsSkipped: '확인 없이 실행',
+    promptsAsked: '물어봄',
     on: '켜짐',
     off: '꺼짐',
     allOn: '모두 켜짐',
@@ -166,40 +175,41 @@ export const settingsMenu: Messages['settingsMenu'] = {
   items: {
     brief: {
       label: '세션 브리핑 사용',
-      hint: '꺼져 있으면 아무것도 실행하거나 보내지 않아요.',
+      hint: '켜면 가벼운 AI가 최근 활동한 대화를 짧게 정리해 줘요.',
       warn: '켜면 최근 메시지를 고른 AI(Claude·Codex)에 보내고, 그 계정 사용량에 포함돼요.',
-      more: '가벼운 모델이 최근 활동한 세션마다 목표·상태·결정·다음 단계·나를 기다리는 질문을 짧게 정리해 대화 옆에 보여 줘요. 기존 CLI 로그인으로 보내고, 도구 출력은 보내지 않아요. 조직이 관리하는 Claude Code hook은 그대로 실행되어 내용을 볼 수 있어요. 기본은 꺼짐이에요.',
+      more: '가벼운 모델이 최근 활동한 세션마다 목표·상태·결정·다음 단계·나를 기다리는 질문을 짧게 정리해요. 기존 CLI 로그인으로 보내고, 도구 출력은 보내지 않아요. 조직이 관리하는 Claude Code hook은 그대로 실행되어 내용을 볼 수 있어요. 기본은 꺼짐이고, 꺼져 있으면 아무것도 실행하거나 보내지 않아요.',
       keywords: '요약 핀보드',
     },
     'brief-engine': {
       label: '요약 엔진',
-      hint: '이미 로그인한 CLI를 써요. API 키는 필요 없어요.',
+      hint: '브리핑을 쓸 AI예요. 로그인해 둔 CLI로 실행해 API 키가 필요 없어요.',
       keywords: '클로드 코덱스 ai',
     },
     'brief-model': {
       label: '모델',
-      hint: '비워 두면 기본 모델을 써요.',
+      hint: '브리핑을 쓸 모델이에요. 비워 두면 기본 모델을 써요.',
       keywords: '하이쿠 엘엘엠',
     },
     'brief-triggers': {
       label: '갱신 시점',
-      hint: '에이전트가 답을 마쳤을 때와 내가 메시지를 보냈을 때예요.',
+      hint: '에이전트가 답을 마치거나 내가 메시지를 보내면 새로 정리해요.',
       more: '내가 메시지를 보냈을 때는 목표·범위·질문 위주로 갱신해요. 30초 안에 이어진 일은 한 번에 갱신해요.',
       keywords: '주기 언제 업데이트',
     },
     'brief-sections': {
       label: '보여 줄 항목',
-      hint: '패널에 보일 것을 골라요.',
+      hint: '브리핑 패널에 보일 것을 골라요.',
       keywords: '목표 상태 결정 다음 단계 질문 참고',
     },
     'brief-collapsed': {
       label: '처음엔 접어 두기',
-      hint: '패널을 접은 채로 열어요.',
+      hint: '대화를 열 때 브리핑 패널을 접어 둬요.',
       keywords: '펼치기',
     },
     'brief-usage': {
       label: '브리핑 사용량',
-      hint: '실행마다 기록해요. Claude는 비용을, Codex는 토큰만 알려 줘요.',
+      hint: '브리핑에 쓴 토큰과 비용이에요. Codex는 토큰만 알려 줘요.',
+      more: '실행마다 엔진이 알려 준 값을 기록해요.',
       keywords: '비용 요금 토큰 돈',
     },
     'builtin-terminal': {
@@ -210,14 +220,13 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'builtin-terminal-window': {
       label: '시작할 때 창 열기',
-      hint: '끄면 창 없이 뒤에서 실행돼요.',
-      more: '내장 터미널에서 세션을 시작하면 바로 그 창을 띄워요. 끄고 시작한 세션은 실행 중인 세션 목록이나 ‘터미널로 이동’으로 열 수 있어요.',
+      hint: '세션을 시작하면 터미널 창을 바로 띄워요. 끄면 뒤에서 실행돼요.',
+      more: '끄고 시작한 세션은 실행 중인 세션 목록이나 ‘터미널로 이동’으로 열 수 있어요.',
       keywords: '백그라운드 자동',
     },
     'builtin-terminal-open-in': {
       label: '터미널로 이동하면',
-      hint: '관리 창 하나에서 볼지, 세션마다 창을 띄울지 골라요.',
-      more: '관리 창은 창 하나에서 보고 있는 세션만 그려 가벼워요. 개별 창은 세션마다 창을 하나씩 띄워요.',
+      hint: '관리 창 하나에 모아 볼지(더 가벼워요), 세션마다 창을 띄울지 골라요.',
       keywords: '개별 창 열기',
     },
     'builtin-terminal-sleep': {
@@ -238,55 +247,54 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'term-font-size': {
       label: '터미널 글자 크기',
-      hint: '이 컴퓨터에만 저장돼요.',
-      more: '미니 터미널·내장 터미널 창의 글자 크기예요. 터미널에서 ⌘= / ⌘- 로도 바꿀 수 있고, ⌘0 을 누르면 기본 크기(12px)로 돌아와요.',
+      hint: '미니 터미널과 내장 터미널 창의 글자 크기예요.',
+      more: '터미널에서 ⌘= / ⌘- 로도 바꿀 수 있고, ⌘0 을 누르면 기본 크기(12px)로 돌아와요. 이 컴퓨터에만 저장돼요.',
       keywords: '폰트 확대',
     },
     'term-theme': {
       label: '터미널 테마',
-      hint: '이 컴퓨터에만 저장돼요.',
-      more: '미니 터미널·내장 터미널 창과 터미널 관리 창의 색이에요. 터미널과 옆 목록·위 막대가 한 테마로 같이 바뀌고, 강조 색은 설정 › 글자와 색의 강조 색을 따라요.',
+      hint: '터미널 창과 터미널 관리 창의 색이에요.',
+      more: '미니 터미널·내장 터미널 창에 함께 적용돼요. 터미널과 옆 목록·위 막대가 한 테마로 같이 바뀌고, 강조 색은 설정 › 글자와 색의 강조 색을 따라요. 이 컴퓨터에만 저장돼요.',
       keywords: '어두운 밝은 다크 라이트 솔라라이즈드 색',
     },
     'tmux-skip': {
       label: '권한 확인 없이 띄우기',
-      warn: '명령과 파일 수정을 묻지 않고 실행해요. 믿는 프로젝트에서만 켜세요.',
+      warn: '새로 띄우는 세션이 명령과 파일 수정을 묻지 않고 실행해요. 믿는 프로젝트에서만 켜세요.',
       more: '세션 시작 창에서 새 세션·이어가기·복제를 띄울 때(Orca·tmux·터미널 앱·명령 복사) Claude Code는 --dangerously-skip-permissions, Codex는 --dangerously-bypass-approvals-and-sandbox(--yolo)를 붙여 실행해요. 이미 떠 있는 터미널에는 다음 실행부터 적용돼요.',
       keywords: '스킵 퍼미션 욜로 승인 생략',
     },
     'builtin-terminal-restore': {
       label: '재시작 뒤 세션 복원',
-      hint: '열려 있던 세션을 ‘잠듦’으로 다시 보여 줘요.',
+      hint: '맥이나 터미널이 재시작되면 열려 있던 세션을 ‘잠듦’으로 남겨요.',
       more: '맥을 다시 켜거나 터미널 데몬이 꺼졌다 다시 켜지면, 그 전에 열려 있던 세션 중 이어서 열 수 있는 것을 목록에 ‘잠듦’(재시작 전)으로 보여 줘요. 저절로 다시 띄우지는 않고, 누르면 같은 폴더에서 그 대화를 이어서 열어요. 직접 종료했거나 스스로 끝난 세션은 복원하지 않아요.',
       keywords: '재부팅 데몬 되살리기',
     },
     'builtin-terminal-restore-resume': {
       label: '복원한 세션 이어 열기',
-      hint: '돌아온 세션을 다시 띄울지 정해요.',
-      more: '재시작 전에 열려 있던 세션이 ‘잠듦’으로 돌아오면, 모두 이어서 열지 한 번 묻거나, 묻지 않고 차례대로 모두 이어 열거나, 잠듦으로만 둬요.',
+      hint: '돌아온 세션을 한 번 묻고 열지, 차례대로 모두 열지, 잠든 채 둘지 골라요.',
       keywords: '재시작 재개 자동',
     },
     'builtin-terminal-on-top': {
       label: '다른 창 위에 띄우기',
-      hint: '떠 있는 창에서 연 터미널 창도 그 위에 떠요.',
+      hint: '떠 있는 창에서 연 터미널 창도 다른 창 위에 떠요.',
       more: '켜면 관리 창·개별 창을 연 창이 다른 창 위에 떠 있을 때 터미널 창도 그 창처럼 다른 창 위에, 모든 데스크탑에 떠요. 끄면 보통 창으로 열려 다른 창에 가려질 수 있고 지금 데스크탑에만 있어요. 그래서 전체 화면 앱 위에서 열면 macOS가 다른 데스크탑으로 넘어갈 수 있어요. 창 머리줄의 ‘맨 위에 두기’는 그대로 쓸 수 있어요.',
       keywords: '항상 위 고정 맨 위',
     },
     'builtin-terminal-preview': {
       label: '관리 창 미리보기',
-      hint: '보고 있지 않은 세션 아래에 보여 줄 내용이에요.',
+      hint: '관리 창 목록에서 세션 아래에 보여 줄 내용이에요.',
       more: '마지막 메시지는 대화가 연결된 세션의 최근 답을, 연결된 대화가 없으면 화면 몇 줄을 보여 줘요.',
       keywords: '마지막 메시지 화면',
     },
     'builtin-terminal-fold-asleep': {
       label: '잠든 세션 접기',
-      hint: '관리 창에서 프로젝트마다 한 줄로 모아요.',
-      more: '프로젝트마다 잠든 세션을 맨 아래 ‘잠듦 N’ 한 줄로 접어 둬요. 누르면 펼쳐지고, 펼친 상태는 프로젝트별로 기억해요. 고른 세션·깨우는 중인 세션·끝난 세션은 접지 않아요.',
+      hint: '관리 창 목록에서 잠든 세션을 프로젝트마다 한 줄로 모아요.',
+      more: '누르면 펼쳐지고, 펼친 상태는 프로젝트별로 기억해요. 고른 세션·깨우는 중인 세션·끝난 세션은 접지 않아요.',
       keywords: '잠듦 숨기기',
     },
     'builtin-terminal-daemon-update': {
       label: '터미널 데몬 업데이트',
-      hint: '앱을 업데이트한 뒤 이전 데몬을 어떻게 바꿀지 정해요.',
+      hint: '앱을 업데이트한 뒤, 터미널을 돌리는 데몬을 언제 바꿀지 정해요.',
       more: '앱을 업데이트해도 이전 버전의 터미널 데몬은 계속 돌아요. 자동: 모든 세션이 조용하고 이어 열 수 있으면 새 데몬으로 옮기고, 아니면 알리고 기다려요. 묻기: 알리기만 해요.',
       keywords: '버전 자동',
     },
@@ -313,19 +321,18 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'quick-switch': {
       label: '빠른 전환 사용',
-      hint: '어느 앱에서든 단축키로 세션 전환 창을 열어요.',
-      more: '데스크 펫·책상 줄·바닥을 띄워 둔 동안 열려요.',
+      hint: '데스크 펫·줄·바닥이 떠 있는 동안 어느 앱에서든 단축키로 세션을 찾아요.',
       keywords: '빠른 세션 전환',
     },
     'quick-switch-keys': {
       label: '빠른 전환 단축키',
-      hint: '원하는 키 조합으로 바꿔요.',
+      hint: '세션 전환 창을 여는 키예요.',
       keywords: '키 조합 핫키 옵션 커맨드 키보드',
     },
     mobile: {
       label: '웹 버전 켜기',
-      hint: '같은 Tailscale에 연결된 기기에서 접속 코드로 연결해요.',
-      more: '앱을 켜 둔 채 휴대폰에서 동료와 대화를 확인하고 메시지를 보낼 수 있어요.',
+      hint: '같은 Tailscale에 연결된 기기의 브라우저로 사무실을 열어요.',
+      more: '접속 코드로 연결해요. 앱을 켜 둔 채 휴대폰에서 동료와 대화를 확인하고 메시지를 보낼 수 있어요.',
       keywords: '모바일 웹 접속 서버 테일스케일',
     },
     'mobile-address': {
@@ -345,13 +352,13 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     federation: {
       label: '여러 사무실 연결 사용',
-      hint: '컴퓨터마다 사무실을 따로 열고 그 안의 프로젝트를 봐요.',
-      more: '채팅은 상대 사무실이 허용한 에이전트에만 보낼 수 있어요. 꺼져 있으면 원격 연결을 실행하지 않아요.',
+      hint: '다른 컴퓨터의 사무실과 그 안의 프로젝트를 여기서 함께 봐요.',
+      more: '컴퓨터마다 사무실이 따로 열려요. 채팅은 상대 사무실이 허용한 에이전트에만 보낼 수 있어요. 꺼져 있으면 원격 연결을 실행하지 않아요.',
       keywords: '원격 베타 연결된 사무실',
     },
     'federation-import': {
       label: '연결 파일 추가',
-      hint: '다른 컴퓨터에서 만든 connection.json을 골라요.',
+      hint: '다른 컴퓨터에서 만든 connection.json을 골라 연결해요.',
       warn: '접속 정보가 담긴 파일이에요. 비공개로 보관하세요.',
       keywords: '가져오기 json 등록',
     },
@@ -363,6 +370,7 @@ export const settingsMenu: Messages['settingsMenu'] = {
     'notify-finals': {
       label: '최종 응답',
       hint: '동료가 일을 마치고 최종 응답을 보내면 알려요.',
+      more: '지금 보고 있는 동료의 카드는 알리지 않고, 화면 내용 숨기기 중에는 이름과 내용 없이 알려요. 호출과 오류 알림도 같아요.',
       keywords: '알림 완료 끝',
     },
     'notify-calls': {
@@ -372,8 +380,7 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'notify-sound': {
       label: '소리 내기',
-      hint: '시스템 알림 소리를 써요.',
-      more: '지금 보고 있는 동료의 카드는 알리지 않고, 화면 내용 숨기기 중에는 이름과 내용 없이 알려요.',
+      hint: '알림이 올 때 시스템 알림 소리를 내요.',
       keywords: '알림음 사운드 무음',
     },
     'read-on-open': {
@@ -389,43 +396,45 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'live-reply': {
       label: '쓰는 중인 답변 보기',
-      hint: '답변이 끝나기 전에 쓰는 대로 보여요.',
-      more: '이 앱의 내장 터미널에서 시작한 Claude에서만 돼요.',
+      hint: '내장 터미널에서 시작한 Claude의 답변을 쓰는 대로 보여 줘요.',
       keywords: '실시간 스트리밍 작성 중',
     },
     'latest-open': {
       label: '최근 메시지 펼쳐 보기',
-      hint: '가장 최근 메시지는 접지 않고 보여요.',
+      hint: '대화의 가장 최근 메시지를 접지 않고 보여요.',
       more: '이전 메시지는 그대로 접혀 있고, 아주 긴 메시지는 더 긴 미리보기까지만 펼쳐요.',
       keywords: '접기 전체 긴 글',
     },
     'chat-outputs': {
       label: '대화 속 산출물',
-      hint: '파일을 만든 메시지 아래에 작은 칩을 둬요.',
-      more: '누르면 미리보기나 기본 앱으로 열려요.',
+      hint: '파일을 만든 메시지 아래에, 미리보기나 기본 앱으로 여는 칩을 둬요.',
       keywords: '파일 문서 결과물 첨부',
     },
     'card-outputs': {
       label: '산출물 탭',
-      hint: '업무 카드에서 새로 만든 문서·페이지를 모아 봐요.',
+      hint: '업무 카드에 새로 만든 문서·페이지를 모은 탭을 둬요.',
       keywords: '업무 카드의 산출물 파일 결과물',
     },
     'restore-pinned': {
       label: '고정한 카드 다시 열기',
-      hint: '앱을 다시 켜면 있던 자리에 다시 떠요.',
+      hint: '앱을 다시 켜면 고정해 둔 카드가 있던 자리에 다시 떠요.',
       more: '대기 라운지·보관으로 간 동료도 열리고, 기록이 사라진 동료는 건너뛰어요.',
       keywords: '핀 복원 재시작',
     },
     'pet-tally': {
       label: '숫자 알약',
-      hint: '기다림, 결과, 일하는 중, 대기를 숫자로 세요. 끄면 한 줄 요약이에요.',
+      hint: '펫 아래에 기다림·결과·일하는 중·대기 수를 보여요. 끄면 한 줄 요약이에요.',
       keywords: '개수 배지 카운트 pill',
     },
-    'pet-name': { label: '이름표', hint: '펫 아래 이름이 보이는 때예요.', keywords: '이름 항상' },
+    'pet-name': {
+      label: '이름표',
+      hint: '펫 아래 이름을 언제 보일지 골라요.',
+      keywords: '이름 항상',
+    },
     'pet-groups': {
       label: '셀 항목 (모든 알약)',
-      hint: '펫·줄·바닥·쪼꼬미 알약이 함께 써요.',
-      more: '숫자 알약이 셀 묶음이에요. 펫 화살표도 이 동료들만 넘겨요.',
+      hint: '숫자로 셀 동료 묶음이에요. 펫·줄·바닥·쪼꼬미가 함께 써요.',
+      more: '펫 화살표도 이 동료들만 넘겨요.',
       keywords: '숫자 알약 묶음 기다려요 결과',
     },
     'pet-turn-effect': {
@@ -451,7 +460,7 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'dock-hide-read': {
       label: '읽은 답변 말풍선 접기',
-      hint: '읽은 최종 응답은 내려요. 마우스를 올리면 다시 보여요.',
+      hint: '읽은 최종 응답은 말풍선을 내려요. 마우스를 올리면 다시 보여요.',
       keywords: '숨기기',
     },
     'dock-terminal-button': {
@@ -486,18 +495,17 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'tiny-tally': {
       label: '숫자 알약',
-      hint: '색 점과 숫자를 작게 보여요. 끄면 인원 숫자만 보여요.',
-      more: '숫자에 마우스를 올리면 누구인지 나와요.',
+      hint: '색 점과 숫자로 세요. 마우스를 올리면 누구인지 나와요. 끄면 인원수만 보여요.',
       keywords: '개수 카운트 pill',
     },
     'tiny-names': {
       label: '쪼꼬미 이름표 보이기',
-      hint: '끄면 마우스를 올릴 때만 이름이 보여요.',
+      hint: '이름을 늘 보여요. 끄면 마우스를 올릴 때만 보여요.',
       keywords: '이름',
     },
     'tiny-final-dot': {
       label: '쪼꼬미 점에 최종 응답도 표시',
-      hint: '끄면 호출과 오류에만 점을 찍어요.',
+      hint: '최종 응답이 오면 점을 찍어요. 끄면 호출과 오류에만 찍어요.',
       keywords: '빨간 점 배지 응답 점',
     },
     'tiny-effects': {
@@ -532,31 +540,28 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     characters: {
       label: '캐릭터 꾸미기',
-      hint: '도구마다 기본 캐릭터와 색, 소품을 골라요.',
-      more: '한 동료만 바꾸려면 그 동료의 업무 카드에서 꾸며요.',
+      hint: '도구마다 기본 캐릭터·색·소품을 골라요. 한 동료만은 업무 카드에서 바꿔요.',
       keywords: '펫 모자 색 동료 모습 아바타',
     },
     desks: {
       label: '책상 꾸미기',
-      hint: '프로젝트마다 다르게 꾸밀 수 있어요.',
-      more: '상판·모니터·의자·소품을 골라요. 업무 카드에서 동료 한 명의 책상만 따로 꾸밀 수도 있어요.',
+      hint: '프로젝트마다 상판·모니터·의자·소품을 골라요. 한 동료만은 업무 카드에서 바꿔요.',
       keywords: '의자 모니터 소품 상판',
     },
     'reduced-motion': {
       label: '움직임 줄이기',
-      hint: '동료들이 자리에서 조용히 함께해요.',
+      hint: '캐릭터의 움직임과 책상 효과를 멈춰요.',
       keywords: '애니메이션 멈춤 모션',
     },
     'text-size': {
       label: '글자 크기',
-      hint: '카드, 말풍선, 명단, 설정의 읽는 글이에요.',
+      hint: '카드, 말풍선, 명단, 설정에서 읽는 글의 크기예요.',
       more: '업무 카드(대화·작업 정보·메모), 말풍선, 명단, 기억 서랍·책갈피, 명령 팔레트, 설정 화면의 글자예요. 탭 이름, 책상·쪼꼬미 장면과 이름표, 독 창 크기는 그대로이고, 독의 말풍선은 창 높이에 맞춰 크게까지만 커져요.',
       keywords: '폰트 확대 크게 작게',
     },
     'reading-font': {
       label: '글꼴',
-      hint: '읽는 글의 글꼴이에요.',
-      more: '이름표·배지의 픽셀 글꼴과 코드의 고정폭 글꼴은 그대로예요.',
+      hint: '읽는 글의 글꼴이에요. 이름표·배지의 픽셀 글꼴과 코드는 그대로예요.',
       keywords: '폰트 서체 프리텐다드',
     },
     accent: {
@@ -578,19 +583,18 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     standby: {
       label: '퇴근까지',
-      hint: '마지막 활동부터 세요. 그 뒤 대기 라운지로 가요.',
+      hint: '이만큼 조용하면 퇴근해서 대기 라운지로 가요.',
       more: '모든 시점은 마지막 활동부터 계산해요. 일을 마치면 대기 중 → 쉬는 중 → 퇴근 순으로 바뀌어요. 고정한 동료는 자리를 지켜요.',
       keywords: '라운지 시간 쉬는 중',
     },
     'auto-archive': {
       label: '자동 보관',
-      hint: '오래 조용하면 보관 공간으로 옮겨요.',
-      more: '끄면 대기 라운지에 머물러요. 직접 보관하는 기능은 그대로예요.',
+      hint: '오래 조용한 동료를 보관해요. 끄면 직접 보관할 때까지 라운지에 있어요.',
       keywords: '보관 공간 정리 아카이브',
     },
     'archive-days': {
       label: '보관까지',
-      hint: '마지막 활동부터 세요. 퇴근보다 늦어야 해요.',
+      hint: '이만큼 조용하면 보관 공간으로 옮겨요. 퇴근보다 늦어야 해요.',
       keywords: '보관 공간 일',
     },
     'helper-desks': {
@@ -607,7 +611,7 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     bubble: {
       label: '말풍선 유지',
-      hint: '답변 말풍선을 이만큼 보여요.',
+      hint: '책상 위 답변 말풍선을 이만큼 보여요.',
       keywords: '시간 사라짐',
     },
     ready: {
@@ -637,36 +641,33 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'max-sessions': {
       label: '불러올 최근 기록',
-      hint: '도구마다 읽어 올 세션 수예요.',
+      hint: '도구마다 최근 세션을 몇 개까지 읽어 올지 정해요.',
       more: '최근 파일은 자주 확인하고 과거 파일은 순차 수집해요. 수집 한도를 줄여도 저장한 기록은 유지돼요. 큰 파일은 일부만 읽을 수 있어요.',
       keywords: '개수 한도 세션 수',
     },
     storage: {
       label: '보관 데이터와 백업',
-      hint: '하루 한 번 자동으로 백업하고 최근 7개를 둬요.',
-      more: '백업에는 대화와 설정이 포함돼요.',
+      hint: '대화와 설정을 하루 한 번 자동으로 백업하고 최근 7개를 둬요.',
       keywords: '용량 복원 정리 db 다시 수집 토큰',
     },
     'claude-dirs': {
       label: '추가로 읽을 Claude 폴더',
-      hint: '따로 쓰는 설정 폴더의 세션도 기본 폴더와 똑같이 읽어요.',
-      more: 'CLAUDE_CONFIG_DIR를 바꿔 실행한 Claude Code의 세션도 읽을 폴더예요.',
+      hint: '다른 CLAUDE_CONFIG_DIR로 실행한 Claude Code 세션도 똑같이 읽어요.',
       keywords: '설정 폴더 경로 클로드 계정',
     },
     mcp: {
       label: 'MCP로 연결',
-      hint: '에이전트가 이 기록을 읽게 해요. 읽기 전용이에요.',
+      hint: '에이전트가 MCP로 이 사무실의 기록을 읽게 해요. 읽기 전용이에요.',
       keywords: '기억 도구 서버',
     },
     privacy: {
       label: '화면 내용 숨기기',
-      hint: '제목·프로젝트·대화 내용을 가려요.',
-      more: '화면 표시만 바꾸며 OS의 캡처 차단 기능은 아니에요.',
+      hint: '제목·프로젝트·대화 내용을 가려요. OS의 화면 캡처는 막지 않아요.',
       keywords: '발표 화면 공유 가리기 프라이버시',
     },
     pause: {
       label: '수집 잠시 쉬기',
-      hint: '기존 기록은 그대로 볼 수 있어요.',
+      hint: '새 기록을 읽지 않아요. 기존 기록은 그대로 볼 수 있어요.',
       keywords: '일시정지 멈춤 중단',
     },
     exclude: {
@@ -682,25 +683,22 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     language: {
       label: '언어',
-      hint: '지원하지 않는 시스템 언어는 영어로 표시돼요.',
+      hint: '앱의 언어예요. 지원하지 않는 시스템 언어는 영어로 표시돼요.',
       keywords: '한국어 영어 번역',
     },
     'update-startup': {
       label: '시작할 때 새 버전 확인',
-      hint: '앱을 열 때 GitHub에 한 번 물어봐요.',
-      more: '설치한 앱을 열 때 새 버전이 나왔는지 물어봐요. 사무실 정보는 보내지 않고, 끄면 아무 요청도 하지 않아요.',
+      hint: '앱을 열 때 GitHub에 한 번 물어봐요. 사무실 정보는 보내지 않아요.',
       keywords: '업데이트 자동 깃허브',
     },
     'update-preview': {
       label: '미리보기 업데이트도 받기',
-      hint: '새 기능을 먼저 써요. 덜 다듬어졌을 수 있어요.',
-      more: '정식 버전 사이에 나오는 미리보기 빌드도 알려 줘요.',
+      hint: '정식 버전 전에 나오는 새 기능도 알려 줘요. 덜 다듬어졌을 수 있어요.',
       keywords: '베타 프리뷰 채널',
     },
     'update-check': {
       label: '업데이트 확인',
-      hint: '지금 GitHub에 한 번 물어봐요.',
-      more: '시작할 때 확인을 꺼 둬도 물어볼 수 있어요. 사무실 정보는 보내지 않아요.',
+      hint: '새 버전이 있는지 지금 GitHub에 물어봐요. 사무실 정보는 보내지 않아요.',
       keywords: '새 버전 최신',
     },
     'app-health': {

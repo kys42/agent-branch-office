@@ -94,7 +94,7 @@ test('Dialogs opened inside a page cover the whole window', async ({ page }) => 
   await page.goto('/?demo&lang=ko');
   await page
     .getByRole('complementary', { name: '주 메뉴' })
-    .getByRole('button', { name: '연결과 설정' })
+    .getByRole('button', { name: '설정', exact: true })
     .click();
   // The pet customizer is a Modal rendered inside the settings page.
   await goPage(page, 'character');

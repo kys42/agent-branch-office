@@ -20,6 +20,7 @@ import {
   type SettingsRoute,
   type SettingsSection,
 } from '../shared/settings';
+import { menuText } from '../shared/settings-text';
 import type { AnswerSettings, Preferences, Snapshot } from '../shared/types';
 import { FederationSettings } from './FederationSettings';
 import { MobileSettings } from './MobileSettings';
@@ -161,12 +162,15 @@ function Shell({
   const arrive = useRef<{ kind: 'open' } | { kind: 'back'; from: string } | PickedAt | null>(null);
   const [arrivals, setArrivals] = useState(0);
   const typing = useRef(false);
+  const clearSearch = useRef(() => {});
   const keepPlace = () => scrolls.current.set(key, scrollerOf(root.current).scrollTop);
   const show = useCallback(
     (next: SettingsRoute | null, then: NonNullable<typeof arrive.current>) => {
       // While the results cover the page, its place was kept when the typing began.
       if (then.kind !== 'back' && !typing.current) keepPlace();
       typing.current = false;
+      // However it was reached (Back, the palette, a link), the page shows, not the results.
+      clearSearch.current();
       arrive.current = then;
       setRoute(next);
       setArrivals((n) => n + 1);
@@ -188,6 +192,7 @@ function Shell({
       typing.current = true;
     },
   });
+  clearSearch.current = search.clear;
   // The results gone without a pick: the page is where it was.
   useLayoutEffect(() => {
     if (search.typed || !typing.current) return;
@@ -244,7 +249,7 @@ function Shell({
     e.stopPropagation();
     back();
   };
-  const parent = route?.view ? menu.pages[route.page].label : menu.title;
+  const parent = route?.view ? menuText(route.page, menu, env).label : menu.title;
   return (
     <div
       className={`settings-page settings-${layout}${layout === 'page' ? ' page' : ''}`}
@@ -254,7 +259,8 @@ function Shell({
     >
       <div className="settings-bar">
         <div>
-          {route ? (
+          {/* On the home the bar above (the window's, the big office's) already says 'Settings'. */}
+          {route && (
             <button
               type="button"
               className="settings-back"
@@ -264,13 +270,6 @@ function Shell({
               <ChevronLeft size={16} aria-hidden="true" />
               <span>{parent}</span>
             </button>
-          ) : (
-            // The settings window's title bar already says it.
-            layout === 'page' && (
-              <b className="settings-title" aria-hidden="true">
-                {menu.title}
-              </b>
-            )
           )}
           {search.field}
         </div>
@@ -289,7 +288,7 @@ function Shell({
           const k = routeKey(r);
           return (
             <div className="settings-pane" key={k} data-pane={k} hidden={k !== key || search.typed}>
-              <PageHead route={r} />
+              <PageHead route={r} env={env} />
               <PageActive.Provider value={k === key && !search.typed}>
                 {pageOffered(r.page, env, r.view) ? (
                   <Page route={r} />
@@ -305,18 +304,21 @@ function Shell({
   );
 }
 
-function PageHead({ route }: { route: SettingsRoute }) {
+function PageHead({ route, env }: { route: SettingsRoute; env: SettingsEnv }) {
   const { t } = useI18n();
   const Icon = route.view ? VIEW_ICONS[route.view] : PAGE_ICONS[route.page];
   const view = route.view && t.settings.views.modes[route.view];
-  const page = t.settingsMenu.pages[route.page];
+  const page = menuText(route.page, t.settingsMenu, env);
   return (
     <header className="settings-head">
       <span className="settings-icon large" aria-hidden="true">
         <Icon size={23} />
       </span>
       <div>
-        <h1 tabIndex={-1}>{view ? view.title : page.label}</h1>
+        <div className="settings-nav-name">
+          <h1 tabIndex={-1}>{view ? view.title : page.label}</h1>
+          {!view && page.tag && <em>{page.tag}</em>}
+        </div>
         <p>{view ? view.hint : page.hint}</p>
       </div>
     </header>
@@ -388,7 +390,7 @@ function reveal(pane: HTMLElement, target: PickedSetting, top: () => void): () =
     const el = setting ? find(id, 'data-setting') : find(section, 'data-guide-section');
     if (!el) return false;
     if (target.more && id === setting)
-      el.querySelector<HTMLDetailsElement>('.setting-more')?.setAttribute('open', '');
+      el.querySelector<HTMLButtonElement>('.setting-info[aria-expanded=false]')?.click();
     el.scrollIntoView({ block: setting ? 'center' : 'start' });
     el.focus({ preventScroll: true });
     if (setting) {

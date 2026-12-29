@@ -231,7 +231,14 @@ test('Windows has no built-in terminal setting yet', async ({ page }) => {
   );
   await desktop(page);
   await page.goto('/?lang=ko');
-  await officeSettings(page, 'terminal');
+  await page.locator('.source-icon.icon-settings').click();
+  // The menu is named for what it has here, and its state is about the prompts.
+  const row = page.locator('[data-settings-row="terminal"]');
+  await expect(row.locator('b')).toHaveText('터미널 권한 확인');
+  await expect(row.locator('em')).toHaveCount(0);
+  await expect(row.locator('.settings-value')).toHaveText('물어봄');
+  await goPage(page, 'terminal');
+  await expect(page.locator('.settings-pane:not([hidden]) h1')).toHaveText('터미널 권한 확인');
   await expect(page.getByText('내장 터미널은 아직 macOS·Linux에서만 써요.')).toBeVisible();
   await expect(page.locator('[data-setting="builtin-terminal"]')).toHaveCount(0);
   // Starting without prompts is not about the built-in terminal: it stays.
