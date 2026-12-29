@@ -1000,7 +1000,7 @@ export function Office({
         <div className="hud-bottom-left office-card-bottom">
           <span className="hud-pill">
             {phase === 'night' || phase === 'dusk' ? <Moon size={12} /> : <Sun size={12} />}
-            {t.office.phase[phase]}
+            <span className="hud-phase">{t.office.phase[phase]}</span>
             <i />
             <span className="hud-counts">
               {t.office.hud.counts(layout.projects.length, primary.length)}
