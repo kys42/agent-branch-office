@@ -55,6 +55,7 @@ export const conversation: Messages['conversation'] = {
     openTip: (keys) => `대화에서 찾기 (${keys})`,
     next: (keys) => `다음 (Enter, ${keys})`,
     prev: (keys) => `이전 (Shift+Enter, ${keys})`,
+    counting: '세는 중…',
     older: '이전 대화에서 더 찾기',
     reading: '이전 대화에서 찾는 중…',
     stop: '그만 찾기',

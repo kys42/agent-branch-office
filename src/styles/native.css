@@ -1364,6 +1364,8 @@ body.card-mode:not(.is-mac) .dock-card {
 }
 .conversation-find-back {
   flex-wrap: wrap;
+  /* The same with a button in it or not. */
+  min-height: 23px;
   gap: 2px 8px;
   padding: 2px 4px 3px;
   font-size: 11px;

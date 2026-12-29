@@ -1,6 +1,6 @@
 import type { ConversationGroup } from './conversation';
 import { messageShown } from './conversation';
-import { prependPage, type LoadedConversation } from './conversation-pages';
+import { LOADED_EVENTS, prependPage, type LoadedConversation } from './conversation-pages';
 import type { KeyPress } from './quick-switch';
 import { phraseRanges } from './search-match';
 import type { DetailPage, SessionDetail } from './types';
@@ -110,11 +110,11 @@ export class FindIndex {
   }
 
   /**
-   * Lets go of texts no longer in the conversation once they are many: a reply being written
-   * leaves one behind at every step, and so do the earlier pages looked through.
+   * Lets go of texts no longer in the conversation once they are more than one look back reads: a
+   * reply being written leaves one behind at every step, and so do the earlier pages.
    */
   tidy(entries: readonly FindEntry[]) {
-    if (this.texts.size <= entries.length + FIND_BACK_PAGES * FIND_BACK_SIZE * 2) return;
+    if (this.texts.size <= entries.length + FIND_BACK_PAGES * FIND_BACK_SIZE) return;
     const kept = new Set(entries.map((e) => e.body));
     for (const text of this.texts.keys())
       if (!kept.has(text)) {
@@ -239,13 +239,19 @@ export function retypedSpot(
 
 // ── Messages not loaded yet ──
 
-/** What was read back without being shown, from the loaded conversation's first message on. */
+/**
+ * How far back was looked for the words without finding them, from the loaded conversation's
+ * first message on. Kept by the find row, for the words and the view it was looked with.
+ */
 export interface ReadBack {
   origin: string;
+  /** The last pages looked through: where to go on from, and what the card would show (`tail`). */
   pages: SessionDetail[];
+  /** Messages looked through so far. */
+  read: number;
 }
 export type BackResult =
-  /** The words are there: `view` holds them. */
+  /** The words are in the last of `pages`. */
   | { result: 'found'; origin: string; pages: SessionDetail[] }
   /** Not in the messages read so far; there are more. */
   | { result: 'more'; read: number }
@@ -254,10 +260,19 @@ export type BackResult =
   | { result: 'stopped' };
 
 /**
+ * The pages worth keeping: a card shows `LOADED_EVENTS` messages, so once the last pages fill it
+ * the ones before them would give way anyway.
+ */
+function tail(pages: SessionDetail[]) {
+  let n = 0;
+  const from = pages.findLastIndex((p) => (n += p.events.length) >= LOADED_EVENTS);
+  return from > 0 ? pages.slice(from) : pages;
+}
+
+/**
  * Reads earlier messages until a page `holds` the words. Nothing is shown before that, so the
  * reading position stays when nothing is found (and a loaded conversation is bounded: showing
- * far earlier pages would drop its newest messages). `kept` holds what was read for the next
- * words, or to go on from.
+ * far earlier pages would drop its newest messages). The next look goes on from `kept`.
  */
 export async function findBack(o: {
   view: () => LoadedConversation;
@@ -266,38 +281,30 @@ export async function findBack(o: {
   holds: (page: SessionDetail) => Promise<boolean>;
   signal: AbortSignal;
 }): Promise<BackResult> {
-  let looked = 0;
-  let fetched = 0;
-  let origin: string | undefined;
-  while (!o.signal.aborted) {
+  for (let fetched = 0; !o.signal.aborted; fetched++) {
     const { session, older } = o.view();
     const first = session.events[0];
     if (!older || !first) return { result: 'end' };
     // Scrolling read further back meanwhile (or live messages dropped the oldest): start over.
-    if (origin !== first.id) looked = 0;
-    origin = first.id;
-    if (o.kept.current?.origin !== origin) o.kept.current = { origin, pages: [] };
-    const { pages } = o.kept.current;
-    if (looked < pages.length) {
-      const page = pages[looked++];
-      if (!(await o.holds(page))) continue;
-      if (o.signal.aborted) break;
-      return { result: 'found', origin, pages: pages.slice(0, looked) };
-    }
+    if (o.kept.current?.origin !== first.id)
+      o.kept.current = { origin: first.id, pages: [], read: 0 };
+    const { origin, pages, read } = o.kept.current;
     const last = pages.at(-1);
     if (last && (!last.olderEvents || !last.events.length)) return { result: 'end' };
-    if (fetched >= FIND_BACK_PAGES)
-      return { result: 'more', read: pages.reduce((n, p) => n + p.events.length, 0) };
+    if (fetched >= FIND_BACK_PAGES) return { result: 'more', read };
     const from = last?.events[0] ?? first;
-    fetched++;
     const page = await o.detail(session.id, {
       before: from.id,
       beforeAt: from.at,
       limit: FIND_BACK_SIZE,
     });
-    // Stopped meanwhile: the next search may be reading this very page.
+    // Stopped meanwhile: the next look goes on from the last page that was looked through.
     if (o.signal.aborted) break;
-    pages.push(page);
+    const found = await o.holds(page);
+    if (o.signal.aborted) break;
+    if (o.view().session.events[0]?.id !== origin) continue;
+    if (found) return { result: 'found', origin, pages: [...pages, page] };
+    o.kept.current = { origin, pages: tail([...pages, page]), read: read + page.events.length };
   }
   return { result: 'stopped' };
 }

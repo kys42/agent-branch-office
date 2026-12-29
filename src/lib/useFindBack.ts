@@ -4,6 +4,13 @@ import type { LoadedConversation } from '../shared/conversation-pages';
 import type { SessionDetail } from '../shared/types';
 import { api } from './api';
 
+/** Looks for a page that `holds` the words, going on from `kept` (the find row's, gone with it). */
+export type FindOlder = (o: {
+  kept: { current: ReadBack | null };
+  holds: (page: SessionDetail) => Promise<boolean>;
+  signal: AbortSignal;
+}) => Promise<BackResult>;
+
 /**
  * Looking for words in the messages before the loaded ones (`findBack`), for the card that holds
  * the loaded conversation: once a page holds them, the pages up to it join the conversation.
@@ -11,26 +18,17 @@ import { api } from './api';
 export function useFindBack(
   view: LoadedConversation,
   setView: Dispatch<SetStateAction<LoadedConversation>>,
-) {
+): FindOlder {
   const latest = useRef(view);
   latest.current = view;
-  const kept = useRef<ReadBack | null>(null);
   return useCallback(
-    async (
-      holds: (page: SessionDetail) => Promise<boolean>,
-      signal: AbortSignal,
-    ): Promise<BackResult> => {
+    async (o) => {
       const found = await findBack({
+        ...o,
         view: () => latest.current,
-        kept,
         detail: (id, page) => api.detail(id, page),
-        holds,
-        signal,
       });
-      if (found.result === 'found') {
-        kept.current = null;
-        setView((v) => showBack(v, found));
-      }
+      if (found.result === 'found') setView((v) => showBack(v, found));
       return found;
     },
     [setView],

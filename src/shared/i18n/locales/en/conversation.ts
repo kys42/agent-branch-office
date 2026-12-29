@@ -59,6 +59,8 @@ export const conversation = {
     openTip: (keys: string) => `Find in chat (${keys})`,
     next: (keys: string) => `Next (Enter, ${keys})`,
     prev: (keys: string) => `Previous (Shift+Enter, ${keys})`,
+    /** In the count's place while a long conversation is still being read. */
+    counting: 'Counting…',
     /** Earlier messages that are not loaded are only read when asked for. */
     older: 'Look in earlier messages',
     reading: 'Looking in earlier messages…',

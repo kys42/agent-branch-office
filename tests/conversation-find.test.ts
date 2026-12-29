@@ -21,7 +21,11 @@ import {
   type FindSpot,
   type ReadBack,
 } from '../src/shared/conversation-find.js';
-import { detailPage, type LoadedConversation } from '../src/shared/conversation-pages.js';
+import {
+  detailPage,
+  LOADED_EVENTS,
+  type LoadedConversation,
+} from '../src/shared/conversation-pages.js';
 import { matchRanges, phraseRanges } from '../src/shared/search-match.js';
 import { markdownText } from '../src/lib/markdown-text.js';
 import { demoSnapshot } from '../src/lib/demo.js';
@@ -184,7 +188,7 @@ test('texts gone from the conversation are let go of once they are many', () => 
   const index = new FindIndex((text) => (reads++, [text]));
   const last = [entry(1, '남는 글')];
   index.readSome(last, Infinity);
-  for (let i = 0; i <= FIND_BACK_PAGES * FIND_BACK_SIZE * 2; i++)
+  for (let i = 0; i <= FIND_BACK_PAGES * FIND_BACK_SIZE; i++)
     index.readSome([entry(2, `쓰는 중 ${i}`)], Infinity);
   index.tidy(last);
   const before = reads;
@@ -271,18 +275,27 @@ function record(n: number, words: Record<number, string> = {}) {
   let view: LoadedConversation = { session, older: !!olderEvents, notices, paged: false };
   const kept: { current: ReadBack | null } = { current: null };
   const reads: string[] = [];
+  const hooks = { onRead: () => {} };
   const back = (word: string, signal = new AbortController().signal) =>
     findBack({
       view: () => view,
       kept,
       detail: async (_id, page) => {
         reads.push(page.before!);
+        hooks.onRead();
         return detailPage(s, page);
       },
       holds: async (page) => page.events.some((e) => e.text.includes(word)),
       signal,
     });
-  return { back, kept, reads, view: () => view, set: (v: LoadedConversation) => (view = v) };
+  return Object.assign(hooks, {
+    back,
+    events,
+    kept,
+    reads,
+    view: () => view,
+    set: (v: LoadedConversation) => (view = v),
+  });
 }
 
 test('looking back shows nothing until a page holds the words, then every page up to it', async () => {
@@ -300,7 +313,7 @@ test('looking back shows nothing until a page holds the words, then every page u
   assert.equal(showBack(moved, found as Extract<typeof found, { result: 'found' }>), moved);
 });
 
-test('one press reads a bounded stretch; the next goes on, and other words reuse what was read', async () => {
+test('one press reads a bounded stretch; the next goes on to the beginning', async () => {
   const r = record(40 + FIND_BACK_PAGES * FIND_BACK_SIZE + 250);
   assert.deepEqual(await r.back('없는말'), {
     result: 'more',
@@ -309,8 +322,48 @@ test('one press reads a bounded stretch; the next goes on, and other words reuse
   assert.equal(r.reads.length, FIND_BACK_PAGES);
   assert.deepEqual(await r.back('없는말'), { result: 'end' });
   assert.equal(r.reads.length, FIND_BACK_PAGES + 2);
-  assert.equal((await r.back('말 100')).result, 'found');
+  assert.equal(new Set(r.reads).size, r.reads.length);
+  // Known by now: nothing is read for it again.
+  assert.deepEqual(await r.back('없는말'), { result: 'end' });
   assert.equal(r.reads.length, FIND_BACK_PAGES + 2);
+});
+
+test('however far back it looks, it keeps only what the card would show', async () => {
+  const n = 5040;
+  const r = record(n, { 130: '먼옛날' });
+  let found: Awaited<ReturnType<typeof r.back>>;
+  let most = 0;
+  let presses = 0;
+  do {
+    found = await r.back('먼옛날');
+    presses++;
+    most = Math.max(most, r.kept.current!.pages.flatMap((p) => p.events).length);
+    if (found.result === 'more')
+      assert.equal(found.read, presses * FIND_BACK_PAGES * FIND_BACK_SIZE);
+  } while (found.result === 'more');
+  assert.equal(presses, 5);
+  assert.ok(most <= LOADED_EVENTS + FIND_BACK_SIZE, `${most} messages kept`);
+  // Shown without a gap: as many as a card holds, from the found page on.
+  assert.equal(found.result, 'found');
+  const shown = showBack(r.view(), found as Extract<typeof found, { result: 'found' }>);
+  assert.deepEqual(
+    shown.session.events.map((e) => e.id),
+    Array.from({ length: LOADED_EVENTS }, (_, i) => `m${i}`),
+  );
+  assert.equal(shown.older, false);
+  assert.equal(shown.newer, true);
+});
+
+test('messages loaded by scrolling meanwhile: looking starts over from them', async () => {
+  const r = record(700, { 100: '먼옛날' });
+  const before = r.view();
+  const scrolled = detailPage({ ...before.session, events: r.events }, { before: 'm660' });
+  const moves = { ...before, session: { ...before.session, events: scrolled.events } };
+  r.onRead = () => r.set(moves);
+  const found = await r.back('먼옛날');
+  assert.equal(found.result, 'found');
+  assert.equal((found as { origin: string }).origin, 'm620');
+  assert.deepEqual(r.reads, ['m660', 'm620', 'm420', 'm220']);
 });
 
 test('a stopped look keeps nothing half read; the next one is not fooled by it', async () => {
@@ -320,6 +373,7 @@ test('a stopped look keeps nothing half read; the next one is not fooled by it',
   run.abort();
   assert.deepEqual(await looking, { result: 'stopped' });
   assert.deepEqual(r.kept.current?.pages, []);
+  assert.equal(r.kept.current?.read, 0);
   assert.deepEqual(await r.back('없는말'), { result: 'end' });
   assert.deepEqual(r.reads, ['m660', 'm660', 'm460', 'm260', 'm60']);
 });

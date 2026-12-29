@@ -27,7 +27,10 @@ import {
   type FindEntry,
   type FindHit,
   type FindSpot,
+  type ReadBack,
 } from '../shared/conversation-find';
+import type { ConversationView } from '../shared/conversation';
+import type { FindOlder } from '../lib/useFindBack';
 import { searchNorm } from '../shared/search-match';
 import type { SessionDetail } from '../shared/types';
 import { intlLocale } from '../shared/i18n';
@@ -37,6 +40,8 @@ import { FindBar } from './FindBar';
 const TYPING_PAUSE = 120;
 /** Reading the messages takes turns this long, so typing and scrolling go on between them. */
 const READ_TURN = 8;
+/** Reading that takes longer than this says so where the count will be. */
+const COUNTING_AFTER = 250;
 const NONE: FindHit[] = [];
 /** The words last looked for in this window: the row opens on them, selected. */
 let lastWords = '';
@@ -53,10 +58,13 @@ export function ConversationFind({
   paths,
   asked,
   older,
+  oldest,
+  view,
   findOlder,
   entriesOf,
   notify,
   onLand,
+  onHold,
   onRelease,
   onClose,
 }: {
@@ -67,15 +75,18 @@ export function ConversationFind({
   asked: number;
   /** Earlier messages wait to be read. */
   older: boolean;
-  findOlder?: (
-    holds: (page: SessionDetail) => Promise<boolean>,
-    signal: AbortSignal,
-  ) => Promise<BackResult>;
+  /** The first message loaded: what looking back starts from. */
+  oldest: string | undefined;
+  /** What the conversation is set to show: looking back starts over once that changes. */
+  view: ConversationView;
+  findOlder?: FindOlder;
   /** A page of earlier messages as this conversation would show it. */
   entriesOf: (page: SessionDetail) => FindEntry[];
   notify: (message: string) => void;
   /** Brings a match into view: its message drawn and opened where folded. */
   onLand: (spot: FindSpot, words: string) => void;
+  /** The current match, gone to or not: its message stays drawn. */
+  onHold: (spot: FindSpot | null) => void;
   /** No current match any more: the conversation follows new messages as before. */
   onRelease: () => void;
   onClose: () => void;
@@ -116,13 +127,25 @@ export function ConversationFind({
   // Where finding is in the messages not loaded yet: reading them, or how that ended.
   const [back, setBack] = useState<BackResult | 'reading' | null>(null);
   const reading = useRef<AbortController | null>(null);
+  /** Where looking for these words goes on from: kept no longer than the row. */
+  const lookedTo = useRef<ReadBack | null>(null);
   const stopReading = () => {
     reading.current?.abort();
     reading.current = null;
+    above.current = null;
     setBack(null);
   };
-  // Other words, or the row closed: what was being read is no longer wanted.
-  useEffect(() => stopReading, [words]);
+  // Other words, other messages shown, or the row closed: what was being read is no longer wanted,
+  // and what was read says nothing about them.
+  useEffect(
+    () => () => {
+      stopReading();
+      lookedTo.current = null;
+    },
+    [words, view],
+  );
+  // Other messages are the first ones now: how looking back from the earlier ones ended is past.
+  useEffect(() => setBack((b) => (b === 'reading' ? b : null)), [oldest]);
 
   const [spot, setSpot] = useState<FindSpot | null>(null);
   /** The words the current match is of. */
@@ -131,6 +154,8 @@ export function ConversationFind({
   const due = useRef(false);
   /** The match above which earlier messages were found to hold the words, until they show. */
   const above = useRef<FindSpot | null>(null);
+  /** The last step asked for while the messages were still being read. */
+  const asking = useRef<1 | -1 | 0>(0);
   const land = (to: FindSpot) => {
     if (!sameSpot(to, spot)) setSpot(to);
     onLand(to, words);
@@ -141,6 +166,7 @@ export function ConversationFind({
       spotWords.current = words;
       due.current = !!words;
       above.current = null;
+      asking.current = 0;
     }
     if (!hits.length) {
       if (spot) {
@@ -172,6 +198,7 @@ export function ConversationFind({
     const held = spot ? holdSpot(hits, spot) : newestSpot(hits);
     if (!sameSpot(held, spot)) setSpot(held);
   }, [hits, done, words]);
+  useLayoutEffect(() => onHold(spot), [spot]);
 
   // Marks follow what is drawn: a message opened, one still being written, a page added.
   const mark = useEffectEvent(() => {
@@ -192,7 +219,8 @@ export function ConversationFind({
     }
     markMatches(all, current);
   });
-  useLayoutEffect(() => mark(), [hits, spot]);
+  // While the messages are being read, only for a new current match: all at once in the end.
+  useLayoutEffect(() => mark(), [done ? hits : null, spot, words]);
   useLayoutEffect(() => {
     const own = row.current;
     const conversation = own?.closest('.conversation');
@@ -223,13 +251,16 @@ export function ConversationFind({
         await new Promise((next) => setTimeout(next, 0));
         if (run.signal.aborted) return false;
       }
-      if (!index.hits(earlier, words).length) return false;
-      above.current = from;
-      return true;
+      const found = index.hits(earlier, words).length > 0;
+      if (found) above.current = from;
+      index.tidy(entries);
+      return found;
     };
     try {
-      const result = await findOlder(holds, run.signal);
-      if (!run.signal.aborted) setBack(result.result === 'found' ? null : result);
+      const result = await findOlder({ kept: lookedTo, holds, signal: run.signal });
+      if (run.signal.aborted) return;
+      if (result.result !== 'found') above.current = null;
+      setBack(result.result === 'found' ? null : result);
     } catch (e) {
       if (run.signal.aborted) return;
       setBack(null);
@@ -240,19 +271,33 @@ export function ConversationFind({
     // Pressed before the words were looked up: that goes to a match by itself.
     if (text !== query) return setQuery(text);
     if (back === 'reading' || !words) return;
+    // Which match comes next is only known once every message is read: the last press waits.
+    if (!done) return void (asking.current = dir);
     above.current = null;
-    let all = hits;
-    if (!done) {
-      // Which match comes next is only known once every message is read.
-      index.readSome(entries, Infinity);
-      all = index.hits(entries, words);
-      nextTurn();
-    }
-    const next = stepSpot(all, spot, dir);
+    const next = stepSpot(hits, spot, dir);
     // Past the oldest one (or none at all): the messages before the loaded ones come first.
     if ((!next || (next.wrapped && dir < 0)) && canLookBack) return void lookBack();
     if (next) land(next.spot);
   };
+  const stepAsked = useEffectEvent(() => {
+    const dir = asking.current;
+    asking.current = 0;
+    // Typed on meanwhile: the step was for the words before.
+    if (dir && text === query) step(dir);
+  });
+  useEffect(() => {
+    if (done) stepAsked();
+  }, [done, words]);
+  const [slow, setSlow] = useState(false);
+  const counting = !!words && !done;
+  useEffect(() => {
+    if (!counting) return;
+    const timer = setTimeout(() => setSlow(true), COUNTING_AFTER);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [counting]);
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     if (e.isComposing || e.defaultPrevented) return;
     const at = e.target instanceof Element ? e.target : null;
@@ -293,11 +338,13 @@ export function ConversationFind({
           count={
             !words
               ? ''
-              : total
-                ? bar.matches(spotIndex(hits, spot), total)
-                : done
-                  ? bar.noMatch
+              : !done
+                ? slow
+                  ? f.counting
                   : ''
+                : total
+                  ? bar.matches(spotIndex(hits, spot), total)
+                  : bar.noMatch
           }
           names={{ prev: f.prev(keys.prev), next: f.next(keys.next), close: bar.findClose }}
         />

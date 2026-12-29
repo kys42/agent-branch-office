@@ -452,13 +452,66 @@ test('nothing in the earlier messages: the reader stays, and it can be stopped o
   expect(Math.abs((await topOf(page, 'm1493')) - place)).toBeLessThanOrEqual(1);
   await expect(message(page, 'm1459')).toHaveCount(0);
   await expect(message(page, 'm1499')).toHaveCount(1);
-  // Other words look through what was read already, without reading it again.
+  // Other words start from the loaded messages again.
   await box(page).fill('100번째');
   await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
   await expect(count(page)).toHaveText('찾는 글자가 없어요');
   await box(page).press('Shift+Enter');
   await expect.poll(async () => (await marks(page)).in).toBe('m1100');
-  expect((await reads(page)).length).toBe(8);
+  expect((await reads(page)).slice(8).map(([id]) => id)).toEqual(['m1460', 'm1260']);
+});
+
+test('other messages shown: looking back stops, and what it found out no longer counts', async ({
+  page,
+}) => {
+  const said: (string | Said)[] = Array.from({ length: 300 }, (_, i) => filler(i));
+  said[60] = { kind: 'tool', tool: 'Bash', phase: undefined, text: 'echo 숨은도구' };
+  said[101] = { phase: 'commentary', text: '지나간 메모예요.' };
+  await card(page, talk(said));
+  const progress = page.getByRole('switch', { name: /진행/ });
+  await find(page, '숨은도구', '찾는 글자가 없어요');
+  await back(page).getByRole('button').click();
+  await expect(back(page)).toContainText('대화 처음까지 찾아봤어요');
+  // Tool work is shown now, so the beginning was not reached with it.
+  await page.locator('.card-filter-button:not(.card-find-button)').click();
+  await page.getByRole('checkbox', { name: /도구 기록 포함/ }).check();
+  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+
+  // Left out while it is being looked for: the look stops, and never lands on it.
+  await page.evaluate(() => ((window as any).delay = 400));
+  await box(page).fill('지나간 메모');
+  // Enter within the typing pause only looks the words up; the next one goes further back.
+  await box(page).press('Enter');
+  await box(page).press('Shift+Enter');
+  await expect(back(page)).toContainText('이전 대화에서 찾는 중');
+  await progress.uncheck();
+  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await page.waitForTimeout(700);
+  await expect(message(page, 'm259')).toHaveCount(0);
+  await expect(count(page)).toHaveText('찾는 글자가 없어요');
+  await page.evaluate(() => ((window as any).delay = 0));
+  await box(page).press('Shift+Enter');
+  await expect(back(page)).toContainText('대화 처음까지 찾아봤어요');
+
+  await box(page).fill('숨은도구');
+  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await box(page).press('Shift+Enter');
+  await expect.poll(async () => (await marks(page)).in).toBe('m60');
+  await expect.poll(() => inSight(page)).toBe(true);
+});
+
+test('closing lets go of how far back it looked', async ({ page }) => {
+  await card(page, talk(Array.from({ length: 1500 }, (_, i) => filler(i))));
+  await find(page, '어디에도없는말', '찾는 글자가 없어요');
+  await back(page).getByRole('button').click();
+  await expect(back(page)).toContainText('이전 대화 1,000개에는 없어요');
+  await page.keyboard.press('Escape');
+  await expect(row(page)).toHaveCount(0);
+  await page.keyboard.press('Meta+f');
+  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await back(page).getByRole('button').click();
+  await expect(back(page)).toContainText('이전 대화 1,000개에는 없어요');
+  expect((await reads(page)).map(([id]) => id).slice(5, 7)).toEqual(['m1460', 'm1260']);
 });
 
 test('a conversation that goes on keeps the match and the view; closing follows the end again', async ({
@@ -499,6 +552,58 @@ test('a conversation that goes on keeps the match and the view; closing follows 
   await expect(message(page, 'm32')).toHaveCount(1);
   await expect.poll(() => bottomGap(page)).toBeLessThan(2);
 });
+
+test('the match in the oldest message drawn stays drawn while messages arrive', async ({
+  page,
+}) => {
+  const said = Array.from({ length: 30 }, (_, i) => filler(i));
+  said[6] = `바나나. ${filler(6)}`;
+  await card(page, talk(said));
+  // 24 are drawn: this is the first of them.
+  await expect(message(page, 'm6')).toHaveCount(1);
+  await expect(message(page, 'm5')).toHaveCount(0);
+  await find(page, '바나나', '1/1');
+  await expect.poll(() => inSight(page)).toBe(true);
+  const place = await topOf(page, 'm6');
+  for (let i = 0; i < 7; i++) {
+    await page.evaluate((i) => (window as any).say(`새 말 ${i}`), i);
+    await expect(message(page, `m${30 + i}`)).toHaveCount(1);
+    expect((await marks(page)).in, `after ${i + 1}`).toBe('m6');
+  }
+  await expect(count(page)).toHaveText('1/1');
+  expect(Math.abs((await topOf(page, 'm6')) - place)).toBeLessThanOrEqual(1);
+});
+
+for (const [kind, before, after, open] of [
+  ['reads open', 30, 10, 'true'],
+  ['keeps a longer preview', 30, 130, 'false'],
+] as const)
+  test(`a match in the newest message, which ${kind}, is not folded away by the next one`, async ({
+    page,
+  }) => {
+    const said = Array.from({ length: 20 }, (_, i) => filler(i));
+    said[19] = `${'앞에 있는 말이에요. '.repeat(before)}바나나. ${'뒤의 말이에요. '.repeat(after)}`;
+    await card(page, talk(said));
+    const toggle = message(page, 'm19').locator('.message-expand');
+    await find(page, '바나나', '1/1');
+    await expect(toggle).toHaveAttribute('aria-expanded', open);
+    await expect.poll(() => inSight(page)).toBe(true);
+    const place = await topOf(page, 'm19');
+    await page.evaluate(() => (window as any).say('짧은 새 말.'));
+    await expect(message(page, 'm20')).toHaveCount(1);
+    expect((await marks(page)).in).toBe('m19');
+    expect(await inSight(page)).toBe(true);
+    expect(Math.abs((await topOf(page, 'm19')) - place)).toBeLessThanOrEqual(1);
+    // Folded by hand, it stays folded; stepping to it opens it again.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.evaluate(() => (window as any).say('또 새 말.'));
+    await expect(message(page, 'm21')).toHaveCount(1);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await box(page).press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect((await marks(page)).in).toBe('m19');
+  });
 
 test('finding something already in sight, then closing: the end is followed as if nothing happened', async ({
   page,
@@ -568,8 +673,8 @@ test('“See new entries” leaves a found match for the end; the next step take
   await expect.poll(() => inSight(page)).toBe(true);
 });
 
-test('typing stays smooth in a long conversation', async ({ page }) => {
-  // 400 loaded messages of about 1,000 characters, every one holding the words several times.
+/** 400 loaded messages of about 1,000 characters, every one holding the words several times. */
+async function longCard(page: Page) {
   const long = Array.from({ length: 400 }, (_, i) =>
     [
       `## ${i}번째 정리`,
@@ -589,6 +694,60 @@ test('typing stays smooth in a long conversation', async ({ page }) => {
   await expect(count(page)).toHaveText('1/1');
   await expect(page.locator('[data-event-id]')).toHaveCount(400);
   await box(page).fill('');
+}
+
+test('a step asked for while the messages are still read waits for them; the last one counts', async ({
+  page,
+}) => {
+  await longCard(page);
+  await page.keyboard.press('Escape');
+  await expect(row(page)).toHaveCount(0);
+  // A slower machine, so reading takes long enough to say so.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.keyboard.press('Meta+f');
+  const took = await box(page).evaluate(async (input: HTMLInputElement) => {
+    const w = window as any;
+    const shown = document.querySelector('.conversation-find .term-find-count')!;
+    w.said = [];
+    new MutationObserver(() => w.said.push(shown.textContent)).observe(shown, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    const press = (shiftKey: boolean) => {
+      const at = performance.now();
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true }),
+      );
+      return performance.now() - at;
+    };
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      '바나나 우유와 함께',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    // The first looks the words up; down, then up: only the last is taken.
+    press(false);
+    await new Promise(requestAnimationFrame);
+    return [press(false), press(true)];
+  });
+  await page.waitForFunction(
+    () => /\d/.test(document.querySelector('.conversation-find .term-find-count')!.textContent!),
+    null,
+    { timeout: 20_000 },
+  );
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await expect(count(page)).toHaveText('4799/4800');
+  expect((await marks(page)).in).toBe('m399');
+  expect(await page.evaluate(() => (window as any).said)).toContain('세는 중…');
+  // Reading them all takes hundreds of milliseconds here; the keys never wait for it.
+  expect(Math.max(...took)).toBeLessThan(100);
+});
+
+test('typing stays smooth in a long conversation', async ({ page }) => {
+  await longCard(page);
   await page.evaluate(() => {
     const w = window as any;
     w.slow = [];
@@ -605,7 +764,7 @@ test('typing stays smooth in a long conversation', async ({ page }) => {
     });
   });
   await box(page).pressSequentially('바나나 우유와 함께', { delay: 60 });
-  await expect(count(page)).toHaveText(/^\d+\/\d+$/);
+  await expect(count(page)).toHaveText('4800/4800');
   const { keys, slow } = await page.evaluate(() => {
     const w = window as any;
     return { keys: w.keys as number[], slow: w.slow as number[] };
@@ -658,6 +817,15 @@ test('while bubbles are picked, Esc in the row closes the row and picking goes o
   await page.keyboard.press('Escape');
   await expect(row(page)).toHaveCount(0);
   await expect(picking).toBeVisible();
+  // The same with the keys nowhere in particular; then the picking, and only then the card.
+  await find(page, '바나나', '2/2');
+  await box(page).evaluate((el: HTMLInputElement) => el.blur());
+  await page.keyboard.press('Escape');
+  await expect(row(page)).toHaveCount(0);
+  await expect(picking).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picking).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).cardCalls)).toEqual([]);
 });
 
 test.describe('the big office', () => {

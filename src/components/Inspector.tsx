@@ -1644,6 +1644,7 @@ export function Inspector({
             <BubbleShareBar
               bubbles={picked}
               waiting={range.start === range.end}
+              finding={find?.id === s.id}
               from={sessionName(s)}
               targets={shareTargets}
               handBlock={
