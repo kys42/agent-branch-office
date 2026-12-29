@@ -189,24 +189,42 @@ export class Archive {
     const split = new Map<string, OfficeEvent[]>();
     for (const e of previous.events) if (e.kind === 'agent') split.set(recordId(e.id), []);
     for (const e of previous.events) split.get(recordId(e.id))?.push(e);
+    // Read again, one the upgrade took for an agent's may be the person's after all.
+    const taken = new Map<string, string[]>();
+    if (reread) {
+      const agents = this.db.prepare(
+        "SELECT event_id AS id FROM archive_events WHERE session_id=? AND json_extract(data,'$.kind')='agent'",
+      );
+      for (const { id } of agents.all(previous.id) as { id: string }[])
+        taken.set(recordId(id), [...(taken.get(recordId(id)) ?? []), id]);
+      for (const e of previous.events)
+        if (e.kind === 'user' && taken.has(e.id) && !split.has(e.id)) split.set(e.id, [e]);
+    }
+    // New rows go after every place there was: one set free is kept for what replaces it.
+    let last = Number(
+      this.db.prepare('SELECT max(rowid) AS row FROM archive_events').get()?.row ?? 0,
+    );
     const free = new Map<string, number[]>();
     for (const [record, events] of split)
-      free.set(record, this.replaced(previous.id, record, events, reread));
+      free.set(
+        record,
+        this.replaced(previous.id, [record, ...(taken.get(record) ?? [])], events, reread),
+      );
     for (const e of previous.events) {
       if (active.has(e.id) || signatures.has(signature(e))) continue;
       // In the place of what it replaces: events of one moment keep their order.
-      const row = free.get(recordId(e.id))?.shift() ?? null;
+      const row = free.get(recordId(e.id))?.shift() ?? ++last;
       const r = put.run(row, previous.id, e.id, e.at, JSON.stringify(e));
       if (r.changes) fts.run(r.lastInsertRowid, e.text);
     }
   }
-  /** Takes out what the archive holds of `record` otherwise than `events`; the places it had. */
-  private replaced(sessionId: string, record: string, events: OfficeEvent[], reread: boolean) {
+  /** Takes out what the archive holds as `known` otherwise than in `events`; the places it had. */
+  private replaced(sessionId: string, known: string[], events: OfficeEvent[], reread: boolean) {
     const now = new Map(events.map((e) => [e.id, JSON.stringify(e)]));
     const held = this.db.prepare(
       'SELECT rowid AS row,event_id AS id,data FROM archive_events WHERE session_id=? AND event_id=?',
     );
-    const ids = new Set([record, ...now.keys()]);
+    const ids = new Set([...known, ...now.keys()]);
     const rows = [...ids].flatMap((id) => {
       const r = held.get(sessionId, id) as { row: number; id: string; data: string } | undefined;
       return r && now.get(r.id) !== r.data ? [r] : [];

@@ -14,7 +14,13 @@ import {
 } from '../src/shared/search-match.js';
 import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
-import { migrateAgentRows, noticeSetAside, settleAgentBookmarks } from './agent-rows.js';
+import {
+  migrateAgentRows,
+  noticeSetAside,
+  noticeSettled,
+  noticesSetAside,
+  settleAgentBookmarks,
+} from './agent-rows.js';
 import { recordId } from '../src/shared/agent-messages.js';
 import { messageExcerpt } from '../src/shared/activity.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
@@ -361,16 +367,14 @@ export class OfficeStore {
       for (const [id, x] of staged) this.flushStaged(id, x);
       for (const s of sessions) {
         const overflow = earlier?.get(s.id);
-        if (overflow?.length) {
-          this.archive.retain({ ...s, events: overflow }, s, true);
-          // With the kept window: a record's message and its words may lie on either side.
-          if (overflow.some((e) => e.kind === 'agent')) {
-            const events = [...overflow, ...s.events];
-            this.settleAgentNotices(s.id, events, this.noticesOnDisk(s.id, { ...s, events }));
-          }
-        }
-        if (settleAgentBookmarks(this.db, s.id, [...(overflow ?? []), ...s.events]))
-          this.touchBookmarks();
+        if (overflow?.length) this.archive.retain({ ...s, events: overflow }, s, true);
+        // With the kept window: a record's message and its words may lie on either side.
+        const settleAgents = () => {
+          const events = [...(overflow ?? []), ...s.events];
+          this.settleAgentNotices(s.id, events, this.noticesOnDisk(s.id, { ...s, events }), true);
+          if (settleAgentBookmarks(this.db, s.id, events)) this.touchBookmarks();
+        };
+        if (overflow?.length) settleAgents();
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
         // Only a new conversation turn can undo an explicit archive. Metadata and
@@ -408,6 +412,7 @@ export class OfficeStore {
           !stagedOther
         )
           continue;
+        if (!overflow?.length) settleAgents();
         this.ingestNotices(s, this.noticesOnDisk(s.id, s), standbyHours);
         this.ingested.set(s.id, seen);
         this.outputLog.record(s);
@@ -861,7 +866,13 @@ export class OfficeStore {
    * notice goes. One whose record also holds the person's words keeps them, with its receipts,
    * and is never news again.
    */
-  private settleAgentNotices(sessionId: string, events: OfficeEvent[], io: NoticeIO) {
+  private settleAgentNotices(
+    sessionId: string,
+    events: OfficeEvent[],
+    io: NoticeIO,
+    /** Also gives back what the upgrade took: only with an `io` that writes at once. */
+    restore = false,
+  ) {
     // An ordinal is local to a page of the source: only the same moment makes it the same record.
     const byOrdinal = (e: OfficeEvent) => {
       const n = e.legacyId ? io.get(`${sessionId}::${e.legacyId}`) : undefined;
@@ -876,9 +887,11 @@ export class OfficeStore {
       const older = byOrdinal(e);
       if (older) io.del(older.id);
     }
-    if (!split.size) return;
+    // The upgrade read stored text, which may stop short: the record itself has the last word.
+    const aside = restore ? noticesSetAside(this.db, sessionId) : new Set<string>();
+    if (!split.size && !aside.size) return;
     for (const e of events) {
-      if (e.kind !== 'user' || !split.has(e.id)) continue;
+      if (e.kind !== 'user' || !(split.has(e.id) || aside.has(e.id))) continue;
       const text = messageExcerpt(e.text, 800);
       const version = noticeContentVersion('request', text, e.at);
       const seen = io.versions().get(e.id);
@@ -889,12 +902,13 @@ export class OfficeStore {
         io.del(older.id);
       }
       // One the upgrade had to take away on an excerpt that stopped before the person's words.
-      const old =
-        io.get(`${sessionId}::${e.id}`) ??
-        (seen === version ? undefined : noticeSetAside(this.db, `${sessionId}::${e.id}`));
+      const id = `${sessionId}::${e.id}`;
+      const held = io.get(id);
+      const old = held ?? (aside.has(e.id) ? noticeSetAside(this.db, id) : undefined);
       if (!old && seen === undefined) continue; // Never told of: it can still be news.
-      if (old && old.version !== version) io.put({ ...old, text, version });
+      if (old && (!held || old.version !== version)) io.put({ ...old, text, version });
       if (seen !== version) io.setVersion(e.id, version);
+      if (aside.has(e.id)) noticeSettled(this.db, id);
     }
   }
   private ingestNotices(s: Session, io: NoticeIO, standbyHours = DEFAULT_PREFS.standbyHours!) {

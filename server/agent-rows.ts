@@ -209,15 +209,18 @@ function bookmarks(db: DatabaseSync) {
  */
 export function settleAgentBookmarks(db: DatabaseSync, sessionId: string, events: OfficeEvent[]) {
   const split = new Set(events.filter((e) => e.kind === 'agent').map((e) => recordId(e.id)));
-  if (!split.size) return false;
-  const byId = new Map(events.filter((e) => split.has(recordId(e.id))).map((e) => [e.id, e]));
+  const rows = db.prepare('SELECT id,data FROM bookmarks WHERE session_id=?').all(sessionId);
+  if (!rows.length) return false;
+  const byId = new Map(events.map((e) => [e.id, e]));
   let changed = false;
-  for (const r of db.prepare('SELECT id,data FROM bookmarks WHERE session_id=?').all(sessionId)) {
+  for (const r of rows) {
     const b = JSON.parse(String(r.data)) as Bookmark;
     const next = relabel(b, (l) => {
       const e = byId.get(l.eventId);
       // The source has the last word, also over what the upgrade read from a cut copy.
-      if (!e || !['user', 'agent'].includes(l.kind)) return {};
+      if (!e || !['user', 'agent'].includes(l.kind) || !['user', 'agent'].includes(e.kind))
+        return {};
+      if (e.kind === l.kind && !split.has(recordId(e.id))) return {};
       if (e.kind === l.kind && (e.kind === 'agent' || e.text.startsWith(l.text))) return {};
       return {
         kind: e.kind,
@@ -239,4 +242,18 @@ export function settleAgentBookmarks(db: DatabaseSync, sessionId: string, events
 export function noticeSetAside(db: DatabaseSync, id: string): OfficeNotice | undefined {
   const row = db.prepare("SELECT row FROM agent_originals WHERE source='notices' AND id=?").get(id);
   return row && (JSON.parse(JSON.parse(String(row.row)).data) as OfficeNotice);
+}
+/** The events of a session whose request notices the upgrade changed or took, not settled yet. */
+export function noticesSetAside(db: DatabaseSync, sessionId: string): Set<string> {
+  const key = `${sessionId}::`;
+  const rows = db
+    .prepare("SELECT id FROM agent_originals WHERE source='notices' AND id>=? AND id<?")
+    .all(key, `${sessionId}:;`);
+  return new Set(rows.map((r) => String(r.id).slice(key.length)));
+}
+/** Settled by the record itself: kept as a copy, but never given back again. */
+export function noticeSettled(db: DatabaseSync, id: string) {
+  db.prepare(
+    "UPDATE OR REPLACE agent_originals SET source='notices:settled' WHERE source='notices' AND id=?",
+  ).run(id);
 }
