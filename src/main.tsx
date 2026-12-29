@@ -21,6 +21,7 @@ import { bootGlass } from './lib/useGlass';
 import { bootAccent } from './lib/useAccent';
 import { bootTermTheme } from './lib/termTheme';
 import { bootPatCursor } from './lib/patCursor';
+import { followKeptReplies } from './lib/keptReplies';
 import './styles/tokens.css';
 import './styles/shell.css';
 import './styles/office.css';
@@ -89,6 +90,9 @@ const quickSwitch = location.hash === '#switch';
 // Only the opt-in sample dock may open a desktop surface on the public site.
 const hosted = import.meta.env.VITE_PUBLIC_OFFICE_DEMO === '1';
 const sampleDock = dock && new URLSearchParams(location.search).has('demo');
+// The windows with a colleague's chat box: the big office (always there, hidden or not), a card.
+if (card || !location.hash.match(/^#(mini|settings|shell|reader|term|terms|switch)/))
+  followKeptReplies();
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <Boundary>
     {hosted && sampleDock ? (

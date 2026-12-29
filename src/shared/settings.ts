@@ -29,6 +29,8 @@ export const SETTINGS_NEEDS = [
   'app',
   /** A real office. */
   'live',
+  /** Where a notification can take a reply (macOS). */
+  'notifyReply',
   'send',
   'answers',
   /** The built-in terminal (macOS and Linux). */
@@ -139,6 +141,7 @@ export const SETTING_ITEMS = {
 
   'notify-finals': { page: 'notifications', needs: 'app' },
   'notify-calls': { page: 'notifications', needs: 'app' },
+  'notify-reply': { page: 'notifications', needs: 'notifyReply' },
   'notify-sound': { page: 'notifications', needs: 'app' },
   'read-on-open': { page: 'notifications' },
   'read-dwell': { page: 'notifications', parent: 'read-on-open' },

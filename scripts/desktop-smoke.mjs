@@ -381,7 +381,7 @@ try {
   );
   for (let i = 0; i < 100 && !(await notified()); i++) await page.waitForTimeout(200);
   const [shown] = await app.evaluate(() =>
-    globalThis.__agentOfficeNotifications.map(({ click, ...n }) => n),
+    globalThis.__agentOfficeNotifications.map(({ click, reply, ...n }) => n),
   );
   assert.ok(shown, 'a new final reply raises a notification');
   assert.equal(shown.kind, 'final');
@@ -392,6 +392,21 @@ try {
   await page.waitForFunction(
     () => localStorage.getItem('office:last-session') === 'claude:claude-test',
   );
+  // Replying from one (#575): no terminal runs this colleague, so there is no reply field, and
+  // a reply typed all the same is refused as the card's send is, said, and kept in its box.
+  assert.equal(shown.hasReply, false);
+  await app.evaluate(() => globalThis.__agentOfficeNotifyReply('claude:claude-test', '답장 확인'));
+  const outcome = await app.evaluate(() => {
+    const { click, reply, ...n } = globalThis.__agentOfficeNotifications.at(-1);
+    return n;
+  });
+  assert.equal(outcome.kind, 'error');
+  assert.equal(outcome.hasReply, false);
+  assert.equal(outcome.sessionId, 'claude:claude-test');
+  assert.match(outcome.body, /답장을 보내지 않았어요/);
+  const replyDraft = 'office:reply-draft:v1:live:claude:claude-test';
+  await page.waitForFunction((k) => localStorage.getItem(k) === '답장 확인', replyDraft);
+  await page.evaluate((k) => localStorage.removeItem(k), replyDraft);
   await page.evaluate(() =>
     window.office.preferences({ notifications: { finals: false, calls: true, sound: false } }),
   );

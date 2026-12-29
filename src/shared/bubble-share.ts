@@ -104,9 +104,12 @@ export function handedText(fromLine: string, body: string): string {
  * place, never sent. Null when the two together would not fit the chat box.
  */
 export function addToDraft(draft: string, handed: string, max = REPLY_MAX): string | null {
-  const text = draft.trim() ? `${draft.trimEnd()}\n\n${handed}` : handed;
+  const text = draft.trim() ? draftHead(draft) + handed : handed;
   return text.length > max ? null : text;
 }
+
+/** How a draft begins once something was put after it. */
+export const draftHead = (draft: string) => `${draft.trimEnd()}\n\n`;
 
 /**
  * Whether a colleague's card has the chat box a hand-over fills (Inspector's `locatable`): a

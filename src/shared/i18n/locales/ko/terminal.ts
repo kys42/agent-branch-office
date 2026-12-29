@@ -11,6 +11,10 @@ export const terminal: Messages['terminal'] = {
   queueLine: (host) => `${host} · 세션 대기열`,
   asleepLine: (host) => `${host} · 잠듦`,
   waking: '깨우는 중… 준비되면 보내요',
+  keptReply: {
+    maybe: '알림에서 쓴 답장이 갔는지 확인하지 못했어요. 다시 보내기 전에 대화를 확인해 주세요.',
+    not: '알림에서 쓴 답장을 보내지 못해서 여기에 두었어요.',
+  },
   placeholder: {
     desktop: 'Codex Desktop의 이 대화로 보내요',
     queues: 'Codex 세션에 바로 전달돼요 · 작업 중이면 끝난 뒤 처리돼요',

@@ -9,18 +9,26 @@ export function NotificationsPage() {
   const { t } = useI18n();
   const g = t.settingsMenu.sections;
   const s = t.settings;
-  const { prefs, env, onPrefs } = useSettings();
+  const { prefs, env, onPrefs, terminalSend } = useSettings();
   const want = notifyPreferences(prefs);
   const read = cardReadSettings(prefs);
   const dwell = read.dwellMs / 1000;
+  // A reply goes to a terminal: both must be on for a reply field to show.
+  const needs = [!want.finals, terminalSend === false] as const;
+  const replyHint = needs.includes(true) && (
+    <>
+      {t.settingsMenu.items['notify-reply'].hint} {s.notifications.replyNeeds(...needs)}
+    </>
+  );
   return (
     <>
       {env.app && (
         <Group title={g.notify} anchor="notifications" note={s.notifications.historyNote}>
-          {(['finals', 'calls', 'sound'] as const).map((key) => (
+          {(['finals', 'calls', 'reply', 'sound'] as const).map((key) => (
             <SwitchRow
               key={key}
               id={`notify-${key}`}
+              hint={(key === 'reply' && replyHint) || undefined}
               checked={want[key]}
               onChange={() => onPrefs({ notifications: { ...want, [key]: !want[key] } })}
             />

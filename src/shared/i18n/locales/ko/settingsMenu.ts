@@ -378,6 +378,12 @@ export const settingsMenu: Messages['settingsMenu'] = {
       hint: '질문·권한 확인을 기다리거나 오류가 나면 알려요.',
       keywords: '알림 기다림 에러',
     },
+    'notify-reply': {
+      label: '알림에서 답장',
+      hint: '최종 응답 알림에서 바로 답장을 써서 보내요.',
+      more: '지금 글을 받을 수 있는 동료의 최종 응답 알림에 답장 칸이 붙어요. 카드에서 보낸 것과 똑같이 전달되고, 못 보낸 글은 카드 입력칸에 남아요. 질문·권한 확인·오류 알림에는 붙지 않아요.',
+      keywords: '알림 답장 회신',
+    },
     'notify-sound': {
       label: '소리 내기',
       hint: '알림이 올 때 시스템 알림 소리를 내요.',

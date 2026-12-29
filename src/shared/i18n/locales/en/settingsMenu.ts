@@ -296,6 +296,12 @@ const items: Record<SettingId, SettingText> = {
     hint: 'Notifies you when a teammate waits for your answer or hits an error.',
     keywords: 'notification waiting failure',
   },
+  'notify-reply': {
+    label: 'Reply from notifications',
+    hint: 'Write and send a reply right in a final reply notification.',
+    more: "A reply field shows when the teammate can take a message right now. It goes out just as it would from the card, and what couldn't be sent stays in the card's message box. Questions, permissions and errors never get one.",
+    keywords: 'notification answer respond',
+  },
   'notify-sound': {
     label: 'Play a sound',
     hint: 'Notifications come with the system sound.',

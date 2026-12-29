@@ -28,6 +28,7 @@ export const OLD_CONTROLS: OldControl[] = [
   { was: '일반 › 읽음 처리 › 빠른 전환 키 기본값', id: 'quick-switch-keys', find: 'text=기본값' },
   { was: '일반 › 알림 › 최종 응답', id: 'notify-finals', find: SWITCH },
   { was: '일반 › 알림 › 호출과 오류', id: 'notify-calls', find: SWITCH },
+  { was: '일반 › 알림 › 알림에서 답장', id: 'notify-reply', find: SWITCH },
   { was: '일반 › 알림 › 소리 내기', id: 'notify-sound', find: SWITCH },
   { was: '일반 › 업데이트 › 시작할 때 확인', id: 'update-startup', find: SWITCH },
   { was: '일반 › 업데이트 › 미리보기 채널', id: 'update-preview', find: SWITCH },

@@ -7,6 +7,12 @@ import { goPage, openSettings, pane, setting, settingsOffice, unfold } from './s
 // #578: nothing the settings could do before the home went missing. Every old control is looked
 // for on its new page, by clicking there from the home, with every feature on.
 
+// Every setting is offered on a Mac, whatever computer runs this.
+test.use({
+  userAgent:
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140 Safari/537.36',
+});
+
 const ON = {
   builtinTerminal: true,
   sessionBrief: { enabled: true, noticeSeen: true, engine: 'claude' as const },

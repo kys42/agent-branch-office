@@ -14,8 +14,15 @@ import { m } from './i18n';
  * By default only calls (and errors) notify, silently: a call means someone is stuck waiting on
  * the person, while finals arrive all day and would quickly become noise.
  */
-export const DEFAULT_NOTIFY: NotifyPreferences = { finals: false, calls: true, sound: false };
-export const notifyPreferences = (p?: Pick<Preferences, 'notifications'> | null) => ({
+export const DEFAULT_NOTIFY: Required<NotifyPreferences> = {
+  finals: false,
+  calls: true,
+  sound: false,
+  reply: true,
+};
+export const notifyPreferences = (
+  p?: Pick<Preferences, 'notifications'> | null,
+): Required<NotifyPreferences> => ({
   ...DEFAULT_NOTIFY,
   ...p?.notifications,
 });

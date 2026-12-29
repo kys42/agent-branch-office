@@ -1,6 +1,6 @@
 import type { SettingsEnv } from '../shared/settings';
 import { api, isDesktop } from './api';
-import { isWindows } from './platform';
+import { isMac, isWindows } from './platform';
 
 /** What this window can set up: which bridges the app gives it, on this computer. */
 export const settingsEnv = (has: {
@@ -10,6 +10,8 @@ export const settingsEnv = (has: {
 }): SettingsEnv => ({
   desktop: isDesktop,
   app: isDesktop && !has.demo,
+  // As notifyReplySupported says in the app.
+  notifyReply: isDesktop && !has.demo && isMac,
   live: !has.demo,
   send: has.send,
   answers: has.answers,

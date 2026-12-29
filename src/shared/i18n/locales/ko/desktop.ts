@@ -30,6 +30,22 @@ export const desktop: Messages['desktop'] = {
         : finals
           ? `새 소식 ${n}개 · 최종 응답 ${finals}개`
           : `확인이 필요한 소식 ${n}개`,
+    replyPlaceholder: '이어서 할 말을 적어 주세요',
+    replyNotSent: '답장을 보내지 않았어요.',
+    replyMaybeSent: '답장이 갔는지 확인하지 못했어요.',
+    replyKept: {
+      card: '쓴 글은 카드 입력칸에 있어요.',
+      hidden: '쓴 글은 화면 내용 숨기기를 끄면 카드 입력칸에 들어가요.',
+      gone: '쓴 글은 이 동료가 사무실에 다시 보일 때까지 보관했다가(최대 30일) 카드 입력칸에 넣을게요.',
+    },
+    replyStop: {
+      locked: '화면이 잠겨 있었어요.',
+      off: '설정에서 ‘알림에서 답장’이 꺼져 있어요.',
+      privacy: '화면 내용을 숨기는 동안에는 알림에서 답장하지 않아요.',
+      gone: '이 대화가 지금 사무실에 없어요.',
+      closed: '앱이 꺼지는 중이거나 꺼져 있을 때 쓴 답장이에요.',
+      interrupted: '보내는 중에 앱이 꺼졌어요. 다시 보내기 전에 대화를 확인해 주세요.',
+    },
   },
   untrustedWindow: '허용되지 않은 창입니다.',
   unsupportedLink: '지원하지 않는 결과 링크입니다.',

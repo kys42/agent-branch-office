@@ -191,6 +191,14 @@ export const settings = {
   },
   /** Desktop only (#229). */
   notifications: {
+    /** What is off that a reply field needs: at least one of them. */
+    replyNeeds: (finals: boolean, send: boolean) =>
+      `No reply field shows right now: ${[
+        finals && '‘Final replies’ notifications',
+        send && '‘Send to terminal’',
+      ]
+        .filter(Boolean)
+        .join(' and ')} ${finals ? 'are' : 'is'} off.`,
     historyNote:
       'Excerpts from notifications shown before you turned on hidden screen content may remain in the system notification history.',
   },

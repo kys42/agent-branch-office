@@ -182,6 +182,9 @@ export const settings: Messages['settings'] = {
       '이 빌드에서는 업데이트를 확인할 수 없어요(개발용 빌드이거나 이 컴퓨터용 설치 파일이 게시되지 않아요).',
   },
   notifications: {
+    /** What is off that a reply field needs: at least one of them. */
+    replyNeeds: (finals, send) =>
+      `지금은 ${[finals && '‘최종 응답’ 알림', send && '‘터미널로 보내기’'].filter(Boolean).join('과 ')}${send ? '가' : '이'} 꺼져 있어서 답장 칸이 보이지 않아요.`,
     historyNote:
       '화면 내용 숨기기를 켜기 전에 온 알림의 내용은 OS 알림 기록에 남아 있을 수 있어요.',
   },
