@@ -93,6 +93,8 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
                 peer.color,
               ])}
               className="connector-card"
+              // Until it is saved: the form starts over (its key) with what was saved.
+              onInput={(e) => (e.currentTarget.dataset.unsaved = '')}
               onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);

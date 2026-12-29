@@ -35,6 +35,7 @@ export const app: Messages['app'] = {
     shown: '다시 보이게 했어요',
     unpinned: '고정을 풀었어요',
     pinned: '고정했어요 · 오래 지나도 사무실에 남아요',
+    askedLater: '열려 있는 창이나 쓰던 내용을 마무리하면 그 동료를 열어요',
     dismiss: '알림 닫기',
   },
   header: {

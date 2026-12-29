@@ -18,6 +18,8 @@ export const TRIAGE_ORDER: TriageGroup[] = [
 export const TRIAGE_LABELS: Record<TriageGroup, string> = liveLabels((t) => t.shared.triage.group);
 
 export const memberIds = (s: Session) => s.resident?.sessionIds ?? [s.id];
+/** The colleague itself, whichever of its runs speaks for it now. */
+export const colleagueKey = (s: Session) => s.resident?.key ?? s.id;
 
 /** Unread notices that count toward the inbox badge for this colleague (all member runs). */
 export function unreadInbox(s: Session, notices: OfficeNotice[]) {

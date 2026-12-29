@@ -25,6 +25,7 @@ import { api, isDesktop } from '../lib/api';
 import { answerPrompt, usePrompt } from '../lib/usePrompt';
 import { cardAnswers } from '../lib/terminalTargetText';
 import { BubbleMarkdown } from './BubbleMarkdown';
+import { unsaved } from '../lib/unfinished';
 
 /** A choice as picked on the card; the call it answers is the one the screen showed. */
 type Picked = AnswerChoice extends infer C
@@ -272,7 +273,7 @@ function Questions({
   return (
     <>
       {qs.map((q, qi) => (
-        <section className="request-question" key={qi}>
+        <section className="request-question" key={qi} {...unsaved(!!answers[qi])}>
           <div className="request-head">
             <MessageCircleQuestion size={13} />
             {q.header && <span className="request-chip">{q.header}</span>}

@@ -64,6 +64,8 @@ export class QuickSwitchWindow {
       preload: string;
       secure: (window: BrowserWindow) => void;
       watch: (window: BrowserWindow) => void;
+      /** Sends the window the latest office, though it is hidden still. */
+      handOffice: (window: BrowserWindow) => void;
       /**
        * The person chose a session: open it as the dock would, telling `ask.handoff` once its card
        * is the key window (at once when nothing is left to wait for).
@@ -214,6 +216,9 @@ export class QuickSwitchWindow {
         else this.activateOnceRead(w);
       }
     }
+    // The office first: the page keeps the row it highlights as it opens, so that has to be the
+    // latest session now, not when the window was last on screen.
+    this.options.handOffice(w);
     w.webContents.send('office:quick-switch', this.context());
     // A panel: `show()` and `focus()` make it key without activating the app (Electron skips
     // `activateIgnoringOtherApps` for panels), so neither moves the screen before the anchor.

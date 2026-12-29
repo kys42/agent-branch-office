@@ -114,6 +114,7 @@ import { openRequest } from '../shared/requests';
 import { useSendTargets } from '../lib/useSendTargets';
 import { useI18n } from '../lib/i18n';
 import { useReadOnOpen } from '../lib/useReadOnOpen';
+import { unsaved } from '../lib/unfinished';
 import type { ReceiptHandler } from '../lib/useOffice';
 export function Inspector({
   session,
@@ -1281,6 +1282,13 @@ export function Inspector({
         aria-label={t.inspector.label}
         ref={panelRef}
         tabIndex={-1}
+        // Another colleague in this card starts over: what is typed here would be gone.
+        {...unsaved(
+          (notesDirty && notes !== session.notes) ||
+            (editing && alias !== session.alias) ||
+            retitling ||
+            zoneOpen,
+        )}
       >
         <div
           ref={headRef}

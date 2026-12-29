@@ -78,6 +78,7 @@ export function OfficeWorkspace({
   zoneRequest,
   onZoneHandled,
   onZoneChange,
+  onSortChange,
   projectRequest,
   onProjectHandled,
   model,
@@ -111,6 +112,8 @@ export function OfficeWorkspace({
   onZoneHandled?: () => void;
   /** The sidebar and window title mirror the zone shown here. */
   onZoneChange?: (zone: OfficeZone) => void;
+  /** The list's sort: J/K and the next to-do shortcut walk by it. */
+  onSortChange?: (sort: 'recent' | 'frequent') => void;
   /** A sidebar project scopes the roster to that exact project zone (not a text search). */
   projectRequest?: { key: string; name: string; at: number } | null;
   onProjectHandled?: () => void;
@@ -228,6 +231,9 @@ export function OfficeWorkspace({
   useEffect(() => {
     onZoneChange?.(zone);
   }, [zone]);
+  useEffect(() => {
+    onSortChange?.(sort);
+  }, [sort]);
   const [project, setProject] = useState<{ key: string; name: string } | null>(null);
   useEffect(() => {
     if (!projectRequest) return;

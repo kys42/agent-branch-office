@@ -186,3 +186,28 @@ test('The big office tells which office and sort its J/K goes by', async ({ page
   await page.reload();
   await expect.poll(last).toEqual({ room: 'all', sort: 'frequent' });
 });
+
+test('A new sort of the list is told at once, with nothing else happening in the office', async ({
+  page,
+}) => {
+  const snapshot = demoSnapshot();
+  await page.addInitScript((s) => {
+    const w = window as any;
+    w.walks = [];
+    w.office = {
+      snapshot: async () => structuredClone(s),
+      detail: async () => null,
+      artifacts: async () => [],
+      terminals: async () => ({}),
+      subscribe: () => () => {},
+      visit: async () => structuredClone(s),
+      walk: (view: unknown) => w.walks.push(view),
+    };
+  }, snapshot);
+  await page.goto('/');
+  const last = () => page.evaluate(() => (window as any).walks.at(-1));
+  await expect.poll(last).toEqual({ room: 'local', sort: 'recent' });
+  await page.getByLabel('동료 정렬').selectOption('frequent');
+  // Well before the office's own 15 s tick would draw the page again.
+  await expect.poll(last, { timeout: 2000 }).toEqual({ room: 'local', sort: 'frequent' });
+});

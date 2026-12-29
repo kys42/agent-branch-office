@@ -15,7 +15,7 @@ import {
 } from '../shared/palette';
 import { recordLine, searchWords } from '../shared/search-match';
 import { paletteCommandMatches, paletteListsCommands } from '../shared/palette-commands';
-import { triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
+import { colleagueKey, triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
 import { ago } from '../lib/format';
 import { Highlight, SearchReveal } from './Highlight';
 import { Sprite } from './Sprite';
@@ -36,9 +36,10 @@ type Item =
   | { kind: 'action'; action: PaletteAction }
   | { kind: 'deep'; query: string };
 
+/** What a row stands for: a colleague stays the same one when another of its runs speaks for it. */
 const itemKey = (item: Item) =>
   item.kind === 'session'
-    ? `s:${item.session.id}`
+    ? `s:${colleagueKey(item.session)}`
     : item.kind === 'hit'
       ? `h:${item.hit.session.id}:${item.hit.eventId}`
       : item.kind === 'deep'
@@ -93,7 +94,8 @@ export function CommandPalette({
   const switching = variant === 'switch';
   const { t } = useI18n();
   const [query, setQuery] = useState('');
-  // The row the person moved to, kept while the list changes under it; null: the first choice.
+  // The highlighted row, kept while the list changes under it: the first choice as the list first
+  // shows, then the one the person moved to. Null: not chosen yet (just opened, a new search).
   const [picked, setPicked] = useState<string | null>(null);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -209,6 +211,12 @@ export function CommandPalette({
   const active = at >= 0 ? at : start;
   const pick = (i: number) => flat[i] && setPicked(itemKey(flat[i]));
   useEffect(() => setPicked(null), [q, hits.length]);
+  // Enter opens the row that was highlighted, never one that slipped under it since (a session
+  // that just called is the newest). Gone from the list, the first choice is made anew.
+  const shown = flat[active] ? itemKey(flat[active]) : null;
+  useEffect(() => {
+    if (shown !== null && shown !== picked) setPicked(shown);
+  }, [shown, picked]);
   useEffect(() => {
     list.current
       ?.querySelector<HTMLElement>(`[data-index="${active}"]`)
@@ -241,6 +249,7 @@ export function CommandPalette({
         className={`palette ${switching ? 'palette-switch' : ''}`}
         role="dialog"
         aria-modal="true"
+        data-passing=""
         aria-label={switching ? t.palette.quickSwitch.dialog : t.palette.dialog}
         onKeyDown={(e) => {
           // Handing over to the chosen card: only Esc still counts.

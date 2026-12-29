@@ -302,6 +302,95 @@ test('Quick switch keeps the row the person moved to when a call comes in above 
   await expect.poll(() => calls(page)).toEqual([['select', second.id]]);
 });
 
+test('Enter opens the row highlighted at opening, not a session that called since', async ({
+  page,
+}) => {
+  const s = fixture();
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const [first, , third] = byActivity(s);
+  const selected = dialog.getByRole('option', { selected: true });
+  await expect(selected).toContainText(sessionName(first));
+  // It calls, and with that is the one last active: the first choice of a list opened now.
+  await page.evaluate((id) => {
+    const w = window as any;
+    const x = w.fixture.sessions.find((x: any) => x.id === id);
+    Object.assign(x, { status: 'call', updatedAt: Date.now() + 1000 });
+    w.publish();
+  }, third.id);
+  await expect(dialog.getByRole('group', { name: '응답 필요' }).getByRole('option')).toContainText(
+    sessionName(third),
+  );
+  await expect(selected).toContainText(sessionName(first));
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page)).toEqual([['select', first.id]]);
+});
+
+test('Opened again, the quick switch starts on the session last active by then', async ({
+  page,
+}) => {
+  const s = fixture();
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const [first, second] = byActivity(s);
+  const selected = dialog.getByRole('option', { selected: true });
+  await expect(selected).toContainText(sessionName(first));
+  // As main does for the window it kept hidden: the office first, then the open.
+  await page.evaluate((id) => {
+    const w = window as any;
+    w.fixture.sessions.find((x: any) => x.id === id).updatedAt = Date.now() + 1000;
+    w.publish();
+    w.reopen({ mode: 'row', tiny: false, termManager: false });
+  }, second.id);
+  await expect(selected).toContainText(sessionName(second));
+});
+
+test('A match highlighted in a search stays so while the office changes', async ({ page }) => {
+  const s = fixture();
+  const [a, b] = byActivity(s);
+  a.alias = '찾기 하나';
+  b.alias = '찾기 둘';
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  await dialog.getByRole('combobox').fill('찾기');
+  const selected = dialog.getByRole('option', { selected: true });
+  await expect(selected).toContainText('찾기 하나');
+  await page.evaluate((id) => {
+    const w = window as any;
+    w.fixture.sessions.find((x: any) => x.id === id).updatedAt = Date.now() + 1000;
+    w.publish();
+  }, b.id);
+  await expect(dialog.getByRole('option').first()).toContainText('찾기 둘');
+  await expect(selected).toContainText('찾기 하나');
+});
+
+test('The highlighted colleague stays so when another of its runs speaks for it', async ({
+  page,
+}) => {
+  const s = fixture();
+  const [first, second] = byActivity(s);
+  // A persona: its runs are one colleague, shown for the latest of them.
+  second.actor = { id: 'openclaw:persona', name: '페르소나', source: 'fixture' };
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const selected = dialog.getByRole('option', { selected: true });
+  await expect(selected).toContainText(sessionName(first));
+  await page.keyboard.press('ArrowDown');
+  await expect(selected).toContainText('페르소나');
+  await page.evaluate((id) => {
+    const w = window as any;
+    const run = w.fixture.sessions.find((x: any) => x.id === id);
+    const at = Date.now() + 1000;
+    w.fixture.sessions.push({ ...run, id: 'run-new', nativeId: 'run-new', updatedAt: at });
+    w.publish();
+  }, second.id);
+  // The latest now, so first in the list.
+  await expect(dialog.getByRole('option').first()).toContainText('페르소나');
+  await expect(selected).toContainText('페르소나');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page)).toEqual([['select', 'run-new']]);
+});
+
 test("The waiting group goes by the big office's J/K: another computer's only while shown there", async ({
   page,
 }) => {

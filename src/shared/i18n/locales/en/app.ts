@@ -33,6 +33,7 @@ export const app = {
     shown: 'Back in view',
     unpinned: 'Unpinned',
     pinned: "Pinned · they'll stay in the office no matter how long it's been",
+    askedLater: 'Finish what is open here and that teammate opens',
     dismiss: 'Dismiss notification',
   },
   header: {

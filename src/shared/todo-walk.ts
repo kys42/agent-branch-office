@@ -1,7 +1,7 @@
 import type { OfficeNotice, Session } from './types';
 import type { OfficeModel } from './office-model';
 import { ALL_ROOMS, LOCAL_ROOM, sessionRoom } from './rooms';
-import { memberIds, triage, type TriageGroup } from './triage';
+import { colleagueKey, memberIds, triage, type TriageGroup } from './triage';
 
 /**
  * Walking from one colleague to the next by what needs the person: the big office's J/K, and the
@@ -21,13 +21,15 @@ export interface WalkView {
 }
 export const DEFAULT_WALK: WalkView = { room: LOCAL_ROOM, sort: 'recent' };
 
+export const readSort = (value: unknown): WalkView['sort'] =>
+  value === 'frequent' ? 'frequent' : 'recent';
 /** A walk view as the page sent it, checked. */
 export function readWalkView(value: unknown): WalkView {
   const v = value as Partial<WalkView> | null;
   return {
     room:
       typeof v?.room === 'string' && v.room && v.room.length <= 400 ? v.room : DEFAULT_WALK.room,
-    sort: v?.sort === 'frequent' ? 'frequent' : 'recent',
+    sort: readSort(v?.sort),
   };
 }
 
@@ -40,7 +42,7 @@ export interface WalkEntry {
 export function walkQueue(
   sessions: readonly Session[],
   notices: OfficeNotice[],
-  sort: unknown,
+  sort: WalkView['sort'],
   now = Date.now(),
 ): WalkEntry[] {
   const ordered = [...sessions].sort(
@@ -88,9 +90,6 @@ export interface TodoBurst {
 }
 export const NO_BURST: TodoBurst = { order: [], last: null, at: 0 };
 
-/** The colleague itself, whichever of its runs speaks for it now. */
-const walkKey = (s: Session) => s.resident?.key ?? s.id;
-
 /**
  * Whom the shortcut opens now, and the burst to go on from. The first press takes the first in
  * line; the next ones go on from there, round at the end, over those still waiting. The one just
@@ -105,14 +104,14 @@ export function nextTodo(
   here: string | null = null,
 ): { next: Session | null; burst: TodoBurst } {
   const held = now - burst.at < WALK_BURST_MS ? burst : NO_BURST;
-  const byKey = new Map(waiting.map((s) => [walkKey(s), s]));
+  const byKey = new Map(waiting.map((s) => [colleagueKey(s), s]));
   // The one just opened keeps its place while it is no longer waiting: the walk goes on from it.
   const mark = held.last !== null && !byKey.has(held.last) ? [held.last] : [];
   const order = burstOrder(held.order, [...byKey.keys(), ...mark]);
   const from = held.last === null ? 0 : order.indexOf(held.last) + 1;
   const round = [...order.slice(from), ...order.slice(0, from)].filter((key) => byKey.has(key));
   const at = here === null ? undefined : waiting.find((s) => memberIds(s).includes(here));
-  const mine = at && walkKey(at);
+  const mine = at && colleagueKey(at);
   const key =
     round.find((k) => k !== held.last && k !== mine) ?? round.find((k) => k !== mine) ?? round[0];
   if (key === undefined) return { next: null, burst: NO_BURST };

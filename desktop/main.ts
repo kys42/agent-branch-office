@@ -154,6 +154,7 @@ import {
 import { dropAppMenu, windowStyle } from './window-style.js';
 import { QuickSwitchWindow } from './quick-switch.js';
 import { GlobalShortcut, syncShortcuts, type ShortcutKeys } from './global-shortcut.js';
+import { ShortcutRecording } from './shortcut-recording.js';
 import {
   nextTodoSetting,
   nextTodoWanted,
@@ -364,6 +365,7 @@ else {
       preload: path.join(__dirname, 'preload.cjs'),
       secure,
       watch,
+      handOffice: (w) => delivery.hand(viewer(w)),
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
       choose: (id, ask) => {
         if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), ask);
@@ -969,8 +971,6 @@ function showSettings(section: SettingsSection | null = null) {
   });
   window.on('closed', () => {
     if (settingsWindow === window) settingsWindow = null;
-    // Closed while recording a shortcut, its page never says it stopped.
-    recordingKeys(false);
   });
   void window.loadFile(index, { hash: section ? `settings=${section}` : 'settings' });
 }
@@ -1076,12 +1076,7 @@ const nextTodoKeys = new GlobalShortcut({
   changed: tellShortcut('office:next-todo-status'),
 });
 /** Settings is recording a shortcut's keys: none is held, so the page sees whatever is pressed. */
-let recordingShortcut = false;
-function recordingKeys(on: boolean) {
-  if (recordingShortcut === on) return;
-  recordingShortcut = on;
-  syncShortcutKeys();
-}
+const recordingKeys = new ShortcutRecording(() => syncShortcutKeys());
 /**
  * Holds the app's global shortcuts: the quick switch's while it is on and the dock shown (#466),
  * the next to-do's whenever it is on (#574), once the settings are known. A quiet run never takes
@@ -1092,7 +1087,7 @@ function syncShortcutKeys(prefs = delivery.latest?.preferences) {
   const quick = quickSwitchSetting(prefs);
   const next = nextTodoSetting(prefs);
   const mac = process.platform === 'darwin';
-  const free = !quiet && !recordingShortcut;
+  const free = !quiet && !recordingKeys.active;
   syncShortcuts([
     {
       shortcut: quickSwitchKeys,
@@ -2740,7 +2735,7 @@ function setupIPC() {
   ipcMain.on('office:recording-shortcut', (e, on: unknown) => {
     if (e.sender !== main?.webContents && e.sender !== settingsWindow?.webContents) return;
     if (e.senderFrame !== e.sender.mainFrame) return;
-    recordingKeys(on === true);
+    recordingKeys.set(e.sender, on === true);
   });
   ipcMain.on('office:walk', (e, view: unknown) => {
     if (!main || e.sender !== main.webContents || e.senderFrame !== e.sender.mainFrame) return;
