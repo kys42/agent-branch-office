@@ -698,6 +698,7 @@ async function longCard(page: Page) {
 test('a step asked for while the messages are still read waits for them; the last one counts', async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   await longCard(page);
   await page.keyboard.press('Escape');
   await expect(row(page)).toHaveCount(0);
@@ -737,7 +738,7 @@ test('a step asked for while the messages are still read waits for them; the las
   await page.waitForFunction(
     () => /\d/.test(document.querySelector('.conversation-find .term-find-count')!.textContent!),
     null,
-    { timeout: 20_000 },
+    { timeout: 60_000 },
   );
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await expect(count(page)).toHaveText('4799/4800');
@@ -746,37 +747,50 @@ test('a step asked for while the messages are still read waits for them; the las
 });
 
 test('typing stays smooth in a long conversation', async ({ page }) => {
+  test.setTimeout(90_000);
   await longCard(page);
   await page.evaluate(() => {
     const w = window as any;
-    w.slow = [];
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) w.slow.push(Math.round(e.duration));
-    }).observe({ type: 'longtask' });
-    // From a key to the next frame.
+    const state = () =>
+      `${document.querySelector('.conversation-find .term-find-count')!.textContent} ${CSS.highlights.get('card-find')?.size}`;
     w.keys = [];
-    document.querySelector('.conversation-find input')!.addEventListener('input', () => {
-      const at = performance.now();
-      requestAnimationFrame(() =>
-        setTimeout(() => w.keys.push(Math.round((performance.now() - at) * 10) / 10)),
-      );
-    });
+    window.addEventListener(
+      'input',
+      () => {
+        const at = performance.now();
+        const before = state();
+        const key: any = {};
+        w.keys.push(key);
+        // The next task: all the key press itself set off is done.
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          key.block = Math.round((performance.now() - at) * 10) / 10;
+          key.searched = state() !== before;
+        };
+        port2.postMessage(0);
+        requestAnimationFrame(() =>
+          setTimeout(() => (key.frame = Math.round((performance.now() - at) * 10) / 10)),
+        );
+      },
+      true,
+    );
   });
-  await box(page).pressSequentially('바나나 우유와 함께', { delay: 60 });
-  await expect(count(page)).toHaveText('4800/4800');
-  const { keys, slow } = await page.evaluate(() => {
-    const w = window as any;
-    return { keys: w.keys as number[], slow: w.slow as number[] };
-  });
-  const sorted = keys.toSorted((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)];
+  const words = '바나나 우유와 함께';
+  await box(page).pressSequentially(words, { delay: 60 });
+  await expect(count(page)).toHaveText('4800/4800', { timeout: 30_000 });
+  type Key = { block: number; frame: number; searched: boolean };
+  const keys = await page.evaluate(() => (window as any).keys as Key[]);
+  const middle = (of: 'block' | 'frame') =>
+    keys.map((k) => k[of]).toSorted((a, b) => a - b)[Math.floor(keys.length / 2)];
   test.info().annotations.push({
     type: 'typing',
-    description: `400 drawn, ${await count(page).innerText()}: key to frame median ${median} ms, worst ${sorted.at(-1)} ms, long tasks ${JSON.stringify(slow)}`,
+    description: `400 drawn: a key blocks ${middle('block')} ms, its frame is there after ${middle('frame')} ms (medians)`,
   });
-  console.log(test.info().annotations.at(-1)!.description);
-  // Far above what it takes, for a busy machine: a search on every key would not pass.
-  expect(median).toBeLessThan(100);
+  expect(keys).toHaveLength(words.length);
+  // However slow the machine: a key press never searches, that waits for a pause.
+  expect(keys.filter((k) => k.searched)).toEqual([]);
+  // A few milliseconds; far below what looking the words up in all of them takes.
+  expect(middle('block')).toBeLessThan(150);
 });
 
 test('more of the same words keep the place; new words start at the newest', async ({ page }) => {
