@@ -145,9 +145,11 @@ test('a question or result left in the lounge still waits; hidden and archived o
     ...['overnight', 'hidden-late', 'archived', 'put-away'].map((id) => asked(id, at)),
   ];
   assert.deepEqual(queue(sessions, notices), ['overnight', 'overnight-result']);
-  // One order for all: those still in the office are the later ones, not a group of their own.
-  assert.deepEqual(queue([...sessions, make('here', { status: 'call' })], notices), [
+  // Whoever is in the office comes first, a result there before a question left in the lounge.
+  const came = [make('came'), make('here', { status: 'call' })];
+  assert.deepEqual(queue([...sessions, ...came], [...notices, result('came')]), [
     'here',
+    'came',
     'overnight',
     'overnight-result',
   ]);
@@ -198,10 +200,11 @@ test('whoever the dock counts as waiting is in line, and nobody else outside the
 
 /**
  * Presses the shortcut over offices given one after another; whom each press opened. `calls`: those
- * waiting for an answer, in front; the others have a new result.
+ * waiting for an answer, in front; the others have a new result. `home`: gone to the lounge.
  */
 function presses(
   steps: { waiting: Session[]; calls?: Session[]; after?: number; here?: string }[],
+  home: Session[] = [],
 ) {
   let burst: TodoBurst = NO_BURST;
   let at = now;
@@ -210,7 +213,7 @@ function presses(
     const line = [
       ...calls.map((session) => ({ group: 'attention' as const, session })),
       ...waiting.map((session) => ({ group: 'results' as const, session })),
-    ];
+    ].map((w) => ({ ...w, lounge: home.includes(w.session) }));
     const r = nextTodo(burst, line, at, here ?? null);
     burst = r.burst;
     return r.next?.id ?? null;
@@ -297,6 +300,55 @@ test('a call that comes in goes before the results left, and nobody visited come
       { waiting: [a, b], calls: [x, d, c] },
     ]),
     ['a', 'c', 'x', 'd', 'b'],
+  );
+});
+
+test('one read earlier in the round who asks something now waits for the rest of it', () => {
+  // Four results, three of them read in turn; then the first asks something.
+  assert.deepEqual(
+    presses([
+      { waiting: [a, b, c, d] },
+      { waiting: [b, c, d] },
+      { waiting: [c, d] },
+      { waiting: [d], calls: [a] },
+      { waiting: [], calls: [a] },
+    ]),
+    ['a', 'b', 'c', 'd', 'a'],
+  );
+  // The round over, it counts as any other again; after a while, whoever was visited does.
+  assert.deepEqual(
+    presses([
+      { waiting: [a, b] },
+      { waiting: [b] },
+      { waiting: [b], calls: [a] },
+      { waiting: [b, c], calls: [a] },
+      { waiting: [c] },
+    ]),
+    ['a', 'b', 'a', 'b', 'c'],
+  );
+  assert.deepEqual(
+    presses([
+      { waiting: [a, b, c] },
+      { waiting: [b, c] },
+      { waiting: [c], calls: [a], after: WALK_BURST_MS },
+    ]),
+    ['a', 'b', 'a'],
+  );
+});
+
+test('what comes in at the office goes before the lounge, its questions too', () => {
+  // `a` and `b` asked days ago; a result, then a question, come in at the office.
+  assert.deepEqual(
+    presses(
+      [
+        { waiting: [], calls: [a, b] },
+        { waiting: [c], calls: [a, b] },
+        { waiting: [], calls: [d, a, b] },
+        { waiting: [], calls: [a, b] },
+      ],
+      [a, b],
+    ),
+    ['a', 'c', 'd', 'b'],
   );
 });
 

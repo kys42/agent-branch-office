@@ -50,62 +50,71 @@ export function burstOrder(held: readonly string[], live: readonly string[]) {
   return [...held.filter((id) => now.has(id)), ...live.filter((id) => !before.has(id))];
 }
 
+/** One in the next to-do's line. `lounge`: gone home since, the question or result still unread. */
+export interface TodoEntry extends WalkEntry {
+  lounge: boolean;
+}
+/** The line's order: the office before the lounge, in each 응답 필요 before 새 결과. */
+const step = ({ lounge, group }: TodoEntry) => (lounge ? 2 : 0) + (group === 'attention' ? 0 : 1);
+
 /**
- * Who waits for the person now (`waitsForPerson`), 응답 필요 before 새 결과, each in J/K's order:
+ * Who waits for the person now (`waitsForPerson`) in the line's order, those of one step in J/K's:
  * everyone the dock counts so (helpers too, every computer's), whichever office the big office was
- * left on, and those gone home to the lounge with a question or result still unread. A helper's
- * question is in line itself, not its colleague for it.
+ * left on, then those in the lounge — a days-old question there never holds up what came just now.
+ * A helper's question is in line itself, not its colleague for it.
  */
-export function todoQueue(model: OfficeModel, sort: WalkSort = 'recent'): WalkEntry[] {
+export function todoQueue(model: OfficeModel, sort: WalkSort = 'recent'): TodoEntry[] {
   const waiting = model.residents.filter((s) => {
     const v = model.view(s.id);
     return !!v && waitsForPerson(v);
   });
-  return walkQueue(waiting, model.notices, sort, model.now).filter(({ group }) =>
-    isTodoGroup(group),
-  );
+  return walkQueue(waiting, model.notices, sort, model.now)
+    .filter(({ group }) => isTodoGroup(group))
+    .map((w) => ({ ...w, lounge: model.view(w.session.id)!.zone === 'waiting' }))
+    .sort((a, b) => step(a) - step(b));
 }
 
-/** A burst of the shortcut: its order, the colleague opened last, and when. */
+/** A burst of the shortcut: its order, whom it opened in this round (the last one last), when. */
 export interface TodoBurst {
   order: string[];
-  last: string | null;
+  visited: string[];
   at: number;
 }
-export const NO_BURST: TodoBurst = { order: [], last: null, at: 0 };
+export const NO_BURST: TodoBurst = { order: [], visited: [], at: 0 };
 
 /**
  * Whom the shortcut opens now, and the burst to go on from. The first press takes the first in
- * line; the next ones go on from there, round at the end, over those still waiting. The one just
- * opened (read by now, or still waiting for its answer) comes again only when nobody else is
- * left. Among those not visited yet a call goes before the results, one that came in since too.
+ * line, the next ones those not visited yet: one that came in since goes by its `step` too.
+ * Whoever was opened stays visited for the round, though read by now and asking something new:
+ * only when nobody else is left does a new round begin, never straight back to the last one.
  * `here`: the session whose card has the keys already — going there would look like nothing
  * happened, so it too waits for the others. Null: nobody needs the person.
  */
 export function nextTodo(
   burst: TodoBurst,
-  waiting: readonly WalkEntry[],
+  waiting: readonly TodoEntry[],
   now = Date.now(),
   here: string | null = null,
 ): { next: Session | null; burst: TodoBurst } {
   const held = now - burst.at < WALK_BURST_MS ? burst : NO_BURST;
   const byKey = new Map(waiting.map((w) => [colleagueKey(w.session), w]));
-  // The one just opened keeps its place while it is no longer waiting: the walk goes on from it.
-  const mark = held.last !== null && !byKey.has(held.last) ? [held.last] : [];
-  const line = burstOrder(held.order, [...byKey.keys(), ...mark]);
-  const from = held.last === null ? 0 : line.indexOf(held.last) + 1;
-  const ahead = line.slice(from);
-  const calls = (key: string) => byKey.get(key)?.group === 'attention';
-  const order = [
-    ...line.slice(0, from),
-    ...ahead.filter(calls),
-    ...ahead.filter((key) => !calls(key)),
-  ];
-  const round = [...order.slice(from), ...order.slice(0, from)].filter((key) => byKey.has(key));
+  const order = burstOrder(held.order, [...byKey.keys()]).sort(
+    (a, b) => step(byKey.get(a)!) - step(byKey.get(b)!),
+  );
+  const visited = new Set(held.visited);
+  const ahead = order.filter((key) => !visited.has(key));
+  const again = order.filter((key) => visited.has(key));
+  const last = held.visited.at(-1);
   const at = here === null ? undefined : waiting.find((w) => memberIds(w.session).includes(here));
   const mine = at && colleagueKey(at.session);
   const key =
-    round.find((k) => k !== held.last && k !== mine) ?? round.find((k) => k !== mine) ?? round[0];
+    ahead.find((k) => k !== mine) ??
+    again.find((k) => k !== last && k !== mine) ??
+    again.find((k) => k !== mine) ??
+    order[0];
   if (key === undefined) return { next: null, burst: NO_BURST };
-  return { next: byKey.get(key)!.session, burst: { order, last: key, at: now } };
+  return {
+    next: byKey.get(key)!.session,
+    burst: { order, visited: visited.has(key) ? [key] : [...held.visited, key], at: now },
+  };
 }
