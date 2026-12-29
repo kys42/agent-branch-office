@@ -129,6 +129,24 @@ const topOf = (page: Page, id: string) =>
   message(page, id).evaluate((el) => Math.round(el.getBoundingClientRect().top));
 const reads = (page: Page) => page.evaluate(() => (window as any).reads as [string, number][]);
 
+/** A message is within a pixel of where it was. */
+const stays = (page: Page, id: string, place: number) =>
+  expect.poll(async () => Math.abs((await topOf(page, id)) - place)).toBeLessThanOrEqual(1);
+const toggleOf = (page: Page, id: string) => message(page, id).locator('.message-expand');
+/** Types as a Korean keyboard does: the last syllable stays unfinished until the next key. */
+async function composer(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  return {
+    compose: (text: string) =>
+      cdp.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      }),
+    commit: (text: string) => cdp.send('Input.insertText', { text }),
+  };
+}
+
 /** What the browser marks: every other match, and the current one (its message and its text). */
 const marks = (page: Page) =>
   page.evaluate(() => {
@@ -219,9 +237,11 @@ test('⌘F opens the row; matches are counted and marked, stepping goes round, E
   await expect(count(page)).toHaveText('찾는 글자가 없어요');
   expect(await marks(page)).toEqual({ others: [], current: undefined, in: undefined });
 
-  // Esc closes the row alone: the card stays, and the keys are back in the message box.
+  // Past no match, the words from before are at the place they were at.
   await box(page).fill('바나나');
-  await expect(count(page)).toHaveText('4/4');
+  await expect(count(page)).toHaveText('1/4');
+
+  // Esc closes the row alone: the card stays, and the keys are back in the message box.
   await page.keyboard.press('Escape');
   await expect(row(page)).toHaveCount(0);
   await expect(field(page)).toBeFocused();
@@ -232,7 +252,7 @@ test('⌘F opens the row; matches are counted and marked, stepping goes round, E
   // Opened again: the earlier words, selected and looked up.
   await page.keyboard.press('Meta+f');
   await expect(box(page)).toHaveValue('바나나');
-  await expect(count(page)).toHaveText('4/4');
+  await expect(count(page)).toHaveText('4');
   expect(
     await box(page).evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]),
   ).toEqual([0, 3]);
@@ -449,7 +469,7 @@ test('nothing in the earlier messages: the reader stays, and it can be stopped o
     'm60',
   ]);
   // Nothing was added, nothing moved.
-  expect(Math.abs((await topOf(page, 'm1493')) - place)).toBeLessThanOrEqual(1);
+  await stays(page, 'm1493', place);
   await expect(message(page, 'm1459')).toHaveCount(0);
   await expect(message(page, 'm1499')).toHaveCount(1);
   // Other words start from the loaded messages again.
@@ -819,6 +839,251 @@ test('more of the same words keep the place; new words start at the newest', asy
   await expect(count(page)).toHaveText('2/2');
 });
 
+test('opening and closing the row while scrolled up leaves the text where it is', async ({
+  page,
+}) => {
+  await card(page, talk(Array.from({ length: 60 }, (_, i) => filler(i))));
+  await scroller(page).hover();
+  await page.mouse.wheel(0, -600);
+  await expect.poll(() => bottomGap(page)).toBeGreaterThan(500);
+  await expect(message(page, 'm52')).toBeVisible();
+  const place = await topOf(page, 'm52');
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('Meta+f');
+    await expect(row(page)).toHaveCount(1);
+    await stays(page, 'm52', place);
+    await page.waitForTimeout(100);
+    await stays(page, 'm52', place);
+    await page.keyboard.press('Escape');
+    await expect(row(page)).toHaveCount(0);
+    await page.waitForTimeout(100);
+    await stays(page, 'm52', place);
+  }
+});
+
+test('opened again on the words from before, it counts and marks them and moves nothing', async ({
+  page,
+}) => {
+  const said = Array.from({ length: 40 }, (_, i) => filler(i));
+  said[2] = `바나나 하나. ${filler(2)}`;
+  said[20] = `${LONG}\n\n숨은 바나나.`;
+  said[37] = `바나나 셋. ${filler(37)}`;
+  await card(page, talk(said));
+  await find(page, '바나나', '3/3');
+  await page.keyboard.press('Escape');
+  await scroller(page).hover();
+  await page.mouse.wheel(0, -900);
+  await expect.poll(() => bottomGap(page)).toBeGreaterThan(800);
+  await page.waitForTimeout(200);
+  await expect(message(page, 'm30')).toBeVisible();
+  const place = await topOf(page, 'm30');
+  await page.keyboard.press('Meta+f');
+  await expect(box(page)).toHaveValue('바나나');
+  await expect(count(page)).toHaveText('3');
+  await page.waitForTimeout(300);
+  await stays(page, 'm30', place);
+  const seen = await marks(page);
+  expect(seen.current).toBeUndefined();
+  expect(seen.others.length).toBeGreaterThan(0);
+  await expect(toggleOf(page, 'm20')).toHaveAttribute('aria-expanded', 'false');
+  // The first Enter goes to the newest, not past it.
+  await page.keyboard.press('Enter');
+  await expect(count(page)).toHaveText('3/3');
+  expect((await marks(page)).in).toBe('m37');
+  await expect.poll(() => inSight(page)).toBe(true);
+});
+
+for (const finding of [true, false])
+  test(`sending while ${finding ? 'on a found match' : 'scrolled up'} goes to the end and follows the answer`, async ({
+    page,
+  }) => {
+    const said = Array.from({ length: 40 }, (_, i) => filler(i));
+    said[20] = `바나나. ${filler(20)}`;
+    await card(page, talk(said));
+    if (finding) await find(page, '바나나', '1/1');
+    else {
+      await scroller(page).hover();
+      await page.mouse.wheel(0, -1500);
+    }
+    await expect.poll(() => bottomGap(page)).toBeGreaterThan(1000);
+    await page.waitForTimeout(200);
+    await field(page).fill('보내는 말이에요');
+    await field(page).press('Enter');
+    await expect(page.locator('.message-pending')).toHaveCount(1);
+    await expect.poll(() => bottomGap(page)).toBeLessThan(2);
+    // The office tells of something else, then the answer comes in, longer than the view.
+    await page.evaluate(() => (window as any).publish());
+    await page.waitForTimeout(150);
+    expect(await bottomGap(page)).toBeLessThan(2);
+    await page.evaluate((text) => (window as any).say(text), filler(40).repeat(8));
+    await expect(message(page, 'm40')).toHaveCount(1);
+    await page.waitForTimeout(150);
+    expect(await bottomGap(page)).toBeLessThan(2);
+    if (!finding) return;
+    // The match is still the current one, and the next step goes to it.
+    await expect(count(page)).toHaveText('1/1');
+    await box(page).press('Enter');
+    await expect.poll(() => inSight(page)).toBe(true);
+  });
+
+test('Korean typed at a normal pace moves once, when typing rests, and comes back to its place', async ({
+  page,
+}) => {
+  const said = Array.from({ length: 40 }, (_, i) => filler(i));
+  said[18] = `바나나 우유. ${filler(18)}`;
+  said[24] = `바나나 껍질. ${filler(24)}`;
+  said[28] = `바나나 우유. ${filler(28)}`;
+  // On the way, each at another place, one of them behind "show more".
+  said[31] = `${LONG}\n\n바람이 불어요.`;
+  said[34] = `반대로요. ${filler(34)}`;
+  await card(page, talk(said));
+  await page.keyboard.press('Meta+f');
+  await expect(box(page)).toBeFocused();
+  await page.waitForTimeout(100);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.moves = 0;
+    document.querySelector('.inspector-scroll')!.addEventListener('scroll', () => w.moves++);
+  });
+  const moves = () => page.evaluate(() => (window as any).moves as number);
+  const ime = await composer(page);
+  const seen: string[] = [];
+  for (const text of ['ㅂ', '바', '반', '바나', '바난', '바나나']) {
+    await ime.compose(text);
+    await page.waitForTimeout(200);
+    seen.push(await count(page).innerText());
+    expect(await moves(), text).toBe(0);
+    await expect(toggleOf(page, 'm31')).toHaveAttribute('aria-expanded', 'false');
+  }
+  // Counted all the way.
+  expect(seen).toEqual(['찾는 글자가 없어요', '4/4', '1/1', '3/3', '찾는 글자가 없어요', '3/3']);
+  // Never finished (no compositionend), the last syllable is still gone to.
+  await expect.poll(() => inSight(page)).toBe(true);
+  expect(await moves()).toBeGreaterThan(0);
+  expect((await marks(page)).in).toBe('m28');
+
+  await ime.commit('바나나');
+  await box(page).press('Shift+Enter');
+  await box(page).press('Shift+Enter');
+  await expect(count(page)).toHaveText('1/3');
+  expect((await marks(page)).in).toBe('m18');
+  // No match on the way, and a rest there: typing on returns to the same place.
+  await page.keyboard.press('Space');
+  await ime.compose('ㅇ');
+  await expect(count(page)).toHaveText('찾는 글자가 없어요');
+  await page.waitForTimeout(800);
+  await ime.compose('우');
+  await page.waitForTimeout(200);
+  await ime.commit('우');
+  await ime.compose('유');
+  await expect(count(page)).toHaveText('1/2');
+  await expect.poll(() => inSight(page)).toBe(true);
+  expect((await marks(page)).in).toBe('m18');
+});
+
+test('Enter that finishes a syllable does not step; the next one goes to the match at once', async ({
+  page,
+}) => {
+  await card(page, talk(['바나나 하나', '바나나 둘', '바나나 셋']));
+  await page.keyboard.press('Meta+f');
+  await expect(box(page)).toBeFocused();
+  const ime = await composer(page);
+  await ime.compose('바나나');
+  await expect(count(page)).toHaveText('3/3');
+  await page.waitForTimeout(700);
+  await box(page).dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
+  await page.waitForTimeout(100);
+  await expect(count(page)).toHaveText('3/3');
+  await box(page).dispatchEvent('keydown', { key: 'Enter', bubbles: true });
+  await expect(count(page)).toHaveText('1/3');
+});
+
+test('a message find opened folds again when it goes on; one the person toggled, or closed at, stays', async ({
+  page,
+}) => {
+  const said: (string | Said)[] = Array.from({ length: 24 }, (_, i) => filler(i));
+  for (const i of [4, 10, 16]) said[i] = `${LONG}\n\n숨은 바나나 ${i}.`;
+  said[6] = { kind: 'tool', tool: 'Bash', phase: undefined, text: 'echo 바나나' };
+  await card(page, talk(said));
+  await page.locator('.card-filter-button:not(.card-find-button)').click();
+  await page.getByRole('checkbox', { name: /도구 기록 포함/ }).check();
+  const open = async () =>
+    Promise.all(['m4', 'm10', 'm16'].map((id) => toggleOf(page, id).getAttribute('aria-expanded')));
+  const group = page.locator('details.work-group');
+  await find(page, '바나나', '4/4');
+  await expect.poll(open).toEqual(['false', 'false', 'true']);
+  await expect.poll(() => inSight(page)).toBe(true);
+  await box(page).press('Shift+Enter');
+  await expect(count(page)).toHaveText('3/4');
+  await expect.poll(open).toEqual(['false', 'true', 'false']);
+  await expect.poll(() => inSight(page)).toBe(true);
+  // Folded and opened again by hand: the person's now.
+  await toggleOf(page, 'm10').click();
+  await toggleOf(page, 'm10').click();
+  await box(page).press('Shift+Enter');
+  await expect(count(page)).toHaveText('2/4');
+  await expect(group).toHaveAttribute('open', '');
+  await expect.poll(open).toEqual(['false', 'true', 'false']);
+  await box(page).press('Shift+Enter');
+  await expect(count(page)).toHaveText('1/4');
+  await expect(group).not.toHaveAttribute('open', '');
+  await expect.poll(open).toEqual(['true', 'true', 'false']);
+  await expect.poll(() => inSight(page)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(row(page)).toHaveCount(0);
+  await expect.poll(open).toEqual(['true', 'true', 'false']);
+  // Closed with no match left, what find opened folds.
+  await find(page, '숨은 바나나 16', '1/1');
+  await expect.poll(open).toEqual(['true', 'true', 'true']);
+  await box(page).fill('없는말');
+  await expect(count(page)).toHaveText('찾는 글자가 없어요');
+  await page.keyboard.press('Escape');
+  await expect.poll(open).toEqual(['true', 'true', 'false']);
+});
+
+test('earlier messages that cannot be read are told of, and can be tried again', async ({
+  page,
+}) => {
+  const said = Array.from({ length: 100 }, (_, i) => filler(i));
+  said[5] = '먼옛날 이야기.';
+  await card(page, talk(said));
+  await find(page, '먼옛날', '찾는 글자가 없어요');
+  await page.evaluate(() => {
+    const office = (window as any).office;
+    office.read = office.detail;
+    office.detail = async () => {
+      throw new Error('기록을 읽지 못했어요');
+    };
+  });
+  await back(page).getByRole('button').click();
+  await expect(page.getByText('기록을 읽지 못했어요')).toBeVisible();
+  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await page.evaluate(() => {
+    const office = (window as any).office;
+    office.detail = office.read;
+  });
+  await back(page).getByRole('button').click();
+  await expect.poll(async () => (await marks(page)).in).toBe('m5');
+});
+
+test('a file link is found by the path it shows; the unseen footnotes heading is not', async ({
+  page,
+}) => {
+  await card(
+    page,
+    talk([
+      '보고서 있어요?',
+      '[보고서](/tmp/demo/quarterly-notes.md)에 있어요.[^1]\n\n[^1]: 각주 설명이에요.',
+    ]),
+  );
+  await expect(message(page, 'm1')).toContainText('/tmp/demo/quarterly-notes.md');
+  await find(page, 'quarterly-notes', '1/1');
+  await expect.poll(async () => (await marks(page)).current).toBe('quarterly-notes');
+  await find(page, '각주 설명', '1/1');
+  await expect.poll(async () => (await marks(page)).current).toBe('각주 설명');
+  await find(page, 'Footnotes', '찾는 글자가 없어요');
+});
+
 test('while bubbles are picked, Esc in the row closes the row and picking goes on', async ({
   page,
 }) => {
@@ -832,7 +1097,7 @@ test('while bubbles are picked, Esc in the row closes the row and picking goes o
   await expect(row(page)).toHaveCount(0);
   await expect(picking).toBeVisible();
   // The same with the keys nowhere in particular; then the picking, and only then the card.
-  await find(page, '바나나', '2/2');
+  await find(page, '바나나', '2');
   await box(page).evaluate((el: HTMLInputElement) => el.blur());
   await page.keyboard.press('Escape');
   await expect(row(page)).toHaveCount(0);
@@ -884,10 +1149,24 @@ test.describe('the big office', () => {
     await expect(row(page)).toHaveCount(0);
     await expect(aside(page)).toBeVisible();
     await page.keyboard.press('Meta+f');
-    await expect(count(page)).toHaveText('2/2');
+    await expect(count(page)).toHaveText('2');
     await aside(page).getByRole('tab', { name: '작업 정보' }).click();
     await aside(page).getByRole('tab', { name: '대화' }).click();
     await expect(row(page)).toHaveCount(0);
+  });
+
+  test('under a dialog ⌘F stays out of the card', async ({ page }) => {
+    await office(page);
+    await open(page, 'demo:0');
+    await page.keyboard.press('Meta+k');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Meta+f');
+    await page.waitForTimeout(100);
+    await expect(row(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.keyboard.press('Meta+f');
+    await expect(row(page)).toHaveCount(1);
   });
 
   test('another colleague or a hidden screen closes the row; hidden, there is nothing to find', async ({
@@ -900,7 +1179,7 @@ test.describe('the big office', () => {
     await expect(row(page)).toHaveCount(0);
     await open(page, 'demo:0');
     await expect(row(page)).toHaveCount(0);
-    await find(page, '바나나', '2/2');
+    await find(page, '바나나', '2');
     await page.evaluate(() => (window as any).prefer({ privacy: true }));
     await expect(aside(page).locator('.privacy-placeholder')).toBeVisible();
     await expect(row(page)).toHaveCount(0);

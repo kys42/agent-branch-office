@@ -1,4 +1,4 @@
-import { startsLine } from '../shared/conversation-find';
+import { startsLine, UNSEEN } from '../shared/conversation-find';
 import { phraseRanges } from '../shared/search-match';
 
 /**
@@ -26,7 +26,7 @@ function drawnLines(box: Element): Line[] {
       if (node instanceof Text) {
         line.nodes.push({ node, start: line.text.length });
         line.text += node.data;
-      } else if (node instanceof Element) {
+      } else if (node instanceof Element && !node.classList.contains(UNSEEN)) {
         if (node.tagName === 'BR') line.text += '\n';
         const block = startsLine(node.tagName);
         if (block) edge();

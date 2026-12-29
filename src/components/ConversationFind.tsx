@@ -17,7 +17,6 @@ import {
   findStepKey,
   holdSpot,
   matchCount,
-  newestSpot,
   olderSpot,
   retypedSpot,
   sameSpot,
@@ -38,8 +37,15 @@ import { FindBar } from './FindBar';
 
 /** A pause this long after the last key looks the words up. */
 const TYPING_PAUSE = 120;
+/**
+ * In the middle of a syllable (ㅂ, 바, 반…) the words are looked up all the same, but only a pause
+ * this long goes to a match: the last syllable counts as unfinished until the next key.
+ */
+const COMPOSING_PAUSE = 600;
 /** Reading the messages takes turns this long, so typing and scrolling go on between them. */
 const READ_TURN = 8;
+/** Meanwhile what was found so far is marked this often. */
+const MARK_EVERY = 200;
 /** Reading that takes longer than this says so where the count will be. */
 const COUNTING_AFTER = 250;
 const NONE: FindHit[] = [];
@@ -123,6 +129,14 @@ export function ConversationFind({
     const timer = setTimeout(() => setQuery(text), TYPING_PAUSE);
     return () => clearTimeout(timer);
   }, [text, query]);
+  /** Typing rests: the words may be gone to. */
+  const [resting, setResting] = useState(true);
+  useEffect(() => {
+    if (resting) return;
+    const timer = setTimeout(() => setResting(true), COMPOSING_PAUSE);
+    return () => clearTimeout(timer);
+  }, [resting, text]);
+  const ready = resting && text === query;
 
   // Where finding is in the messages not loaded yet: reading them, or how that ended.
   const [back, setBack] = useState<BackResult | 'reading' | null>(null);
@@ -147,9 +161,15 @@ export function ConversationFind({
   // Other messages are the first ones now: how looking back from the earlier ones ended is past.
   useEffect(() => setBack((b) => (b === 'reading' ? b : null)), [oldest]);
 
+  /**
+   * The current match. None until one was gone to: opening the row on the words from before
+   * counts and marks them, and moves nothing.
+   */
   const [spot, setSpot] = useState<FindSpot | null>(null);
-  /** The words the current match is of. */
-  const spotWords = useRef('');
+  /** The words `hits` were last looked at for. */
+  const seenWords = useRef(words);
+  /** The match last gone to and its words: typing on goes on from there, also past no match. */
+  const place = useRef<{ spot: FindSpot; words: string } | null>(null);
   /** The words are new and none of their matches was gone to yet. */
   const due = useRef(false);
   /** The match above which earlier messages were found to hold the words, until they show. */
@@ -158,24 +178,23 @@ export function ConversationFind({
   const asking = useRef<1 | -1 | 0>(0);
   const land = (to: FindSpot) => {
     if (!sameSpot(to, spot)) setSpot(to);
+    place.current = { spot: to, words };
     onLand(to, words);
   };
   useLayoutEffect(() => {
-    const was = spotWords.current;
-    if (was !== words) {
-      spotWords.current = words;
+    if (seenWords.current !== words) {
+      seenWords.current = words;
       due.current = !!words;
       above.current = null;
       asking.current = 0;
+      if (!words) place.current = null;
     }
     if (!hits.length) {
-      if (spot) {
-        setSpot(null);
-        onRelease();
-      }
+      if (spot) setSpot(null);
+      if (!done || !ready) return;
       // Nothing to go to: a match arriving later is counted, but never moves the reader.
-      if (done) due.current = false;
-      return;
+      due.current = false;
+      return onRelease();
     }
     if (above.current) {
       const to = olderSpot(hits, above.current);
@@ -185,20 +204,32 @@ export function ConversationFind({
       }
     }
     if (due.current) {
-      due.current = false;
-      const from = entries.find((e) => e.key === spot?.key);
-      return land(
-        retypedSpot(hits, was === words ? null : spot, {
-          lines: from ? index.lines(from) : [],
-          was,
-          words,
-        })!,
-      );
+      const last = place.current;
+      const from = entries.find((e) => e.key === last?.spot.key);
+      const to = retypedSpot(hits, last?.spot ?? null, {
+        lines: from ? index.lines(from) : [],
+        was: last?.words ?? '',
+        words,
+      })!;
+      if (ready) {
+        due.current = false;
+        return land(to);
+      }
+      // Where it will go is counted already.
+      if (!sameSpot(to, spot)) setSpot(to);
+      return;
     }
-    const held = spot ? holdSpot(hits, spot) : newestSpot(hits);
-    if (!sameSpot(held, spot)) setSpot(held);
-  }, [hits, done, words]);
-  useLayoutEffect(() => onHold(spot), [spot]);
+    // The messages may all have been gone for a moment (read anew): the place is still known.
+    const last = spot ?? (place.current?.words === words ? place.current.spot : null);
+    const held = last && holdSpot(hits, last);
+    if (!held || sameSpot(held, spot)) return;
+    setSpot(held);
+    place.current = { spot: held, words };
+  }, [hits, done, words, ready]);
+  useLayoutEffect(() => {
+    // Not gone to yet: nothing is drawn or let go of for it.
+    if (!due.current) onHold(spot);
+  }, [spot]);
 
   // Marks follow what is drawn: a message opened, one still being written, a page added.
   const mark = useEffectEvent(() => {
@@ -219,8 +250,14 @@ export function ConversationFind({
     }
     markMatches(all, current);
   });
-  // While the messages are being read, only for a new current match: all at once in the end.
-  useLayoutEffect(() => mark(), [done ? hits : null, spot, words]);
+  const marked = useRef<{ at: number; spot: FindSpot | null; words: string } | null>(null);
+  useLayoutEffect(() => {
+    const at = performance.now();
+    const last = marked.current;
+    if (!done && last?.spot === spot && last.words === words && at - last.at < MARK_EVERY) return;
+    marked.current = { at, spot, words };
+    mark();
+  }, [hits, done, spot, words]);
   useLayoutEffect(() => {
     const own = row.current;
     const conversation = own?.closest('.conversation');
@@ -268,8 +305,11 @@ export function ConversationFind({
     }
   };
   const step = (dir: 1 | -1) => {
-    // Pressed before the words were looked up: that goes to a match by itself.
-    if (text !== query) return setQuery(text);
+    // Pressed before the words were looked up, or gone to: that is what it asks for.
+    if (text !== query || (due.current && !resting)) {
+      setQuery(text);
+      return setResting(true);
+    }
     if (back === 'reading' || !words) return;
     // Which match comes next is only known once every message is read: the last press waits.
     if (!done) return void (asking.current = dir);
@@ -330,7 +370,10 @@ export function ConversationFind({
         <FindBar
           inputRef={input}
           value={text}
-          onChange={setText}
+          onChange={(value, composing) => {
+            setText(value);
+            setResting(!composing);
+          }}
           onStep={(backward) => step(backward ? -1 : 1)}
           onClose={onClose}
           label={f.label}

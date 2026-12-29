@@ -609,6 +609,14 @@ export function Conversation({
     ).find((el) => el.getBoundingClientRect().bottom > top);
     anchor.current = el ? { id: el.dataset.groupId!, top: el.getBoundingClientRect().top } : null;
   };
+  /** The person goes to the end (sent something, asked for the newest): no place is kept. */
+  const followEnd = () => {
+    follow.current = true;
+    holding.current = false;
+    landing.current = null;
+    anchor.current = null;
+    setNewBelow(false);
+  };
   const restorePosition = () => {
     const a = anchor.current;
     const scroller = root.current?.closest('.inspector-scroll');
@@ -621,15 +629,14 @@ export function Conversation({
     a.top = el.getBoundingClientRect().top;
   };
   // A found message that just folded opens again first: until then the page is too short to keep
-  // the position.
-  const unfolding = useRef(false);
+  // the position. Finding also folds the message it leaves: neither moves what is kept.
+  const refolding = useRef(false);
   useLayoutEffect(() => {
-    unfolding.current = unfold();
-    if (!unfolding.current) restorePosition();
+    if (!unfold()) restorePosition();
   }, [groups, count]);
   useLayoutEffect(() => {
-    if (!unfolding.current) return;
-    unfolding.current = false;
+    if (!refolding.current) return;
+    refolding.current = false;
     restorePosition();
   }, [expanded]);
   // Something the person just sent: follow it to the bottom.
@@ -637,8 +644,7 @@ export function Conversation({
   const sentBefore = useRef(sentCount);
   useEffect(() => {
     if (sentCount > sentBefore.current) {
-      follow.current = true;
-      setNewBelow(false);
+      followEnd();
       requestAnimationFrame(() => scrollBottom());
     }
     sentBefore.current = sentCount;
@@ -880,6 +886,32 @@ export function Conversation({
   const landing = useRef<{ spot: FindSpot; words: string } | null>(null);
   /** The match last brought into view, while it is the current one. */
   const landed = useRef<{ spot: FindSpot; words: string } | null>(null);
+  /**
+   * What finding opened to show its match, to fold again once it goes on to another: a message
+   * (and the person's own toggle before that), a group of folded work. Toggled by the person
+   * since, it is theirs.
+   */
+  const opened = useRef<{ key: string; was: boolean | undefined } | null>(null);
+  const openedGroup = useRef<HTMLDetailsElement | null>(null);
+  const toggleByHand = (key: string, open: boolean) => {
+    if (opened.current?.key === key) opened.current = null;
+    toggleMessage(key, open);
+  };
+  /** Folds what was opened for the match before, opens `key`; the kept place stays. */
+  const openFor = (key: string, open: boolean) => {
+    const left = opened.current?.key === key ? null : opened.current;
+    const was = expanded.get(key);
+    if (left) opened.current = null;
+    if (open) opened.current = { key, was };
+    refolding.current = true;
+    setExpanded((old) => {
+      const next = new Map(old);
+      if (left?.was !== undefined) next.set(left.key, left.was);
+      else if (left) next.delete(left.key);
+      if (open) next.set(key, true);
+      return next;
+    });
+  };
   const settle = () => {
     const scroller = root.current?.closest('.inspector-scroll');
     const want = landing.current;
@@ -892,8 +924,24 @@ export function Conversation({
     const el = messageOf(id);
     const text = el?.querySelector('.message-text');
     if (!el || !text) return;
+    const own = el.closest<HTMLElement>('[data-group-id]');
+    const keep = () => {
+      anchor.current = own && {
+        id: own.dataset.groupId!,
+        top: own.getBoundingClientRect().top,
+      };
+    };
     const group = el.closest('details');
-    if (group) group.open = true;
+    if (openedGroup.current && openedGroup.current !== group) {
+      keep();
+      openedGroup.current.open = false;
+      openedGroup.current = null;
+      restorePosition();
+    }
+    if (group && !group.open) {
+      group.open = true;
+      openedGroup.current = group;
+    }
     const drawn = drawnMatches(text, words)[spot.n];
     const range = drawn && liveRange(drawn);
     // Behind "show more", or past the lines an agent's one line keeps: opened.
@@ -901,8 +949,11 @@ export function Conversation({
     const line = range?.startContainer.parentElement?.closest('.message-agent-line');
     const cut =
       !!line && range!.getBoundingClientRect().bottom > line.getBoundingClientRect().bottom + 1;
-    if (((folded && !range) || cut) && !expanded.get(spot.key))
-      return toggleMessage(spot.key, true);
+    const open = ((!!folded && !range) || cut) && !expanded.get(spot.key);
+    if (open || (opened.current && opened.current.key !== spot.key)) {
+      keep();
+      return openFor(spot.key, open);
+    }
     landing.current = null;
     landed.current = want;
     if (!holding.current) stayed.current = follow.current;
@@ -921,11 +972,7 @@ export function Conversation({
       // Being taken there is not scrolling there: it reads no earlier page by itself.
       scrolledByPerson.current = false;
     }
-    const own = el.closest<HTMLElement>('[data-group-id]');
-    anchor.current = own && {
-      id: own.dataset.groupId!,
-      top: own.getBoundingClientRect().top,
-    };
+    keep();
   };
   useLayoutEffect(settle);
   /**
@@ -941,16 +988,20 @@ export function Conversation({
     const text = el?.querySelector('.message-text');
     if (!text || !el!.querySelector('.message-expand[aria-expanded="false"]')) return false;
     if (drawnMatches(text, words)[spot.n]) return false;
-    toggleMessage(spot.key, true);
+    openFor(spot.key, true);
     return true;
   };
   const hold = (spot: FindSpot | null) => {
     current.current = spot;
     if (!sameSpot(landed.current?.spot ?? null, spot)) landed.current = null;
     const reach = reachOf(spot?.key);
-    if (reach > count) setCount(reach);
+    if (reach <= count) return;
+    // Drawn above what is being read, which stays where it is.
+    if (!anchor.current && !following()) keepPosition();
+    setCount(reach);
   };
   const land = (spot: FindSpot, words: string) => {
+    current.current = spot;
     landing.current = { spot, words };
     settle();
   };
@@ -979,9 +1030,13 @@ export function Conversation({
     let height = 0;
     const make = (next: number) => {
       if (next === height) return;
-      moveScroll(scroller, scroller.scrollTop + next - height);
+      // A kept place is measured, not added to: the same commit may have restored it already.
+      if (anchor.current && !following()) restorePosition();
+      else {
+        moveScroll(scroller, scroller.scrollTop + next - height);
+        if (!following()) keepPosition();
+      }
       height = next;
-      if (!following()) keepPosition();
     };
     make(el.offsetHeight);
     const watch = new ResizeObserver(() => make(el.offsetHeight));
@@ -989,7 +1044,16 @@ export function Conversation({
     return () => {
       watch.disconnect();
       make(0);
+      const at = current.current;
       release();
+      // Closed at its match, what is open there is being read; with no match left, it folds.
+      if (!at && opened.current) {
+        if (!following()) keepPosition();
+        openFor('', false);
+      }
+      if (!at && openedGroup.current) openedGroup.current.open = false;
+      opened.current = null;
+      openedGroup.current = null;
     };
   }, [finding]);
   const markOf = (e: OfficeEvent) => ({
@@ -1017,7 +1081,9 @@ export function Conversation({
       className={`conversation${range ? ' is-selecting' : ''}`}
       ref={root}
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest('.message-expand, summary')) follow.current = false;
+        const toggle = (e.target as HTMLElement).closest('.message-expand, summary');
+        if (toggle) follow.current = false;
+        if (toggle && openedGroup.current === toggle.parentElement) openedGroup.current = null;
       }}
     >
       {/* One sticky block: the folded filters and, opened, the filters themselves. */}
@@ -1074,8 +1140,7 @@ export function Conversation({
                   aria-pressed={filter === kind}
                   className={filter === kind ? 'active' : ''}
                   onClick={() => {
-                    follow.current = true;
-                    setNewBelow(false);
+                    followEnd();
                     setCount(24);
                     // A fresh filter starts at the newest again: no reading back until scrolled.
                     scrolledByPerson.current = false;
@@ -1160,7 +1225,7 @@ export function Conversation({
                     notify={notify}
                     key={e.id + i}
                     expanded={expanded.get(e.id)}
-                    onExpand={(open) => toggleMessage(e.id, open)}
+                    onExpand={(open) => toggleByHand(e.id, open)}
                     {...markOf(e)}
                   />
                 ))}
@@ -1177,7 +1242,7 @@ export function Conversation({
                 expanded.get(keyOf(g.id)) ??
                 (g.writing || (g.id === latestId && liveKeys.current.has(g.id)) || undefined)
               }
-              onExpand={(open) => toggleMessage(keyOf(g.id), open)}
+              onExpand={(open) => toggleByHand(keyOf(g.id), open)}
               latest={g.events[0].id === latestId}
               openLatest={openLatest}
               group={keyOf(g.id)}
@@ -1253,12 +1318,9 @@ export function Conversation({
         <button
           className="new-messages"
           onClick={() => {
-            follow.current = true;
-            // Also from a found match: its place is let go of until the next step.
-            holding.current = false;
+            followEnd();
             if (newer) onLatest?.();
             scrollBottom();
-            setNewBelow(false);
           }}
         >
           {t.conversation.newEntries} <ArrowDown size={14} />

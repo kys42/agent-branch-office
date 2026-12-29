@@ -19,7 +19,8 @@ export function FindBar({
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   value: string;
-  onChange: (value: string) => void;
+  /** `composing`: the last syllable is still being put together (Korean, Japanese…). */
+  onChange: (value: string, composing: boolean) => void;
   onStep: (backward: boolean) => void;
   onClose: () => void;
   label: string;
@@ -37,7 +38,9 @@ export function FindBar({
         placeholder={placeholder}
         aria-label={label}
         spellCheck={false}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) =>
+          onChange(e.target.value, !!(e.nativeEvent as unknown as InputEvent).isComposing)
+        }
         // Capture phase: a terminal panel stops its keys from bubbling to the page's shortcuts,
         // which also keeps them from React's bubbling handlers. Stopped here, Esc never also
         // closes the card (or panel) around the bar.

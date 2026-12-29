@@ -44,6 +44,8 @@ const BLOCKS = new Set(
   ),
 );
 export const startsLine = (tag: string) => BLOCKS.has(tag.toLowerCase());
+/** Drawn for screen readers alone (the "Footnotes" heading markdown adds): not seen, not found. */
+export const UNSEEN = 'sr-only';
 
 /** A message as find reads it. */
 export interface FindEntry {

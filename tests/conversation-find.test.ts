@@ -133,6 +133,14 @@ test('markdownText reads a message as its bubble shows it, a line per block', ()
     ],
   );
   assert.deepEqual(markdownText(''), []);
+  // The heading markdown adds over footnotes is for screen readers alone.
+  const notes = markdownText('본문[^1]\n\n[^1]: 각주').join('\n');
+  assert.match(notes, /각주/);
+  assert.doesNotMatch(notes, /Footnotes/);
+  // A file link shows its path where it cannot be opened.
+  const link = '[보고서](/tmp/demo/notes.md) 참고';
+  assert.deepEqual(markdownText(link), ['보고서 참고']);
+  assert.deepEqual(markdownText(link, { paths: true }), ['보고서 /tmp/demo/notes.md 참고']);
 });
 
 test('entries are what the view shows, once each, with the lines above their words', () => {

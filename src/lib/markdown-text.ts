@@ -1,7 +1,7 @@
 import { isValidElement, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { startsLine } from '../shared/conversation-find';
+import { startsLine, UNSEEN } from '../shared/conversation-find';
 import { keepFileLinks, markdownFileLink } from '../shared/links';
 
 /** How a message's markdown is read, drawn (MessageMarkdown) or only its text (below). */
@@ -25,10 +25,10 @@ export function markdownText(text: string, o: { paths?: boolean } = {}): string[
   const walk = (node: ReactNode): void => {
     if (typeof node === 'string' || typeof node === 'number') line += node;
     else if (Array.isArray(node)) node.forEach(walk);
-    else if (isValidElement<{ children?: ReactNode; href?: string }>(node)) {
+    else if (isValidElement<{ children?: ReactNode; href?: string; className?: string }>(node)) {
       const { type, props } = node;
       // A picture is not shown.
-      if (type === 'img') return;
+      if (type === 'img' || props.className === UNSEEN) return;
       if (type === 'br') line += '\n';
       const block = typeof type === 'string' && startsLine(type);
       if (block) edge();
