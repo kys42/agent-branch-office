@@ -2,6 +2,7 @@ import type { SnapshotMessage } from './snapshot-patch';
 import { m, type Locale, type LocalePreference } from './i18n';
 import type { PetCustomization } from './pets';
 import type { DeskCustomization } from './desks';
+import type { WalkSort } from './todo-walk';
 import type { Provider } from './providers';
 export { PROVIDER_IDS, type Provider } from './providers';
 /**
@@ -615,6 +616,13 @@ export interface Preferences {
   /** Desktop: the quick switch's shortcut, an Electron accelerator. Missing: ⌥⌘K (Ctrl+Alt+K). */
   quickSwitchKeys?: string;
   /**
+   * Desktop: a global shortcut opens the next colleague that needs the person, from any app
+   * (#574). Missing: on.
+   */
+  nextTodoShortcut?: boolean;
+  /** Desktop: its keys, an Electron accelerator. Missing: ⌥⇧⌘K (Ctrl+Alt+Shift+K). */
+  nextTodoKeys?: string;
+  /**
    * Desktop: the installed app asks GitHub once per launch for a newer stable release (#369).
    * Off sends no request at all. Missing: on.
    */
@@ -1140,10 +1148,10 @@ export interface ScreenRect {
   height: number;
 }
 /** What the dock card shows: a colleague, opened from its bubble (news first) or its desk. */
-/** The quick switch's global shortcut as the desktop app holds it (#466). */
 /**
- * What the quick switch window's commands depend on (#466), from the main process with each
- * open: the dock's look now, and whether the terminal manager window is on.
+ * What the quick switch window depends on (#466), from the main process with each open: the
+ * dock's look now, whether the terminal manager window is on, and whom the next to-do shortcut
+ * goes through (#574).
  */
 export interface QuickSwitchContext {
   mode: DockMode;
@@ -1151,11 +1159,16 @@ export interface QuickSwitchContext {
   /** The dock is on screen (⌘K in a pinned card can open the switch with the dock hidden). */
   shown: boolean;
   termManager: boolean;
+  /** The big office list's sort (src/shared/todo-walk.ts). Missing: by last activity. */
+  sort?: WalkSort;
+  /** Opened by the next to-do shortcut with nobody waiting: the window says so. */
+  nobody?: boolean;
 }
-export interface QuickSwitchStatus {
+/** A global shortcut as the desktop app holds it: the quick switch (#466), next to-do (#574). */
+export interface ShortcutStatus {
   enabled: boolean;
   keys: string;
-  /** Registered with the system now (only while the dock is shown). */
+  /** Registered with the system now (the quick switch: only while the dock is shown). */
   registered: boolean;
   /** The system refused these keys (another app holds them). */
   failed: boolean;
@@ -1181,6 +1194,8 @@ export interface CardWindowState {
    * its own app window.
    */
   pin?: import('./card-windows').CardPin;
+  /** Left with unsaved words and not gone back to (#574): nobody is looking at it. */
+  away?: boolean;
   positionRemembered: boolean;
   /**
    * The session brief opened from this card (#500): beside it (the window grew to that side) or
@@ -1618,6 +1633,8 @@ export interface OfficeAPI {
    * ready to take the keys at once (#486).
    */
   cardWarm?: () => Promise<void>;
+  /** Desktop card window only: something typed in the card is not saved, or no longer (#574). */
+  cardUnsaved?: (on: boolean) => void;
   /**
    * Desktop card window: open (at `width`) or close the session brief (#500). The window grows
    * beside the card so the card stays where it is; the outcome comes back as `CardWindowState`.
@@ -1645,6 +1662,8 @@ export interface OfficeAPI {
   ) => () => void;
   /** Desktop big office only: the colleague card open now, so a notification about it is skipped. */
   selected?: (id: string | null) => void;
+  /** Desktop big office only: its list's sort, for the next to-do shortcut (#574). */
+  walk?: (sort: WalkSort) => void;
   /**
    * Desktop only: the quick switch window (#466). `open` from the dock or a card (⌘K), `close`
    * and `select` from the switch window; `status` says whether the global shortcut is registered;
@@ -1661,10 +1680,17 @@ export interface OfficeAPI {
     command: (id: string, value?: boolean) => Promise<void>;
     /** The switch window: what its commands depend on now. */
     context: () => Promise<QuickSwitchContext>;
-    status: () => Promise<QuickSwitchStatus>;
+    status: () => Promise<ShortcutStatus>;
     onOpen: (callback: (context?: QuickSwitchContext) => void) => () => void;
     /** The big office and the settings window: each change of the shortcut's registration. */
-    onStatus: (callback: (status: QuickSwitchStatus) => void) => () => void;
+    onStatus: (callback: (status: ShortcutStatus) => void) => () => void;
+  };
+  /** Desktop only: Settings is recording a shortcut's new keys: the app holds none meanwhile. */
+  recordingShortcut?: (on: boolean) => void;
+  /** Desktop only: the next to-do global shortcut (#574), as `quickSwitch` tells its own. */
+  nextTodo?: {
+    status: () => Promise<ShortcutStatus>;
+    onStatus: (callback: (status: ShortcutStatus) => void) => () => void;
   };
   /** Desktop only. Browser previews switch the dock layout locally. */
   dock?: (action: DockAction) => Promise<void>;

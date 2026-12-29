@@ -267,6 +267,12 @@ const prefsSchema = z
       .max(64)
       .refine((v) => !!parseAccelerator(v))
       .optional(),
+    nextTodoShortcut: z.boolean().optional(),
+    nextTodoKeys: z
+      .string()
+      .max(64)
+      .refine((v) => !!parseAccelerator(v))
+      .optional(),
     startupUpdateCheck: z.boolean().optional(),
     updatePreviewChannel: z.boolean().optional(),
     launchDestination: z.enum(LAUNCH_DESTINATIONS).optional(),

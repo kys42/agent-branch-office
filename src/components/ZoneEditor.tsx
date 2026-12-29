@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { unsaved } from '../lib/unfinished';
 import { LayoutGrid, Plus, Undo2 } from 'lucide-react';
 import type { Session, ZoneRule } from '../shared/types';
 import { projectKey } from '../shared/office';
@@ -40,6 +41,9 @@ export function ZoneEditor({
   const [scope, setScope] = useState(initial);
   const [value, setValue] = useState(known >= 0 ? current!.value : candidates[initial].value);
   const [busy, setBusy] = useState(false);
+  const [drawn] = useState({ zone, scope, value });
+  const changed =
+    zone !== drawn.zone || scope !== drawn.scope || value !== drawn.value || !!name.trim();
   const target = { ...candidates[scope], value: value.trim() };
   const editable = target.match === 'branch' || target.match === 'path';
   const label = name.trim();
@@ -59,6 +63,7 @@ export function ZoneEditor({
   return (
     <form
       className="zone-editor"
+      {...unsaved(changed)}
       onSubmit={(e) => {
         e.preventDefault();
         if (!destination || !target.value || unchanged) return;

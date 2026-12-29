@@ -168,10 +168,119 @@ test('remote office settings save a named color preset', async ({ page }) => {
   });
   await page.getByRole('button', { name: '사무실 연결 관리' }).click();
   const card = page.locator('.federation-settings form');
+  await expect(page.locator('[data-unsaved]')).toHaveCount(0);
   await card.getByRole('radio', { name: '민트' }).check();
+  // Changed and not saved: a colleague asked for from outside waits (src/lib/unfinished.ts).
+  await expect(page.locator('[data-unsaved]')).toHaveCount(1);
   await card.getByRole('button', { name: '저장' }).click();
   await expect.poll(() => page.evaluate(() => (window as any).colorUpdate?.color)).toBe('mint');
   await expect(card.getByRole('radio', { name: '민트' })).toBeChecked();
+  await expect(page.locator('[data-unsaved]')).toHaveCount(0);
+});
+
+test('A remote office form counts as unsaved only while it differs from what is saved', async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.getByRole('button', { name: '사무실 연결 관리' }).click();
+  const form = page.locator('.federation-settings form');
+  const unsaved = page.locator('[data-unsaved]');
+  // Typed and typed back, in each kind of field.
+  const label = form.locator('[name="label"]');
+  const name = await label.inputValue();
+  await label.fill(`${name} 2`);
+  await expect(unsaved).toHaveCount(1);
+  await label.fill(name);
+  await expect(unsaved).toHaveCount(0);
+  const projects = form.locator('[name="projects"]');
+  const lines = await projects.inputValue();
+  await projects.fill(`${lines}\na = b`);
+  await expect(unsaved).toHaveCount(1);
+  await projects.fill(lines);
+  await expect(unsaved).toHaveCount(0);
+  const checked = form.getByRole('radio', { checked: true });
+  const color = await checked.getAttribute('value');
+  await form.getByRole('radio', { name: '민트' }).check();
+  await expect(unsaved).toHaveCount(1);
+  await form.locator(`[name="color"][value="${color}"]`).check();
+  await expect(unsaved).toHaveCount(0);
+  // Saved as what it was already (spaces alone): nothing is left to save, and it shows so.
+  const tags = form.locator('[name="tags"]');
+  const before = await tags.inputValue();
+  await tags.fill(`${before} , `);
+  await expect(unsaved).toHaveCount(1);
+  await form.getByRole('button', { name: '저장' }).click();
+  await expect(unsaved).toHaveCount(0);
+  await expect(tags).toHaveValue(before);
+  // Refused, it is still to be saved.
+  await page.evaluate(() => {
+    (window as any).office.federation = async () => {
+      throw new Error('저장하지 못했어요');
+    };
+  });
+  await label.fill(`${name} 2`);
+  await form.getByRole('button', { name: '저장' }).click();
+  await expect(page.locator('.federation-settings')).toContainText('저장하지 못했어요');
+  await expect(unsaved).toHaveCount(1);
+  await expect(label).toHaveValue(`${name} 2`);
+});
+
+test('A remote office form takes nothing while it is being saved, then has the focus back', async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.getByRole('button', { name: '사무실 연결 관리' }).click();
+  // A save that waits for `finish`, and gives back what was saved unless it fails.
+  await page.evaluate(() => {
+    const w = window as any;
+    const saves = w.office.federation;
+    w.office.federation = async (cmd: any) => {
+      const failed = await new Promise((done) => (w.finish = done));
+      if (failed) throw new Error('저장하지 못했어요');
+      const state = structuredClone(await saves(cmd));
+      const peer = state.peers.find((p: any) => p.officeId === cmd.officeId);
+      Object.assign(peer, { label: cmd.label, tags: cmd.tags });
+      return state;
+    };
+  });
+  const finish = (failed: boolean) =>
+    page.evaluate((failed) => (window as any).finish(failed), failed);
+  const form = page.locator('.federation-settings form');
+  const unsaved = page.locator('[data-unsaved]');
+  const label = form.locator('[name="label"]');
+  const tags = form.locator('[name="tags"]');
+  // Saved from a field: the form is drawn anew with what was saved, and nothing typed is lost.
+  await tags.fill('home');
+  await label.fill('Studio');
+  await label.press('Enter');
+  await expect(form).toHaveJSProperty('inert', true);
+  await page.keyboard.type('typed meanwhile');
+  await expect(label).toHaveValue('Studio');
+  await finish(false);
+  await expect(form).toHaveJSProperty('inert', false);
+  await expect(unsaved).toHaveCount(0);
+  await expect(label).toHaveValue('Studio');
+  await expect(tags).toHaveValue('home');
+  await expect(label).toBeFocused();
+  // Refused: open again with what was typed, still to be saved. By the button this time.
+  const save = form.getByRole('button', { name: '저장' });
+  await tags.fill('home, desk');
+  await save.click();
+  await expect(form).toHaveJSProperty('inert', true);
+  await finish(true);
+  await expect(page.locator('.federation-settings')).toContainText('저장하지 못했어요');
+  await expect(form).toHaveJSProperty('inert', false);
+  await expect(tags).toHaveValue('home, desk');
+  await expect(unsaved).toHaveCount(1);
+  await expect(save).toBeFocused();
+  // Gone elsewhere meanwhile, the focus stays there.
+  await save.click();
+  await expect(form).toHaveJSProperty('inert', true);
+  const elsewhere = page.locator('button:not(.federation-settings *):enabled:visible').first();
+  await elsewhere.focus();
+  await finish(false);
+  await expect(form).toHaveJSProperty('inert', false);
+  await expect(elsewhere).toBeFocused();
 });
 
 test('office switcher scopes project zones and roster; remote chat names its destination', async ({

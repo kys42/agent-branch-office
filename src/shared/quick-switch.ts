@@ -49,6 +49,46 @@ export function quickSwitchSetting(prefs?: Pick<Preferences, 'quickSwitch' | 'qu
   };
 }
 
+/**
+ * The 'next to-do' global shortcut (#574): quick switch's keys with ⇧, so the two sit together.
+ * ⌥⌘J is Chrome's console and ⌃⌥ with a letter belongs to window managers.
+ */
+export const NEXT_TODO_DEFAULT = 'Alt+Shift+CommandOrControl+K';
+
+/** Missing: on, with the default keys, as `quickSwitchSetting`. */
+export function nextTodoSetting(prefs?: Pick<Preferences, 'nextTodoShortcut' | 'nextTodoKeys'>) {
+  const keys = prefs?.nextTodoKeys;
+  return {
+    enabled: prefs?.nextTodoShortcut !== false,
+    keys: keys && parseAccelerator(keys) ? normalAccelerator(keys)! : NEXT_TODO_DEFAULT,
+  };
+}
+
+/** A global shortcut's setting: on or off, and its keys. */
+export interface ShortcutSetting {
+  enabled: boolean;
+  keys: string;
+}
+
+/** Whether two accelerators are the same keys on this system, however each is spelled. */
+export const sameKeys = (a: string, b: string, mac: boolean) =>
+  acceleratorLabel(a, mac) === acceleratorLabel(b, mac);
+
+/**
+ * The next to-do shortcut has the quick switch's keys while both are on (keys the person had
+ * recorded for the quick switch before this shortcut came, or a setting written elsewhere: the
+ * settings refuse to record them). The quick switch keeps them; Settings says so.
+ */
+export const nextTodoClashes = (next: ShortcutSetting, quick: ShortcutSetting, mac: boolean) =>
+  next.enabled && quick.enabled && sameKeys(next.keys, quick.keys, mac);
+
+/**
+ * Whether the next to-do shortcut is held: whenever it is on, the dock or the big office shown or
+ * neither — it is for coming here from another app. Never the quick switch's own keys.
+ */
+export const nextTodoWanted = (next: ShortcutSetting, quick: ShortcutSetting, mac: boolean) =>
+  next.enabled && !!parseAccelerator(next.keys) && !nextTodoClashes(next, quick, mac);
+
 export type Modifier = 'CommandOrControl' | 'Command' | 'Control' | 'Alt' | 'Shift' | 'Super';
 const MODIFIERS: Record<string, Modifier> = {
   commandorcontrol: 'CommandOrControl',
@@ -245,6 +285,6 @@ export function quickSwitchBounds(area: { x: number; y: number; width: number; h
  * Whether the global shortcut is held: the setting on and the dock shown. With the big office in
  * use ⌘K is right there, and the keys stay free for other apps.
  */
-export function quickSwitchWanted(setting: { enabled: boolean; keys: string }, dockShown: boolean) {
+export function quickSwitchWanted(setting: ShortcutSetting, dockShown: boolean) {
   return setting.enabled && dockShown && !!parseAccelerator(setting.keys);
 }

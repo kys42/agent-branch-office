@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { zoneLabel } from '../shared/zones';
-import { CornerDownLeft, FileSearch, LoaderCircle, Search } from 'lucide-react';
+import { Check, CornerDownLeft, EyeOff, FileSearch, LoaderCircle, Search } from 'lucide-react';
 import type { OfficeNotice, SearchHit, Session } from '../shared/types';
 import { PROVIDERS } from '../shared/types';
 import { api } from '../lib/api';
@@ -11,10 +11,17 @@ import {
   paletteSessions,
   paletteStep,
   paletteTitled,
+  switchLists,
 } from '../shared/palette';
 import { recordLine, searchWords } from '../shared/search-match';
 import { paletteCommandMatches, paletteListsCommands } from '../shared/palette-commands';
-import { triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
+import {
+  colleagueKey,
+  isTodoGroup,
+  triageGroup,
+  TRIAGE_LABELS,
+  type TriageGroup,
+} from '../shared/triage';
 import { ago } from '../lib/format';
 import { Highlight, SearchReveal } from './Highlight';
 import { Sprite } from './Sprite';
@@ -27,7 +34,8 @@ export interface PaletteAction {
   keys?: string;
   icon: ReactNode;
   keywords?: string;
-  run: () => void;
+  /** The quick switch: a rejected command lets the list be used again. */
+  run: () => void | Promise<unknown>;
 }
 type Item =
   | { kind: 'session'; session: Session; group: TriageGroup }
@@ -35,15 +43,26 @@ type Item =
   | { kind: 'action'; action: PaletteAction }
   | { kind: 'deep'; query: string };
 
+/** What a row stands for: a colleague stays the same one when another of its runs speaks for it. */
+const itemKey = (item: Item) =>
+  item.kind === 'session'
+    ? `s:${colleagueKey(item.session)}`
+    : item.kind === 'hit'
+      ? `h:${item.hit.session.id}:${item.hit.eventId}`
+      : item.kind === 'deep'
+        ? 'deep'
+        : `a:${item.action.id}`;
+
 const norm = paletteNorm;
 
 /**
  * Jump anywhere without leaving the office: colleagues, recorded text and app actions.
  * `switch`: the dock's quick switch window (#466) — colleagues by their last activity (before
- * typing, the main sessions only: helpers show once a search matches them), the commands that
- * make sense from the dock once something is typed (the same list as here,
- * src/shared/palette-commands.ts), the records search below; no Memory drawer there. Its window
- * closes itself after acting on a choice: the chosen card takes the keys before it goes.
+ * typing, those waiting for an answer in a group above, and the main sessions only: helpers show
+ * once a search matches them), the commands that make sense from the dock once something is typed
+ * (the same list as here, src/shared/palette-commands.ts), the records search below; no Memory
+ * drawer there. Its window closes itself after acting on a choice: the chosen card takes the keys
+ * before it goes.
  */
 export function CommandPalette({
   sessions,
@@ -56,6 +75,8 @@ export function CommandPalette({
   onDeepSearch,
   variant = 'office',
   helpers,
+  calling,
+  nobody,
   room,
 }: {
   sessions: Session[];
@@ -70,17 +91,27 @@ export function CommandPalette({
   variant?: 'office' | 'switch';
   /** `switch`: the colleagues left out before typing (`quickSwitchHelpers`). */
   helpers?: ReadonlySet<string>;
+  /** `switch`: who waits for the person's answer, first in line first (`todoQueue`). */
+  calling?: readonly string[];
+  /**
+   * `switch`: opened to go to whoever waits, and there is nobody to go to: said above the list —
+   * or, when a row shows someone who does wait, that only those put away do.
+   */
+  nobody?: boolean;
   /** The office `sessions` are of, when one of several is chosen (src/shared/rooms.ts). */
   room?: string;
 }) {
   const switching = variant === 'switch';
   const { t } = useI18n();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  // The highlighted row, kept while the list changes under it: the first choice as the list first
+  // shows, then the one the person moved to (`rowKey`). Null: nothing listed yet.
+  const [picked, setPicked] = useState<string | null>(null);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
-  // The quick switch chose a session whose card is on its way: the window keeps the keys until
-  // the card has them, but no longer searches or runs anything (a second Enter, a new match).
+  // The quick switch chose a session whose card is on its way, or a command that is running: the
+  // window keeps the keys until the card has them, but no longer searches or runs anything (a
+  // second Enter, a new match).
   const [handing, setHanding] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -122,7 +153,22 @@ export function CommandPalette({
       clearTimeout(timer);
     };
   }, [q, demo, privacy]);
-  const sections = useMemo(() => {
+  const { sections, start } = useMemo(() => {
+    const row = (session: Session): Item => ({
+      kind: 'session',
+      session,
+      group: triageGroup(session, notices),
+    });
+    if (switching && !q) {
+      const lists = switchLists(sessions, notices, calling ?? [], privacy, helpers);
+      return {
+        sections: [
+          { title: t.palette.sections.calling, items: lists.calling.map(row) },
+          { title: t.palette.sections.recent, items: lists.recent.map(row) },
+        ].filter((s) => s.items.length),
+        start: lists.start,
+      };
+    }
     const people = paletteSessions(
       sessions,
       notices,
@@ -135,16 +181,8 @@ export function CommandPalette({
     const out: { title: string; items: Item[] }[] = [];
     if (people.length)
       out.push({
-        title: q
-          ? t.palette.sections.teammates
-          : switching
-            ? t.palette.sections.recent
-            : t.palette.sections.suggested,
-        items: people.map((session) => ({
-          kind: 'session',
-          session,
-          group: triageGroup(session, notices),
-        })),
+        title: q ? t.palette.sections.teammates : t.palette.sections.suggested,
+        items: people.map(row),
       });
     const acts = paletteListsCommands(switching ? 'switch' : 'office', q)
       ? actions.filter((a) => paletteCommandMatches(a, q))
@@ -163,7 +201,7 @@ export function CommandPalette({
           ...(switching || !onDeepSearch ? [] : [{ kind: 'deep' as const, query }]),
         ],
       });
-    return out;
+    return { sections: out, start: 0 };
   }, [
     sessions,
     notices,
@@ -176,10 +214,20 @@ export function CommandPalette({
     switching,
     onDeepSearch,
     helpers,
+    calling,
     room,
   ]);
   const flat = sections.flatMap((s) => s.items);
-  useEffect(() => setActive(0), [q, hits.length]);
+  // Of this search: another one, or its records arriving, chooses anew.
+  const rowKey = (item: Item) => `${hits.length}:${q}:${itemKey(item)}`;
+  const at = flat.findIndex((item) => rowKey(item) === picked);
+  const active = at >= 0 ? at : start;
+  const pick = (i: number) => flat[i] && setPicked(rowKey(flat[i]));
+  // Enter opens the row that was highlighted, never one that slipped under it since (a session
+  // that just called is the newest). Gone from the list, the first choice is made anew. Set while
+  // drawing, not in an effect: a key pressed before that ran would be undone by it.
+  const shown = flat[active] ? rowKey(flat[active]) : null;
+  if (shown !== null && shown !== picked) setPicked(shown);
   useEffect(() => {
     list.current
       ?.querySelector<HTMLElement>(`[data-index="${active}"]`)
@@ -189,17 +237,21 @@ export function CommandPalette({
     if (!item || handing) return;
     // The quick switch window closes itself once the chosen card has the keys.
     if (!switching) onClose();
-    else if (item.kind === 'session' || item.kind === 'hit') setHanding(true);
+    else setHanding(true);
     const chosen =
       item.kind === 'session'
         ? onSelect(item.session.id)
         : item.kind === 'hit'
           ? onSelect(item.hit.session.id)
-          : undefined;
+          : item.kind === 'action'
+            ? item.action.run()
+            : onDeepSearch?.(item.query);
     if (chosen instanceof Promise) chosen.catch(() => setHanding(false));
-    if (item.kind === 'deep') onDeepSearch?.(item.query);
-    else if (item.kind === 'action') item.action.run();
   };
+  // Told by the rows on screen: never "nobody waits" above one that does. The shortcut goes to
+  // everyone but those the person hid or archived (`todoQueue`), so a row left is one of them.
+  const away = flat.some((item) => item.kind === 'session' && isTodoGroup(item.group));
+  const note = !nobody || q ? null : away ? 'away' : 'nobody';
   let index = -1;
   return (
     <div
@@ -212,6 +264,7 @@ export function CommandPalette({
         className={`palette ${switching ? 'palette-switch' : ''}`}
         role="dialog"
         aria-modal="true"
+        data-passing=""
         aria-label={switching ? t.palette.quickSwitch.dialog : t.palette.dialog}
         onKeyDown={(e) => {
           // Handing over to the chosen card: only Esc still counts.
@@ -225,10 +278,10 @@ export function CommandPalette({
             onClose();
           } else if (e.key === 'ArrowDown') {
             e.preventDefault();
-            setActive((i) => paletteStep(i, 1, flat.length));
+            pick(paletteStep(active, 1, flat.length));
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setActive((i) => paletteStep(i, -1, flat.length));
+            pick(paletteStep(active, -1, flat.length));
           } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault();
             run(flat[active]);
@@ -248,10 +301,17 @@ export function CommandPalette({
             value={query}
             readOnly={handing}
             aria-busy={handing || undefined}
+            aria-describedby={note ? 'palette-note' : undefined}
             onChange={(e) => setQuery(e.target.value)}
           />
           <kbd>esc</kbd>
         </label>
+        {note && (
+          <p className="palette-note" id="palette-note" role="status">
+            {note === 'away' ? <EyeOff size={14} /> : <Check size={14} />}
+            {t.palette.quickSwitch[note]}
+          </p>
+        )}
         <div className="palette-list" id="palette-list" role="listbox" ref={list}>
           {sections.map((section) => (
             <div
@@ -266,21 +326,13 @@ export function CommandPalette({
                 const i = index;
                 return (
                   <div
-                    key={
-                      item.kind === 'session'
-                        ? `s:${item.session.id}`
-                        : item.kind === 'hit'
-                          ? `h:${item.hit.session.id}:${item.hit.eventId}`
-                          : item.kind === 'deep'
-                            ? 'deep'
-                            : `a:${item.action.id}`
-                    }
+                    key={itemKey(item)}
                     id={`palette-${i}`}
                     data-index={i}
                     role="option"
                     aria-selected={i === active}
                     className={`palette-item ${i === active ? 'active' : ''}`}
-                    onMouseMove={() => setActive(i)}
+                    onMouseMove={() => pick(i)}
                     onClick={() => run(item)}
                   >
                     {item.kind === 'session' ? (

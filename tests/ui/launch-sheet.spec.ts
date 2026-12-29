@@ -1115,6 +1115,35 @@ for (const colorScheme of ['light', 'dark'] as const)
     });
   });
 
+test('a first message being written keeps the card window as it is', async ({ page }) => {
+  await setup(page, '/#card', { width: 480, height: 760 });
+  const modal = await openCard(page);
+  const unsaved = page.locator('[data-unsaved]');
+  await kind(modal, '복제해서 새로').click();
+  await expect(unsaved).toHaveCount(0);
+  const message = modal.getByLabel('첫 메시지 (선택)', { exact: true });
+  await message.fill('다른 방법으로 해보자');
+  await expect(unsaved).toHaveCount(1);
+  // Another kind hides the field; the message is kept, and so is the card.
+  await kind(modal, '이어가기').click();
+  await expect(message).toHaveCount(0);
+  await expect(unsaved).toHaveCount(1);
+  await kind(modal, '복제해서 새로').click();
+  await expect(message).toHaveValue('다른 방법으로 해보자');
+  await message.fill('');
+  await expect(unsaved).toHaveCount(0);
+  // A name counts as well: a fork's, then a new session's.
+  const name = modal.getByLabel('에이전트 이름', { exact: true });
+  for (const of of ['복제해서 새로', '새 세션']) {
+    await kind(modal, of).click();
+    const was = await name.inputValue();
+    await name.fill('살펴보는 동료');
+    await expect(unsaved).toHaveCount(1);
+    await name.fill(was);
+    await expect(unsaved).toHaveCount(0);
+  }
+});
+
 for (const colorScheme of ['light', 'dark'] as const)
   test(`the sheet fits a narrow card window in ${colorScheme}`, async ({ page }) => {
     // The footer stays on screen and nothing scrolls sideways.

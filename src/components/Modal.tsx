@@ -6,11 +6,14 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  passing = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** Holds nothing of the person's: may be closed for them (src/lib/unfinished.ts). */
+  passing?: boolean;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
@@ -69,6 +72,7 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
+        data-passing={passing ? '' : undefined}
         aria-label={title}
         tabIndex={-1}
         ref={ref}

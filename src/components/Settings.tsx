@@ -93,7 +93,7 @@ import { LOCALES, type LocalePreference } from '../shared/i18n';
 import { useI18n } from '../lib/i18n';
 import { isMac, isWindows } from '../lib/platform';
 import { api, isDesktop } from '../lib/api';
-import { QuickSwitchSettings } from './QuickSwitchSettings';
+import { ShortcutSettings } from './ShortcutSettings';
 import { notifyPreferences } from '../shared/notify-plan';
 import { cardReadSettings } from '../shared/card-reads';
 import {
@@ -489,8 +489,8 @@ export function Settings({
             />
           </div>
         )}
-        {/* Desktop: the dock's quick switch shortcut (#466). */}
-        {isDesktop && <QuickSwitchSettings prefs={snapshot.preferences} onPrefs={onPrefs} />}
+        {/* Desktop: the global shortcuts, quick switch (#466) and next to-do (#574). */}
+        {isDesktop && <ShortcutSettings prefs={snapshot.preferences} onPrefs={onPrefs} />}
       </section>
       {isDesktop && !demo && (
         <section className="settings-section" data-guide-section="notifications" tabIndex={-1}>

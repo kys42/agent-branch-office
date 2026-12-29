@@ -50,6 +50,10 @@ export class SnapshotDelivery {
   reveal(viewer: Viewer) {
     if (this.latest && viewer.shown()) this.give(viewer);
   }
+  /** The window is about to show and must have the latest office first, though hidden still. */
+  hand(viewer: Viewer) {
+    if (this.latest) this.give(viewer);
+  }
   forget(id: number) {
     this.given.delete(id);
   }

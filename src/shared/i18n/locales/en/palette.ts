@@ -8,6 +8,7 @@ export const palette = {
     actions: 'Navigate & settings',
     records: 'Search records',
     recent: 'Recent sessions',
+    calling: 'Needs your reply',
   },
   hidden: 'Hidden',
   deep: (query: string) => `Search Memory for ‘${query}’`,
@@ -34,8 +35,21 @@ export const palette = {
     keysLabel: (keys: string) => `Shortcut: ${keys}`,
     taken: (keys: string) =>
       `${keys} could not be registered: another app may use it. Record another one.`,
+    nobody: 'No one is waiting for you now.',
+    away: 'Only teammates you hid or archived are waiting.',
   },
+  nextTodo: {
+    settingTitle: 'Next up shortcut',
+    settingHint: (keys: string) =>
+      `From any app, ${keys} opens the card of a teammate waiting for you: replies first, then new results. Press it again for the next one.`,
+    toggle: 'Next up shortcut',
+  },
+  shortcutUsed: (keys: string, other: string) =>
+    `${keys} is already used for “${other}”. The two shortcuts need different keys.`,
   actions: {
+    nextTodo: 'Next up',
+    nextTodoHint: 'Opens waiting teammates, then new results',
+    nextTodoKeywords: 'next todo to-do waiting needs reply new result teammate',
     office: 'Go to Office',
     lounge: 'Go to Lounge',
     loungeKeywords: 'waiting idle resting off duty',

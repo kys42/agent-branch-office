@@ -85,7 +85,7 @@ export function OfficeGuide({
             ? g.liveOnly
             : null;
   return (
-    <Modal title={g.title} onClose={onClose} wide>
+    <Modal title={g.title} onClose={onClose} wide passing>
       <div className="office-guide">
         <div className="guide-tabs" role="group" aria-label={g.title}>
           <button aria-pressed={mode === 'tour'} onClick={() => setMode('tour')}>
