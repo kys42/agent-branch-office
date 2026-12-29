@@ -188,7 +188,10 @@ export function Inspector({
   onHandTo?: (id: string) => void;
   /** Changes each time a bubble opens this card: it shows the conversation again. */
   showConversation?: number;
-  /** False while a card restored on startup waits for the person to touch the office. */
+  /**
+   * False while a card restored on startup waits for the person to touch the office, or a card
+   * window is left behind (`CardWindowState.away`).
+   */
   readOnOpen?: boolean;
   /** The person's reading preferences (cardReadSettings): off, or after how long. */
   reading?: { enabled: boolean; dwellMs: number };

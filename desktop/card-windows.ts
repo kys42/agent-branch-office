@@ -334,11 +334,15 @@ export class CardWindows {
     this.rememberPinned();
   }
 
-  /** The colleagues whose card is on screen now. */
+  /** The colleagues whose card the person has open to look at: one they left (`away`) is not. */
   shown() {
     return [...this.entries]
-      .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible())
+      .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible() && !this.away(e))
       .map((e) => e.target!.id);
+  }
+  /** Still on screen only for its unsaved words, until the person is back in it. */
+  private away(e: Entry) {
+    return e.held && !e.window.isFocused();
   }
   /** Which window shows whose card now, and whether it is being used (#575: its chat box). */
   openCards(): OpenCard[] {
@@ -382,6 +386,7 @@ export class CardWindows {
     return {
       pinned: e.pinned,
       pin: e.pin,
+      away: this.away(e),
       target: e.target,
       positionRemembered:
         !!this.position && (!e.pinned || (at.x === this.position.x && at.y === this.position.y)),
@@ -428,6 +433,7 @@ export class CardWindows {
     this.cancelHide(e);
     e.held = true;
     this.layer(e.window, 'pinned');
+    this.states();
   }
   /** The preview makes room for another card: gone, or left where it is with `unsaved` words. */
   private makeRoom(e: Entry) {
@@ -1131,7 +1137,11 @@ export class CardWindows {
     this.layer(window, pin);
     window.on('blur', () => {
       e.blurs++;
+      if (e.held) this.states();
       this.blurred(e);
+    });
+    window.on('focus', () => {
+      if (e.held) this.states();
     });
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown') e.keys++;

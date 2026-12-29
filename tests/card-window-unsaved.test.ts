@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { BrowserWindow, WebContents } from 'electron';
 import { FakeWindow } from './fake-electron.js';
 import { takesKept } from '../src/shared/notify-reply.js';
-import type { CardTarget } from '../src/shared/types.js';
+import type { CardTarget, CardWindowState } from '../src/shared/types.js';
 
 const { CardWindows } = await import('../desktop/card-windows.js');
 
@@ -44,10 +44,14 @@ function setup(dir: string) {
   const showing = (w: FakeWindow) =>
     (w.sent.findLast(([channel]) => channel === 'office:card')?.[1] as CardTarget | null)?.id ??
     null;
+  /** Whether the page last heard that the person left it behind. */
+  const away = (w: FakeWindow) =>
+    (w.sent.findLast(([channel]) => channel === 'office:card-state')?.[1] as CardWindowState)?.away;
   return {
     it,
     sender,
     showing,
+    away,
     /** Opens as the quick switch, the shortcut and a notification do; its window. */
     reveal(id: string) {
       it.reveal({ id, compose: true }, desk);
@@ -125,6 +129,46 @@ test('left in place it still takes a reply kept for its colleague (#575), nothin
     assert.equal(takes(main.window, 'a'), false);
     assert.equal(takes(next.webContents.id, 'b'), true);
     assert.equal(takes(written.webContents.id, 'b'), false);
+  });
+});
+
+test('left behind it is not looked at, for notifications and its page, until gone back to', async () => {
+  await cards(({ it, sender, reveal, type, wait, away }) => {
+    const written = reveal('a');
+    type(written);
+    assert.deepEqual([it.shown(), away(written)], [['a'], false]);
+    // For another app.
+    written.leave();
+    wait();
+    assert.deepEqual([it.shown(), away(written)], [[], true]);
+    written.focus();
+    assert.deepEqual([it.shown(), away(written)], [['a'], false]);
+    // For the next colleague.
+    const next = reveal('b');
+    assert.deepEqual([it.shown(), away(written), away(next)], [['b'], true, false]);
+    // Opened again from anywhere, and left at once.
+    assert.equal(reveal('a'), written);
+    assert.equal(away(written), false);
+    written.leave();
+    assert.deepEqual([it.shown().includes('a'), away(written)], [false, true]);
+    // Pinned by the person, it counts wherever they are, as any pinned card.
+    void it.action(sender(written), 'pin-on');
+    assert.deepEqual([it.shown().includes('a'), away(written)], [true, false]);
+  });
+});
+
+test('the card once left behind counts again for the next colleague it shows', async () => {
+  await cards(({ it, reveal, type, wait, away }) => {
+    const card = reveal('a');
+    type(card);
+    card.leave();
+    wait();
+    assert.equal(away(card), true);
+    type(card, false);
+    wait();
+    assert.equal(card.isVisible(), false);
+    assert.equal(reveal('b'), card);
+    assert.deepEqual([it.shown(), away(card)], [['b'], false]);
   });
 });
 

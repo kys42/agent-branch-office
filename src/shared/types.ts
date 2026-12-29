@@ -1188,6 +1188,8 @@ export interface CardWindowState {
    * its own app window.
    */
   pin?: import('./card-windows').CardPin;
+  /** Left with unsaved words and not gone back to (#574): nobody is looking at it. */
+  away?: boolean;
   positionRemembered: boolean;
   /**
    * The session brief opened from this card (#500): beside it (the window grew to that side) or

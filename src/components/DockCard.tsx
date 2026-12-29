@@ -318,6 +318,8 @@ export function DockCard() {
             notify={notify}
             demo={false}
             privacy={prefs?.privacy ?? false}
+            // Left behind with unsaved words, it reads again once the person is back in it.
+            readOnOpen={!windowState.away}
             reading={cardReadSettings(prefs)}
             zoneRules={prefs?.zoneRules ?? []}
             onZoneRules={async (zoneRules: ZoneRule[]) => {
