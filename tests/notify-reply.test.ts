@@ -12,7 +12,7 @@ import {
   replyAtLaunch,
   replyNotificationId,
 } from '../desktop/notify-reply.js';
-import { ReplyShelf, SHELF_LEASE_MS } from '../desktop/reply-shelf.js';
+import { ReplyShelf, SHELF_KEEP_MS, SHELF_LEASE_MS } from '../desktop/reply-shelf.js';
 import { sleepFile } from '../desktop/term-sleep.js';
 import { TerminalInputError, UnconfirmedSendError } from '../desktop/terminals.js';
 import { OfficeService } from '../server/service.js';
@@ -798,6 +798,54 @@ test('A kept reply goes to one window at a time, until that window has it', () =
   assert.equal(shelf.hand(any, 1000 + SHELF_LEASE_MS).length, 1);
   shelf.drop(key);
   assert.deepEqual(shelf.hand(any, Infinity), []);
+});
+
+test('A reply is kept for 30 days at most, then gone from the file', () => {
+  const day = 24 * 60 * 60 * 1000;
+  assert.equal(SHELF_KEEP_MS, 30 * day);
+  const start = 1_000 * day;
+  const file = memoryFile();
+  const shelf = new ReplyShelf(file, start);
+  shelf.keep(shelf.hold(ID, '먼저', 'maybe', start));
+  shelf.hold(ID, '나중', 'not', start + day);
+  shelf.expire(start + SHELF_KEEP_MS - 1);
+  assert.equal(JSON.parse(file.text!).length, 2);
+  // While the app runs. Told about or not makes no difference.
+  shelf.expire(start + SHELF_KEEP_MS);
+  assert.deepEqual(
+    JSON.parse(file.text!).map((r: { text: string }) => r.text),
+    ['나중'],
+  );
+  // While it was closed: gone at the next start, before anything is told or handed out.
+  const next = new ReplyShelf(file, start + day + SHELF_KEEP_MS);
+  assert.deepEqual([next.untold(), file.text], [[], '[]']);
+});
+
+test('A kept reply without a time counts from when it is first read, not from each start', () => {
+  const start = Date.now();
+  const row = { key: 'k', sessionId: ID, text: '예전 글' };
+  // A time yet to come (the clock was set back) is no time either.
+  const file = memoryFile(JSON.stringify([row, { ...row, key: 'l', at: start * 2 }]));
+  const first = new ReplyShelf(file, start);
+  assert.equal(first.due(() => true, start).length, 2);
+  assert.deepEqual(
+    JSON.parse(file.text!).map((r: { at: number }) => r.at),
+    [start, start],
+  );
+  assert.equal(new ReplyShelf(file, start + SHELF_KEEP_MS - 1).due(() => true).length, 2);
+  assert.equal(new ReplyShelf(file, start + SHELF_KEEP_MS).due(() => true).length, 0);
+});
+
+test('One whose colleague never comes back goes as the office goes on, and the words say so', async () => {
+  const r = replies({ snapshot: () => without(ID) });
+  await r.flow.answer(ID, '이어서');
+  assert.match(r.said[0].body, /다시 보일 때까지 보관했다가\(최대 30일\)/);
+  const typed = JSON.parse(r.file.text!)[0].at as number;
+  r.flow.officeChanged(typed + SHELF_KEEP_MS - 1);
+  assert.equal(JSON.parse(r.file.text!).length, 1);
+  r.flow.officeChanged(typed + SHELF_KEEP_MS);
+  assert.equal(r.file.text, '[]');
+  assert.equal(r.said.length, 1, 'quietly');
 });
 
 test('A quit or a crash in the middle of a send leaves the words for the next run', () => {

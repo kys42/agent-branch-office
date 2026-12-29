@@ -38,7 +38,7 @@ export const desktop = {
     replyKept: {
       card: "It's in the card's message box.",
       hidden: "It goes in the card's message box once screen content is no longer hidden.",
-      gone: "It's kept, and goes in the card's message box when this teammate is back in the office.",
+      gone: "It's kept until this teammate is back in the office (30 days at most), then goes in the card's message box.",
     },
     replyStop: {
       locked: 'The screen was locked.',

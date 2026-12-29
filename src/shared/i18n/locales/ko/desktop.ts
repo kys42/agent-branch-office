@@ -36,7 +36,7 @@ export const desktop: Messages['desktop'] = {
     replyKept: {
       card: '쓴 글은 카드 입력칸에 있어요.',
       hidden: '쓴 글은 화면 내용 숨기기를 끄면 카드 입력칸에 들어가요.',
-      gone: '쓴 글은 보관해 뒀다가, 이 동료가 사무실에 다시 보이면 카드 입력칸에 넣을게요.',
+      gone: '쓴 글은 이 동료가 사무실에 다시 보일 때까지 보관했다가(최대 30일) 카드 입력칸에 넣을게요.',
     },
     replyStop: {
       locked: '화면이 잠겨 있었어요.',

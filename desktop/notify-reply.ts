@@ -178,6 +178,7 @@ export class NotifyReplies {
    * first one also tells, once, of those a run that ended left: on their way, or not sent.
    */
   officeChanged(now = Date.now()) {
+    this.deps.shelf.expire(now);
     const latest = this.deps.snapshot();
     if (!latest || this.closing) return;
     const { closed, interrupted } = m().desktop.notify.replyStop;
