@@ -149,10 +149,27 @@ import {
   clipboard,
   nativeTheme,
   webContents,
+  globalShortcut,
 } from 'electron';
 import { dropAppMenu, windowStyle } from './window-style.js';
 import { QuickSwitchWindow } from './quick-switch.js';
-import { quickSwitchSetting } from '../src/shared/quick-switch.js';
+import { GlobalShortcut, syncShortcuts, type ShortcutKeys } from './global-shortcut.js';
+import {
+  nextTodoSetting,
+  nextTodoWanted,
+  quickSwitchSetting,
+  quickSwitchWanted,
+} from '../src/shared/quick-switch.js';
+import {
+  DEFAULT_WALK,
+  nextTodo,
+  NO_BURST,
+  readWalkView,
+  todoQueue,
+  type TodoBurst,
+  type WalkView,
+} from '../src/shared/todo-walk.js';
+import { buildOfficeModel } from '../src/shared/office-model.js';
 import { isSwitchCommand, type SwitchCommand } from '../src/shared/palette-commands.js';
 import { glassLevel } from '../src/shared/glass.js';
 import os from 'node:os';
@@ -182,6 +199,7 @@ import type {
   DraftSubmitResult,
   Session,
   SessionIdentity,
+  ShortcutStatus,
   Snapshot,
   DuplicateCheck,
   OrcaRevealResult,
@@ -355,14 +373,18 @@ else {
         }
       },
       command: runSwitchCommand,
-      context: () => ({ ...dockLook(), shown: dockShown(), termManager: termTrayOn() }),
-      // Settings (the page or its window) shows a binding another app holds.
-      changed: (status) => {
-        for (const w of [main, settingsWindow])
-          if (w && !w.isDestroyed()) w.webContents.send('office:quick-switch-status', status);
-      },
+      context: () => ({
+        ...dockLook(),
+        shown: dockShown(),
+        termManager: termTrayOn(),
+        walk: walkView,
+      }),
     });
-    app.on('will-quit', () => quickSwitch?.dispose());
+    app.on('will-quit', () => {
+      quickSwitchKeys.release();
+      nextTodoKeys.release();
+      quickSwitch?.dispose();
+    });
     shellWindows = new ShellWindows({
       index,
       preload: path.join(__dirname, 'preload.cjs'),
@@ -487,7 +509,7 @@ else {
       if (Date.now() > restoreUntil) cards.giveUp();
     };
     const publish = (s: Snapshot) => {
-      syncQuickSwitch(s.preferences);
+      syncShortcutKeys(s.preferences);
       followLanguage(s);
       hidePopups(s);
       followGlass(s);
@@ -502,7 +524,7 @@ else {
     bridge.on('snapshot', publish);
     bridge.on('patch', (patch: SnapshotPatch) => {
       if (delivery.update(patch, windows())) {
-        syncQuickSwitch(delivery.latest!.preferences);
+        syncShortcutKeys(delivery.latest!.preferences);
         followLanguage(delivery.latest!);
         hidePopups(delivery.latest!);
         followGlass(delivery.latest!);
@@ -1029,9 +1051,77 @@ function roomyBounds(mode: DockMode): Rect {
  * itself, not the room its window may hold around it.
  */
 const dockShown = () => !!dock && !dock.isDestroyed() && dock.isVisible();
-/** Holds the quick switch's global shortcut while it is on and the dock shown (#466). */
-function syncQuickSwitch(prefs = delivery.latest?.preferences) {
-  quickSwitch?.sync(quickSwitchSetting(prefs), dockShown());
+/** Settings (the page or its window) shows a binding another app holds. */
+const tellShortcut = (channel: string) => (status: ShortcutStatus) => {
+  for (const w of [main, settingsWindow])
+    if (w && !w.isDestroyed()) w.webContents.send(channel, status);
+};
+/** Electron's own, looked up on each use: only there once the app is ready. */
+const shortcutKeys: ShortcutKeys = {
+  register: (keys, press) => globalShortcut.register(keys, press),
+  unregister: (keys) => globalShortcut.unregister(keys),
+};
+const quickSwitchKeys = new GlobalShortcut({
+  name: 'Quick switch',
+  keys: shortcutKeys,
+  press: () => quickSwitch?.toggle(),
+  changed: tellShortcut('office:quick-switch-status'),
+});
+const nextTodoKeys = new GlobalShortcut({
+  name: 'Next to-do',
+  keys: shortcutKeys,
+  press: () => openNextTodo(),
+  changed: tellShortcut('office:next-todo-status'),
+});
+/** Settings is recording a shortcut's keys: none is held, so the page sees whatever is pressed. */
+let recordingShortcut = false;
+/**
+ * Holds the app's global shortcuts: the quick switch's while it is on and the dock shown (#466),
+ * the next to-do's whenever it is on (#574), once the settings are known. A quiet run never takes
+ * a key from the person's other apps; the next to-do, held whatever is on screen, not in any other
+ * test run either.
+ */
+function syncShortcutKeys(prefs = delivery.latest?.preferences) {
+  const quick = quickSwitchSetting(prefs);
+  const next = nextTodoSetting(prefs);
+  const mac = process.platform === 'darwin';
+  const free = !quiet && !recordingShortcut;
+  syncShortcuts([
+    {
+      shortcut: quickSwitchKeys,
+      setting: quick,
+      want: free && quickSwitchWanted(quick, dockShown()),
+    },
+    {
+      shortcut: nextTodoKeys,
+      setting: next,
+      want: free && !recordNotifications && !!prefs && nextTodoWanted(next, quick, mac),
+    },
+  ]);
+}
+/** What the big office's J/K goes by, as its page reports it (the next to-do shortcut follows). */
+let walkView: WalkView = DEFAULT_WALK;
+let todoBurst: TodoBurst = NO_BURST;
+/**
+ * The next to-do shortcut (#574): the next colleague that needs the person, opened as one chosen
+ * in the quick switch is (`QuickSwitchWindow.select`: its card, or the big office with no dock).
+ * Nobody waiting: the quick switch opens and says so, whether its own shortcut is on or not.
+ */
+function openNextTodo() {
+  const office = delivery.latest;
+  const waiting = office ? todoQueue(buildOfficeModel(office), walkView) : [];
+  const inOffice = !!main && !main.isDestroyed() && main.isFocused();
+  const here = cards.focused() ?? (inOffice ? mainSelected : null);
+  const { next, burst } = nextTodo(
+    todoBurst,
+    waiting.map((w) => w.session),
+    Date.now(),
+    here,
+  );
+  todoBurst = burst;
+  if (next) quickSwitch?.select(next.id);
+  // Before the first reading nobody can say that no one waits.
+  else quickSwitch?.open({ nobody: !!office });
 }
 /**
  * A command chosen in the quick switch (src/shared/palette-commands.ts): what the dock's view
@@ -1040,8 +1130,9 @@ function syncQuickSwitch(prefs = delivery.latest?.preferences) {
 async function runSwitchCommand(id: SwitchCommand, value?: boolean) {
   const prefs = delivery.latest?.preferences;
   const docked = dockShown();
+  if (id === 'next-todo') openNextTodo();
   // As the dock's own button does: the big office on the dock's display.
-  if (id === 'main') showMain(undefined, { from: docked ? placeOf(dock!) : undefined });
+  else if (id === 'main') showMain(undefined, { from: docked ? placeOf(dock!) : undefined });
   else if (id === 'dock-pet' || id === 'dock-row' || id === 'dock-floor') {
     const mode = id.slice('dock-'.length) as DockMode;
     // As the dock's view menu does: only the look changes, a big office shown beside it stays.
@@ -1138,11 +1229,11 @@ function showDock(mode: DockMode = 'pet') {
       stopDrag(false);
       dockRoom = false;
       dock = null;
-      syncQuickSwitch();
+      syncShortcutKeys();
     });
     // The quick switch's shortcut is held only while the dock is on screen (#466).
-    dock.on('show', () => syncQuickSwitch());
-    dock.on('hide', () => syncQuickSwitch());
+    dock.on('show', () => syncShortcutKeys());
+    dock.on('hide', () => syncShortcutKeys());
     // The renderer follows the main process; tell it the mode it may have missed while loading.
     // A reloaded page has no dialog open: drop any room an earlier one asked for.
     dock.webContents.on('did-finish-load', () => {
@@ -2639,6 +2730,22 @@ function setupIPC() {
     if (!main || e.sender !== main.webContents || e.senderFrame !== e.sender.mainFrame) return;
     mainSelected = typeof id === 'string' && id.length <= 400 ? id : null;
   });
+  ipcMain.on('office:recording-shortcut', (e, on: unknown) => {
+    if (e.sender !== main?.webContents && e.sender !== settingsWindow?.webContents) return;
+    if (e.senderFrame !== e.sender.mainFrame) return;
+    const record = (now: boolean) => {
+      if (recordingShortcut === now) return;
+      recordingShortcut = now;
+      syncShortcutKeys();
+    };
+    record(on === true);
+    // The settings window closed while recording never says it stopped.
+    if (on === true) e.sender.once('destroyed', () => record(false));
+  });
+  ipcMain.on('office:walk', (e, view: unknown) => {
+    if (!main || e.sender !== main.webContents || e.senderFrame !== e.sender.mainFrame) return;
+    walkView = readWalkView(view);
+  });
   ipcMain.handle('office:open-artifact', async (e, url) => {
     trustedReader(e);
     const artifact = typeof url === 'string' ? parseArtifact(url) : null;
@@ -2832,7 +2939,7 @@ function setupIPC() {
     // Only the switch window closes itself or picks a session; nothing else of the app's.
     if (!fromSwitch(e)) {
       trusted(e);
-      if (action === 'status') return quickSwitch.status();
+      if (action === 'status') return quickSwitchKeys.status();
       // ⌘K inside the dock or a card window.
       if (action === 'open') return void quickSwitch.open();
       throw new Error(m().desktop.untrustedWindow);
@@ -2848,6 +2955,11 @@ function setupIPC() {
       return quickSwitch.command(id, value);
     if (action === 'context') return quickSwitch.context();
     throw new Error(m().desktop.badRequest);
+  });
+  ipcMain.handle('office:next-todo', (e, action: unknown) => {
+    trusted(e);
+    if (action !== 'status') throw new Error(m().desktop.badRequest);
+    return nextTodoKeys.status();
   });
   ipcMain.handle('office:card-state', (e) => {
     trusted(e);

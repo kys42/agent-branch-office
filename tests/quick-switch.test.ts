@@ -2,16 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demoSnapshot } from '../src/lib/demo.js';
 import {
+  CALLING_LIMIT,
   paletteNorm,
   paletteSessions,
   paletteStep,
   residentsByActivity,
   SWITCH_LIMIT,
+  switchLists,
 } from '../src/shared/palette.js';
 import {
   acceleratorFromKeys,
   acceleratorLabel,
   isPaletteKey,
+  NEXT_TODO_DEFAULT,
+  nextTodoClashes,
+  nextTodoSetting,
+  nextTodoWanted,
   normalAccelerator,
   parseAccelerator,
   QUICK_SWITCH_DEFAULT,
@@ -20,6 +26,7 @@ import {
   quickSwitchLists,
   quickSwitchSetting,
   quickSwitchWanted,
+  sameKeys,
 } from '../src/shared/quick-switch.js';
 import type { Session } from '../src/shared/types.js';
 import {
@@ -110,6 +117,84 @@ test('the setting falls back to the default keys and is on unless turned off', (
   assert.equal(quickSwitchWanted({ enabled: true, keys: QUICK_SWITCH_DEFAULT }, true), true);
   assert.equal(quickSwitchWanted({ enabled: true, keys: QUICK_SWITCH_DEFAULT }, false), false);
   assert.equal(quickSwitchWanted({ enabled: false, keys: QUICK_SWITCH_DEFAULT }, true), false);
+});
+
+test('next to-do is on with ⌥⇧⌘K unless changed, held whatever is on screen', () => {
+  assert.deepEqual(nextTodoSetting(undefined), { enabled: true, keys: NEXT_TODO_DEFAULT });
+  assert.equal(acceleratorLabel(NEXT_TODO_DEFAULT, true), '⌥⇧⌘K');
+  assert.equal(acceleratorLabel(NEXT_TODO_DEFAULT, false), 'Ctrl+Alt+Shift+K');
+  assert.deepEqual(nextTodoSetting({ nextTodoShortcut: false, nextTodoKeys: 'K' }), {
+    enabled: false,
+    keys: NEXT_TODO_DEFAULT,
+  });
+  assert.equal(nextTodoSetting({ nextTodoKeys: 'ctrl+alt+j' }).keys, 'Control+Alt+J');
+  const quick = quickSwitchSetting(undefined);
+  assert.equal(nextTodoWanted(nextTodoSetting(undefined), quick, true), true);
+  assert.equal(nextTodoWanted(nextTodoSetting({ nextTodoShortcut: false }), quick, true), false);
+});
+
+test('the two shortcuts never hold the same keys: the quick switch keeps them', () => {
+  // Recorded for the quick switch before next to-do came with the same default.
+  const quick = quickSwitchSetting({ quickSwitchKeys: NEXT_TODO_DEFAULT });
+  const next = nextTodoSetting(undefined);
+  assert.equal(nextTodoClashes(next, quick, true), true);
+  assert.equal(nextTodoWanted(next, quick, true), false);
+  // The quick switch off holds nothing: the keys are free.
+  assert.equal(nextTodoWanted(next, { ...quick, enabled: false }, true), true);
+  // The same keys spelled another way, on this system.
+  assert.equal(sameKeys('Alt+Shift+Command+K', NEXT_TODO_DEFAULT, true), true);
+  assert.equal(sameKeys('Control+Alt+Shift+K', NEXT_TODO_DEFAULT, false), true);
+  assert.equal(sameKeys('Control+Alt+Shift+K', NEXT_TODO_DEFAULT, true), false);
+  assert.equal(sameKeys(QUICK_SWITCH_DEFAULT, NEXT_TODO_DEFAULT, true), false);
+});
+
+test('before typing, those waiting for an answer come in their own group above the recent list', () => {
+  const base = demoSnapshot().sessions[0];
+  const mk = (id: string, updatedAt: number, patch: Partial<Session> = {}): Session => ({
+    ...base,
+    id,
+    title: id,
+    updatedAt,
+    resident: undefined,
+    relation: undefined,
+    ...patch,
+  });
+  const sessions = [mk('r1', 90), mk('r2', 80), mk('r3', 70), mk('c1', 60), mk('c2', 50)];
+  const names = (l: ReturnType<typeof switchLists>) => ({
+    calling: l.calling.map((s) => s.id),
+    recent: l.recent.map((s) => s.id),
+    start: l.start,
+  });
+  // The row chosen first is the session last active, as with nobody waiting.
+  assert.deepEqual(names(switchLists(sessions, [], ['c2', 'c1'], false)), {
+    calling: ['c2', 'c1'],
+    recent: ['r1', 'r2', 'r3'],
+    start: 2,
+  });
+  assert.deepEqual(names(switchLists(sessions, [], [], false)), {
+    calling: [],
+    recent: ['r1', 'r2', 'r3', 'c1', 'c2'],
+    start: 0,
+  });
+  // It is one of those waiting: chosen there.
+  assert.equal(switchLists(sessions, [], ['c1', 'r1'], false).start, 1);
+  // Past the limit they stay in the recent list, in place.
+  const many = names(switchLists(sessions, [], ['c2', 'c1', 'r3', 'r2'], false));
+  assert.equal(many.calling.length, CALLING_LIMIT);
+  assert.deepEqual(many.recent, ['r1', 'r2']);
+  // A helper that waits needs the person too, though the recent list leaves helpers out.
+  const helper = mk('h', 100, {
+    relation: { kind: 'subagent', parentNativeId: 'x', source: 'test' },
+  });
+  const withHelper = names(switchLists([...sessions, helper], [], ['h'], false));
+  assert.deepEqual(withHelper.calling, ['h']);
+  assert.ok(!withHelper.recent.includes('h'));
+  assert.equal(withHelper.start, 1, 'the session last active is still the first choice');
+  assert.deepEqual(names(switchLists([], [], ['gone'], false)), {
+    calling: [],
+    recent: [],
+    start: 0,
+  });
 });
 
 test('recording reads physical keys (Korean input on) and writes ⌘ as CommandOrControl', () => {
@@ -283,6 +368,7 @@ test('the quick switch offers only commands that work from the dock', () => {
     dock: { mode: 'row', tiny: false },
   });
   assert.deepEqual(ids(row), [
+    'next-todo',
     'main',
     'dock-pet',
     'dock-floor',
@@ -328,6 +414,8 @@ test('quick switch commands show for a search only; "설정" finds the settings 
   assert.ok(match('바닥').includes('dock-floor'));
   assert.ok(match('큰 사무실').includes('main'));
   assert.ok(match('숨기기').includes('privacy'));
+  assert.equal(match('다음 할 일')[0], 'next-todo');
+  assert.equal(match('응답 필요')[0], 'next-todo');
 });
 
 test('a colleague drawn by a working child run stays listed when it stands for a main run too', () => {

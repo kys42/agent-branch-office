@@ -247,6 +247,7 @@ const api: OfficeAPI = {
     return () => ipcRenderer.removeListener('office:select', f);
   },
   selected: (id) => ipcRenderer.send('office:selected', id),
+  walk: (view) => ipcRenderer.send('office:walk', view),
   settings: {
     open: (section) => ipcRenderer.invoke('office:settings', section ?? null),
     onOpen: (cb) => {
@@ -270,10 +271,18 @@ const api: OfficeAPI = {
       return () => ipcRenderer.removeListener('office:quick-switch', f);
     },
     onStatus: (cb) => {
-      const f = (_: unknown, status: import('../src/shared/types.js').QuickSwitchStatus) =>
-        cb(status);
+      const f = (_: unknown, status: import('../src/shared/types.js').ShortcutStatus) => cb(status);
       ipcRenderer.on('office:quick-switch-status', f);
       return () => ipcRenderer.removeListener('office:quick-switch-status', f);
+    },
+  },
+  recordingShortcut: (on) => ipcRenderer.send('office:recording-shortcut', on),
+  nextTodo: {
+    status: () => action('office:next-todo', 'status'),
+    onStatus: (cb) => {
+      const f = (_: unknown, status: import('../src/shared/types.js').ShortcutStatus) => cb(status);
+      ipcRenderer.on('office:next-todo-status', f);
+      return () => ipcRenderer.removeListener('office:next-todo-status', f);
     },
   },
   dock: (action) => ipcRenderer.invoke('office:dock', action),

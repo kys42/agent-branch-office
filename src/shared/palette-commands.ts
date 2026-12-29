@@ -12,6 +12,7 @@ export type PaletteSurface = 'office' | 'switch';
 
 /** What the quick switch window can ask the main process to run (checked there). */
 export const SWITCH_COMMANDS = [
+  'next-todo',
   'main',
   'dock-pet',
   'dock-row',
@@ -70,8 +71,8 @@ export interface PaletteCommandState {
 
 /**
  * The commands for `surface`, in the order shown. The big office keeps every one it had; the
- * quick switch offers what can be done from the dock: the dock's other looks and tiny, the big
- * office, the settings window, the terminal manager, and the privacy and motion toggles — not
+ * quick switch offers what can be done from the dock: the next to-do (J does it in the big
+ * office), the dock's other looks and tiny, the big office, the settings window, the terminal manager, and the privacy and motion toggles — not
  * the big office's own views (zones, sidebar, Memory, guide, shortcuts).
  */
 export function paletteCommands(
@@ -121,6 +122,12 @@ export function paletteCommands(
         keywords: `${a.lookKeywords} ${a.lookNames[mode]}`,
       }));
     return [
+      {
+        id: 'next-todo',
+        label: a.nextTodo,
+        hint: a.nextTodoHint,
+        keywords: a.nextTodoKeywords,
+      },
       { id: 'main', label: v.main, hint: a.mainHint, keywords: a.mainKeywords },
       ...looks,
       // Tiny changes the row and the floor only (the pet keeps its size).

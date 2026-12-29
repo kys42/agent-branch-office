@@ -83,6 +83,7 @@ import { CommandPalette, type PaletteAction } from './components/CommandPalette'
 import { paletteCommands, type PaletteCommandId } from './shared/palette-commands';
 import { Modal } from './components/Modal';
 import { awayDigest, triage, unreadInbox } from './shared/triage';
+import { burstOrder, WALK_BURST_MS, walkQueue } from './shared/todo-walk';
 import { useI18n } from './lib/i18n';
 import { useDockLook } from './lib/useDockLook';
 import { dockLookName } from './shared/dock-look';
@@ -389,15 +390,12 @@ export default function App() {
       return 'recent';
     }
   })();
-  const queue = triage(
-    [...ordered].sort(
-      (a, b) =>
-        Number(b.pinned) - Number(a.pinned) ||
-        (rosterSort === 'frequent' ? (b.openCount || 0) - (a.openCount || 0) : 0) ||
-        b.updatedAt - a.updatedAt,
-    ),
-    notices,
-  ).flatMap((g) => g.sessions);
+  const queue = walkQueue(ordered, notices, rosterSort).map((w) => w.session);
+  // The global next to-do shortcut walks as J/K does here (desktop/main.ts `openNextTodo`).
+  const walkSort = rosterSort === 'frequent' ? 'frequent' : 'recent';
+  useEffect(() => {
+    if (!demo) api.walk?.({ room: activeRoom, sort: walkSort });
+  }, [demo, activeRoom, walkSort]);
   const todo = triage(ordered, notices).filter(
     (g): g is typeof g & { group: 'attention' | 'results' | 'working' } =>
       g.group === 'attention' || g.group === 'results' || g.group === 'working',
@@ -474,14 +472,11 @@ export default function App() {
   const navOrder = useRef<{ ids: string[]; at: number }>({ ids: [], at: 0 });
   const step = (delta: number) => {
     if (!queue.length) return;
-    const fresh = Date.now() - navOrder.current.at < 90_000;
-    const live = new Set(queue.map((s) => s.id));
-    const ids = fresh
-      ? [
-          ...navOrder.current.ids.filter((id) => live.has(id)),
-          ...queue.map((s) => s.id).filter((id) => !navOrder.current.ids.includes(id)),
-        ]
-      : queue.map((s) => s.id);
+    const fresh = Date.now() - navOrder.current.at < WALK_BURST_MS;
+    const ids = burstOrder(
+      fresh ? navOrder.current.ids : [],
+      queue.map((s) => s.id),
+    );
     const owner = ids.findIndex(
       (id) =>
         id === selected ||

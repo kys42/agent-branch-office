@@ -332,6 +332,11 @@ export class CardWindows {
       .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible())
       .map((e) => e.target!.id);
   }
+  /** The colleague whose card has the keys now, or null. */
+  focused() {
+    const e = [...this.entries].find((x) => !x.window.isDestroyed() && x.window.isFocused());
+    return e?.target?.id ?? null;
+  }
   windows() {
     return [...this.entries].map((e) => e.window).filter((w) => !w.isDestroyed());
   }
