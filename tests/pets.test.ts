@@ -44,6 +44,9 @@ test('Every catalog combination resolves to shipped PNGs with four frames and al
             height = data.readUInt32BE(20);
           assert.equal(width / 4, height / rows, file);
           assert.ok([32, 128].includes(width / 4), file);
+          if (['calico', 'tux', 'otter', 'bud'].includes(character)) {
+            assert.equal(width / 4, 32, `${file} shares the wardrobe pixel grid`);
+          }
           assert.equal(data[25], 6, `RGBA transparency: ${file}`);
         }
       }
