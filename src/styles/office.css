@@ -2073,10 +2073,10 @@
     min-width: 0;
   }
 }
-/* The second list starts further right: a little narrower, it still ends inside the stage. */
-@container hud (max-width: 900px) {
-  .background-records ~ .background-records .background-pop {
-    width: 300px;
+/* The second list's button stands too far right for it to open there: it opens from the row. */
+@container hud (max-width: 1000px) {
+  .hud-bottom .background-records ~ .background-records {
+    position: static;
   }
 }
 /* Opened, a list hangs from the row rather than its own button: it always fits the stage. */
@@ -2093,6 +2093,13 @@
     display: none;
   }
 }
+/* Two lists with three-digit numbers still fit beside the zoom controls. */
+@container hud (max-width: 456px) {
+  .hud-bottom .background-records > summary {
+    gap: 3px;
+    padding: 0 6px;
+  }
+}
 /* Zoomed onto a zone, its way back does what "see all" does: one of the two is enough. */
 @container hud (max-width: 680px) {
   .is-zone-focus .zoom-readout {
@@ -2105,6 +2112,11 @@
 @container hud (max-width: 480px) {
   .is-zone-focus :is(.hud-counts, .hud-counts + i) {
     display: none;
+  }
+}
+@container hud (max-width: 416px) {
+  .is-zone-focus .scene-controls .zone-back {
+    max-width: 70px;
   }
 }
 @container hud (max-width: 440px) {

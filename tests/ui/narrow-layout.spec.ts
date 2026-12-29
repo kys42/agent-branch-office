@@ -26,15 +26,17 @@ async function open(page: Page, o: Setup = {}) {
   s.preferences.paused = !!o.paused;
   s.sessions.find((x) => x.id === 'demo:0')!.alias = NAME;
   if (o.records) {
-    s.sessions.push({
-      ...s.sessions[1],
-      id: 'internal',
-      nativeId: 'internal',
-      alias: '',
-      title: '내부 보조 기록',
-      officeSeat: undefined,
-      origin: { kind: 'internal', source: 'fixture' },
-    });
+    // Over a hundred: the button's number is as wide as it gets.
+    for (let i = 0; i < 120; i++)
+      s.sessions.push({
+        ...s.sessions[1],
+        id: `internal-${i}`,
+        nativeId: `internal-${i}`,
+        alias: '',
+        title: '내부 보조 기록',
+        officeSeat: undefined,
+        origin: { kind: 'internal', source: 'fixture' },
+      });
     s.sessions[2].hiddenAt = Date.now() + 1000;
   }
   await page.addInitScript(
@@ -281,7 +283,14 @@ for (const locale of ['ko-KR', 'en-US'])
               await page.locator('.project-panel button').first().click();
               await expect(page.locator('.zone-back')).toBeVisible();
             }
-            for (const [width, height] of [...SIZES, [970, 740], [1181, 740]] as const) {
+            for (const [width, height] of [
+              ...SIZES,
+              [970, 740],
+              [1181, 740],
+              [1437, 900],
+              [1500, 900],
+              [1640, 900],
+            ] as const) {
               await resize(page, width, height);
               await checkRow(page, `${width}${zoomed ? ' zoomed' : ''}`);
               // Opened on a narrow stage, a list stays inside it.
