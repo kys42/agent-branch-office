@@ -61,7 +61,8 @@ test('the manager’s notices call reads only what main told it of the session i
       receipts,
       'read',
     ]);
-  assert.equal(await call('ao-1', [receipt]), 'recorded');
+  // Only a receipt's own fields go on.
+  assert.equal(await call('ao-1', [{ ...receipt, more: 1 }]), 'recorded');
   assert.deepEqual(calls.splice(0), [['notices', [[receipt], 'read']]]);
   // Not the session it shows, one main never told of, or nothing told yet: nothing is recorded.
   assert.equal(await call('ao-2', [receipt]), null);

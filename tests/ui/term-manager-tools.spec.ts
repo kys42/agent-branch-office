@@ -170,6 +170,28 @@ test('쉬는 세션 모두 재우기 asks for all that run there and says how ma
   await expect(more(page, 'shop')).toBeFocused();
 });
 
+test('what it says stays when the session shown went with it and the next one is chosen', async ({
+  page,
+}) => {
+  await setup(page);
+  await ready(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.onEach = (ids: string[]) => ids.map((session) => ({ session, done: true }));
+  });
+  await more(page, 'shop').click();
+  await entry(page, '쉬는 세션 모두 재우기').click();
+  await expect(note(page)).toHaveText('4개를 재웠어요.');
+  // A list a moment later is the first without it.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.rows = w.rows.filter((r: any) => r.id !== 'ao-1');
+  });
+  await expect(current(page)).toHaveAttribute('data-term-session', 'ao-2');
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-2');
+  await expect(note(page)).toHaveText('4개를 재웠어요.');
+});
+
 test('entries that can do nothing are off, with the reason', async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as any;
