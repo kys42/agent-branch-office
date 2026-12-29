@@ -1734,10 +1734,14 @@ export class OfficeStore {
       : null;
     const read = this.db.prepare('SELECT data FROM sessions WHERE id=?');
     // A name or title that matches is what was looked for: before any number of newer mentions.
-    const wanted = searchNorm(q);
-    for (const summary of cataloged
-      ? this.titledCatalog(wanted, locale)
-      : titledFirst(this.list(false, locale), q)) {
+    // While names are hidden the order must not tell which of them matched: newest first only.
+    const prefs = this.preferences();
+    const ranked = prefs.privacy ? '' : searchNorm(q);
+    for (const summary of !cataloged
+      ? titledFirst(this.list(false, locale), ranked)
+      : ranked
+        ? this.titledCatalog(ranked, locale)
+        : this.catalog(prefs, locale)) {
       if ((provider && summary.provider !== provider) || (options.notesOnly && !summary.notes))
         continue;
       const staged = this.staged.get(summary.id)?.row;

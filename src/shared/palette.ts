@@ -45,8 +45,14 @@ export function paletteSessions(
   const late = new Set(recorded);
   // A run found by its title stands for its colleague here: one row each.
   const runs = new Set(recorded.map((s) => s.id));
+  const actors = new Set(recorded.flatMap((s) => (s.actor ? [s.actor.id] : [])));
   for (const s of sessions)
-    if (q && s.resident?.sessionIds.some((id) => id !== s.id && runs.has(id))) tiers.delete(s);
+    if (
+      q &&
+      ((s.actor && actors.has(s.actor.id)) ||
+        s.resident?.sessionIds.some((id) => id !== s.id && runs.has(id)))
+    )
+      tiers.delete(s);
   const found = [...tiers.keys()];
   const better = (a: Session, b: Session) =>
     tiers.get(a)! - tiers.get(b)! || Number(late.has(a)) - Number(late.has(b));
@@ -87,10 +93,14 @@ export function paletteTitled(
   return hits.flatMap(({ session }) => {
     if (room !== ALL_ROOMS && sessionRoom(session) !== room) return [];
     if (listed.has(session.id) || titleTier(session, q) === null) return [];
-    const owner = owners.get(session.id);
-    if (owner) {
-      if (brought.has(owner.id) || titleTier(owner, q) !== null) return [];
-      brought.add(owner.id);
+    // Archived runs are not among the colleague's `sessionIds`: the actor tells whose they are.
+    const actor = session.actor?.id;
+    const owner = owners.get(session.id) ?? (actor && sessions.find((s) => s.actor?.id === actor));
+    if (owner && titleTier(owner, q) !== null) return [];
+    const whose = owner ? owner.id : actor;
+    if (whose) {
+      if (brought.has(whose)) return [];
+      brought.add(whose);
     }
     return [session];
   });

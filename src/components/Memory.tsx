@@ -86,7 +86,7 @@ export function Memory({
                   (filter === 'all' || s.provider === filter)
                 );
               }),
-              query,
+              privacy ? '' : query,
             ).map((session) => ({ session, snippet: session.action, eventId: null }))
           : await api.search(query, filter === 'all' ? undefined : filter, {
               offset,
@@ -104,7 +104,7 @@ export function Memory({
       active = false;
       clearTimeout(timer);
     };
-  }, [query, filter, demo, sessions, mode, offset, notesOnly]);
+  }, [query, filter, demo, sessions, mode, offset, notesOnly, privacy]);
   const results = (demo ? hits : hits.slice(0, 50)).filter((h) => !notesOnly || h.session.notes);
   return (
     <div className="memory-page page">
@@ -206,7 +206,7 @@ export function Memory({
                 </button>
               </div>
             )}
-            <span>{query.trim() ? t.memory.sortMatch : t.memory.sort}</span>
+            <span>{query.trim() && !privacy ? t.memory.sortMatch : t.memory.sort}</span>
           </div>
           {error && <div className="inline-error">{error}</div>}
           <div className="memory-grid">

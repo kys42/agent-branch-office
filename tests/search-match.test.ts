@@ -161,9 +161,28 @@ test('a colleague of several runs is one row, by whichever run has the title', (
   assert.deepEqual(found(resident('r1', ['r1', 'r2', 'r3'], { title: `새 ${Q}` })), ['r1']);
 });
 
+test('archived runs of one actor are one row, with or without the colleague in the office', () => {
+  const actor = { id: 'carrot', name: '당근' } as Session['actor'];
+  const hits = ['a1', 'a2'].map((id) => ({
+    session: mk(id, { title: Q, actor }),
+    eventId: null,
+    snippet: Q,
+  }));
+  assert.deepEqual(ids(paletteTitled(hits, [], Q)), ['a1']);
+  const live = mk('live', { project: Q, actor });
+  const titled = paletteTitled(hits, [live], Q);
+  assert.deepEqual(ids(paletteSessions([live], [], Q, false, 'office', undefined, titled)), ['a1']);
+});
+
 test('the index is asked for every form a word may be stored in, or not at all', () => {
   assert.deepEqual(indexForms('monitor-1'), ['monitor-1']);
-  assert.deepEqual(indexForms('/작업/문서함'), ['문서함', '문서함'.normalize('NFD')]);
+  const forms = indexForms('배포점검표')!;
+  for (const stored of [
+    '배포점검표',
+    '배포점검표'.normalize('NFD'),
+    '배포' + '점검표'.normalize('NFD'),
+  ])
+    assert.ok(forms.some((f) => stored.includes(f)));
   assert.equal(indexForms('운영 모니터링'), null);
 });
 
@@ -205,6 +224,10 @@ test('a row adds the matching field it does not show', () => {
     matchReveals(mk('x', { title: `${'a'.repeat(30)} fix` }), 'fix', NAME_COLUMNS.list).length,
     1,
   );
+  // Words far apart in one title: the one out of sight is what the row adds.
+  const apart = mk('x', { title: `alpha ${'z'.repeat(100)} beta` });
+  assert.equal(matchReveals(apart, 'alpha beta').length, 1);
+  assert.match(matchReveals(apart, 'alpha beta')[0], /beta$/);
   // Past what a row shows of a long name: the part that matched.
   const long = mk('x', { title: `${'아주 긴 제목 '.repeat(12)}${Q}` });
   assert.match(matchReveals(long, Q)[0], /^….*운영 모니터링$/);

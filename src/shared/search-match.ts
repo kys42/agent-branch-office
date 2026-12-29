@@ -127,20 +127,28 @@ export function rankGroups<G extends { sessions: Session[] }>(
 }
 
 /**
- * What to ask a trigram index for so that no text the matcher accepts is left out: per word, the
- * forms it may be stored in. A path can mix them (a folder typed, a file name from macOS), so
- * Korean is looked up by its longest unbroken run. Null: some word is too short for the index.
+ * What to ask a trigram index for so that no text the matcher accepts is left out. Stored text
+ * may hold any Korean syllable composed or in pieces (a typed folder, then a file name from
+ * macOS), so such a word is looked up by its first characters in every mix of the two. Null: some
+ * word is too short for the index.
  */
 export function indexForms(q: string): string[] | null {
-  const forms: string[] = [];
+  const forms = new Set<string>();
   for (const word of searchWords(q)) {
-    const plain = word.normalize('NFD') === word;
-    const runs = plain ? [word] : (word.match(/[\p{L}\p{N}\p{M}]+/gu) ?? []);
-    const run = runs.reduce((a, b) => ([...b].length > [...a].length ? b : a), '');
-    if ([...run].length < 3) return null;
-    forms.push(run, run.normalize('NFD'));
+    const chars = [...word];
+    if (chars.length < 3) return null;
+    if (word.normalize('NFD') === word) forms.add(word);
+    else
+      chars
+        .slice(0, 4)
+        .reduce(
+          (starts, c) =>
+            [...new Set([c, c.normalize('NFD')])].flatMap((x) => starts.map((y) => y + x)),
+          [''],
+        )
+        .forEach((x) => forms.add(x));
   }
-  return [...new Set(forms)];
+  return [...forms];
 }
 
 // ── Highlights ──
@@ -264,22 +272,22 @@ export function matchReveals(
   if (!q) return [];
   const visible = shown.map((x) => searchNorm(shownHead(x, columns)));
   const out: string[] = [];
-  const add = (field: string) => {
-    out.push(searchExcerpt(field, q, 80));
-    visible.push(searchNorm(field));
+  /** The part of `field` around `sought`; only that part is then in sight. */
+  const add = (field: string, sought: string) => {
+    const part = searchExcerpt(field, sought, 80);
+    out.push(part);
+    visible.push(searchNorm(part), sought);
   };
   const name = sessionName(s);
   // The words as typed in the title or name are the reason, even if a visible field has them apart.
   if (!visible.some((x) => x.includes(q))) {
     const whole = [s.title, name].find((x) => searchNorm(x).includes(q));
-    if (whole) add(whole);
+    if (whole) add(whole, q);
   }
-  const missing = () => searchWords(q).filter((w) => !visible.some((x) => x.includes(w)));
   for (const field of [s.title, name, ...placesOf(s), PROVIDERS[s.provider].name]) {
-    const words = missing();
-    if (!words.length) break;
     const text = searchNorm(field);
-    if (words.some((w) => text.includes(w))) add(field);
+    for (const word of searchWords(q))
+      if (text.includes(word) && !visible.some((x) => x.includes(word))) add(field, word);
   }
   return out;
 }
