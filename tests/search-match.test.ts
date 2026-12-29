@@ -201,10 +201,22 @@ test('the index query keeps what a word always holds and every stored form of it
   assert.deepEqual(rows('/other 문서함'), [1, 2, 3, 4, 5, 6, 7]);
   assert.equal(indexQuery('monitor-1'), '("monitor-1")');
   assert.equal(indexQuery('운영 모니터링'), null);
+  // Marks in another order, İ, a placeholder in the other language: never ruled out.
+  const others = [
+    '/Users/team/Tê\u0323p',
+    '/Users/team/문서함/İstanbul',
+    '테스트용_API_KEY=[숨김]',
+  ];
+  others.forEach((body, i) => put.run(i + 20, body));
+  assert.deepEqual(rows('/Users/team/tệp').includes(20), true);
+  assert.deepEqual(rows('/Users/team/문서함/İstanbul').includes(21), true);
+  assert.deepEqual(rows('테스트용_API_KEY=[hidden]'), [22]);
+  assert.equal(indexQuery('[hidden]'), null);
   // However long the word, a bounded question.
   assert.ok(indexQuery('각'.repeat(200))!.split(' OR ').length <= 27);
   db.close();
   assert.equal(marked(`${partly} 정리`, '문서함'), `[${partly}] 정리`);
+  assert.equal(marked('أَهْلًا', 'أَهْلًا'), '[أَهْلًا]');
   // 가 + ᆨ is 각, not 가.
   assert.equal(marked('가\u11a8나다', '가'), '가\u11a8나다');
   assert.equal(marked('가\u11a8나다', '각나다'), '[가\u11a8나다]');

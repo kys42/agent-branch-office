@@ -147,17 +147,33 @@ function storedForms(c: string): string[] {
 }
 
 /**
+ * How a word's characters may be looked up as they are stored: Korean in each of its forms,
+ * others as they are. Null where the stored text may differ in more ways than are worth asking
+ * for: other accented letters (the order of marks, İ), and what stands in brackets, since a
+ * redaction placeholder is stored in one language and matched in the reader's (`[hidden]`).
+ */
+function indexedForms(word: string): (string[] | null)[] {
+  const plain = word.replace(/\[[^\]]*\]?|^[^[\]]*\]/g, (x) => '\0'.repeat([...x].length));
+  const chars = [...plain];
+  return chars.map((c, i) => {
+    if (/[\uac00-\ud7a3]/.test(c)) return storedForms(c);
+    const alone = c.normalize('NFD') === c && !/\p{M}/u.test(c + (chars[i + 1] ?? ''));
+    return c !== '\0' && alone ? [c] : null;
+  });
+}
+
+/**
  * The full-text query (SQLite FTS5, trigram) for the rows that may hold any word of a normalized
- * query: it never leaves out text the matcher accepts. A word is asked for by its parts that are
- * always stored alike (`/users/team/`) and by three characters around its Korean in every stored
- * form (27 at most), all in one row. Null: some word is too short for the index.
+ * query: it must never leave out text the matcher accepts. A word is asked for by its parts that
+ * are always stored alike (`/users/team/`) and by three characters around its Korean in every
+ * stored form (27 at most), all in one row. Null: some word has nothing long enough to look up,
+ * so every record is read.
  */
 export function indexQuery(q: string): string | null {
   const quote = (x: string) => `"${x.replaceAll('"', '""')}"`;
   const words: string[] = [];
   for (const word of searchWords(q)) {
-    const chars = [...word].map(storedForms);
-    if (chars.length < 3) return null;
+    const chars = indexedForms(word);
     const parts: string[] = [];
     let run = '';
     for (const forms of [...chars, null]) {
@@ -171,19 +187,21 @@ export function indexQuery(q: string): string | null {
     const windows = chars
       .slice(2)
       .map((_, i) => chars.slice(i, i + 3))
+      .filter((three): three is string[][] => three.every((forms) => forms !== null))
       .map((three) => ({
         three,
         varied: three.filter((f) => f.length > 1).length,
         count: three.reduce((n, f) => n * f.length, 1),
       }))
       .sort((a, b) => b.varied - a.varied || a.count - b.count);
-    if (windows[0].varied) {
+    if (windows[0]?.varied) {
       const forms = windows[0].three.reduce(
         (starts, next) => starts.flatMap((x) => next.map((y) => x + y)),
         [''],
       );
       parts.push(`(${forms.map(quote).join(' OR ')})`);
     }
+    if (!parts.length) return null;
     words.push(`(${parts.join(' AND ')})`);
   }
   return words.length ? words.join(' OR ') : null;
@@ -196,7 +214,10 @@ export type Range = readonly [start: number, end: number];
 /** One typed character as it may be stored, never half a syllable. */
 function charPattern(c: string) {
   const forms = storedForms(c).map((x) => x.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
-  return forms.length === 1 ? forms[0] : `(?:${forms.join('|')})(?![\\u11a8-\\u11ff\\p{M}])`;
+  if (forms.length === 1) return forms[0];
+  // 가 before a final consonant is another syllable.
+  const open = /[\uac00-\ud7a3]/.test(c) && (c.charCodeAt(0) - 0xac00) % 28 === 0;
+  return `(?:${forms.join('|')})${open ? '(?![\\u11a8-\\u11ff])' : ''}`;
 }
 
 interface Patterns {
