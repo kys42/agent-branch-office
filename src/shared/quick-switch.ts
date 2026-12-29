@@ -1,4 +1,4 @@
-import type { Preferences, Session } from './types';
+import type { Preferences, Session, ShortcutStatus } from './types';
 import { isHelper } from './residents';
 
 /**
@@ -88,6 +88,20 @@ export const nextTodoClashes = (next: ShortcutSetting, quick: ShortcutSetting, m
  */
 export const nextTodoWanted = (next: ShortcutSetting, quick: ShortcutSetting, mac: boolean) =>
   next.enabled && !!parseAccelerator(next.keys) && !nextTodoClashes(next, quick, mac);
+
+/**
+ * What becomes of a global shortcut's keys: `clash` when the app's other shortcut holds them,
+ * `taken` when the system refused exactly these (another app has them).
+ */
+export function shortcutState(
+  setting: ShortcutSetting,
+  status: Pick<ShortcutStatus, 'failed' | 'keys'> | null,
+  clashes = false,
+): 'on' | 'off' | 'clash' | 'taken' {
+  if (!setting.enabled) return 'off';
+  if (clashes) return 'clash';
+  return status?.failed && status.keys === setting.keys ? 'taken' : 'on';
+}
 
 export type Modifier = 'CommandOrControl' | 'Command' | 'Control' | 'Alt' | 'Shift' | 'Super';
 const MODIFIERS: Record<string, Modifier> = {

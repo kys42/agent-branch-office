@@ -41,6 +41,7 @@ export function useTermAdd({
   notify,
   created,
   aside,
+  blocked = false,
 }: {
   hidden: boolean;
   groups: TermGroup[];
@@ -49,6 +50,8 @@ export function useTermAdd({
   created: (session: string) => void;
   /** An empty terminal was asked for: where the keyboard waits for it. */
   aside: () => HTMLElement | null;
+  /** The shortcut help is over the window: ⌘N waits. */
+  blocked?: boolean;
 }) {
   const service = api.termManager;
   const support = useLaunchSupport();
@@ -255,14 +258,14 @@ export function useTermAdd({
       if (!addMenuKey(e) || sheetOpen) return;
       e.preventDefault();
       e.stopPropagation();
-      // Like the "+" buttons: nothing while an empty terminal is being opened.
-      if (busyRef.current) return;
+      // Like the "+" buttons: nothing while an empty terminal is being opened, nor behind the help.
+      if (busyRef.current || blocked) return;
       headerButton.current?.scrollIntoView({ block: 'nearest' });
       toggle({ at: 'header' }, headerButton.current);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [toggle, sheetOpen]);
+  }, [toggle, sheetOpen, blocked]);
 
   return {
     menu,

@@ -410,46 +410,87 @@
 }
 
 /* Shortcut sheet */
+/* The shortcut help (#577, ShortcutHelp.tsx): the list scrolls, its parts in two columns where
+   they fit. The columns are inside the scroller: one of a set height would spill sideways. */
 .shortcut-grid {
-  display: flex;
-  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.shortcut-parts {
+  columns: 2 290px;
+  column-gap: 16px;
+}
+.shortcut-parts > section {
+  break-inside: avoid;
+  padding-bottom: 16px;
+}
+.shortcut-parts h3 {
+  padding: 0 2px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.shortcut-rows {
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--bg-1);
 }
-.shortcut-grid > div {
+.shortcut-rows > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 7px 12px;
 }
-.shortcut-grid > div + div {
+.shortcut-rows > div + div {
   border-top: 1px solid var(--line);
 }
-.shortcut-grid > div > span:first-child {
+.shortcut-rows > div > span:first-child {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
-.shortcut-grid b {
+.shortcut-rows b {
   font-size: 12.5px;
   font-weight: 600;
 }
-.shortcut-grid small {
+.shortcut-rows small {
   font-size: 11px;
   color: var(--text-3);
 }
+.shortcut-rows .shortcut-trouble {
+  color: var(--st-error);
+}
+.shortcut-rows [data-state='off'] .shortcut-trouble {
+  color: var(--text-2);
+}
+.shortcut-link {
+  align-self: flex-start;
+  padding: 0;
+  font-size: 11px;
+  color: var(--accent);
+}
+.shortcut-link:hover {
+  text-decoration: underline;
+}
 .shortcut-keys {
   display: flex;
-  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5px;
+  max-width: 50%;
 }
-.shortcut-keys > span {
-  display: inline-flex;
-  gap: 3px;
+.shortcut-keys > kbd {
+  white-space: nowrap;
 }
 .shortcut-note {
+  padding: 6px 2px 0;
   font-size: 11px;
-  color: var(--text-4);
+  color: var(--text-3);
 }
 .footer-keys {
   gap: 4px !important;

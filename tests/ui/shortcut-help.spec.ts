@@ -1,0 +1,284 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { demoSnapshot } from '../../src/lib/demo';
+import type { Preferences, ShortcutStatus } from '../../src/shared/types';
+import './korean';
+import { selects, setup, type Options } from './term-manager-fixture';
+
+// #577: one list of the app's keys, opened by `?` in the big office and by ⌘/ (or the button
+// beside ⚙) in the terminal manager. What the list holds is checked in tests/shortcuts.test.ts.
+
+const MAC =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+const LINUX =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+
+// SHORTCUT_SHOTS=<dir>: pictures for a look, light and dark.
+const SHOTS = process.env.SHORTCUT_SHOTS;
+async function shots(page: Page, name: string) {
+  if (!SHOTS) return;
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${SHOTS}/${name}-${colorScheme}.png` });
+  }
+}
+
+const help = (page: Page, name = '키보드 단축키') => page.getByRole('dialog', { name });
+const part = (page: Page, id: string) => page.locator(`[data-shortcut-part="${id}"]`);
+const row = (page: Page, id: string) => page.locator(`[data-shortcut="${id}"]`);
+const keys = (at: Locator) => at.locator('kbd').allTextContents();
+const parts = (page: Page) => page.locator('[data-shortcut-part] h3').allTextContents();
+/** Nothing is cut off or spills sideways. */
+const fits = (page: Page) =>
+  page.locator('.shortcut-grid').evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return (
+      el.scrollWidth <= el.clientWidth &&
+      box.left >= 0 &&
+      box.right <= innerWidth &&
+      box.bottom <= innerHeight &&
+      [...el.querySelectorAll('kbd')].every((k) => k.getBoundingClientRect().right <= box.right)
+    );
+  });
+
+/** The terminal manager, its session shown and holding the keyboard. */
+async function terminal(page: Page, options: Options = {}) {
+  // Its colours follow the system, for the pictures.
+  await page.addInitScript(() => localStorage.setItem('office:term-theme', 'system'));
+  await setup(page, { shortcuts: true, ...options });
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+}
+
+/** The big office in the desktop app: its global shortcuts and the built-in terminal are there. */
+async function office(
+  page: Page,
+  prefs: Partial<Preferences> = {},
+  failed: { quickSwitch?: string; nextTodo?: string } = {},
+  lang = 'ko',
+) {
+  const snapshot = demoSnapshot();
+  Object.assign(snapshot.preferences, prefs);
+  await page.addInitScript(
+    ({ s, failed }) => {
+      const shortcut = (refused?: string): any => ({
+        status: async (): Promise<ShortcutStatus> => ({
+          enabled: true,
+          keys: refused ?? '',
+          registered: !refused,
+          failed: !!refused,
+        }),
+        onStatus: () => () => {},
+      });
+      (window as any).office = {
+        snapshot: async () => structuredClone(s),
+        detail: async () => null,
+        artifacts: async () => [],
+        terminals: async () => ({}),
+        subscribe: () => () => {},
+        preferences: async () => structuredClone(s),
+        quickSwitch: shortcut(failed.quickSwitch),
+        nextTodo: shortcut(failed.nextTodo),
+        termManager: {},
+      };
+    },
+    { s: snapshot, failed },
+  );
+  await page.goto(`/?lang=${lang}`);
+  await expect(page.locator('.office-pet').first()).toBeVisible();
+  await page.keyboard.press('?');
+  await expect(help(page, lang === 'ko' ? '키보드 단축키' : 'Keyboard shortcuts')).toBeVisible();
+}
+
+test.describe('on a Mac', () => {
+  test.use({ userAgent: MAC });
+
+  test('the office help has all four parts, with ⌘ keys', async ({ page }) => {
+    await office(page, { builtinTerminal: true });
+    expect(await parts(page)).toEqual(['사무실', '어디서나', '업무 카드', '터미널 창']);
+    expect(await keys(row(page, 'find'))).toEqual(['⌘K', '/']);
+    expect(await keys(row(page, 'quickSwitch'))).toEqual(['⌥⌘K']);
+    expect(await keys(row(page, 'nextTodo'))).toEqual(['⌥⇧⌘K']);
+    expect(await keys(row(page, 'cardFindNext'))).toEqual(['Enter', '⌘G']);
+    expect(await keys(row(page, 'cardFindPrevious'))).toEqual(['⇧Enter', '⇧⌘G']);
+    expect(await keys(row(page, 'termNumber'))).toEqual(['⌘1', '⌘9']);
+    await expect(part(page, 'terminal')).not.toContainText('꺼져 있어요');
+    await expect(row(page, 'cardBrief')).toHaveCount(0);
+    expect(await fits(page)).toBe(true);
+    await shots(page, 'office');
+    // The list is reached and scrolled without the mouse.
+    await page.keyboard.press('End');
+    await expect(row(page, 'termHelp')).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(help(page)).toHaveCount(0);
+  });
+
+  test('global shortcuts show the keys the person set, and lead to their setting', async ({
+    page,
+  }) => {
+    await office(page, {
+      quickSwitchKeys: 'Control+Alt+Space',
+      nextTodoShortcut: false,
+      sessionBrief: { enabled: true },
+    });
+    expect(await keys(row(page, 'quickSwitch'))).toEqual(['⌃⌥Space']);
+    await expect(row(page, 'quickSwitch')).toHaveAttribute('data-state', 'on');
+    await expect(row(page, 'nextTodo')).toContainText('꺼져 있어요.');
+    await expect(row(page, 'cardBrief')).toBeVisible();
+    await shots(page, 'office-off');
+    await page.getByRole('button', { name: '다음 할 일: 설정에서 바꾸기' }).click();
+    await expect(help(page)).toHaveCount(0);
+    await expect(page.getByTestId('next-todo-setting')).toBeInViewport();
+  });
+
+  test('a global shortcut that could not be registered says so', async ({ page }) => {
+    await office(page, {}, { quickSwitch: 'Alt+CommandOrControl+K' });
+    await expect(row(page, 'quickSwitch')).toContainText('⌥⌘K를 등록하지 못했어요.');
+    await expect(row(page, 'nextTodo')).toHaveAttribute('data-state', 'on');
+    await shots(page, 'office-taken');
+  });
+
+  test('next to-do with the quick switch’s keys says whose they are', async ({ page }) => {
+    await office(page, { nextTodoKeys: 'Alt+CommandOrControl+K' });
+    await expect(row(page, 'nextTodo')).toContainText('‘빠른 세션 전환’에서 쓰는 키예요');
+    await expect(row(page, 'quickSwitch')).toHaveAttribute('data-state', 'on');
+  });
+
+  test('the built-in terminal off: its part says so and leads to the setting', async ({ page }) => {
+    await office(page);
+    await expect(part(page, 'terminal')).toContainText('내장 터미널이 꺼져 있어요.');
+    await part(page, 'terminal').getByRole('button', { name: '설정에서 켜기' }).click();
+    await expect(help(page)).toHaveCount(0);
+    await expect(page.locator('.settings-category[data-category="terminal"]')).toBeVisible();
+  });
+
+  test('a browser office has no global shortcuts and no terminal window', async ({ page }) => {
+    await page.goto('/?demo');
+    await expect(page.locator('.office-pet')).toHaveCount(6);
+    await page.keyboard.press('?');
+    await expect(help(page)).toBeVisible();
+    expect(await parts(page)).toEqual(['사무실', '업무 카드']);
+  });
+
+  test('narrow and in English: one column, nothing cut off', async ({ page }) => {
+    await page.setViewportSize({ width: 440, height: 580 });
+    await office(page, { builtinTerminal: true }, {}, 'en');
+    expect(await parts(page)).toEqual(['Office', 'Anywhere', 'Work card', 'Terminal']);
+    expect(await fits(page)).toBe(true);
+    await shots(page, 'office-narrow-en');
+  });
+
+  test('terminal window: ⌘/ opens the help with its own part first, `?` is typed', async ({
+    page,
+  }) => {
+    await terminal(page, { prefs: { quickSwitchKeys: 'Control+Alt+Space' } });
+    const typing = page.locator('.xterm-helper-textarea');
+    const typed = () => page.evaluate(() => (window as any).typed.map((t: string[]) => t[1]));
+    await page.keyboard.type('?/');
+    await expect.poll(typed).toEqual(['?', '/']);
+    await expect(help(page)).toHaveCount(0);
+
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    expect(await parts(page)).toEqual(['터미널 창', '사무실', '어디서나', '업무 카드']);
+    await expect(row(page, 'quickSwitch').locator('kbd')).toHaveText('⌃⌥Space');
+    expect(await fits(page)).toBe(true);
+    await shots(page, 'terminal');
+    // Behind it the window's own keys wait, and nothing reaches the program.
+    await page.keyboard.press('Meta+2');
+    await page.keyboard.press('Meta+n');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await page.keyboard.type('ls');
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toHaveCount(0);
+    await expect(typing).toBeFocused();
+    expect(await selects(page)).toEqual(['ao-1']);
+    expect(await typed()).toEqual(['?', '/']);
+    await page.keyboard.type('w');
+    await expect.poll(typed).toEqual(['?', '/', 'w']);
+  });
+
+  test('terminal window: the button beside ⚙, one panel at a time, and the way to Settings', async ({
+    page,
+  }) => {
+    await terminal(page);
+    const settings = page.getByRole('dialog', { name: '터미널 설정' });
+    await page.getByRole('button', { name: '터미널 설정' }).click();
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    await expect(settings).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(help(page)).toHaveCount(0);
+
+    await page.getByRole('button', { name: '키보드 단축키' }).click();
+    await expect(help(page)).toBeVisible();
+    // Main tells the window that another app holds the keys.
+    await expect(row(page, 'nextTodo')).toHaveAttribute('data-state', 'on');
+    await page.evaluate(() =>
+      (window as any).tell.nextTodo({
+        enabled: true,
+        keys: 'Alt+Shift+CommandOrControl+K',
+        registered: false,
+        failed: true,
+      }),
+    );
+    await expect(row(page, 'nextTodo')).toContainText('등록하지 못했어요');
+    await page.getByRole('button', { name: '다음 할 일: 설정에서 바꾸기' }).click();
+    expect(await page.evaluate(() => (window as any).opened)).toEqual(['reading']);
+  });
+
+  test('terminal window: the key waits while the "+" menu is up', async ({ page }) => {
+    await terminal(page);
+    await page.keyboard.press('Meta+n');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Meta+/');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await expect(help(page)).toHaveCount(0);
+  });
+
+  test('terminal window at its smallest: everything is reached', async ({ page }) => {
+    await terminal(page);
+    await page.setViewportSize({ width: 560, height: 320 });
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await shots(page, 'terminal-narrow');
+    await page.keyboard.press('End');
+    await expect(row(page, 'cardClose')).toBeInViewport();
+    await expect(help(page).getByRole('button', { name: '닫기', exact: true })).toBeInViewport();
+  });
+});
+
+test.describe('elsewhere', () => {
+  test.use({ userAgent: LINUX });
+
+  test('the office help shows Ctrl keys, and of the terminal only what works there', async ({
+    page,
+  }) => {
+    await office(page, { builtinTerminal: true, sessionBrief: { enabled: true } });
+    expect(await keys(row(page, 'find'))).toEqual(['Ctrl+K', '/']);
+    expect(await keys(row(page, 'quickSwitch'))).toEqual(['Ctrl+Alt+K']);
+    expect(await keys(row(page, 'cardBrief'))).toEqual(['Ctrl+Shift+B']);
+    expect(await keys(part(page, 'terminal'))).toEqual([
+      'Ctrl+Tab',
+      'Ctrl+Shift+Tab',
+      'Enter',
+      'Ctrl+Shift+/',
+    ]);
+    expect((await keys(help(page))).join('')).not.toMatch(/[⌘⌥⌃⇧]/);
+    await shots(page, 'office-linux');
+  });
+
+  test('terminal window: Ctrl+Shift+/ opens the help, Ctrl+/ is the program’s', async ({
+    page,
+  }) => {
+    await terminal(page);
+    await page.keyboard.press('Control+/');
+    await expect(help(page)).toHaveCount(0);
+    await page.keyboard.press('Control+Shift+Slash');
+    await expect(help(page)).toBeVisible();
+    await page.keyboard.press('Control+Shift+Slash');
+    await expect(help(page)).toHaveCount(0);
+  });
+});

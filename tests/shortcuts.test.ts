@@ -1,0 +1,305 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { isBriefKey } from '../src/shared/card-brief.js';
+import { findStepKey, isFindKey } from '../src/shared/conversation-find.js';
+import { officeKey } from '../src/shared/office-keys.js';
+import { isPaletteKey, shortcutState } from '../src/shared/quick-switch.js';
+import {
+  isTermHelpKey,
+  SHORTCUT_PARTS,
+  shortcutLabel,
+  shortcutParts,
+  shortcutsOf,
+  type ShortcutPart,
+} from '../src/shared/shortcuts.js';
+import { addMenuKey } from '../src/shared/term-add.js';
+import { macTermKey, termShortcut } from '../src/shared/term-keys.js';
+import { managerKey } from '../src/shared/term-list.js';
+import { en } from '../src/shared/i18n/locales/en/index.js';
+import { ko } from '../src/shared/i18n/locales/ko/index.js';
+
+/** A key press as the browser tells it, on a US keyboard. */
+interface Press {
+  type: 'keydown';
+  key: string;
+  code: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+/** Listed name → [code, what it types, with Shift]. */
+const KEYS: Record<string, [code: string, key: string, shifted?: string]> = {
+  ...Object.fromEntries(
+    [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => [c, [`Key${c}`, c.toLowerCase(), c]]),
+  ),
+  ...Object.fromEntries(
+    [...'0123456789'].map((d, i) => [d, [`Digit${d}`, d, ')!@#$%^&*('.charAt(i)]]),
+  ),
+  '/': ['Slash', '/', '?'],
+  '=': ['Equal', '=', '+'],
+  '-': ['Minus', '-', '_'],
+  '[': ['BracketLeft', '[', '{'],
+  ']': ['BracketRight', ']', '}'],
+  ',': ['Comma', ',', '<'],
+  '.': ['Period', '.', '>'],
+  ';': ['Semicolon', ';', ':'],
+  Left: ['ArrowLeft', 'ArrowLeft'],
+  Right: ['ArrowRight', 'ArrowRight'],
+  Up: ['ArrowUp', 'ArrowUp'],
+  Down: ['ArrowDown', 'ArrowDown'],
+  Enter: ['Enter', 'Enter'],
+  Esc: ['Escape', 'Escape'],
+  Tab: ['Tab', 'Tab'],
+  Backspace: ['Backspace', 'Backspace'],
+  Delete: ['Delete', 'Delete'],
+};
+const press = (name: string, mods: readonly string[], mac: boolean): Press => {
+  const [code, key, shifted] = KEYS[name];
+  const shiftKey = mods.includes('Shift');
+  return {
+    type: 'keydown',
+    code,
+    key: shiftKey ? (shifted ?? key) : key,
+    metaKey: mac && mods.includes('Mod'),
+    ctrlKey: mods.includes('Control') || (!mac && mods.includes('Mod')),
+    altKey: mods.includes('Alt'),
+    shiftKey,
+  };
+};
+const listed = (keys: string, mac: boolean) => {
+  if (keys === '?') return press('/', ['Shift'], mac);
+  const mods = keys.split('+');
+  return press(mods.pop()!, mods, mac);
+};
+const same = (a: Press, b: Press) =>
+  a.code === b.code &&
+  a.metaKey === b.metaKey &&
+  a.ctrlKey === b.ctrlKey &&
+  a.altKey === b.altKey &&
+  a.shiftKey === b.shiftKey;
+
+/** What each part's key functions answer to a press: '' when it is not theirs. */
+const HANDLERS: Record<ShortcutPart, (e: Press, mac: boolean) => string> = {
+  office: (e) => officeKey(e) ?? '',
+  anywhere: (e, mac) => (isPaletteKey(e, mac) ? 'switch' : ''),
+  card: (e, mac) =>
+    isFindKey(e, mac)
+      ? 'find'
+      : findStepKey(e, mac)
+        ? `find ${findStepKey(e, mac)}`
+        : isBriefKey(e)
+          ? 'brief'
+          : '',
+  terminal: (e, mac) => {
+    if (isTermHelpKey(e, mac)) return 'help';
+    if (addMenuKey(e)) return 'add';
+    const own = managerKey(e);
+    if (own) return JSON.stringify(own);
+    // TermChrome reads these two on a Mac only.
+    if (!mac) return '';
+    const typed = macTermKey(e);
+    return typed !== null ? JSON.stringify(typed) : (termShortcut(e) ?? '');
+  },
+};
+/** What each listed key does, by row; '' for one its component reads itself (Enter, Esc, arrows). */
+const DOES: Record<string, string[]> = {
+  find: ['toggle-find', 'find'],
+  findPick: ['', '', ''],
+  next: ['next'],
+  previous: ['previous'],
+  markRead: ['mark-read'],
+  zones: ['office', 'lounge', 'archive'],
+  zoom: ['fit', 'zoom-in', 'zoom-out'],
+  close: [''],
+  help: ['help'],
+  switchInside: ['switch'],
+  switchPick: ['', '', '', ''],
+  deskStep: ['', ''],
+  deskFold: [''],
+  cardFind: ['find'],
+  cardFindNext: ['', 'find 1'],
+  cardFindPrevious: ['', 'find -1'],
+  cardSend: [''],
+  cardNewline: [''],
+  cardBrief: ['brief'],
+  cardClose: [''],
+  termNumber: ['{"number":1}', '{"number":9}'],
+  termNext: ['{"step":1}', '{"step":1}'],
+  termPrevious: ['{"step":-1}', '{"step":-1}'],
+  termNew: ['add'],
+  termReopen: ['{"reopen":true}', ''],
+  termFind: ['find'],
+  termFindStep: ['', '', ''],
+  termEdit: ['copy', 'paste', 'select-all'],
+  termFont: ['font-bigger', 'font-smaller', 'font-reset'],
+  termWord: ['"\\u001bb"', '"\\u001bf"'],
+  termLine: ['"\\u0001"', '"\\u0005"'],
+  termDeleteWord: ['"\\u001b\x7f"', '"\\u001bd"'],
+  termDeleteLine: ['"\\u0015"'],
+  termClose: ['{"close":true}'],
+  termHelp: ['help'],
+};
+
+/** Handled, and another way to press a listed key: not worth a line of its own. */
+function alias(part: ShortcutPart, e: Press, mac: boolean) {
+  if (part === 'office') {
+    // ⌘K and Ctrl+K are one key there, whatever else is held; Shift changes no single key but /.
+    if (e.code === 'KeyK' && (e.metaKey || e.ctrlKey)) return true;
+    return e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+  }
+  // The brief takes ⌘ and Ctrl alike.
+  if (part === 'card') return e.code === 'KeyB';
+  // ⌘+ typed as ⇧⌘=.
+  if (part === 'terminal' && mac) return e.code === 'Equal' && e.metaKey && e.shiftKey;
+  // Off a Mac the ⌘ keys of the terminal window are the Windows key's: the system has them.
+  return part === 'terminal' && e.metaKey;
+}
+
+const MODS = ['Mod', 'Control', 'Alt', 'Shift', 'Meta'];
+function* everyPress(mac: boolean) {
+  for (const name of Object.keys(KEYS))
+    for (let bits = 0; bits < 1 << MODS.length; bits++) {
+      const mods = MODS.filter((_, i) => bits & (1 << i));
+      const e = press(name, mods, mac);
+      // The Windows key, which `Mod` never is off a Mac.
+      if (mods.includes('Meta')) e.metaKey = true;
+      yield e;
+    }
+}
+const text = (e: Press) =>
+  [e.ctrlKey && '⌃', e.altKey && '⌥', e.shiftKey && '⇧', e.metaKey && '⌘', e.code]
+    .filter(Boolean)
+    .join('');
+
+for (const mac of [true, false])
+  for (const part of SHORTCUT_PARTS) {
+    const rows = shortcutsOf(part, { mac });
+    const presses = rows.flatMap((row) =>
+      row.range
+        ? Array.from({ length: 9 }, (_, i) => listed(`Mod+${i + 1}`, mac))
+        : row.keys.map((keys) => listed(keys, mac)),
+    );
+
+    test(`${part} (${mac ? 'macOS' : 'Windows/Linux'}): every key handled is in the help`, () => {
+      const missing = new Set<string>();
+      for (const e of everyPress(mac)) {
+        const does = HANDLERS[part](e, mac);
+        if (does && !presses.some((p) => same(p, e)) && !alias(part, e, mac))
+          missing.add(`${text(e)}: ${does}`);
+      }
+      assert.deepEqual([...missing], []);
+    });
+
+    test(`${part} (${mac ? 'macOS' : 'Windows/Linux'}): every key in the help does what its row says`, () => {
+      for (const row of rows) {
+        if (row.global) continue;
+        // Off a Mac only the rows' last keys are left (`mac` ones come first).
+        const does = DOES[row.id].slice(-row.keys.length);
+        assert.deepEqual(
+          row.keys.map((keys) => HANDLERS[part](listed(keys, mac), mac)),
+          does,
+          row.id,
+        );
+      }
+    });
+  }
+
+// A key read in a component itself is seen by no test above: a new file that reads ⌘, Ctrl or a
+// physical key is decided on here, and its key listed in src/shared/shortcuts.ts (or read by a
+// function of its own, added to HANDLERS).
+test('components that read modifier keys themselves are known', () => {
+  const known: Record<string, string> = {
+    'src/components/DeskPet.tsx': '←/→ without a modifier: deskStep',
+    'src/components/SessionActionsMenu.tsx': 'typing in a menu',
+    'src/components/ShortcutSettings.tsx': 'recording a shortcut',
+    'src/components/TermManager.tsx': 'Enter without a modifier: termReopen',
+    'src/components/TerminalSend.tsx': 'Enter: cardSend (⌘Enter: a box no screen draws now)',
+    'src/components/termLinks.ts': '⌘-click, not a key',
+    'src/lib/useDockPill.ts': 'arrows on the focused pill',
+    'src/lib/useRowPlacement.ts': 'arrows on a focused zone sign',
+  };
+  const files = ['src/App.tsx'];
+  for (const dir of ['src/components', 'src/lib'])
+    for (const name of fs.readdirSync(dir)) files.push(path.posix.join(dir, name));
+  const readers = files.filter(
+    (f) =>
+      /\.tsx?$/.test(f) &&
+      /\.(metaKey|ctrlKey)\b|\.code (===|!==) '(Key|Digit|Slash|Bracket)/.test(
+        fs.readFileSync(f, 'utf8'),
+      ),
+  );
+  assert.deepEqual(readers.sort(), Object.keys(known).sort());
+});
+
+test('keys are written as each system writes them', () => {
+  const both = (keys: string) => [shortcutLabel(keys, true), shortcutLabel(keys, false)];
+  assert.deepEqual(both('Mod+K'), ['⌘K', 'Ctrl+K']);
+  assert.deepEqual(both('Shift+Mod+G'), ['⇧⌘G', 'Ctrl+Shift+G']);
+  assert.deepEqual(both('Control+Shift+Tab'), ['⌃⇧Tab', 'Ctrl+Shift+Tab']);
+  assert.deepEqual(both('Alt+Backspace'), ['⌥⌫', 'Alt+Backspace']);
+  assert.deepEqual(both('Mod+='), ['⌘+', 'Ctrl++']);
+  assert.deepEqual(both('-'), ['−', '−']);
+  assert.deepEqual(both('?'), ['?', '?']);
+  // No ⌘ off a Mac, in any part.
+  for (const part of SHORTCUT_PARTS)
+    for (const row of shortcutsOf(part, { mac: false }))
+      for (const keys of row.keys) assert.doesNotMatch(shortcutLabel(keys, false), /[⌘⌥⌃⇧⌫⌦]/);
+});
+
+test('the parts: the one asked for first, and only those this app has', () => {
+  const all = { desktop: true, terminal: true };
+  assert.deepEqual(shortcutParts(all), ['office', 'anywhere', 'card', 'terminal']);
+  assert.deepEqual(shortcutParts({ ...all, first: 'terminal' }), [
+    'terminal',
+    'office',
+    'anywhere',
+    'card',
+  ]);
+  // Windows has no built-in terminal; a browser no global shortcut either.
+  assert.deepEqual(shortcutParts({ ...all, terminal: false }), ['office', 'anywhere', 'card']);
+  assert.deepEqual(shortcutParts({ desktop: false, terminal: false }), ['office', 'card']);
+});
+
+test('the session brief key shows only with that beta on', () => {
+  const ids = (brief: boolean) => shortcutsOf('card', { mac: true, brief }).map((r) => r.id);
+  assert.ok(ids(true).includes('cardBrief'));
+  assert.ok(!ids(false).includes('cardBrief'));
+});
+
+test('every row has words in both languages', () => {
+  for (const { app } of [en, ko]) {
+    const words = Object.keys(app.help.rows).sort();
+    const rows = SHORTCUT_PARTS.flatMap((p) => shortcutsOf(p, { mac: true }).map((r) => r.id));
+    assert.deepEqual(words, rows.sort());
+    for (const { label } of Object.values(app.help.rows)) assert.ok(label);
+  }
+});
+
+test('the terminal help key is never one the program needs', () => {
+  const slash = (mods: string[], mac: boolean) => isTermHelpKey(press('/', mods, mac), mac);
+  assert.equal(slash(['Mod'], true), true);
+  assert.equal(slash(['Control', 'Shift'], false), true);
+  // `?` and `/` are typed, and Ctrl+/ is the shell's undo.
+  for (const mac of [true, false]) {
+    assert.equal(slash([], mac), false);
+    assert.equal(slash(['Shift'], mac), false);
+    assert.equal(slash(['Control'], mac), false);
+  }
+  const composed = { ...press('/', ['Mod'], true), isComposing: true };
+  assert.equal(isTermHelpKey(composed, true), false);
+});
+
+test('a global shortcut: on, off, the other one’s keys, or refused by the system', () => {
+  const on = { enabled: true, keys: 'Alt+K' };
+  const refused = { failed: true, keys: 'Alt+K' };
+  assert.equal(shortcutState(on, null), 'on');
+  assert.equal(shortcutState(on, { ...refused, failed: false }), 'on');
+  assert.equal(shortcutState(on, refused), 'taken');
+  // Told about the keys it had before a change.
+  assert.equal(shortcutState({ ...on, keys: 'Alt+J' }, refused), 'on');
+  assert.equal(shortcutState(on, refused, true), 'clash');
+  assert.equal(shortcutState({ ...on, enabled: false }, refused, true), 'off');
+});

@@ -1078,10 +1078,12 @@ function roomyBounds(mode: DockMode): Rect {
  * itself, not the room its window may hold around it.
  */
 const dockShown = () => !!dock && !dock.isDestroyed() && dock.isVisible();
-/** Settings (the page or its window) shows a binding another app holds. */
+/** Settings (the page or its window) and the shortcut help show a binding another app holds. */
 const tellShortcut = (channel: string) => (status: ShortcutStatus) => {
   for (const w of [main, settingsWindow])
     if (w && !w.isDestroyed()) w.webContents.send(channel, status);
+  // The terminal manager's shortcut help (#577).
+  termManager?.shortcutChanged(channel, status);
 };
 const shortcuts = new AppShortcuts({
   app,
@@ -2939,12 +2941,13 @@ function setupIPC() {
     if (!quickSwitch) throw new Error(m().desktop.badRequest);
     // Only the switch window closes itself or picks a session; nothing else of the app's.
     if (!fromSwitch(e)) {
-      trusted(e);
-      // Settings shows its row.
+      // Settings shows its row; the terminal manager's shortcut help too (#577), and only that.
       if (action === 'status') {
+        if (!fromManager(e)) trusted(e);
         shortcuts.retry();
         return shortcuts.quickSwitch.status();
       }
+      trusted(e);
       // ⌘K inside the dock or a card window.
       if (action === 'open') return void quickSwitch.open();
       throw new Error(m().desktop.untrustedWindow);
@@ -2962,7 +2965,7 @@ function setupIPC() {
     throw new Error(m().desktop.badRequest);
   });
   ipcMain.handle('office:next-todo', (e, action: unknown) => {
-    trusted(e);
+    if (!fromManager(e)) trusted(e);
     if (action !== 'status') throw new Error(m().desktop.badRequest);
     shortcuts.retry();
     return shortcuts.nextTodo.status();

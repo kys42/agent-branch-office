@@ -1,5 +1,6 @@
 import type { Rect } from '../src/shared/dock-geometry.js';
 import type { TermTarget } from '../src/shared/term-view.js';
+import type { ShortcutStatus } from '../src/shared/types.js';
 import { m } from '../src/shared/i18n/index.js';
 import { PopupWindows, type PopupKind, type PopupOptions } from './popup-windows.js';
 
@@ -44,6 +45,11 @@ export class TermManagerWindow extends PopupWindows<null> {
   /** The shared preferences changed (#535): its ⚙ panel, if shown, reads them again. */
   prefsChanged() {
     if (this.has(KEY)) this.send(KEY, 'office:term-manager-prefs');
+  }
+
+  /** A global shortcut was registered or refused: its shortcut help (#577), if open, says so. */
+  shortcutChanged(channel: string, status: ShortcutStatus) {
+    if (this.has(KEY)) this.send(KEY, channel, status);
   }
 
   /**

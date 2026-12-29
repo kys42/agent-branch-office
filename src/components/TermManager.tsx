@@ -22,6 +22,7 @@ import { OnTopButton, usePopupOnTop } from './WindowPin';
 import { TermDaemonStatus } from './TermDaemonStatus';
 import { TermAddMenu } from './TermAddMenu';
 import { LaunchSheet } from './LaunchSheet';
+import { TermHelp } from './TermHelp';
 import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
 import { usePageFocus } from '../lib/usePageFocus';
@@ -115,6 +116,7 @@ export function TermManagerWindow() {
   const [note, setNote] = useState('');
   /** The header's ⚙ panel (#535): the built-in terminal's options, changed here. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const onTop = usePopupOnTop(term?.window);
   /** The session asked for last: a slower answer for an earlier one is dropped. */
   const wanted = useRef<string | null>(null);
@@ -250,6 +252,7 @@ export function TermManagerWindow() {
       void choose(id);
     },
     aside,
+    blocked: helpOpen,
   });
   /**
    * Another session was asked for and does not show yet (an empty terminal opening, one just
@@ -259,8 +262,8 @@ export function TermManagerWindow() {
     wanted.current !== session || (add.busy && besideNew.current === session);
   const passingRef = useRef(passing);
   passingRef.current = passing;
-  /** The "+" menu, the launch sheet or ⚙ is up: the window's own keys wait (they act behind it). */
-  const overlay = add.overlay || settingsOpen;
+  /** The "+" menu, the launch sheet, ⚙ or the shortcut help is up: the window's own keys wait. */
+  const overlay = add.overlay || settingsOpen || helpOpen;
   const overlayRef = useRef(overlay);
   overlayRef.current = overlay;
 
@@ -865,6 +868,16 @@ export function TermManagerWindow() {
         >
           <Settings2 size={13} />
         </button>
+        <TermHelp
+          open={helpOpen}
+          onOpen={(open) => {
+            setHelpOpen(open);
+            // One at a time: ⚙ left open behind it would take Esc first.
+            if (open) setSettingsOpen(false);
+          }}
+          blocked={add.overlay}
+          notify={setNote}
+        />
         <OnTopButton
           className="mini-shell-btn icon"
           size={13}
