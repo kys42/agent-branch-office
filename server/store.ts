@@ -51,7 +51,7 @@ import type {
   SessionDetail,
   UsageEntry,
 } from '../src/shared/types.js';
-import { redact } from './adapters/normalize.js';
+import { identityWords, redact } from './adapters/normalize.js';
 import {
   OUTPUTS_SCHEMA,
   OutputLog,
@@ -862,14 +862,19 @@ export class OfficeStore {
    * and is never news again.
    */
   private settleAgentNotices(sessionId: string, events: OfficeEvent[], io: NoticeIO) {
+    // An ordinal is local to a page of the source: only the same moment makes it the same record.
+    const byOrdinal = (e: OfficeEvent) => {
+      const n = e.legacyId ? io.get(`${sessionId}::${e.legacyId}`) : undefined;
+      return n?.kind === 'request' && n.at === e.at ? n : undefined;
+    };
     const split = new Set<string>();
     for (const e of events) {
       if (e.kind !== 'agent') continue;
       split.add(recordId(e.id));
-      for (const id of [e.id, e.legacyId]) {
-        const old = id && io.get(`${sessionId}::${id}`);
-        if (old && old.kind === 'request') io.del(old.id);
-      }
+      const own = io.get(`${sessionId}::${e.id}`);
+      if (own?.kind === 'request') io.del(own.id);
+      const older = byOrdinal(e);
+      if (older) io.del(older.id);
     }
     if (!split.size) return;
     for (const e of events) {
@@ -877,6 +882,12 @@ export class OfficeStore {
       const text = messageExcerpt(e.text, 800);
       const version = noticeContentVersion('request', text, e.at);
       const seen = io.versions().get(e.id);
+      const older = byOrdinal(e);
+      if (older) {
+        if (!io.get(`${sessionId}::${e.id}`))
+          io.put({ ...older, id: `${sessionId}::${e.id}`, eventId: e.id });
+        io.del(older.id);
+      }
       // One the upgrade had to take away on an excerpt that stopped before the person's words.
       const old =
         io.get(`${sessionId}::${e.id}`) ??
@@ -918,10 +929,17 @@ export class OfficeStore {
     // (`OfficeEvent.command`): the same request in other words, so its receipts stay and it is
     // never news again. A record's words never change otherwise.
     const commands = new Set(s.events.filter((e) => e.command).map((e) => e.id));
+    // So does a request that quotes an agent's tags, which older versions took out of it.
+    const quoted = (n: OfficeNotice) => {
+      const e = s.events.find((x) => x.id === n.eventId);
+      if (!e || !/<(?:teammate-message|task-notification)\b/.test(e.text)) return undefined;
+      return noticeContentVersion('request', messageExcerpt(identityWords(e.text), 800), e.at);
+    };
     for (const n of all) {
-      if (n.kind !== 'request' || !commands.has(n.eventId)) continue;
+      if (n.kind !== 'request') continue;
       const before = versions.get(n.eventId);
       if (before === undefined || before === n.version) continue;
+      if (!commands.has(n.eventId) && before !== quoted(n)) continue;
       const old = io.get(n.id);
       if (old && old.version !== n.version) io.put({ ...old, text: n.text, version: n.version });
       observe(n.eventId, n.version);

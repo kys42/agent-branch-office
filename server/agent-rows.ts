@@ -94,14 +94,22 @@ function archived(db: DatabaseSync, changed: Set<string>) {
     changed.add(`${id}::${e.id}`);
     db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(row);
     db.prepare('DELETE FROM archive_events WHERE rowid=?').run(row);
-    for (const part of parts) keepEvent(db, id, part);
+    // The first takes its place: events of one moment keep their order.
+    parts.forEach((part, i) => keepEvent(db, id, part, i ? null : row));
   }
 }
 /** Adds an event to the archive with its search text, unless it is there. */
-export function keepEvent(db: DatabaseSync, sessionId: string, e: OfficeEvent) {
+export function keepEvent(
+  db: DatabaseSync,
+  sessionId: string,
+  e: OfficeEvent,
+  row: number | null = null,
+) {
   const r = db
-    .prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)')
-    .run(sessionId, e.id, e.at, JSON.stringify(e));
+    .prepare(
+      'INSERT OR IGNORE INTO archive_events(rowid,session_id,event_id,at,data) VALUES(?,?,?,?,?)',
+    )
+    .run(row, sessionId, e.id, e.at, JSON.stringify(e));
   if (r.changes)
     db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)').run(r.lastInsertRowid, e.text);
 }

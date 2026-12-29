@@ -765,8 +765,9 @@ test('A one-line task notice before the person’s words goes, a quoted one stay
   assert.deepEqual(shape(parse([codexRec(`${note}\ncontinue`)], 'codex')), [
     ['user', undefined, 'continue'],
   ]);
-  // A hand-back cut short is still no request.
-  assert.deepEqual(shape(parse([queued('<task-notification>\n<task-id>a</task-id>')])), []);
+  // One without its end is not read: nothing tells what is the person's.
+  const open = '<task-notification>\n이 태그가 뭐야?';
+  assert.deepEqual(shape(parse([queued(open)])), [['user', undefined, open]]);
 });
 
 test('Two agents saying the same in one record are both kept past the window', () =>
@@ -1013,6 +1014,310 @@ test('The upgrade loses no word a person wrote, and keeps every row it changes a
     // Opening again changes nothing.
     store = open();
     assert.deepEqual(dump(), after);
+  }));
+
+test('The fixed paragraph is not the person’s when stored text stops in it', () => {
+  const text = `${PRE}${team('끝', 'teammate_id="w"')}\n\n${TRAILER}`;
+  for (const length of [40, 130, 200]) {
+    const cut = `${text.slice(0, text.indexOf('This came') + length)}…`;
+    assert.deepEqual(
+      agentEvents([{ ...old('u', cut), excerpt: true }], 'claude').map((e) => e.kind),
+      ['agent'],
+    );
+  }
+  // A sentence that only starts like it is the person's.
+  const mine = 'This is from another Claude session? 멈춰';
+  assert.deepEqual(only(`${text}\n${mine}`)[1], ['user', undefined, mine]);
+});
+
+test('Each task notice ends at its own closing tag', () => {
+  const note = (id: string) =>
+    `<task-notification>\n<task-id>${id}</task-id>\n</task-notification>`;
+  const text = `${note('a')}\n사람이 쓴 말\n${note('b')}\n또 쓴 말`;
+  assert.deepEqual(only(text), [['user', undefined, `사람이 쓴 말\n${note('b')}\n또 쓴 말`]]);
+  assert.deepEqual(only(`${note('a')}\n${note('b')}\n말`), [['user', undefined, '말']]);
+});
+
+test('A closing tag quoted in a message does not end it', () => {
+  const inline = '닫는 태그 </teammate-message> 를 빼 주세요.\n둘째 줄';
+  const line = '이렇게 끝나요:\n</teammate-message>\n둘째 줄';
+  const attrs = 'teammate_id="w"';
+  assert.deepEqual(only(team(inline, attrs)), [['agent', 'w', inline]]);
+  assert.deepEqual(only(`${team(inline, attrs)}\n내 말`), [
+    ['agent', 'w', inline],
+    ['user', undefined, '내 말'],
+  ]);
+  // On a line of its own the fixed paragraph tells which one is the end …
+  assert.deepEqual(only(`${PRE}${team(line, attrs)}\n\n${TRAILER}\n내 말`), [
+    ['agent', 'w', line],
+    ['user', undefined, '내 말'],
+  ]);
+  // … and without it nothing does: all of it stays the person's.
+  assert.deepEqual(only(team(line, attrs)), [['user', undefined, team(line, attrs)]]);
+});
+
+const putNotice = (store: OfficeStore, n: OfficeNotice) => {
+  store.db
+    .prepare('INSERT OR REPLACE INTO notices VALUES(?,?,?,?)')
+    .run(n.id, n.sessionId, n.at, JSON.stringify(n));
+  store.db
+    .prepare('INSERT OR REPLACE INTO notice_observed VALUES(?,?,?)')
+    .run(n.sessionId, n.eventId, n.version);
+};
+
+test('A page-local ordinal alone never takes another request’s notice', () =>
+  withStore((open) => {
+    const store = open();
+    const s = parse([
+      { ...user('', 1, team('끝')), uuid: undefined, ordinal: 3 },
+      { ...user('', 2, `${team('끝')}\n내 말`), uuid: undefined, ordinal: 4 },
+      reply('r', 5, '답'),
+    ]);
+    assert.equal(s.events[0].legacyId, '3');
+    store.upsert([{ ...s, revision: 'old', events: s.events.slice(-1) }], 'claude');
+    // Of the same records, and of another page's request with the same ordinal.
+    putNotice(store, oldNotice(old('4', '끝\n내 말', 2), s.id));
+    putNotice(store, oldNotice(old('3', '다른 쪽의 요청', -30), s.id));
+    store.upsert([s], 'claude');
+    assert.deepEqual(
+      notices(store)
+        .filter((n) => n.kind === 'request')
+        .map((n) => [n.eventId, n.text, n.seenAt, n.dismissedAt])
+        .sort(),
+      [
+        ['3', '다른 쪽의 요청', now - 1000, now - 500],
+        [s.events[2].id, '내 말', now - 1000, now - 500],
+      ].sort(),
+    );
+  }));
+
+test('A request that quotes the tags keeps its receipts through the upgrade', () =>
+  withStore((open) => {
+    const store = open();
+    const quotes = [
+      '로그에 <task-notification>done</task-notification> 이 보여',
+      `이건 뭐야\n${team('끝')}\n고쳐 줘`,
+    ];
+    const s = parse([...quotes.map((t, i) => user(`q${i}`, i, t)), reply('r', 5, '답')]);
+    store.upsert([{ ...s, revision: 'old', events: s.events.slice(-1) }], 'claude');
+    // As the older version cleaned them.
+    putNotice(store, oldNotice(old('q0', '로그에  이 보여', 0), s.id));
+    putNotice(store, oldNotice(old('q1', '이건 뭐야\n끝\n고쳐 줘', 1), s.id));
+    store.upsert([s], 'claude');
+    assert.deepEqual(
+      notices(store)
+        .filter((n) => n.kind === 'request')
+        .map((n) => [n.eventId, n.text, n.seenAt, n.dismissedAt])
+        .sort(),
+      quotes.map((t, i) => [`q${i}`, messageExcerpt(t, 800), now - 1000, now - 500]),
+    );
+  }));
+
+test('Reading a record again keeps archived events of one moment in order', () =>
+  withStore((open) => {
+    const store = open();
+    const s = parse([reply('r', 9, '답')]);
+    const read = parse([
+      user('a', 1, '먼저'),
+      user('m', 1, team('끝', 'teammate_id="w"')),
+      user('b', 1, '나중'),
+    ]).events;
+    const rows = () =>
+      store.db.prepare('SELECT rowid,event_id,data FROM archive_events ORDER BY rowid').all();
+    const order = () => store.archive.history(s.id).map((e) => [e.id, e.kind]);
+    const want = [
+      ['a', 'user'],
+      ['m', 'agent'],
+      ['b', 'user'],
+    ];
+    // As an older version archived it, then read again, twice.
+    const before = [read[0], { ...read[1], kind: 'user' as const, agent: undefined }, read[2]];
+    store.upsert([{ ...s, revision: 'old' }], 'claude', false, new Map([[s.id, before]]));
+    store.upsert([s], 'claude', false, new Map([[s.id, read]]));
+    assert.deepEqual(order(), want);
+    const once = rows();
+    store.upsert([s], 'claude', false, new Map([[s.id, read]]));
+    assert.deepEqual(rows(), once);
+    assert.equal(store.search('나중').length, 1);
+  }));
+
+test('Random mixes: a person’s line is always theirs, and reading twice changes nothing', () =>
+  withStore((open) => {
+    let seed = 565;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)];
+    const some = <T>(max: number, make: () => T, min = 0) =>
+      Array.from({ length: min + Math.floor(random() * (max - min + 1)) }, make);
+    let count = 0;
+    const mine = () => `사람${++count}번`;
+    const tags = ['teammate-message', 'agent-message', 'cross-session-message'] as const;
+    const opening = (tag: string) =>
+      tag === 'teammate-message' ? `<${tag} teammate_id="w" summary="요약">` : `<${tag} from="w">`;
+    const quoted = () => {
+      const tag = pick(tags);
+      return `${opening(tag)}\n인용\n</${tag}>`;
+    };
+    // What an agent may write, tags and all.
+    const said = (tag: string) =>
+      pick([
+        () => '에이전트의 말',
+        () => '',
+        () => `문장 속 </${tag}> 태그`,
+        () => `문장 속 ${opening(tag)} 태그`,
+        () => `</${tag}>`,
+        () => opening(tag),
+        () => quoted(),
+        () => '<task-notification>x</task-notification>',
+        () => '{"a": 1}',
+      ])();
+    const message = () => {
+      const tag = pick(tags);
+      const body = random() < 0.2 ? IDLE : some(4, () => said(tag), 1).join('\n');
+      const words = `${opening(tag)}\n${body}\n</${tag}>`;
+      return pick([
+        () => words,
+        () => `${PRE}${words}`,
+        () => `${PRE}${words}\n\n${TRAILER}`,
+        () => `${PRE}${words}\n\n${TRAILER}${REPLY}`,
+        () => `${words}\n\nThis is from another Claude session, not your user.`,
+      ])();
+    };
+    const notice = () =>
+      pick([
+        () => '<task-notification>done</task-notification>',
+        () => '<task-notification>\n<task-id>a</task-id>\n</task-notification>',
+        () => `${HEADER}\n\n<task-notification>\n<status>x</status>\n</task-notification>`,
+        () => HEADER,
+      ])();
+    const subagent = () =>
+      codexNote(pick(['끝', '여러\n줄', 'a </subagent_notification> b', '}{"', '\\']));
+    // What a person may write, tags and all; their first line is never a whole envelope.
+    const human = () => {
+      const tag = pick(tags);
+      const inline = pick([
+        () => mine(),
+        () => `${mine()} ${opening(tag)}x</${tag}>`,
+        () => `${opening(tag)}x</${tag}> ${mine()}`,
+        () => `<task-notification>x</task-notification> ${mine()}`,
+        () => `${mine()} </${tag}>`,
+        () => `${codexNote('x')} ${mine()}`,
+        () => `This is from another Claude session? ${mine()}`,
+        () => `Another Claude session sent a message: ${mine()}`,
+      ]);
+      const more = pick([
+        inline,
+        inline,
+        () => quoted(),
+        () => `</${tag}>`,
+        () => opening(tag),
+        () => `${PRE}${quoted()}\n\n${TRAILER}`,
+        () => notice(),
+        () => subagent(),
+        () => '',
+      ]);
+      return [inline(), ...some(4, () => (random() < 0.5 ? mine() : more()))].join('\n');
+    };
+    const record = (envelope: () => string) =>
+      [...some(3, envelope), ...(random() < 0.8 ? [human()] : [])].join('\n') || mine();
+    const own = (text: string) => text.match(/사람\d+번/g) ?? [];
+    const check = (events: Pick<OfficeEvent, 'kind' | 'text' | 'agent'>[], text: string) => {
+      const user = events.filter((e) => e.kind === 'user').map((e) => e.text);
+      const rest = JSON.stringify(events.filter((e) => e.kind !== 'user'));
+      for (const w of own(text)) {
+        assert.ok(
+          user.some((t) => t.includes(w)),
+          `${w} lost:\n${text}`,
+        );
+        assert.ok(!rest.includes(w), `${w} taken for an agent's:\n${text}`);
+      }
+    };
+    const stored = (text: string, provider: string) => {
+      check(agentEvents([old('u', text)], provider), text);
+      // Cut anywhere, and folded into a notice.
+      const cut = text.slice(0, 1 + Math.floor(random() * text.length)) + '…';
+      check(agentEvents([{ ...old('u', cut), excerpt: true }], provider), cut);
+      for (const t of [text, cut]) {
+        const folded = messageExcerpt(t, 800);
+        check(agentEvents([{ ...old('u', folded), excerpt: true }], provider, true), folded);
+      }
+    };
+    const records: Record<'claude' | 'codex', object[]> = { claude: [], codex: [] };
+    let split = 0;
+    for (let i = 0; i < 3000; i++) {
+      const text = record(() => (random() < 0.3 ? notice() : message()));
+      const queued = {
+        ...user('q', 1, ''),
+        type: 'attachment',
+        message: undefined,
+        attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt' },
+      };
+      const blocks = [text, record(message)];
+      const reads: [object, string][] = [
+        [user('u', 1, text), text],
+        [queued, text],
+        [
+          user(
+            'u',
+            1,
+            blocks.map((t) => ({ type: 'text', text: t })),
+          ),
+          blocks.join('\n'),
+        ],
+      ];
+      for (const [r, t] of reads) {
+        const { events } = parse([r]);
+        check(events, t);
+        // Text blocks are read one by one, but stored as one text.
+        if (t === text) assert.equal(agentEvents(events, 'claude'), events, t);
+        if (new Set(events.map((e) => e.kind)).size > 1) split++;
+      }
+      stored(text, 'claude');
+      const codex = record(subagent);
+      for (const form of ['item', 'event'] as const)
+        check(parse([codexRec(codex, form)], 'codex').events, codex);
+      stored(codex, 'codex');
+      if (i % 10 === 0) {
+        records.claude.push(user(`u${i}`, i / 100, text));
+        records.codex.push({
+          ...codexRec(codex),
+          timestamp: new Date(now - 60_000 + i * 10).toISOString(),
+        });
+      }
+    }
+    // The mixes do hold both, often.
+    assert.ok(split > 1000, String(split));
+
+    // Taken in twice, with a part past the kept window, as stored before and after.
+    const store = open();
+    const dump = () =>
+      [
+        'sessions',
+        'archive_events',
+        'archive_fts',
+        'notices',
+        'notice_observed',
+        'agent_originals',
+      ].map((t) => store.db.prepare(`SELECT rowid,* FROM ${t} ORDER BY rowid`).all());
+    for (const provider of ['claude', 'codex'] as const) {
+      const take = () => {
+        const all = parse(records[provider], provider);
+        const earlier = all.events.slice(0, 100);
+        const s = { ...all, events: all.events.slice(100) };
+        store.upsert([s], provider, false, new Map([[s.id, earlier]]));
+        return all;
+      };
+      const all = take();
+      const once = dump();
+      take();
+      assert.deepEqual(dump(), once);
+      const kept = [...store.archive.history(all.id), ...store.get(all.id).events];
+      assert.equal(new Set(kept.map((e) => e.id)).size, kept.length);
+    }
   }));
 
 test('A token in the state field is hidden too', () => {

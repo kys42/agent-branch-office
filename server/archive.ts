@@ -178,30 +178,48 @@ export class Archive {
     const signature = (e: OfficeEvent) =>
       JSON.stringify([e.at, e.kind, e.text, e.agent?.from, e.agent?.idle]);
     const signatures = new Set(next.events.map(signature));
-    const put = this.db.prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)');
-    const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
-    const stale = this.db.prepare(
-      "SELECT rowid AS row FROM archive_events WHERE session_id=? AND event_id=? AND (? OR json_extract(data,'$.sourceRef') LIKE 'notice:%')",
+    const put = this.db.prepare(
+      'INSERT OR IGNORE INTO archive_events(rowid,session_id,event_id,at,data) VALUES(?,?,?,?,?)',
     );
+    const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
     // A record that holds another agent's message (`kind: 'agent'`): an older build kept all of
     // it as the person's request, and the upgrade (`migrateAgentRows`) had only its stored text,
     // which may stop before the person's words. Read again from its source it replaces those;
     // what was stored of it replaces only a notice's excerpt.
-    const split = new Set(
-      previous.events.filter((e) => e.kind === 'agent').map((e) => recordId(e.id)),
-    );
+    const split = new Map<string, OfficeEvent[]>();
+    for (const e of previous.events) if (e.kind === 'agent') split.set(recordId(e.id), []);
+    for (const e of previous.events) split.get(recordId(e.id))?.push(e);
+    const free = new Map<string, number[]>();
+    for (const [record, events] of split)
+      free.set(record, this.replaced(previous.id, record, events, reread));
     for (const e of previous.events) {
-      if (split.has(recordId(e.id))) {
-        const old = stale.get(previous.id, e.id, Number(reread)) as { row: number } | undefined;
-        if (old) {
-          this.db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(old.row);
-          this.db.prepare('DELETE FROM archive_events WHERE rowid=?').run(old.row);
-        }
-      }
       if (active.has(e.id) || signatures.has(signature(e))) continue;
-      const r = put.run(previous.id, e.id, e.at, JSON.stringify(e));
+      // In the place of what it replaces: events of one moment keep their order.
+      const row = free.get(recordId(e.id))?.shift() ?? null;
+      const r = put.run(row, previous.id, e.id, e.at, JSON.stringify(e));
       if (r.changes) fts.run(r.lastInsertRowid, e.text);
     }
+  }
+  /** Takes out what the archive holds of `record` otherwise than `events`; the places it had. */
+  private replaced(sessionId: string, record: string, events: OfficeEvent[], reread: boolean) {
+    const now = new Map(events.map((e) => [e.id, JSON.stringify(e)]));
+    const held = this.db.prepare(
+      'SELECT rowid AS row,event_id AS id,data FROM archive_events WHERE session_id=? AND event_id=?',
+    );
+    const ids = new Set([record, ...now.keys()]);
+    const rows = [...ids].flatMap((id) => {
+      const r = held.get(sessionId, id) as { row: number; id: string; data: string } | undefined;
+      return r && now.get(r.id) !== r.data ? [r] : [];
+    });
+    const out = rows
+      .filter((r) => reread || JSON.parse(r.data).sourceRef?.startsWith('notice:'))
+      .map((r) => r.row)
+      .sort((a, b) => a - b);
+    for (const row of out) {
+      this.db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(row);
+      this.db.prepare('DELETE FROM archive_events WHERE rowid=?').run(row);
+    }
+    return out;
   }
   history(id: string, limit = 2147483647, at = Number.MAX_SAFE_INTEGER, cursor?: string) {
     const anchor = cursor

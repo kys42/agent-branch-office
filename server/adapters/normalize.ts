@@ -1,3 +1,4 @@
+import { scanEnvelopes } from '../../src/shared/envelopes.js';
 import { admissible, editLocation, toolLocation, wrappedLocations } from './working-location.js';
 import { OutputTracker } from './outputs.js';
 import { latestTaskStart } from '../../src/shared/lifecycle.js';
@@ -165,14 +166,6 @@ function agentSplit(content: unknown): AgentSplit | undefined {
 }
 /** Claude Code's note that the person stopped the turn (Esc), recorded in the user role. */
 const INTERRUPTED = /^\s*\[Request interrupted by user[^\]\n]*\]\s*$/i;
-/**
- * A background task's notice on lines of its own, or first in the record on a line of its own; on
- * one line among other words it is a quote.
- */
-const TASK_NOTICE =
-  /(?<![\s\S])(?:\s*<task-notification\b[^>]*>(?:(?!<\/task-notification>)[^\n])*<\/task-notification>[ \t]*\n)+|^[ \t]*<task-notification\b[^>]*>\n[\s\S]*?<\/task-notification>[ \t]*$|^\s*<task-notification\b[^>]*>(?:(?!<\/task-notification>)[\s\S])*<\/task-notification>\s*(?![\s\S])/gm;
-/** A background task's notice without its end. */
-const CUT_TASK_NOTICE = /^<task-notification\b[^>]*>\s*<(?![\s\S]*<\/task-notification>)/;
 /** As versions before agent messages (#565) read a prompt: `identityWords`. */
 const OLD_TASK_NOTICE = /<task-notification\b[^>]*>[\s\S]*?<\/task-notification>/gi;
 const OLD_TEAMMATE_OPEN = String.raw`<teammate-message(?:\s+[\w-]+="[^"]*")*\s*>`;
@@ -185,7 +178,7 @@ const OLD_TEAMMATE_DANGLING = new RegExp(String.raw`^\s*${OLD_TEAMMATE_OPEN}\s*`
  * What a user record without a native id is known by. Never change how it reads: its notices,
  * bookmarks and archived events are found by the hash of it.
  */
-const identityWords = (t: string) => cleanPrompt(t, true);
+export const identityWords = (t: string) => cleanPrompt(t, true);
 export function cleanPrompt(t: string, old = false): string {
   const teammates = (s: string) =>
     old
@@ -193,17 +186,19 @@ export function cleanPrompt(t: string, old = false): string {
           .replace(OLD_TEAMMATE, (_, words: string) => words.trim())
           .replace(OLD_TEAMMATE_DANGLING, '')
       : s;
-  return teammates(
+  const text = teammates(
     t
       .replace(
         /<(?:environment_context|permissions instructions|system-reminder|user_instructions|INSTRUCTIONS|available_skills|system)[^>]*>[\s\S]*?<\/(?:environment_context|permissions instructions|system-reminder|user_instructions|INSTRUCTIONS|available_skills|system)>/gi,
         '',
       )
       .replace(/<in-app-browser-context\b[^>]*>[\s\S]*?<\/in-app-browser-context>/gi, '')
-      // Harness notes recorded in the user role are not the person's words.
-      .replace(old ? OLD_TASK_NOTICE : TASK_NOTICE, '')
+      // Older versions took these out wherever they were; now only what stands first (below).
+      .replace(old ? OLD_TASK_NOTICE : '', '')
       .replace(INTERRUPTED, ''),
-  )
+  );
+  // Automated notices recorded in the user role are not the person's words.
+  return (old ? text : (scanEnvelopes(text, { source: 'notices' })?.rest ?? text))
     .replace(
       /<external_codex_apps_open_page\b[^>]*>[\s\S]*?<\/external_codex_apps_open_page>/gi,
       '',
@@ -689,8 +684,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
       const text = human ? cleanPrompt(split ? split.rest : contentText(queued.prompt)) : '';
       const words = identityWords(contentText(queued.prompt));
       agentNotes(r, at, split, !!text, words);
-      // Older records may leave out the origin; a hand-back cut short still reads as one.
-      if (text && !CUT_TASK_NOTICE.test(text)) {
+      if (text) {
         if (!title) title = text.slice(0, 140);
         add(r, at, 'user', text, undefined, '', {}, words);
         set('think', t.reason.afterUser);
