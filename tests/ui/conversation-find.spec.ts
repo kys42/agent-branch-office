@@ -461,14 +461,10 @@ test('nothing in the earlier messages: the reader stays, and it can be stopped o
   expect((await reads(page)).slice(8).map(([id]) => id)).toEqual(['m1460', 'm1260']);
 });
 
-test('other messages shown: looking back stops, and what it found out no longer counts', async ({
-  page,
-}) => {
+test('other messages shown: that the beginning was reached no longer counts', async ({ page }) => {
   const said: (string | Said)[] = Array.from({ length: 300 }, (_, i) => filler(i));
   said[60] = { kind: 'tool', tool: 'Bash', phase: undefined, text: 'echo 숨은도구' };
-  said[101] = { phase: 'commentary', text: '지나간 메모예요.' };
   await card(page, talk(said));
-  const progress = page.getByRole('switch', { name: /진행/ });
   await find(page, '숨은도구', '찾는 글자가 없어요');
   await back(page).getByRole('button').click();
   await expect(back(page)).toContainText('대화 처음까지 찾아봤어요');
@@ -476,28 +472,31 @@ test('other messages shown: looking back stops, and what it found out no longer 
   await page.locator('.card-filter-button:not(.card-find-button)').click();
   await page.getByRole('checkbox', { name: /도구 기록 포함/ }).check();
   await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await box(page).press('Shift+Enter');
+  await expect.poll(async () => (await marks(page)).in).toBe('m60');
+  await expect.poll(() => inSight(page)).toBe(true);
+});
 
-  // Left out while it is being looked for: the look stops, and never lands on it.
+test('other messages shown while looking back: it stops, and lands on nothing left out', async ({
+  page,
+}) => {
+  const said: (string | Said)[] = Array.from({ length: 300 }, (_, i) => filler(i));
+  said[101] = { phase: 'commentary', text: '지나간 메모예요.' };
+  await card(page, talk(said));
+  const progress = page.getByRole('switch', { name: /진행/ });
+  await find(page, '지나간 메모', '찾는 글자가 없어요');
   await page.evaluate(() => ((window as any).delay = 400));
-  await box(page).fill('지나간 메모');
-  // Enter within the typing pause only looks the words up; the next one goes further back.
-  await box(page).press('Enter');
   await box(page).press('Shift+Enter');
   await expect(back(page)).toContainText('이전 대화에서 찾는 중');
   await progress.uncheck();
   await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
   await page.waitForTimeout(700);
-  await expect(message(page, 'm259')).toHaveCount(0);
   await expect(count(page)).toHaveText('찾는 글자가 없어요');
   await page.evaluate(() => ((window as any).delay = 0));
   await box(page).press('Shift+Enter');
   await expect(back(page)).toContainText('대화 처음까지 찾아봤어요');
-
-  await box(page).fill('숨은도구');
-  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
-  await box(page).press('Shift+Enter');
-  await expect.poll(async () => (await marks(page)).in).toBe('m60');
-  await expect.poll(() => inSight(page)).toBe(true);
+  // The page on its way then was not added to the conversation: reading started from there again.
+  expect((await reads(page)).map(([id]) => id)).toEqual(['m260', 'm260', 'm60']);
 });
 
 test('closing lets go of how far back it looked', async ({ page }) => {
@@ -733,6 +732,8 @@ test('a step asked for while the messages are still read waits for them; the las
     await new Promise(requestAnimationFrame);
     return [press(false), press(true)];
   });
+  // Reading them all takes hundreds of milliseconds here; the keys never wait for it.
+  expect(Math.max(...took)).toBeLessThan(100);
   await page.waitForFunction(
     () => /\d/.test(document.querySelector('.conversation-find .term-find-count')!.textContent!),
     null,
@@ -742,8 +743,6 @@ test('a step asked for while the messages are still read waits for them; the las
   await expect(count(page)).toHaveText('4799/4800');
   expect((await marks(page)).in).toBe('m399');
   expect(await page.evaluate(() => (window as any).said)).toContain('세는 중…');
-  // Reading them all takes hundreds of milliseconds here; the keys never wait for it.
-  expect(Math.max(...took)).toBeLessThan(100);
 });
 
 test('typing stays smooth in a long conversation', async ({ page }) => {
