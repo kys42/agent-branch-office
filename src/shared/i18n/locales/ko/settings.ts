@@ -79,10 +79,10 @@ export const settings: Messages['settings'] = {
     preview: (mode: string) => `${mode} 미리보기`,
     demo: '동료가 오기 전까지는 예시 동료로 보여 줘요.',
     modes: {
-      pet: { title: '데스크 펫', hint: '접어 둔 독의 작은 펫이에요.' },
-      dock: { title: '사무실 줄·바닥', hint: '화면 아래에 줄지어 선 책상이에요.' },
-      tiny: { title: '쪼꼬미', hint: '줄·바닥을 보조 책상 크기로 줄인 모습이에요.' },
-      office: { title: '큰 사무실', hint: '큰 창의 사무실 지도예요.' },
+      pet: { title: '데스크 펫', hint: '접어 둔 독의 작은 펫' },
+      dock: { title: '사무실 줄·바닥', hint: '화면 아래에 줄지어 선 책상' },
+      tiny: { title: '쪼꼬미', hint: '줄·바닥을 보조 책상 크기로 줄인 모습' },
+      office: { title: '큰 사무실', hint: '큰 창의 사무실 지도' },
     },
     pet: {
       names: { speaking: '말할 때', always: '항상', never: '안 보임' },

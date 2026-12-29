@@ -81,10 +81,10 @@ export const settings = {
     preview: (mode: string) => `${mode} preview`,
     demo: 'Shown with sample teammates until yours arrive.',
     modes: {
-      pet: { title: 'Desk pet', hint: 'The small pet of the folded dock.' },
-      dock: { title: 'Office row & floor', hint: 'The desks along the bottom of the screen.' },
-      tiny: { title: 'Tiny', hint: 'The row and floor at helper-desk size.' },
-      office: { title: 'Big office', hint: 'The office map of the main window.' },
+      pet: { title: 'Desk pet', hint: 'The small pet of the folded dock' },
+      dock: { title: 'Office row & floor', hint: 'The desks along the bottom of the screen' },
+      tiny: { title: 'Tiny', hint: 'The row and floor at helper-desk size' },
+      office: { title: 'Big office', hint: 'The office map of the main window' },
     },
     pet: {
       names: { speaking: 'When speaking', always: 'Always', never: 'Never' },

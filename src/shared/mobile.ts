@@ -9,6 +9,8 @@ export interface MobileSettings {
   addresses: string[];
   error: string | null;
 }
+/** Opens on this computer only: no phone gets in through it. */
+export const isLoopback = (address: string) => address === '127.0.0.1';
 export type MobileCommand =
   | { action: 'state' }
   | { action: 'configure'; enabled: boolean; address: string; port: number }

@@ -590,3 +590,59 @@ test('the settings have one name, said once on the big office page', async ({ pa
   await expect(page.getByText('연결과 설정')).toHaveCount(0);
   await expect(page.locator('.settings-bar').getByText('설정', { exact: true })).toHaveCount(0);
 });
+
+test('the home follows a phone or office connection changed in another window', async ({
+  page,
+}) => {
+  await settingsOffice(page, { phone: 'tailnet' });
+  await openSettings(page);
+  const phone = row(page, 'phone').locator('.settings-value');
+  const offices = row(page, 'federation').locator('.settings-value');
+  await expect(phone).toHaveText('접속 가능');
+  await expect(offices).toHaveText('꺼짐');
+  // Coming back to this window reads them again; nothing asks in between.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.mobileState.address = '127.0.0.1';
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(phone).toHaveText('이 컴퓨터만');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.mobileState = { ...w.mobileState, enabled: false, running: false };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(phone).toHaveText('꺼짐');
+  // The offices come with the snapshot while they are on, and are read once when they go off.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.push({}, { federation: { enabled: true, error: null, codexHosts: [], peers: [] } });
+  });
+  await expect(offices).toHaveText('연결 없음');
+  await page.evaluate(() => (window as any).push({}, { federation: undefined }));
+  await expect(offices).toHaveText('꺼짐');
+});
+
+test('a result says which screen it is on, and the screen’s name finds it', async ({ page }) => {
+  await settingsOffice(page);
+  await openSettings(page);
+  await search(page).fill('큰 사무실 브랜치');
+  const result = page.locator('[data-result="item-office-branch"]');
+  await expect(result.locator('small')).toHaveText('화면별 표시 › 큰 사무실');
+  await expect(page.locator('[data-result="item-dock-branch"]')).toHaveCount(0);
+  await result.click();
+  await expect(root(page)).toHaveAttribute('data-page', 'views/office');
+  await expect(setting(page, 'office-branch')).toBeFocused();
+});
+
+test('the desktop app’s sample office finds nothing that needs the terminal it does not have', async ({
+  page,
+}) => {
+  await settingsOffice(page);
+  await page.goto('/?demo=1&lang=ko');
+  await page.locator('.source-icon.icon-settings').click();
+  await search(page).fill('독 버튼 모음');
+  await expect(page.locator('[data-result="item-dock-pill"]')).toBeVisible();
+  await search(page).fill('터미널 관리 버튼');
+  await expect(page.locator('.settings-none')).toBeVisible();
+});

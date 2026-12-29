@@ -54,6 +54,7 @@ export const settingsMenu: Messages['settingsMenu'] = {
     readOnOpen: '열면 읽음',
     readByHand: '직접 읽음',
     phoneOn: '접속 가능',
+    phoneLocal: '이 컴퓨터만',
     phoneStopped: '서버 멈춤',
     noOffices: '연결 없음',
     offices: (connected, total) =>

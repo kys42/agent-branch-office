@@ -10,7 +10,7 @@ import { menuText } from '../../shared/settings-text';
 import { useSettings } from './context';
 import { PAGE_ICONS } from './icons';
 
-const MENUS = (Object.keys(LOCALES) as Locale[]).map((l) => messagesFor(l).settingsMenu);
+const WORDS = (Object.keys(LOCALES) as Locale[]).map((l) => messagesFor(l));
 export interface PickedSetting extends SettingsTarget {
   setting?: SettingId;
   /** What was typed is in the text behind the info button: open that too. */
@@ -48,14 +48,14 @@ export function useSettingsSearch({
     hits: { pages: [], settings: [] },
   });
   const found = useMemo(() => {
-    const hits = searchSettings(query, menu, MENUS, env, prefs);
+    const hits = searchSettings(query, t, WORDS, env, prefs);
     const none = !hits.pages.length && !hits.settings.length;
     // A half-typed syllable (브맆 on the way to 브리핑) keeps the last results instead of
     // flashing "nothing found".
     if (none && composing && searchNorm(query) && shown.current.query) return shown.current;
     shown.current = { query: none ? '' : query, hits };
     return { query, hits };
-  }, [query, composing, menu, env, prefs]);
+  }, [query, composing, t, env, prefs]);
   const { hits } = found;
   const targets: { key: string; target: PickedSetting }[] = [
     ...hits.pages.map((page) => ({ key: page as string, target: { route: { page } } })),
@@ -244,7 +244,7 @@ function Result({ hit, query }: { hit: SettingHit; query: string }) {
         <Highlight text={line} query={query} />
       </span>
       <small>
-        {placeOf(hit.route, t, env)}
+        <Highlight text={placeOf(hit.route, t, env)} query={query} />
         {hit.blockedBy && ` · ${menu.blocked(menu.items[hit.blockedBy].label)}`}
       </small>
     </span>

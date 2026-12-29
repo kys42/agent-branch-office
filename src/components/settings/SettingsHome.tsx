@@ -18,7 +18,11 @@ import { Toggle } from '../Toggle';
 import { usePageActive, useSettings } from './context';
 import { PAGE_ICONS } from './icons';
 
-/** The phone's and the other offices' state, read again each time the home comes into sight. */
+/**
+ * The phone's and the other offices' state. Neither says when another window changed it (the
+ * offices do through the snapshot while they are on), so it is read again each time the home comes
+ * into sight and each time the person comes back to this window.
+ */
 function useConnections() {
   const { env, snapshot } = useSettings();
   const active = usePageActive();
@@ -26,20 +30,30 @@ function useConnections() {
   const [federation, setFederation] = useState<FederationState>();
   useEffect(() => {
     if (!active) return;
-    let live = true;
-    if (env.phone)
-      void api.mobile!({ action: 'state' }).then(
-        (s) => live && setMobile(s),
-        // Not read: the row says nothing rather than something old.
-        () => live && setMobile(undefined),
-      );
-    if (env.federation && !snapshot.federation)
-      void api.federation!({ action: 'state' }).then(
-        (s) => live && setFederation(s),
-        () => live && setFederation(undefined),
-      );
+    // Only the latest reading counts: an older one may answer after it.
+    let latest = 0;
+    const read = () => {
+      if (document.hidden) return;
+      const mine = ++latest;
+      if (env.phone)
+        void api.mobile!({ action: 'state' }).then(
+          (s) => mine === latest && setMobile(s),
+          // Not read: the row says nothing rather than something old.
+          () => mine === latest && setMobile(undefined),
+        );
+      if (env.federation && !snapshot.federation)
+        void api.federation!({ action: 'state' }).then(
+          (s) => mine === latest && setFederation(s),
+          () => mine === latest && setFederation(undefined),
+        );
+    };
+    read();
+    window.addEventListener('focus', read);
+    document.addEventListener('visibilitychange', read);
     return () => {
-      live = false;
+      latest = -1;
+      window.removeEventListener('focus', read);
+      document.removeEventListener('visibilitychange', read);
     };
   }, [active, env.phone, env.federation, !snapshot.federation]);
   return { mobile, federation: snapshot.federation ?? federation };

@@ -17,7 +17,8 @@ import {
 import { menuText } from './settings-text';
 import type { Preferences } from './types';
 
-type Menu = Messages['settingsMenu'];
+/** The words of one language the search reads. */
+type Words = Pick<Messages, 'settingsMenu' | 'settings'>;
 export interface SettingHit {
   id: SettingId;
   /** Where it is. */
@@ -57,11 +58,12 @@ function tierOf(names: readonly string[], near: readonly string[], far: string, 
  */
 export function searchSettings(
   query: string,
-  shown: Menu,
-  all: readonly Menu[],
+  words: Words,
+  all: readonly Words[],
   env: SettingsEnv,
   prefs: Preferences | undefined,
 ): SettingsHits {
+  const shown = words.settingsMenu;
   const q = searchNorm(query);
   if (!q) return { pages: [], settings: [] };
   const pages = SETTINGS_PAGES.flatMap((page) => {
@@ -72,7 +74,7 @@ export function searchSettings(
       [
         text.hint,
         ...all.flatMap((l) => {
-          const { label, keywords } = menuText(page, l, env);
+          const { label, keywords } = menuText(page, l.settingsMenu, env);
           return [label, keywords];
         }),
       ],
@@ -84,20 +86,24 @@ export function searchSettings(
   const settings = SETTING_IDS.flatMap((id) => {
     if (!settingOffered(id, env)) return [];
     const text = shown.items[id];
-    const place = menuText(settingItem(id).page, shown, env).label;
-    const tier = tierOf(
-      [text.label],
-      [
-        text.hint ?? '',
-        text.warn ?? '',
-        ...all.flatMap((l) => [l.items[id].label, l.items[id].keywords ?? '']),
-      ],
-      `${text.more ?? ''} ${place}`,
-      q,
-    );
+    const { page, view } = settingItem(id);
+    // Where it is, by name: '큰 사무실 브랜치' tells one screen's setting from another's.
+    const place = [words, ...all]
+      .flatMap((l) => [
+        menuText(page, l.settingsMenu, env).label,
+        view ? l.settings.views.modes[view].title : '',
+      ])
+      .join(' ');
+    const near = [
+      text.hint ?? '',
+      text.warn ?? '',
+      ...all.flatMap(({ settingsMenu: { items } }) => [items[id].label, items[id].keywords ?? '']),
+    ];
+    const tier = tierOf([text.label], near, `${text.more ?? ''} ${place}`, q);
     if (tier === null) return [];
-    const inMore =
-      tier === MORE && searchWords(q).some((w) => searchNorm(text.more ?? '').includes(w));
+    // A word nothing in sight says, the place included: only the long text does.
+    const inSight = searchNorm([text.label, ...near, place].join(' '));
+    const inMore = tier === MORE && searchWords(q).some((w) => !inSight.includes(w));
     const blockedBy = settingBlockedBy(id, prefs);
     const target = blockedBy
       ? { route: settingRoute(blockedBy), setting: blockedBy }

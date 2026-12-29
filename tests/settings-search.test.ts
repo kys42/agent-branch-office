@@ -5,7 +5,9 @@ import {
   SETTING_IDS,
   SETTINGS_NEEDS,
   SETTINGS_PAGES,
+  pageOffered,
   settingItem,
+  settingOffered,
   type SettingId,
   type SettingsEnv,
 } from '../src/shared/settings';
@@ -16,15 +18,16 @@ import type { Preferences } from '../src/shared/types';
 
 const ko = messagesFor('ko');
 const en = messagesFor('en');
-const all = [ko.settingsMenu, en.settingsMenu];
+const all = [ko, en];
 const env = (over: Partial<SettingsEnv> = {}): SettingsEnv => ({
   ...(Object.fromEntries(SETTINGS_NEEDS.map((n) => [n, true])) as SettingsEnv),
   ...over,
 });
+const none = () => Object.fromEntries(SETTINGS_NEEDS.map((n) => [n, false])) as SettingsEnv;
 const prefs = (over: Partial<Preferences> = {}) =>
   ({ excludedProjects: [], ...over }) as unknown as Preferences;
 const find = (q: string, l: 'ko' | 'en' = 'ko', p = prefs(), e = env()) =>
-  searchSettings(q, (l === 'ko' ? ko : en).settingsMenu, all, e, p);
+  searchSettings(q, l === 'ko' ? ko : en, all, e, p);
 
 test('Every menu and setting has a name and a short line in both languages', () => {
   for (const l of [ko, en]) {
@@ -171,7 +174,11 @@ test('The home says each menu’s state from what is set', () => {
   );
   assert.equal(settingsState('phone', ko, now()), null, 'not read yet');
   assert.equal(
-    settingsState('phone', ko, now({ mobile: { enabled: true, running: false } })),
+    settingsState(
+      'phone',
+      ko,
+      now({ mobile: { enabled: true, running: false, address: '127.0.0.1' } }),
+    ),
     ko.settingsMenu.states.phoneStopped,
   );
   assert.equal(
@@ -180,6 +187,60 @@ test('The home says each menu’s state from what is set', () => {
   );
   for (const page of SETTINGS_PAGES)
     for (const l of [ko, en]) assert.notEqual(settingsState(page, l, now()), '');
+});
+
+test('A phone connection open on this computer only does not say a phone can connect', () => {
+  for (const [address, state] of [
+    ['127.0.0.1', 'phoneLocal'],
+    ['100.64.0.10', 'phoneOn'],
+  ] as const)
+    for (const l of [ko, en])
+      assert.equal(
+        settingsState('phone', l, now({ mobile: { enabled: true, running: true, address } })),
+        l.settingsMenu.states[state],
+      );
+});
+
+test('No result leads to a setting or a page this window does not offer', () => {
+  // The desktop app's sample office, and an app without any one of its parts.
+  const sample = env({ ...none(), desktop: true, terminalManager: true });
+  const windows = env({ builtin: false, builtinList: false });
+  for (const e of [sample, windows, ...SETTINGS_NEEDS.map((n) => env({ [n]: false }))])
+    for (const id of SETTING_IDS)
+      for (const hit of find(ko.settingsMenu.items[id].label, 'ko', prefs(), e).settings) {
+        const { setting, route } = hit.target;
+        assert.ok(settingOffered(setting!, e), `${hit.id} → ${setting}`);
+        assert.ok(pageOffered(route.page, e, route.view), `${hit.id} → ${route.page}`);
+      }
+  assert.ok(
+    !find('터미널 관리 버튼', 'ko', prefs(), sample).settings.some(
+      (s) => s.id === 'dock-terminal-button',
+    ),
+  );
+});
+
+test('The screen a setting is on is part of finding it', () => {
+  for (const [q, l] of [
+    ['큰 사무실 브랜치', 'ko'],
+    ['Big office Branch tags', 'en'],
+    ['big office branch', 'ko'],
+  ] as const) {
+    const ids = find(q, l).settings.map((s) => s.id);
+    assert.ok(ids.includes('office-branch'), q);
+    assert.ok(!ids.includes('dock-branch'), q);
+  }
+  // Found by where it is, not by its long text: that stays folded.
+  assert.equal(find('데스크 펫 셀 항목').settings[0].inMore, false);
+});
+
+test('A line under a menu’s or a screen’s title has no full stop', () => {
+  for (const l of [ko, en])
+    for (const { hint } of [
+      ...Object.values(l.settingsMenu.pages),
+      l.settingsMenu.terminalPrompts,
+      ...Object.values(l.settings.views.modes),
+    ])
+      assert.doesNotMatch(hint, /[.。]$/);
 });
 
 test('No state names a project, even without privacy mode', () => {

@@ -7,8 +7,8 @@ export interface SettingsOffice {
   prefs?: Partial<Preferences>;
   /** A whole desktop app: phone, other offices, storage, app info, terminals. Default true. */
   full?: boolean;
-  /** Phone web access is running. */
-  phone?: boolean;
+  /** Phone web access is running, on this computer only or (`tailnet`) where a phone reaches it. */
+  phone?: boolean | 'tailnet';
   offices?: boolean;
 }
 
@@ -28,9 +28,9 @@ export async function settingsOffice(page: Page, options: SettingsOffice = {}) {
       w.asked = [];
       w.desk = { send: true, answers: { questions: 'unset', permissions: 'unset' } };
       w.mobileState = {
-        enabled: phone,
-        running: phone,
-        address: '127.0.0.1',
+        enabled: !!phone,
+        running: !!phone,
+        address: phone === 'tailnet' ? '100.64.0.10' : '127.0.0.1',
         port: 4321,
         addresses: ['127.0.0.1', '100.64.0.10'],
         url: phone ? 'http://127.0.0.1:4321' : null,
@@ -63,7 +63,9 @@ export async function settingsOffice(page: Page, options: SettingsOffice = {}) {
       w.office = {
         snapshot: async () => structuredClone(s),
         subscribe: (cb: any) => {
-          w.push = (prefs: any) => {
+          // `rest`: what else the app's snapshot carries.
+          w.push = (prefs: any, rest: any = {}) => {
+            Object.assign(s, rest);
             s.preferences = { ...s.preferences, ...prefs };
             cb(structuredClone(s));
           };

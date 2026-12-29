@@ -688,6 +688,7 @@ export const settingsMenu = {
     readOnOpen: 'Read on open',
     readByHand: 'Read by hand',
     phoneOn: 'Ready to connect',
+    phoneLocal: 'This computer only',
     phoneStopped: 'Server stopped',
     noOffices: 'None connected',
     offices: (connected: number, total: number) =>

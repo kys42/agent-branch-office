@@ -3,7 +3,7 @@ import { deskLook, DEFAULT_DESK_LOOK } from './desks';
 import type { FederationState } from './federation';
 import { LOCALES, type Messages } from './i18n';
 import { durationLabel } from './lifecycle';
-import type { MobileSettings } from './mobile';
+import { isLoopback, type MobileSettings } from './mobile';
 import { notifyPreferences } from './notify-plan';
 import { defaultPetLook, petLook } from './pets';
 import { cardReadSettings } from './card-reads';
@@ -21,7 +21,7 @@ export interface SettingsStateInput {
   answers?: AnswerSettings;
   connectors: readonly Pick<Connector, 'state'>[];
   /** Not read yet: undefined. */
-  mobile?: Pick<MobileSettings, 'enabled' | 'running'>;
+  mobile?: Pick<MobileSettings, 'enabled' | 'running' | 'address'>;
   federation?: Pick<FederationState, 'enabled' | 'peers'>;
   /** What the last update check in this window answered. */
   release?: { state: string; version?: string } | null;
@@ -62,9 +62,11 @@ export function settingsState(
         ? null
         : !now.mobile.enabled
           ? s.off
-          : now.mobile.running
-            ? s.phoneOn
-            : s.phoneStopped;
+          : !now.mobile.running
+            ? s.phoneStopped
+            : isLoopback(now.mobile.address)
+              ? s.phoneLocal
+              : s.phoneOn;
     case 'federation': {
       if (!now.federation) return null;
       if (!now.federation.enabled) return s.off;

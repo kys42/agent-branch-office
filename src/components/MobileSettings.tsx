@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { m } from '../shared/i18n';
 import { useI18n } from '../lib/i18n';
-import type { MobileCommand, MobileSettings as State } from '../shared/mobile';
+import { isLoopback, type MobileCommand, type MobileSettings as State } from '../shared/mobile';
 import { Group, Row } from './settings/rows';
 import './mobile-settings.css';
 /** Same as the toasts in the dock, cards and settings window. */
@@ -180,7 +180,7 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
                   >
                     {[...new Set([...state.addresses, state.address])].map((a) => (
                       <option key={a} value={a}>
-                        {a === '127.0.0.1' ? t.mobile.loopback : `Tailscale · ${a}`}
+                        {isLoopback(a) ? t.mobile.loopback : `Tailscale · ${a}`}
                       </option>
                     ))}
                   </select>
@@ -252,7 +252,7 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
           <summary>{t.mobile.connectionHelp}</summary>
           <ol>
             <li>{t.mobile.helpNetwork}</li>
-            <li>{address === '127.0.0.1' ? t.mobile.helpLoopback : t.mobile.helpAddress}</li>
+            <li>{isLoopback(address) ? t.mobile.helpLoopback : t.mobile.helpAddress}</li>
             <li>{t.mobile.helpAwake}</li>
             <li>{t.mobile.helpCode}</li>
           </ol>

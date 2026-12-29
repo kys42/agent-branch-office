@@ -238,10 +238,10 @@ const SWITCHES: Partial<Record<SettingId, (p: Prefs) => boolean>> = {
   'helper-desks': (p) => p?.helperDesks !== false,
 };
 
-/** This window can offer the setting at all. */
-export const settingOffered = (id: SettingId, env: SettingsEnv) => {
-  const { needs } = settingItem(id);
-  return !needs || env[needs];
+/** This window can offer the setting at all: what it needs, and every switch above it. */
+export const settingOffered = (id: SettingId, env: SettingsEnv): boolean => {
+  const { needs, parent } = settingItem(id);
+  return (!needs || env[needs]) && (!parent || settingOffered(parent, env));
 };
 /** The outermost switch that is off above a setting: what brings it back. Null: it shows. */
 export function settingBlockedBy(id: SettingId, prefs: Prefs): SettingId | null {
