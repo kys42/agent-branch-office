@@ -1,0 +1,158 @@
+import { useEffect, useId, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { api } from '../../lib/api';
+import { useI18n } from '../../lib/i18n';
+import { briefSettings } from '../../shared/brief';
+import type { FederationState } from '../../shared/federation';
+import type { MobileSettings } from '../../shared/mobile';
+import { quickSwitchSetting } from '../../shared/quick-switch';
+import {
+  pageOffered,
+  SETTINGS_GROUPS,
+  type SettingsGroupId,
+  type SettingsPage,
+} from '../../shared/settings';
+import { settingsState } from '../../shared/settings-state';
+import { Toggle } from '../Toggle';
+import { usePageActive, useSettings } from './context';
+import { PAGE_ICONS } from './icons';
+
+const TAGS: Partial<Record<SettingsPage, 'beta' | 'experimental'>> = {
+  brief: 'beta',
+  terminal: 'experimental',
+  federation: 'beta',
+};
+
+/** The phone's and the other offices' state, read again each time the home comes into sight. */
+function useConnections() {
+  const { env, snapshot } = useSettings();
+  const active = usePageActive();
+  const [mobile, setMobile] = useState<MobileSettings>();
+  const [federation, setFederation] = useState<FederationState>();
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    if (env.phone)
+      void api.mobile!({ action: 'state' }).then(
+        (s) => live && setMobile(s),
+        // Not read: the row says nothing rather than something old.
+        () => live && setMobile(undefined),
+      );
+    if (env.federation && !snapshot.federation)
+      void api.federation!({ action: 'state' }).then(
+        (s) => live && setFederation(s),
+        () => live && setFederation(undefined),
+      );
+    return () => {
+      live = false;
+    };
+  }, [active, env.phone, env.federation, !snapshot.federation]);
+  return { mobile, federation: snapshot.federation ?? federation };
+}
+
+/** Every menu, in three groups: what it is, how it is set now, and a switch for the big three. */
+export function SettingsHome() {
+  const { t } = useI18n();
+  const menu = t.settingsMenu;
+  const now = useSettings();
+  const { env, prefs, onPrefs } = now;
+  const connections = useConnections();
+  const switches: Partial<Record<SettingsPage, { on: boolean; toggle: () => void }>> = {
+    brief: { on: briefSettings(prefs.sessionBrief).enabled, toggle: now.toggleBrief },
+    ...(env.builtin
+      ? {
+          terminal: {
+            on: prefs.builtinTerminal === true,
+            toggle: () => void onPrefs({ builtinTerminal: !prefs.builtinTerminal }),
+          },
+        }
+      : {}),
+    quick: {
+      on: quickSwitchSetting(prefs).enabled,
+      toggle: () => void onPrefs({ quickSwitch: !quickSwitchSetting(prefs).enabled }),
+    },
+  };
+  return (Object.keys(SETTINGS_GROUPS) as SettingsGroupId[]).map((group) => {
+    const pages = SETTINGS_GROUPS[group].filter((page) => pageOffered(page, env));
+    if (!pages.length) return null;
+    return (
+      <section className="settings-group" key={group} aria-label={menu.groups[group]}>
+        <header>
+          <h2>{menu.groups[group]}</h2>
+        </header>
+        <div className="settings-list">
+          {pages.map((page) => (
+            <HomeRow
+              key={page}
+              page={page}
+              control={switches[page]}
+              state={
+                switches[page]
+                  ? null
+                  : settingsState(page, t, {
+                      prefs,
+                      env,
+                      terminalSend: now.terminalSend,
+                      answers: now.answers,
+                      connectors: now.snapshot.connectors,
+                      release: now.release.answer,
+                      ...connections,
+                    })
+              }
+            />
+          ))}
+        </div>
+      </section>
+    );
+  });
+}
+
+/**
+ * One menu. The button covers the whole row (its `::after`), and the switch sits above it: two
+ * controls side by side, never one inside the other.
+ */
+function HomeRow({
+  page,
+  state,
+  control,
+}: {
+  page: SettingsPage;
+  state: string | null;
+  control?: { on: boolean; toggle: () => void };
+}) {
+  const { t } = useI18n();
+  const { open } = useSettings();
+  const id = useId();
+  const menu = t.settingsMenu;
+  const { label, hint } = menu.pages[page];
+  const Icon = PAGE_ICONS[page];
+  const tag = TAGS[page];
+  return (
+    <div className="settings-home-row" data-settings-row={page}>
+      <button
+        type="button"
+        className="settings-nav-row"
+        data-settings-page={page}
+        aria-labelledby={`${id}-name`}
+        aria-describedby={`${id}-hint ${id}-state`}
+        onClick={() => open({ page })}
+      >
+        <span className="settings-icon" aria-hidden="true">
+          <Icon size={17} />
+        </span>
+        <span className="settings-nav-text">
+          <span className="settings-nav-name">
+            <b id={`${id}-name`}>{label}</b>
+            {tag && <em>{menu.tags[tag]}</em>}
+          </span>
+          <span id={`${id}-hint`}>{hint}</span>
+        </span>
+        <span className="settings-value" id={`${id}-state`}>
+          {state}
+        </span>
+      </button>
+      {control && <Toggle checked={control.on} label={label} onChange={control.toggle} />}
+      <ChevronRight className="settings-chevron" size={16} aria-hidden="true" />
+    </div>
+  );
+}

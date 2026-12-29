@@ -8,7 +8,7 @@ import type { Preferences } from '../shared/types';
 const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 
 /**
- * Settings › 연결: the extra Claude config folders read like the default one
+ * Settings › 도구와 기록 › 고급: the extra Claude config folders read like the default one
  * (src/shared/claude-dirs.ts). A list of folders, one added by its path.
  */
 export function ClaudeDirs({
@@ -33,8 +33,6 @@ export function ClaudeDirs({
   };
   return (
     <div className="claude-dirs">
-      <h3>{c.title}</h3>
-      <p>{c.body}</p>
       {dirs.length === 0 ? (
         <small>{c.empty}</small>
       ) : (

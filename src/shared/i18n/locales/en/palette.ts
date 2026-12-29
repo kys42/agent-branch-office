@@ -24,8 +24,9 @@ export const palette = {
     search: 'Search sessions to switch to',
     placeholder: 'Teammate, project, a word you remember, settings…',
     settingTitle: 'Quick switch shortcut',
-    settingHint: (keys: string, inside: string) =>
-      `While the desk pet, desk row or floor is shown, ${keys} opens a session switcher from any app. Inside the dock or a card, ${inside} opens it too.`,
+    /** Under the shortcut in Settings. */
+    keysHint: (inside: string) =>
+      `Opens from any app. Inside the dock or a card, ${inside} opens it too.`,
     toggle: 'Quick switch shortcut',
     record: 'Change',
     recording: 'Press the new keys…',

@@ -1,0 +1,37 @@
+import {
+  AppWindow,
+  Armchair,
+  Bell,
+  Cable,
+  Keyboard,
+  LayoutPanelTop,
+  MessageSquareReply,
+  MessagesSquare,
+  PawPrint,
+  Plug,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  SquareTerminal,
+  Type,
+  type LucideIcon,
+} from 'lucide-react';
+import type { SettingsPage } from '../../shared/settings';
+
+export const PAGE_ICONS: Record<SettingsPage, LucideIcon> = {
+  brief: Sparkles,
+  terminal: SquareTerminal,
+  reply: MessageSquareReply,
+  quick: Keyboard,
+  phone: Smartphone,
+  federation: Cable,
+  notifications: Bell,
+  chat: MessagesSquare,
+  views: LayoutPanelTop,
+  character: PawPrint,
+  look: Type,
+  rules: Armchair,
+  data: Plug,
+  privacy: ShieldCheck,
+  app: AppWindow,
+};

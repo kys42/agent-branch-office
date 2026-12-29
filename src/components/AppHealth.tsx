@@ -54,11 +54,8 @@ export function AppHealth({
     }
   };
   return (
-    <section className="settings-section app-health" aria-labelledby="app-health-title">
-      <div className="section-title">
-        <h2 id="app-health-title">{c.title}</h2>
-        {info && <span className="app-health-version">v{info.version}</span>}
-      </div>
+    <div className="app-health">
+      {info && <span className="app-health-version">v{info.version}</span>}
       {!info && <p role="status">{failed ? c.failed : c.loading}</p>}
       {failed && (
         <button className="button subtle" onClick={() => setAttempt((x) => x + 1)}>
@@ -124,6 +121,6 @@ export function AppHealth({
           )}
         </>
       )}
-    </section>
+    </div>
   );
 }

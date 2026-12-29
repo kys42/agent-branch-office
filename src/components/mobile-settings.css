@@ -1,49 +1,31 @@
-.mobile-settings h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .mobile-server-status {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
-  font-size: 13px;
+  gap: 8px;
 }
-.mobile-help {
-  margin-top: 20px;
-  font-size: 13px;
-  line-height: 1.6;
+.mobile-server-status p {
+  flex: 1 1 180px;
 }
 .mobile-help summary {
   cursor: pointer;
   color: var(--text);
+  font-weight: 600;
 }
 .mobile-help ol {
+  margin: 8px 0;
   padding-inline-start: 22px;
 }
 .mobile-help li + li {
-  margin-top: 8px;
-}
-.mobile-help p {
-  color: var(--text-2);
-}
-.mobile-settings > p {
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 1.6;
-  margin: 8px 0;
+  margin-top: 6px;
 }
 .mobile-network {
   display: flex;
   gap: 12px;
-  margin: 16px 0;
 }
 .mobile-network label {
   display: grid;
-  gap: 7px;
-  font-size: 12px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
 }
@@ -54,12 +36,7 @@
 .mobile-network input {
   min-width: 0;
   width: 100%;
-  padding: 8px;
-  height: 38px;
-  line-height: 1.4;
-}
-.mobile-settings > p[role='alert'] {
-  color: var(--text);
+  height: 32px;
 }
 .mobile-link {
   display: flex;
@@ -67,29 +44,18 @@
   gap: 10px;
   flex-wrap: wrap;
 }
-.mobile-link code {
+.mobile-settings code {
   overflow-wrap: anywhere;
 }
 .mobile-code {
   display: grid;
   gap: 10px;
-  margin-top: 18px;
-  font-size: 12px;
 }
 .mobile-code code {
-  overflow-wrap: anywhere;
   user-select: all;
 }
 .mobile-code > div {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
-}
-.mobile-settings button:not(.toggle) {
-  padding: 7px 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 7px;
-  background: var(--control);
-  color: var(--text);
-  font-size: 12px;
 }
