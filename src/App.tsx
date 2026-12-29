@@ -1348,7 +1348,7 @@ function Activity({
   const [kind, setKind] = useState<'talk' | 'all'>('talk');
   const events = sessions
     .flatMap((s) => s.events.map((event) => ({ s, event })))
-    .filter(({ event }) => kind === 'all' || ['user', 'assistant'].includes(event.kind))
+    .filter(({ event }) => kind === 'all' || ['user', 'agent', 'assistant'].includes(event.kind))
     .sort((a, b) => b.event.at - a.event.at)
     .slice(0, 90);
   const days = new Map<string, typeof events>();

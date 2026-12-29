@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { OfficeEvent, Session } from '../../src/shared/types.js';
 import { canonical } from '../../src/shared/canonical.js';
+import { opensTurn } from '../../src/shared/lifecycle.js';
 import { isResultOf } from '../../src/shared/notices.js';
 import { PLAN_APPROVAL_TOOL } from './normalize.js';
 import { callingAbout } from './live-dialog.js';
@@ -473,7 +474,7 @@ export const liveWaitSignature = (live: ClaudeProcess | undefined) =>
  * is about. Calls of an earlier turn never count.
  */
 export function pendingToolIndex(events: OfficeEvent[]): number {
-  const boundary = events.findLastIndex((e) => e.kind === 'user' || e.lifecycle === 'started');
+  const boundary = events.findLastIndex(opensTurn);
   const results = events.filter((e) => e.kind === 'result');
   return events.findLastIndex(
     (e, i) => i > boundary && e.kind === 'tool' && !results.some((r) => isResultOf(r, e)),

@@ -129,6 +129,7 @@ export const app: Messages['app'] = {
     checkedHint: '응답 완료와 별개로 내가 남긴 확인',
     dayCount: (n) => `${n}개`,
     kinds: {
+      agent: '에이전트 메시지',
       tool: '도구 사용',
       assistant: '응답',
       user: '요청',

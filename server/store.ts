@@ -14,6 +14,15 @@ import {
 } from '../src/shared/search-match.js';
 import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
+import {
+  migrateAgentRows,
+  noticeSetAside,
+  noticeSettled,
+  noticesSetAside,
+  settleAgentBookmarks,
+} from './agent-rows.js';
+import { recordId } from '../src/shared/agent-messages.js';
+import { messageExcerpt } from '../src/shared/activity.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
   usageSince,
@@ -23,13 +32,14 @@ import {
 } from '../src/shared/usage-period.js';
 import { RATE_VERSION, entryCost, entryTokens, summarizeCost } from './pricing.js';
 import { recoverWorkspace, workspaceProof } from '../src/shared/workspace-recovery.js';
-import { validOfficeSchedule } from '../src/shared/lifecycle.js';
+import { opensTurn, validOfficeSchedule } from '../src/shared/lifecycle.js';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { officeDataDir } from './data-dir.js';
 import type {
+  OfficeEvent,
   Bookmark,
   BookmarkPage,
   BookmarkQuery,
@@ -47,7 +57,7 @@ import type {
   SessionDetail,
   UsageEntry,
 } from '../src/shared/types.js';
-import { redact } from './adapters/normalize.js';
+import { identityWords, redact } from './adapters/normalize.js';
 import {
   OUTPUTS_SCHEMA,
   OutputLog,
@@ -242,7 +252,10 @@ export class OfficeStore {
       this.cached = new Map();
     } else this.db.exec('PRAGMA query_only=ON');
     this.indexedNotices = prepareNoticeIndex(this.db, readOnly);
-    if (!readOnly) this.archive.init();
+    if (!readOnly) {
+      this.archive.init();
+      migrateAgentRows(this.db);
+    }
     this.hasArchive = !!this.db
       .prepare("SELECT 1 FROM sqlite_master WHERE name='archive_events'")
       .get();
@@ -354,7 +367,14 @@ export class OfficeStore {
       for (const [id, x] of staged) this.flushStaged(id, x);
       for (const s of sessions) {
         const overflow = earlier?.get(s.id);
-        if (overflow?.length) this.archive.retain({ ...s, events: overflow }, s);
+        if (overflow?.length) this.archive.retain({ ...s, events: overflow }, s, true);
+        // With the kept window: a record's message and its words may lie on either side.
+        const settleAgents = () => {
+          const events = [...(overflow ?? []), ...s.events];
+          this.settleAgentNotices(s.id, events, this.noticesOnDisk(s.id, { ...s, events }), true);
+          if (settleAgentBookmarks(this.db, s.id, events)) this.touchBookmarks();
+        };
+        if (overflow?.length) settleAgents();
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
         // Only a new conversation turn can undo an explicit archive. Metadata and
@@ -392,6 +412,7 @@ export class OfficeStore {
           !stagedOther
         )
           continue;
+        if (!overflow?.length) settleAgents();
         this.ingestNotices(s, this.noticesOnDisk(s.id, s), standbyHours);
         this.ingested.set(s.id, seen);
         this.outputLog.record(s);
@@ -840,12 +861,63 @@ export class OfficeStore {
     if (staged.notices.has(n.id)) staged.notices.set(n.id, n);
     else staged.disk?.set(n.id, n);
   }
+  /**
+   * Requests an older version told of that were another agent's message (`kind: 'agent'`): such a
+   * notice goes. One whose record also holds the person's words keeps them, with its receipts,
+   * and is never news again.
+   */
+  private settleAgentNotices(
+    sessionId: string,
+    events: OfficeEvent[],
+    io: NoticeIO,
+    /** Also gives back what the upgrade took: only with an `io` that writes at once. */
+    restore = false,
+  ) {
+    // An ordinal is local to a page of the source: only the same moment makes it the same record.
+    const byOrdinal = (e: OfficeEvent) => {
+      const n = e.legacyId ? io.get(`${sessionId}::${e.legacyId}`) : undefined;
+      return n?.kind === 'request' && n.at === e.at ? n : undefined;
+    };
+    const split = new Set<string>();
+    for (const e of events) {
+      if (e.kind !== 'agent') continue;
+      split.add(recordId(e.id));
+      const own = io.get(`${sessionId}::${e.id}`);
+      if (own?.kind === 'request') io.del(own.id);
+      const older = byOrdinal(e);
+      if (older) io.del(older.id);
+    }
+    // The upgrade read stored text, which may stop short: the record itself has the last word.
+    const aside = restore ? noticesSetAside(this.db, sessionId) : new Set<string>();
+    if (!split.size && !aside.size) return;
+    for (const e of events) {
+      if (e.kind !== 'user' || !(split.has(e.id) || aside.has(e.id))) continue;
+      const text = messageExcerpt(e.text, 800);
+      const version = noticeContentVersion('request', text, e.at);
+      const seen = io.versions().get(e.id);
+      const older = byOrdinal(e);
+      if (older) {
+        if (!io.get(`${sessionId}::${e.id}`))
+          io.put({ ...older, id: `${sessionId}::${e.id}`, eventId: e.id });
+        io.del(older.id);
+      }
+      // One the upgrade had to take away on an excerpt that stopped before the person's words.
+      const id = `${sessionId}::${e.id}`;
+      const held = io.get(id);
+      const old = held ?? (aside.has(e.id) ? noticeSetAside(this.db, id) : undefined);
+      if (!old && seen === undefined) continue; // Never told of: it can still be news.
+      if (old && (!held || old.version !== version)) io.put({ ...old, text, version });
+      if (seen !== version) io.setVersion(e.id, version);
+      if (aside.has(e.id)) noticeSettled(this.db, id);
+    }
+  }
   private ingestNotices(s: Session, io: NoticeIO, standbyHours = DEFAULT_PREFS.standbyHours!) {
     const now = Date.now();
     const cursor = io.cursor();
     // A conversation first seen within minutes of its start is live, not history: its first
     // request and replies are news (the arrival plays), unlike an old session found on scan.
     const born = cursor === undefined && now - s.startedAt < NEW_SESSION_MS;
+    this.settleAgentNotices(s.id, s.events, io);
     const all = noticeCandidates(s, now, cursor === undefined && !born);
     // Parser upgrades must not turn already-read messages into fresh notices.
     // Transfer ONLY when the old ordinal key has exactly the same content version.
@@ -871,10 +943,17 @@ export class OfficeStore {
     // (`OfficeEvent.command`): the same request in other words, so its receipts stay and it is
     // never news again. A record's words never change otherwise.
     const commands = new Set(s.events.filter((e) => e.command).map((e) => e.id));
+    // So does a request that quotes an agent's tags, which older versions took out of it.
+    const quoted = (n: OfficeNotice) => {
+      const e = s.events.find((x) => x.id === n.eventId);
+      if (!e || !/<(?:teammate-message|task-notification)\b/.test(e.text)) return undefined;
+      return noticeContentVersion('request', messageExcerpt(identityWords(e.text), 800), e.at);
+    };
     for (const n of all) {
-      if (n.kind !== 'request' || !commands.has(n.eventId)) continue;
+      if (n.kind !== 'request') continue;
       const before = versions.get(n.eventId);
       if (before === undefined || before === n.version) continue;
+      if (!commands.has(n.eventId) && before !== quoted(n)) continue;
       const old = io.get(n.id);
       if (old && old.version !== n.version) io.put({ ...old, text: n.text, version: n.version });
       observe(n.eventId, n.version);
@@ -930,11 +1009,11 @@ export class OfficeStore {
           : n,
       );
     }
-    // A later human request or resumed work resolves a prior attention cue, not its unread record.
+    // A later request, another agent's message or resumed work resolves a prior attention cue, not its unread record.
     const resumed = s.events
       .filter(
         (e) =>
-          e.kind === 'user' ||
+          opensTurn(e) ||
           (e.kind === 'tool' && e.intent !== 'request-input') ||
           e.lifecycle === 'completed' ||
           e.lifecycle === 'aborted',
@@ -2047,7 +2126,7 @@ export class OfficeStore {
     const s = this.get(id, locale);
     if (s.revision !== revision) throw new Error(m().server.store.changed);
     const excerpts = s.events
-      .filter((e) => ['user', 'assistant', 'lifecycle'].includes(e.kind))
+      .filter((e) => ['user', 'agent', 'assistant', 'lifecycle'].includes(e.kind))
       .slice(-8);
     const t = messagesFor(locale).server.handoff;
     const f = t.field;

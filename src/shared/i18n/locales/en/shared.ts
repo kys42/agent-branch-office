@@ -77,6 +77,7 @@ export const shared = {
     progress: 'Progress',
     reply: 'Final reply',
     message: 'Other reply',
+    agent: 'Agent message',
     work: 'Tool log',
   },
   notice: {

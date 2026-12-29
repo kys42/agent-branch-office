@@ -1,12 +1,12 @@
 import type { OfficeEvent, Preferences, Session } from './types';
 import { m } from './i18n';
 
+/** An event a turn starts with: the person's request, an agent's message, a native turn start. */
+export const opensTurn = (e: Pick<OfficeEvent, 'kind' | 'lifecycle'>) =>
+  e.kind === 'user' || e.kind === 'agent' || e.lifecycle === 'started';
 /** A new request or native turn start is a boundary; tools/polling/final output are not. */
 export function latestTaskStart(events: OfficeEvent[], previous?: number) {
-  const at = events.reduce(
-    (at, e) => (e.kind === 'user' || e.lifecycle === 'started' ? Math.max(at, e.at) : at),
-    previous ?? 0,
-  );
+  const at = events.reduce((at, e) => (opensTurn(e) ? Math.max(at, e.at) : at), previous ?? 0);
   return at > 0 ? at : undefined;
 }
 export const taskStart = (s: Session) => latestTaskStart(s.events, s.taskStartedAt);

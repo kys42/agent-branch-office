@@ -253,6 +253,29 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 
 검증은 `tests/slash-commands.test.ts`, `tests/federation.test.ts`, `tests/ui/slash-command-message.spec.ts`다.
 
+## 에이전트 메시지 (#565, office-v16)
+
+- **기록 모양**: Claude Code는 다른 세션·팀원의 메시지를 user 레코드로 쓴다. `Another Claude session sent a message:` 줄, `<teammate-message teammate_id summary>`·`<agent-message from>`·`<cross-session-message from from-name>` 태그, `This came from another Claude session — …` 고정 문단이고, 첫 줄과 끝 문단은 없을 수도 있다(2.1.358 번들에서 확인).
+- **정규화(`src/shared/agent-messages.ts`)**: 레코드가 이 모양으로 **시작할 때만** 읽어 `kind: 'agent'` 이벤트로 넣는다. `agent: { from, lead, idle }`에 보낸 이·요약(또는 멈춘 이유)·대기 상태를 남기고, 글은 `lead`로 시작한다(검색·복사에 포함). 대기 알림 JSON은 한 줄(`agentLine`)과 결과 본문이 된다. 소켓 경로 같은 주소는 이름으로 쓰지 않는다.
+- **봉투 읽기는 한 곳(`src/shared/envelopes.ts`)**: 프롬프트 정리·대기열·제목·저장된 행이 모두 `scanEnvelopes`를 쓴다. 레코드 맨 앞부터 CLI가 쓰는 모양과 정확히 같은 봉투만 차례로 읽고, 처음 어긋난 곳부터는 모두 사람의 글이다.
+  - 태그는 제 줄에 따로 있을 때만 센다. 문장 속 태그는 글이다. 작업 알림은 첫 닫는 태그에서 끝난다.
+  - 끝이 될 수 있는 닫는 태그가 둘 이상이면(본문이 닫는 태그를 한 줄로 인용) 고정 문단이 붙은 쪽이 끝이다. 고정 문단이 없으면 레코드 전체를 사람의 글로 둔다. 에이전트의 글이 요청으로 보일 수는 있어도 사람의 글이 에이전트 것이 되지는 않는다.
+  - 사람의 글은 레코드 id를 그대로 쓰고, 메시지는 `<id>:agentN`이 된다.
+- **요청이 아님**: 제목·최근 요청·`내 요청`·알림·브리핑·북마크의 요청·보낸 말풍선 짝짓기·최근 메시지 펼침에서 빠진다. 턴은 연다(`opensTurn`). 사람이 시킨 적 없는 보조 세션만 받은 메시지에서 제목을 얻는다.
+- **`<task-notification>`**: 지금까지처럼 대화에 넣지 않고, `[SYSTEM NOTIFICATION - NOT USER INPUT]` 머리말도 함께 뺀다.
+- **Codex**: `<subagent_notification>` JSON으로 시작하는 user 레코드를 `splitCodexNotes`가 같은 이벤트로 읽고, 다음 줄부터의 글은 사람의 요청으로 남긴다.
+- **이전 기록**: DB를 처음 열 때 한 번(`server/agent-rows.ts`, 설정 `agent_messages_version`) 세션·보관 이벤트·알림·북마크를 바꾼다. 메시지만 있던 요청 알림은 지우고(발췌만 남은 글은 보관 이벤트로 옮긴다), 사람의 글이 섞인 알림은 읽음·닫음을 유지한다. 다시 수집할 때도 같다.
+- **피어**: 읽는 쪽이 `X-Agent-Office-Agents: 1`을 보내면 `kind: 'agent'`를 보낸다. 이전 버전에는 `lifecycle` 기록으로 바꿔 보낸다. 이전 버전이 보낸 요청은 가져올 때 같은 함수로 읽는다.
+- **되돌릴 수 있게**: 전환은 바꾸거나 지우는 행만 같은 트랜잭션에서 `agent_originals(source, id, row)`에 원래대로 복사한다(백업·복원 포함, 행마다 처음 한 번). 끝을 알 수 없고 태그도 없는 글은 바꾸지 않는다.
+- **태그를 인용한 요청**: 이전 버전은 인용한 태그를 지웠다. 그 글로 만든 알림 버전과 같으면 같은 요청으로 보고 읽음·닫음을 유지한다.
+- **id 없는 기록**: 식별자는 이전 버전이 읽던 글(`identityWords`)의 해시다. 읽는 규칙이 바뀌어도 알림·북마크가 끊기지 않는다.
+- **잘린 글**: 저장된 글이 메시지 안에서 끊겼으면 뒤에 사람의 글이 있었는지 알 수 없다. 지운 요청 알림은 `agent_originals`에 남은 원래 행에서, 원본을 다시 읽을 때 사람의 글이 있으면 읽음·닫음을 되살린다. 보관 이벤트와 북마크도 원본을 따른다. 되살린 알림의 원래 행은 `notices:settled`로 남아 두 번 되살아나지 않는다.
+- **비밀 값**: 메시지 JSON은 풀어야 토큰이 드러날 수 있다(`\nsk-…`). 새 수집·전환·피어 가져오기가 모두 거치는 `agentPart` 한 곳에서, 푼 뒤 자르기 전에 글·보낸 이·요약·이유를 `redact`(`src/shared/redact.ts`)로 가린다. 메시지에서 온 북마크·산출물의 옛 제목은 지금 세션 제목으로 바꾼다. `agent_originals`는 이미 저장돼 있던 글만 담고, 화면·검색·피어로 나가지 않는다. 되살리는 알림도 거기서는 읽음 상태만 가져온다.
+- **보관 순서**: `history()`는 `at, rowid` 순이다. 나뉜 레코드의 조각은 같은 순간의 행끼리 rowid를 맞바꿔 붙여 둔다(`keepTogether`, 전환과 다시 읽기 공통). 다시 읽을 때는 그 구간의 레코드 id만 기본 키로 찾는다.
+- **파서 의미 변경**: 파싱 캐시 stamp `office-v15` → `office-v16`, 파일 발견 stamp `v15` → `v16`(보관·대기 기록도 차례로 다시 읽는다). 에이전트 메시지가 있는 세션만 revision이 달라진다.
+
+검증은 `tests/agent-messages.test.ts`, `tests/teammates.test.ts`, `tests/ui/agent-messages.spec.ts`다.
+
 ## Antigravity (#464)
 
 `server/adapters/antigravity.ts`. Gemini CLI는 범위 밖이다(지원 중단 예정). 형식은 공개 리더들의 문서·구현 설명을 근거로 다시 구현했다(코드 복사 없음, 출처는 파일 머리 주석).

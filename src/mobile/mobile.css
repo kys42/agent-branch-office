@@ -401,6 +401,14 @@ nav button[aria-pressed='true'] {
   background: var(--accent-soft);
   border-radius: 16px 4px 16px 16px;
 }
+.from-agent .message-meta {
+  color: var(--st-think);
+}
+.from-agent .message-body {
+  border: 1px dashed color-mix(in srgb, var(--st-think) 55%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--st-think) 8%, var(--bg-1));
+}
 .message-body p + p {
   margin-top: 12px;
 }

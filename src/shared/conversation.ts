@@ -4,7 +4,7 @@ import { liveLabels } from './labels';
 import { CODEX_SKILL_EXCERPT, CODEX_SKILL_FILE } from './codex-records';
 import { typedEvents } from './claude-commands';
 
-export type ConversationKind = 'request' | 'progress' | 'reply' | 'message' | 'work';
+export type ConversationKind = 'request' | 'progress' | 'reply' | 'message' | 'agent' | 'work';
 export type ConversationFilter = 'all' | Exclude<ConversationKind, 'work'>;
 export const CONVERSATION_LABELS: Record<ConversationKind, string> = liveLabels(
   (t) => t.shared.conversation,
@@ -12,6 +12,7 @@ export const CONVERSATION_LABELS: Record<ConversationKind, string> = liveLabels(
 /** A public assistant message is final only when its source provides completion evidence. */
 export function conversationKind(e: OfficeEvent): ConversationKind {
   if (e.kind === 'user') return 'request';
+  if (e.kind === 'agent') return 'agent';
   if (e.kind !== 'assistant') return 'work';
   return e.phase === 'final' ? 'reply' : e.phase === 'commentary' ? 'progress' : 'message';
 }
@@ -20,9 +21,9 @@ export function conversationEvents(events: OfficeEvent[]) {
     seen = new Map<string, number>();
   for (const e of events) {
     // Codex may expose both message and event forms. Different phases are not duplicates.
-    const key = `${e.kind}:${e.phase ?? ''}:${e.text}`;
+    const key = `${e.kind}:${e.phase ?? ''}:${e.agent?.from ?? ''}:${e.agent?.idle ?? ''}:${e.text}`;
     if (
-      ['user', 'assistant'].includes(e.kind) &&
+      ['user', 'agent', 'assistant'].includes(e.kind) &&
       Math.abs(e.at - (seen.get(key) ?? -Infinity)) < 3000
     )
       continue;

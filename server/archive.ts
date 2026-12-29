@@ -1,3 +1,4 @@
+import { recordId } from '../src/shared/agent-messages.js';
 import { m } from '../src/shared/i18n/index.js';
 import {
   existsSync,
@@ -13,10 +14,11 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Preferences, Session, UsageEntry } from '../src/shared/types.js';
+import type { OfficeEvent, Preferences, Session, UsageEntry } from '../src/shared/types.js';
 import { entryTokens } from './pricing.js';
 const day = 86400000;
 const tables = [
+  'agent_originals',
   'sessions',
   'settings',
   'personal',
@@ -29,6 +31,43 @@ const tables = [
   'archive_events',
 ];
 const pattern = /^(daily|manual|before)-\d+\.sqlite$/;
+/**
+ * Puts the parts of each record together among a session's archived events of one moment, agents'
+ * messages first: `history` orders those by rowid, and a part added later has a later one. Only
+ * these rows change places with each other, so pages before and after stay as they were.
+ */
+export function keepTogether(db: DatabaseSync, sessionId: string, at: number) {
+  const rows = db
+    .prepare(
+      'SELECT rowid AS row,event_id AS id,data FROM archive_events WHERE session_id=? AND at=? ORDER BY rowid',
+    )
+    .all(sessionId, at) as { row: number; id: string; data: string }[];
+  const records = new Map<string, typeof rows>();
+  for (const r of rows) records.set(recordId(r.id), [...(records.get(recordId(r.id)) ?? []), r]);
+  // The record's own id is the person's part, or the first message when there is none.
+  const part = (r: (typeof rows)[number]) =>
+    Number(
+      /:agent(\d+)$/.exec(r.id)?.[1] ??
+        ((JSON.parse(r.data) as OfficeEvent).kind === 'agent' ? -1 : Infinity),
+    );
+  const wanted = [...records.values()].flatMap((list) =>
+    list.length > 1 ? list.sort((a, b) => (part(a) < part(b) ? -1 : 1)) : list,
+  );
+  const moved = wanted.flatMap((r, i) =>
+    r.row === rows[i].row ? [] : [{ ...r, to: rows[i].row }],
+  );
+  for (const table of ['archive_fts', 'archive_events'])
+    for (const r of moved) db.prepare(`DELETE FROM ${table} WHERE rowid=?`).run(r.row);
+  for (const r of moved) {
+    db.prepare(
+      'INSERT INTO archive_events(rowid,session_id,event_id,at,data) VALUES(?,?,?,?,?)',
+    ).run(r.to, sessionId, r.id, at, r.data);
+    db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)').run(
+      r.to,
+      (JSON.parse(r.data) as OfficeEvent).text,
+    );
+  }
+}
 export class Archive {
   constructor(
     private db: DatabaseSync,
@@ -79,6 +118,10 @@ export class Archive {
             this.db.exec(`DELETE FROM main.${t}; INSERT INTO main.${t} SELECT * FROM saved.${t}`);
         if (!this.db.prepare("SELECT 1 FROM saved.sqlite_master WHERE name='archive_events'").get())
           this.db.exec('DELETE FROM archive_events');
+        if (
+          !this.db.prepare("SELECT 1 FROM saved.sqlite_master WHERE name='agent_originals'").get()
+        )
+          this.db.exec('DELETE FROM agent_originals');
         this.db.exec(
           'DELETE FROM archive_fts; DELETE FROM indexed_sessions; DELETE FROM transcript_fts; DELETE FROM source_state; DELETE FROM file_stamps;',
         );
@@ -108,6 +151,7 @@ export class Archive {
  CREATE TRIGGER IF NOT EXISTS remove_transcript AFTER DELETE ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=old.id);DELETE FROM indexed_sessions WHERE id=old.id; END;
  CREATE TRIGGER IF NOT EXISTS invalidate_transcript AFTER INSERT ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
  CREATE TRIGGER IF NOT EXISTS invalidate_updated_transcript AFTER UPDATE OF data ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
+ CREATE TABLE IF NOT EXISTS agent_originals(source TEXT,id TEXT,row TEXT NOT NULL,PRIMARY KEY(source,id));
  CREATE TABLE IF NOT EXISTS source_state(id TEXT PRIMARY KEY,missing INTEGER);
  CREATE TABLE IF NOT EXISTS file_stamps(path TEXT PRIMARY KEY,stamp TEXT,id TEXT);
  CREATE INDEX IF NOT EXISTS recent_sessions ON sessions(updated_at DESC,id DESC);`);
@@ -164,16 +208,88 @@ export class Archive {
       throw e;
     }
   }
-  retain(previous: Session, next: Session) {
+  /** `reread`: `previous` comes from the source itself, not from what was stored of it. */
+  retain(previous: Session, next: Session, reread = false) {
     const active = new Set(next.events.flatMap((e) => [e.id, e.legacyId]));
-    const signatures = new Set(next.events.map((e) => JSON.stringify([e.at, e.kind, e.text])));
-    const put = this.db.prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)');
+    // As the conversation tells repeats apart (`conversationEvents`): two agents may say the same.
+    const signature = (e: OfficeEvent) =>
+      JSON.stringify([e.at, e.kind, e.text, e.agent?.from, e.agent?.idle]);
+    const signatures = new Set(next.events.map(signature));
+    const put = this.db.prepare(
+      'INSERT OR IGNORE INTO archive_events(rowid,session_id,event_id,at,data) VALUES(?,?,?,?,?)',
+    );
     const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
-    for (const e of previous.events) {
-      if (active.has(e.id) || signatures.has(JSON.stringify([e.at, e.kind, e.text]))) continue;
-      const r = put.run(previous.id, e.id, e.at, JSON.stringify(e));
-      if (r.changes) fts.run(r.lastInsertRowid, e.text);
+    // A record that holds another agent's message (`kind: 'agent'`): an older build kept all of
+    // it as the person's request, and the upgrade (`migrateAgentRows`) had only its stored text,
+    // which may stop before the person's words. Read again from its source it replaces those;
+    // what was stored of it replaces only a notice's excerpt.
+    const split = new Map<string, OfficeEvent[]>();
+    for (const e of previous.events) if (e.kind === 'agent') split.set(recordId(e.id), []);
+    for (const e of previous.events) split.get(recordId(e.id))?.push(e);
+    // Read again, one the upgrade took for an agent's may be the person's after all.
+    const taken = new Map<string, string[]>();
+    if (reread) {
+      const own = this.db.prepare(
+        "SELECT event_id AS id FROM archive_events WHERE session_id=? AND event_id=? AND json_extract(data,'$.kind')='agent'",
+      );
+      // `<record>:agentN`: a range of the primary key.
+      const parts = this.db.prepare(
+        'SELECT event_id AS id FROM archive_events WHERE session_id=? AND event_id>=? AND event_id<?',
+      );
+      for (const e of previous.events) {
+        const record = recordId(e.id);
+        if ((e.kind !== 'user' && e.kind !== 'agent') || taken.has(record)) continue;
+        const held = [
+          ...own.all(previous.id, record),
+          ...parts.all(previous.id, `${record}:agent0`, `${record}:agent:`),
+        ].map((r) => String(r.id));
+        if (!held.length) continue;
+        taken.set(record, held);
+        if (e.kind === 'user' && !split.has(record)) split.set(record, [e]);
+      }
     }
+    // New rows go after every place there was: one set free is kept for what replaces it.
+    let last = Number(
+      this.db.prepare('SELECT max(rowid) AS row FROM archive_events').get()?.row ?? 0,
+    );
+    const moments = new Set<number>();
+    const free = new Map<string, number[]>();
+    for (const [record, events] of split)
+      free.set(
+        record,
+        this.replaced(previous.id, [record, ...(taken.get(record) ?? [])], events, reread),
+      );
+    for (const e of previous.events) {
+      if (active.has(e.id) || signatures.has(signature(e))) continue;
+      // In the place of what it replaces: events of one moment keep their order.
+      const row = free.get(recordId(e.id))?.shift() ?? ++last;
+      const r = put.run(row, previous.id, e.id, e.at, JSON.stringify(e));
+      if (!r.changes) continue;
+      fts.run(r.lastInsertRowid, e.text);
+      if (split.has(recordId(e.id))) moments.add(e.at);
+    }
+    for (const at of moments) keepTogether(this.db, previous.id, at);
+  }
+  /** Takes out what the archive holds as `known` otherwise than in `events`; the places it had. */
+  private replaced(sessionId: string, known: string[], events: OfficeEvent[], reread: boolean) {
+    const now = new Map(events.map((e) => [e.id, JSON.stringify(e)]));
+    const held = this.db.prepare(
+      'SELECT rowid AS row,event_id AS id,data FROM archive_events WHERE session_id=? AND event_id=?',
+    );
+    const ids = new Set([...known, ...now.keys()]);
+    const rows = [...ids].flatMap((id) => {
+      const r = held.get(sessionId, id) as { row: number; id: string; data: string } | undefined;
+      return r && now.get(r.id) !== r.data ? [r] : [];
+    });
+    const out = rows
+      .filter((r) => reread || JSON.parse(r.data).sourceRef?.startsWith('notice:'))
+      .map((r) => r.row)
+      .sort((a, b) => a - b);
+    for (const row of out) {
+      this.db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(row);
+      this.db.prepare('DELETE FROM archive_events WHERE rowid=?').run(row);
+    }
+    return out;
   }
   history(id: string, limit = 2147483647, at = Number.MAX_SAFE_INTEGER, cursor?: string) {
     const anchor = cursor

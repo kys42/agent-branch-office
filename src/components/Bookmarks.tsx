@@ -1,3 +1,4 @@
+import { eventText } from '../shared/agent-messages';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookmarkCheck, Copy, LoaderCircle, PencilLine, Trash2 } from 'lucide-react';
 import type { Bookmark, Session } from '../shared/types';
@@ -62,11 +63,15 @@ function BookmarkCard({
       ) : (
         <>
           <span className="bookmark-preview-role">
-            {b.kind === 'user' ? t.conversation.you : PROVIDERS[b.source.provider].name} ·{' '}
-            {t.memory.savedMessage}
+            {b.kind === 'user'
+              ? t.conversation.you
+              : b.kind === 'agent'
+                ? t.conversation.agentFrom(b.agent?.from)
+                : PROVIDERS[b.source.provider].name}{' '}
+            · {t.memory.savedMessage}
           </span>
           <div className={`bookmark-text message-text ${long ? 'is-collapsed' : ''}`}>
-            <MessageMarkdown text={b.text} notify={notify} interactive={false} />
+            <MessageMarkdown text={eventText(b)} notify={notify} interactive={false} />
           </div>
           {(b.truncated || b.excerpt) && (
             <small className="bookmark-flag">
@@ -136,7 +141,7 @@ function BookmarkCard({
             aria-label={t.memory.copy}
             title={t.memory.copy}
             onClick={() =>
-              void writeClipboard(b.text)
+              void writeClipboard(eventText(b))
                 .then(() => notify(t.memory.copied))
                 .catch(() => notify(t.memory.copyFailed))
             }
