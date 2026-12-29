@@ -1,5 +1,7 @@
-import { Notification } from 'electron';
+import type { Notification, NotificationConstructorOptions } from 'electron';
+import { m } from '../src/shared/i18n/index.js';
 import { confirmShown } from './notice-shown.js';
+import { replyNotificationId } from './notify-reply.js';
 import type { Snapshot } from '../src/shared/types.js';
 import {
   notifyPreferences,
@@ -14,10 +16,32 @@ import {
   type NotifyItem,
   type NotifyThrottle,
 } from '../src/shared/notify-plan.js';
+import { mayReply, NOTIFY_REPLY_LOOK_MS } from '../src/shared/notify-reply.js';
 
-/** What a test run (quiet mode) sees instead of real notifications: each one and its click. */
+/**
+ * What a test run (quiet mode) sees instead of real notifications: each one, its click, and its
+ * reply field when it has one (`reply` types in it).
+ */
 export interface RecordedNotification extends NotifyItem {
   click: () => void;
+  hasReply: boolean;
+  reply?: (text: string) => Promise<void>;
+}
+
+/** Electron's notifications, handed in so tests run this file without Electron. */
+export interface NotificationSystem {
+  isSupported(): boolean;
+  create(
+    options: NotificationConstructorOptions,
+  ): Pick<Notification, 'on' | 'once' | 'show' | 'close'>;
+}
+
+/** Replying from a notification (#575), where the system has a reply field. */
+export interface NotificationReplies {
+  /** Whether a typed follow-up reaches that colleague now, by the check its card uses. */
+  takes(sessionId: string): Promise<boolean>;
+  /** Sends what was typed, or keeps it in the card's chat box and says so. Never throws. */
+  answer(sessionId: string, text: string): Promise<void>;
 }
 
 /** News of the app itself (the built-in terminal's daemon, #458), not of a colleague. */
@@ -33,6 +57,9 @@ export interface AppNotice {
    */
   seen?: (shown: boolean) => void;
 }
+
+/** How many notifications keep working (their click, their reply field) at a time. */
+export const LIVE_MAX = 20;
 
 /** The same app notice is not shown again within this long. */
 const APP_NOTICE_GAP_MS = 10 * 60_000;
@@ -51,7 +78,9 @@ export class Notifier {
   private throttle: NotifyThrottle = { shown: [], held: [] };
   private timer: ReturnType<typeof setTimeout> | undefined;
   // Electron drops a notification's click handler once nothing references it.
-  private live = new Set<Notification>();
+  // By whether it has a reply field.
+  private live = new Map<ReturnType<NotificationSystem['create']>, boolean>();
+  private disposed = false;
   private appShown = new Map<string, number>();
   readonly recorded: RecordedNotification[] = [];
 
@@ -61,6 +90,9 @@ export class Notifier {
       open: (sessionId?: string) => void;
       /** Record instead of showing (quiet test runs never put anything on the screen). */
       record: boolean;
+      system: NotificationSystem;
+      /** None: no notification gets a reply field (not a system with one). */
+      replies?: NotificationReplies;
     },
   ) {}
 
@@ -89,7 +121,7 @@ export class Notifier {
     if (!items.length) return;
     const next = throttleNotifications(this.throttle, items, now);
     this.throttle = next.state;
-    next.show.forEach((item) => this.show(item));
+    next.show.forEach((item) => void this.present(item));
     if (next.flushAt !== undefined && !this.timer)
       this.timer = setTimeout(() => this.flush(), next.flushAt - now);
   }
@@ -103,7 +135,37 @@ export class Notifier {
       latest ? revalidateNotifications(items, this.context(latest, now)) : [],
     );
     this.throttle = next.state;
-    next.show.forEach((item) => this.show(item));
+    next.show.forEach((item) => void this.present(item));
+  }
+
+  /**
+   * Shows news, with a reply field when its colleague can be sent to now. Only what may have one
+   * waits for that look, and never long: no answer in time shows it without.
+   */
+  private async present(item: NotifyItem) {
+    const { replies } = this.options;
+    if (!replies || !this.latest || !mayReply(item, this.latest)) return this.show(item);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const takes = await Promise.race([
+      replies.takes(item.sessionId!).catch(() => false),
+      new Promise<false>((done) => {
+        timer = setTimeout(() => done(false), NOTIFY_REPLY_LOOK_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (this.disposed) return;
+    // Read, hidden or turned off during the look: as for one held back.
+    const latest = this.latest;
+    const [now] = revalidateNotifications([item], this.context(latest, Date.now()));
+    if (now) this.show(now, { canReply: takes && mayReply(now, latest) });
+  }
+
+  /**
+   * The app's own word on something the person just did: shown whatever news is turned on.
+   * `seen`: told once whether it really showed (`confirmShown`).
+   */
+  say(item: NotifyItem, seen: (shown: boolean) => void) {
+    this.show(item, { seen });
   }
 
   /**
@@ -114,7 +176,7 @@ export class Notifier {
    */
   app(notice: AppNotice): boolean {
     if (!notifyPreferences(this.latest?.preferences).calls) return false;
-    if (!this.options.record && !Notification.isSupported()) return false;
+    if (!this.options.record && !this.options.system.isSupported()) return false;
     const now = Date.now();
     const last = this.appShown.get(notice.key);
     if (last !== undefined && now - last < APP_NOTICE_GAP_MS) return false;
@@ -129,25 +191,48 @@ export class Notifier {
         count: 1,
         finals: 0,
       },
-      notice.click,
-      notice.seen,
+      { onClick: notice.click, seen: notice.seen },
     );
     return true;
   }
 
-  private show(item: NotifyItem, onClick?: () => void, seen?: (shown: boolean) => void) {
+  private show(
+    item: NotifyItem,
+    {
+      onClick,
+      seen,
+      canReply = false,
+    }: { onClick?: () => void; seen?: (shown: boolean) => void; canReply?: boolean } = {},
+  ) {
     const click = onClick ?? (() => this.options.open(item.sessionId));
+    let answered = false;
+    /** What is typed in it goes once, whatever the system tells twice. */
+    const reply = async (text: string) => {
+      if (answered) return;
+      answered = true;
+      await this.options.replies!.answer(item.sessionId!, text);
+    };
     if (this.options.record) {
-      this.recorded.push({ ...item, click });
+      this.recorded.push({ ...item, click, hasReply: canReply, ...(canReply && { reply }) });
       // Recorded (quiet test runs): taken as shown.
       seen?.(true);
       return;
     }
-    if (!Notification.isSupported()) {
+    if (!this.options.system.isSupported()) {
       seen?.(false);
       return;
     }
-    const n = new Notification({ title: item.title, body: item.body, silent: item.silent });
+    const n = this.options.system.create({
+      title: item.title,
+      body: item.body,
+      silent: item.silent,
+      ...(canReply && {
+        id: replyNotificationId(item.sessionId!),
+        hasReply: true,
+        // The same words for everyone: macOS keeps a category per placeholder for good.
+        replyPlaceholder: m().desktop.notify.replyPlaceholder,
+      }),
+    });
     // Before `show()`: its events may come right away.
     if (seen) confirmShown(n, seen);
     const done = () => this.live.delete(n);
@@ -157,11 +242,19 @@ export class Notifier {
     });
     n.on('close', done);
     n.on('failed', done);
-    this.live.add(n);
-    // Never hold on to more than the last few.
-    for (const old of this.live) {
-      if (this.live.size <= 20) break;
+    if (canReply)
+      n.on('reply', (details) => {
+        done();
+        void reply(details.reply);
+      });
+    this.live.set(n, canReply);
+    // Never hold on to more than the last few. One let go is taken off the screen once it is
+    // collected (Electron), whenever that is: with a reply field, words typed in it until then
+    // would reach nothing, so it is taken down now.
+    for (const [old, field] of this.live) {
+      if (this.live.size <= LIVE_MAX) break;
       this.live.delete(old);
+      if (field) old.close();
     }
     n.show();
   }
@@ -169,6 +262,9 @@ export class Notifier {
   dispose() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+    this.disposed = true;
+    // Once the app is gone nothing hears a reply: no field is left to type one in.
+    for (const [n, canReply] of this.live) if (canReply) n.close();
     this.live.clear();
   }
 }

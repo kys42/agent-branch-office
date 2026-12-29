@@ -8,7 +8,7 @@ import { focusTarget, type TerminalHost } from './terminal-host.js';
 import {
   cleanInput,
   defaultTerminalDeps,
-  TerminalInputError,
+  UnconfirmedSendError,
   type TerminalDeps,
 } from './terminals.js';
 
@@ -234,6 +234,6 @@ export async function queueToCodex(
   // Thread ids are matched case-insensitively everywhere; the daemon may echo another case.
   if (!out.toLowerCase().includes(`for thread ${thread.threadId.toLowerCase()}`))
     // The command succeeded, so the message is likely queued; never invite a blind resend.
-    throw new TerminalInputError(m().desktop.terminal.codexNoReply);
+    throw new UnconfirmedSendError(m().desktop.terminal.codexNoReply);
   return m().desktop.terminal.codexQueued;
 }
