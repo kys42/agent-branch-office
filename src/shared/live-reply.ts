@@ -84,11 +84,10 @@ export function reconcileLive(
   const keys = new Map<string, string>();
   const bubbles: LiveBubble[] = [];
   for (const [i, reply] of live.entries()) {
-    // Where it ended for the record: stopped, or the person spoke again.
+    // Where its turn ended for the record: stopped, or the person spoke again. From its start, not
+    // its last part: one that comes late never brings it back.
     const stop = recent.find(
-      (e) =>
-        (e.kind === 'user' && e.at > reply.updatedAt) ||
-        (e.lifecycle === 'aborted' && e.at > reply.startedAt && e.at >= reply.updatedAt - NEAR_MS),
+      (e) => (e.kind === 'user' || e.lifecycle === 'aborted') && e.at > reply.startedAt,
     )?.at;
     // Its message of the record lies before that, and before the next live one began; and after
     // the request it answers.

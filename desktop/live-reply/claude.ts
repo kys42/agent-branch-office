@@ -77,6 +77,7 @@ export const claudeLiveReplies: LiveReplyAdapter = {
       final: final === true,
       text: delta,
       ...(typeof event.cwd === 'string' && { cwd: event.cwd }),
+      ...(typeof event.transcript_path === 'string' && { record: event.transcript_path }),
     };
   },
 };

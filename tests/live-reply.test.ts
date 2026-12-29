@@ -189,7 +189,7 @@ function office(t: { after(f: () => void): void }, dir = temp(t)) {
       dir,
       adapters: [claudeLiveReplies],
       now: () => clock.now,
-      allowed: ({ cwd }) => !out.has(cwd ?? ''),
+      allowed: ({ cwd, record }) => !out.has(cwd ?? '') && !out.has(record ?? ''),
     });
   let live = make();
   live.listen(true);
@@ -329,6 +329,45 @@ test('A message of more parts than may wait still gets its end', async (t) => {
   assert.deepEqual([reply.state, reply.partial], ['done', undefined]);
   assert.ok(reply.text.endsWith('449\n끝'));
   assert.deepEqual(o.parts(), []);
+});
+
+test('A folder of records left out: its session is no longer listened to, whatever its folder', (t) => {
+  const o = office(t);
+  o.live.alive([{ id: 'ao-1', cwd: '/x' }]);
+  o.part({ transcript_path: '/other/y.jsonl', delta: 'a\n' });
+  assert.equal(o.texts().length, 1);
+  o.out.add('/other/y.jsonl');
+  o.live.listen(true);
+  assert.deepEqual(o.texts(), []);
+  assert.deepEqual(readdirSync(o.dir), []);
+  o.live.alive([{ id: 'ao-1', cwd: '/x' }]);
+  assert.deepEqual(readdirSync(o.dir), []);
+  // Read again: listened to again.
+  o.out.clear();
+  o.live.listen(true);
+  assert.deepEqual(readdirSync(o.dir), ['ao-1.on']);
+});
+
+test('A finished one is kept, not drawn, while the one right after it is written', (t) => {
+  const o = office(t);
+  o.part({ delta: 'OK', final: true });
+  o.clock.now += 800;
+  o.part({ message_id: 'm2', delta: 'OK\n' });
+  for (let i = 1; i < 4; i++) {
+    o.clock.now += DONE_MS;
+    o.part({ message_id: 'm2', index: i, delta: 'next\n' });
+  }
+  const replies = o.live.of('claude', SID);
+  assert.deepEqual(
+    replies.map((r) => r.state),
+    ['dropped', 'writing'],
+  );
+  const e = { id: 'e', kind: 'assistant', at: replies[0].startedAt, text: 'OK', sourceRef: 'f' };
+  assert.deepEqual(drawn(replies, [e as OfficeEvent]), ['OK\nnext\nnext\nnext\n']);
+  o.part({ message_id: 'm2', index: 4, final: true });
+  o.clock.now += DONE_MS + 1;
+  o.live.scan();
+  assert.deepEqual(o.texts(), []);
 });
 
 test('A session being started is marked before it can say anything', async (t) => {
@@ -518,6 +557,10 @@ test('Never lingers: stopped, the person spoke, or the record went past it', () 
   const l = live('m1', '쓰다가 멈춘 글\n', 0);
   const stop = said('x', '중단', 700, { kind: 'lifecycle', lifecycle: 'aborted' });
   assert.deepEqual(drawn([l], [stop]), []);
+  // A part that comes after either never brings it back.
+  const late = { ...l, updatedAt: T + 60_000 };
+  assert.deepEqual(drawn([late], [stop]), []);
+  assert.deepEqual(drawn([late], [said('u3', '다시', 900, { kind: 'user' })]), []);
   // The request it answers, and one stopped before it, end nothing.
   assert.deepEqual(drawn([l], [said('u', '요청', -500, { kind: 'user' })]), [l.text]);
   assert.deepEqual(drawn([l], [{ ...stop, at: T - 300 }]), [l.text]);

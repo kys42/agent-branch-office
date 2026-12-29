@@ -13,6 +13,8 @@ export interface LiveBatch {
   text: string;
   /** The folder it works in then: what the person leaves out of the office is by folder. */
   cwd?: string;
+  /** Its record, where told: a folder of records may be left out too. */
+  record?: string;
 }
 
 /**

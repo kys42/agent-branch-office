@@ -188,8 +188,15 @@ test('selecting in a growing reply holds it until the selection is gone', async 
   await page.waitForTimeout(100);
   expect(await page.evaluate(() => String(window.getSelection()))).toBe('고르는 중인 문장');
   await expect(writing(page)).not.toContainText('이어진');
+  // Recorded while the reader still selects: it waits for them too.
+  await record(page, { id: 'n1', phase: 'final', text: '고르는 중인 문장\n이어진 문장\n끝' });
+  const done = page.locator('[data-event-id="n1"]');
+  await expect(done).toHaveCount(1);
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => String(window.getSelection()))).toBe('고르는 중인 문장');
   await page.evaluate(() => window.getSelection()!.removeAllRanges());
-  await expect(writing(page)).toContainText('이어진 문장');
+  await expect(done).toContainText('이어진 문장');
+  await expect(done).toContainText('끝');
 });
 
 test('unfinished markdown renders; tools between, then the next message', async ({ page }) => {

@@ -724,6 +724,9 @@ const inClaudeDir = (
     throw new Error(m().claudeDirs.notRead);
   return {};
 };
+/** A Claude record in a folder read now: the default one, or one of the settings. */
+const inReadClaudeDir = (file: string) =>
+  !!claudeDirFor(extraClaudeDirs(), file) || sameOrInside(file, defaultClaudeDir());
 /** A resumed or forked conversation keeps its folder; a new one starts in the default. */
 const withClaudeDir = (t: LaunchTarget): LaunchTarget =>
   t.kind === 'new' ? t : { ...t, ...inClaudeDir(t.provider, t.from) };
@@ -3026,9 +3029,10 @@ function setupIPC() {
     dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
     adapters: LIVE_REPLY_ADAPTERS,
     // The project as the collector names it (server/adapters/normalize.ts).
-    allowed: ({ provider, cwd }) =>
+    allowed: ({ provider, cwd, record }) =>
       excludedFromOffice({ provider, officeProject: cwd && redact(path.basename(cwd), 120) }) ===
-      false,
+        false &&
+      (provider !== 'claude' || !record || inReadClaudeDir(record)),
   });
   app.on('will-quit', () => liveReplies.stop());
   // Its sessions keep running in the daemon: only this app's connection ends.
