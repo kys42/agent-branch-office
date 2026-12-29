@@ -1115,6 +1115,19 @@ for (const colorScheme of ['light', 'dark'] as const)
     });
   });
 
+test('a first message being written keeps the card window as it is', async ({ page }) => {
+  await setup(page, '/#card', { width: 480, height: 760 });
+  const modal = await openCard(page);
+  const unsaved = page.locator('[data-unsaved]');
+  await kind(modal, '복제해서 새로').click();
+  await expect(unsaved).toHaveCount(0);
+  const message = modal.getByLabel('첫 메시지 (선택)', { exact: true });
+  await message.fill('다른 방법으로 해보자');
+  await expect(unsaved).toHaveCount(1);
+  await message.fill('');
+  await expect(unsaved).toHaveCount(0);
+});
+
 for (const colorScheme of ['light', 'dark'] as const)
   test(`the sheet fits a narrow card window in ${colorScheme}`, async ({ page }) => {
     // The footer stays on screen and nothing scrolls sideways.

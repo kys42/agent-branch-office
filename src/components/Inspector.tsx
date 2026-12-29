@@ -326,6 +326,8 @@ export function Inspector({
   const [notes, setNotes] = useState(moved?.notes ?? session.notes);
   const [notesDirty, setNotesDirty] = useState(moved?.notes !== undefined);
   const [packet, setPacket] = useState<Handoff | null>(null);
+  /** The hand-over as it was made, before the person's changes to it. */
+  const written = useRef('');
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -535,6 +537,7 @@ export function Inspector({
             createdAt: Date.now(),
           }
         : await api.handoff(s.id, s.revision);
+      written.current = result.markdown;
       setPacket(result);
     } catch (e) {
       notify((e as Error).message);
@@ -1057,6 +1060,7 @@ export function Inspector({
           </div>
           <textarea
             className="handoff-text"
+            {...unsaved(packet.markdown !== written.current)}
             aria-label={t.inspector.handoff.textLabel}
             value={packet.markdown}
             onChange={(e) => setPacket({ ...packet, markdown: e.target.value })}
@@ -1286,8 +1290,7 @@ export function Inspector({
         {...unsaved(
           (notesDirty && notes !== session.notes) ||
             (editing && alias !== session.alias) ||
-            retitling ||
-            zoneOpen,
+            (retitling && titleDraft !== (s.title ?? '')),
         )}
       >
         <div

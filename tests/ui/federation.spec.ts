@@ -178,6 +178,53 @@ test('remote office settings save a named color preset', async ({ page }) => {
   await expect(page.locator('[data-unsaved]')).toHaveCount(0);
 });
 
+test('A remote office form counts as unsaved only while it differs from what is saved', async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.getByRole('button', { name: '사무실 연결 관리' }).click();
+  const form = page.locator('.federation-settings form');
+  const unsaved = page.locator('[data-unsaved]');
+  // Typed and typed back, in each kind of field.
+  const label = form.locator('[name="label"]');
+  const name = await label.inputValue();
+  await label.fill(`${name} 2`);
+  await expect(unsaved).toHaveCount(1);
+  await label.fill(name);
+  await expect(unsaved).toHaveCount(0);
+  const projects = form.locator('[name="projects"]');
+  const lines = await projects.inputValue();
+  await projects.fill(`${lines}\na = b`);
+  await expect(unsaved).toHaveCount(1);
+  await projects.fill(lines);
+  await expect(unsaved).toHaveCount(0);
+  const checked = form.getByRole('radio', { checked: true });
+  const color = await checked.getAttribute('value');
+  await form.getByRole('radio', { name: '민트' }).check();
+  await expect(unsaved).toHaveCount(1);
+  await form.locator(`[name="color"][value="${color}"]`).check();
+  await expect(unsaved).toHaveCount(0);
+  // Saved as what it was already (spaces alone): nothing is left to save, and it shows so.
+  const tags = form.locator('[name="tags"]');
+  const before = await tags.inputValue();
+  await tags.fill(`${before} , `);
+  await expect(unsaved).toHaveCount(1);
+  await form.getByRole('button', { name: '저장' }).click();
+  await expect(unsaved).toHaveCount(0);
+  await expect(tags).toHaveValue(before);
+  // Refused, it is still to be saved.
+  await page.evaluate(() => {
+    (window as any).office.federation = async () => {
+      throw new Error('저장하지 못했어요');
+    };
+  });
+  await label.fill(`${name} 2`);
+  await form.getByRole('button', { name: '저장' }).click();
+  await expect(page.locator('.federation-settings')).toContainText('저장하지 못했어요');
+  await expect(unsaved).toHaveCount(1);
+  await expect(label).toHaveValue(`${name} 2`);
+});
+
 test('office switcher scopes project zones and roster; remote chat names its destination', async ({
   page,
 }) => {

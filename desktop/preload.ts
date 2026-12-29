@@ -227,6 +227,7 @@ const api: OfficeAPI = {
   },
   card: (what, target, anchor) => ipcRenderer.invoke('office:card', what, target, anchor),
   cardWarm: () => ipcRenderer.invoke('office:card-warm'),
+  cardUnsaved: (on) => ipcRenderer.send('office:card-unsaved', on),
   cardBrief: (request) => ipcRenderer.invoke('office:card-brief', request),
   onCard: (cb) => {
     const f = (_: unknown, target: CardTarget | null) => cb(target);

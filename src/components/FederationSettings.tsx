@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { OFFICE_COLORS, OFFICE_SWATCH, type OfficeColor } from '../shared/federation';
+import { edited } from '../lib/unfinished';
 import type { FederationCommand, FederationState, PeerInput } from '../shared/federation';
 
 export function FederationSettings({ snapshot }: { snapshot?: FederationState }) {
@@ -30,8 +31,10 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
     setError('');
     try {
       setState(await api.federation!(value));
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -93,11 +96,14 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
                 peer.color,
               ])}
               className="connector-card"
-              // Until it is saved: the form starts over (its key) with what was saved.
-              onInput={(e) => (e.currentTarget.dataset.unsaved = '')}
+              // While it differs from what is saved (src/lib/unfinished.ts).
+              onInput={(e) =>
+                e.currentTarget.toggleAttribute('data-unsaved', edited(e.currentTarget))
+              }
               onSubmit={(e) => {
                 e.preventDefault();
-                const data = new FormData(e.currentTarget);
+                const form = e.currentTarget;
+                const data = new FormData(form);
                 try {
                   const entries = String(data.get('projects'))
                     .split('\n')
@@ -117,6 +123,12 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
                       .map((s) => s.trim())
                       .filter(Boolean),
                     projects: Object.fromEntries(entries),
+                  }).then((saved) => {
+                    if (!saved) return;
+                    // Saved as what it was before (a space more), the same form stays: it shows
+                    // that again. Otherwise a new one has taken its place (its key).
+                    form.reset();
+                    form.removeAttribute('data-unsaved');
                   });
                 } catch {
                   setError(f.invalid);

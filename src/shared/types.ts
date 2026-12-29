@@ -1604,6 +1604,8 @@ export interface OfficeAPI {
    * ready to take the keys at once (#486).
    */
   cardWarm?: () => Promise<void>;
+  /** Desktop card window only: something typed in the card is not saved, or no longer (#574). */
+  cardUnsaved?: (on: boolean) => void;
   /**
    * Desktop card window: open (at `width`) or close the session brief (#500). The window grows
    * beside the card so the card stays where it is; the outcome comes back as `CardWindowState`.

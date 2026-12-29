@@ -17,6 +17,7 @@ import { Modal } from './Modal';
 import { ago } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { useLaunch, type LaunchEntry } from '../lib/useLaunch';
+import { unsaved } from '../lib/unfinished';
 import {
   LAUNCH_KINDS,
   NEW_AGENTS,
@@ -301,7 +302,7 @@ export function LaunchSheet({
                   </small>
                 </label>
               )}
-              <label className="summon-field">
+              <label className="summon-field" {...unsaved(!!draft.message.trim())}>
                 <span>{t.tmux.initialMessage}</span>
                 <textarea
                   aria-label={t.tmux.initialMessage}

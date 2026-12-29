@@ -2922,6 +2922,11 @@ function setupIPC() {
     trusted(e);
     cards.warm(e.sender);
   });
+  // The card's own page: something typed in it is not saved, or no longer.
+  ipcMain.on('office:card-unsaved', (e, on: unknown) => {
+    if (e.senderFrame === e.sender.mainFrame && cards.owns(e.sender))
+      cards.unsaved(e.sender, on === true);
+  });
   ipcMain.handle('office:card-brief', (e, request) => {
     trusted(e);
     const open = (request as { open?: unknown } | null)?.open;
