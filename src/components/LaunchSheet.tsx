@@ -16,7 +16,7 @@ import {
 import { Modal } from './Modal';
 import { ago } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { useLaunch, type LaunchEntry } from '../lib/useLaunch';
+import { useLaunch, type LaunchEntry, type LaunchHooks } from '../lib/useLaunch';
 import { unsaved } from '../lib/unfinished';
 import {
   LAUNCH_KINDS,
@@ -53,7 +53,7 @@ export function LaunchSheet({
   notify: (message: string) => void;
   onClose: () => void;
   /** `LaunchHooks.starting`. */
-  onStarting?: (on: boolean) => void;
+  onStarting?: LaunchHooks['starting'];
   onReturn?: (id: string) => unknown;
 }) {
   const { t } = useI18n();

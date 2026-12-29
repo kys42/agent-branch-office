@@ -72,6 +72,74 @@ test('the list is dragged wider; the terminal is told its size once, when the dr
   await expect.poll(() => width(nav(page))).toBe(248);
 });
 
+test('while its edge is held the terminal is told no size, whatever asks for a fit', async ({
+  page,
+}) => {
+  // The wait before a size is told, held until the spec lets it go.
+  await page.addInitScript(() => {
+    const w = window as any;
+    const later = window.setTimeout.bind(window);
+    w.fits = [];
+    w.setTimeout = (run: () => void, ms?: number, ...rest: unknown[]) =>
+      ms === 60 && w.holdFits ? w.fits.push(run) : later(run, ms, ...rest);
+  });
+  await setup(page);
+  await ready(page);
+  await page.waitForTimeout(300);
+  const resizes = () => page.evaluate(() => (window as any).resizes as [string, number, number][]);
+  // A fresh screen of another size: a fit is asked for, and waits.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.resizes = [];
+    w.holdFits = true;
+    w.resync('view-ao-1', 'again', 70, 18);
+  });
+  await page.waitForFunction(() => (window as any).fits.length > 0);
+  const box = (await edge(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, 300);
+  await page.mouse.down();
+  await expect(page.locator('body')).toHaveClass(/is-resizing/);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.holdFits = false;
+    for (const run of w.fits.splice(0)) run();
+  });
+  expect(await resizes()).toEqual([]);
+  // Another one that comes during the drag.
+  await page.evaluate(() => (window as any).resync('view-ao-1', 'once more', 60, 17));
+  await expect(page.locator('.xterm-rows')).toContainText('once more');
+  await page.waitForTimeout(200);
+  expect(await resizes()).toEqual([]);
+  await page.mouse.up();
+  await expect.poll(async () => (await resizes()).length).toBe(1);
+  expect((await resizes())[0][1]).toBeGreaterThan(70);
+});
+
+test('Enter on the list’s edge puts its width back, and resumes no ended session', async ({
+  page,
+}) => {
+  await setup(page);
+  await ready(page);
+  await page.evaluate(() =>
+    Object.assign(
+      (window as any).rows.find((r: any) => r.id === 'ao-1'),
+      { reopen: true, exit: { code: 0, signal: null, at: Date.now() } },
+    ),
+  );
+  await expect(item(page, 'ao-1')).toHaveAttribute('data-state', 'ended', { timeout: 8_000 });
+  await expect(current(page)).toHaveAttribute('data-term-session', 'ao-1');
+  await edge(page).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => width(nav(page))).toBe(264);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => width(nav(page))).toBe(248);
+  expect(await acts(page)).toEqual([]);
+  // Where nothing has the keyboard it does resume, as in the terminal itself.
+  await page.locator('.term-manager-bar b').click();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => acts(page)).toEqual([['ao-1', 'reopen']]);
+});
+
 test('the list stops at its limits, and gives way as the window narrows', async ({ page }) => {
   await setup(page);
   await ready(page);
@@ -170,6 +238,35 @@ test('쉬는 세션 모두 재우기 asks for all that run there and says how ma
   await expect(more(page, 'shop')).toBeFocused();
 });
 
+test('재우는 중 is said until it is done; an asleep session picked meanwhile says why it waits', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await setup(page, { unfolded: true });
+  await ready(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.onEach = () => new Promise((done) => (w.eachDone = done));
+  });
+  await more(page, 'shop').click();
+  await entry(page, '쉬는 세션 모두 재우기').click();
+  await expect(note(page)).toHaveText('쉬는 세션을 재우는 중…');
+  await page.clock.runFor(7_000);
+  await expect(note(page)).toHaveText('쉬는 세션을 재우는 중…');
+  await item(page, 'ao-6').locator('.term-manager-row').click({ force: true });
+  await expect(note(page)).toHaveText('앞서 누른 일을 마치는 중이에요…');
+  expect(await acts(page)).toEqual([]);
+  // Said in passing: what still runs is said again after it.
+  await page.clock.runFor(7_000);
+  await expect(note(page)).toHaveText('쉬는 세션을 재우는 중…');
+  await page.evaluate(() => (window as any).eachDone([{ session: 'ao-3', done: true }]));
+  await expect(note(page)).toContainText('1개를 재웠어요');
+  await page.clock.runFor(7_000);
+  await expect(note(page)).toHaveCount(0);
+  await item(page, 'ao-6').locator('.term-manager-row').click();
+  await expect.poll(() => acts(page)).toEqual([['ao-6', 'wake']]);
+});
+
 test('what it says stays when the session shown went with it and the next one is chosen', async ({
   page,
 }) => {
@@ -216,6 +313,37 @@ test('entries that can do nothing are off, with the reason', async ({ page }) =>
   await refreshed(page);
   await more(page, 'shop').click();
   await expect(sleep).toContainText('먼저 켜 주세요');
+});
+
+test('an entry that turns off under the keyboard keeps it: Enter then does nothing', async ({
+  page,
+}) => {
+  await setup(page);
+  await ready(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.rows.push(
+      w.row('ao-31', 'shop', '어제 하던 일', 400, {
+        exit: { code: 0, signal: null, at: Date.now() },
+      }),
+    );
+  });
+  await expect(item(page, 'ao-31')).toBeVisible({ timeout: 8_000 });
+  await more(page, 'shop').click();
+  const sleep = entry(page, '쉬는 세션 모두 재우기');
+  await expect(sleep).toBeFocused();
+  await page.evaluate(() =>
+    (window as any).rows.forEach((r: any) => r.agents.forEach((a: any) => (a.busy = true))),
+  );
+  await expect(sleep).toHaveAttribute('aria-disabled', 'true', { timeout: 8_000 });
+  await expect(entry(page, '끝난 세션 모두 닫기')).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(sleep).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(menu(page, 'shop')).toBeVisible();
+  expect(await asked(page)).toEqual([]);
+  // The person moves on from it.
+  await page.keyboard.press('ArrowDown');
+  await expect(entry(page, '끝난 세션 모두 닫기')).toBeFocused();
 });
 
 test('끝난 세션 모두 닫기 closes those the list does not draw too; the keyboard stays in the list', async ({

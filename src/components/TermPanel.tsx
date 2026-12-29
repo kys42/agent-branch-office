@@ -238,20 +238,21 @@ export default function TermPanel({
       for (const piece of splitInput(data)) term.input(viewId, piece);
     });
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    // Not while its room is being dragged, whoever asks (its room, a font, a fresh screen, a fit
+    // that was already waiting): once, when the drag ends.
     const refit = () => {
-      size();
       clearTimeout(resizeTimer);
+      if (resizingRef.current) return;
+      size();
       resizeTimer = setTimeout(() => {
-        if (!viewId || restoring) return;
+        if (!viewId || restoring || resizingRef.current) return;
         const next = size();
         if (next.cols === sent.cols && next.rows === sent.rows) return;
         sent = next;
         void term.command({ type: 'resize', viewId, ...next }).catch(() => {});
       }, 60);
     };
-    const observer = new ResizeObserver(() => {
-      if (!resizingRef.current) refit();
-    });
+    const observer = new ResizeObserver(() => refit());
     observer.observe(el);
     fitNow.current = refit;
     const visible = () => document.visibilityState !== 'hidden';

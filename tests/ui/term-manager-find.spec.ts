@@ -224,6 +224,68 @@ test('a terminal that attaches while the person types in the search leaves them 
   expect(await typed(page)).toEqual([]);
 });
 
+for (const under of ['a running session', 'an asleep one'] as const)
+  test(`a double click on a session found goes to that one only, whatever stands there then (${under})`, async ({
+    page,
+  }) => {
+    await setup(page, { unfolded: true });
+    await ready(page);
+    if (under === 'an asleep one') {
+      await change(
+        page,
+        `for (const id of ['ao-2', 'ao-3', 'ao-5'])
+           w.rows.find((r) => r.id === id).asleep = { at: Date.now() - 60_000 };`,
+      );
+      await refreshed(page);
+    }
+    await open(page, '안내서');
+    await expect.poll(() => drawn(page)).toEqual(['ao-4']);
+    const box = (await item(page, 'ao-4').boundingBox())!;
+    await page.mouse.move(box.x + 60, box.y + box.height - 8);
+    await page.mouse.down({ clickCount: 1 });
+    await page.mouse.up({ clickCount: 1 });
+    await expect(field(page)).toHaveCount(0);
+    // Another row is under the pointer now.
+    const there = await page.evaluate(
+      ([x, y]) =>
+        document
+          .elementFromPoint(x, y)
+          ?.closest('[data-term-session]')
+          ?.getAttribute('data-term-session'),
+      [box.x + 60, box.y + box.height - 8],
+    );
+    expect(there).toBeTruthy();
+    expect(there).not.toBe('ao-4');
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await expect(page.locator('.xterm-rows')).toContainText('restored-ao-4');
+    await expect(typing(page)).toBeFocused();
+    await page.keyboard.type('w');
+    expect(await typed(page)).toEqual([['view-ao-4', 'w']]);
+    expect(await selects(page)).toEqual(['ao-1', 'ao-4']);
+    expect(await acts(page)).toEqual([]);
+    // A click of its own there is as good as ever.
+    await item(page, there!).locator('.term-manager-row').click();
+    if (under === 'an asleep one') await expect.poll(() => acts(page)).toEqual([[there, 'wake']]);
+    else await expect.poll(() => selects(page)).toEqual(['ao-1', 'ao-4', there]);
+  });
+
+test('Escape after the session searched from has left: the one shown since takes no keys', async ({
+  page,
+}) => {
+  await setup(page);
+  await ready(page);
+  await open(page, 'shop');
+  await change(page, `w.rows = w.rows.filter((r) => r.id !== 'ao-1')`);
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-2', { timeout: 8_000 });
+  await page.keyboard.press('Escape');
+  await expect(nav(page)).toBeFocused();
+  await page.keyboard.type('ls');
+  await page.keyboard.press('Enter');
+  expect(await typed(page)).toEqual([]);
+  expect(await selects(page)).toEqual(['ao-1', 'ao-2']);
+});
+
 test('the marked session stays under Enter as the list changes; gone, nothing is marked', async ({
   page,
 }) => {

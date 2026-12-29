@@ -47,8 +47,8 @@ export const placeOf = (el: HTMLElement): ListPlace => {
 
 /**
  * Where the keyboard goes on when what had it is gone: the same session's row, else the fold line
- * it went behind (`foldOf`: that project), else the selected row, else the list itself, where
- * Enter does nothing. Never another session's row, however near: what the person goes on typing
+ * it went behind (`foldOf`: that project), else the selected row if the keyboard may go to that
+ * session (`shown`: the person asked for it), else the list itself, where Enter does nothing. Never another session's row, however near: what the person goes on typing
  * would choose it (Enter) and then go to its terminal. A button of the row that is gone leaves it
  * on the row as a whole, where Enter does nothing either: the press repeated would otherwise
  * choose the row, and wake the session just put to sleep (#573).
@@ -57,6 +57,7 @@ export function listPlace(
   nav: HTMLElement,
   { session, row }: ListPlace,
   foldOf: (session: string) => string | undefined,
+  shown: boolean,
 ): HTMLElement {
   const find = (selector: string) => nav.querySelector<HTMLElement>(selector);
   const fold = session === undefined ? undefined : foldOf(session);
@@ -65,7 +66,7 @@ export function listPlace(
       find(`li[data-term-session="${CSS.escape(session)}"]${row ? ' .term-manager-row' : ''}`)) ||
     (fold !== undefined &&
       find(`[data-term-project="${CSS.escape(fold)}"] .term-manager-fold-line`)) ||
-    find('li[aria-current="true"] .term-manager-row') ||
+    (shown && find('li[aria-current="true"] .term-manager-row')) ||
     nav
   );
 }
@@ -86,6 +87,7 @@ export function useListFocus(
   list: RefObject<HTMLElement | null>,
   held: boolean,
   foldOf: (session: string) => string | undefined,
+  shown: () => boolean,
 ) {
   const last = useRef<Held | null>(null);
   useEffect(() => {
@@ -114,6 +116,6 @@ export function useListFocus(
     if (!was || !nav || held || alive(was.el)) return;
     if (!nowhere() && document.activeElement !== was.el) return;
     // The list stays where it is scrolled: it did not move by the person's act.
-    listPlace(nav, was, foldOf).focus({ preventScroll: true });
+    listPlace(nav, was, foldOf, shown()).focus({ preventScroll: true });
   });
 }

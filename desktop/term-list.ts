@@ -39,7 +39,7 @@ import {
 } from '../src/shared/term-list.js';
 import { EACH_ACTIONS, type EachAction, type EachOutcome } from '../src/shared/term-project.js';
 import { TERM_SESSION, type TermTarget } from '../src/shared/term-view.js';
-import { anyAgentCli } from './launch/agents.js';
+import { agentRuns, anyAgentCli } from './launch/agents.js';
 import type { ListResult, ScreenRead, SessionStats } from './term-host/protocol.js';
 import { conversationBusy } from './term-sleep.js';
 
@@ -194,10 +194,13 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     .map((s): BuiltinSessionRow => {
       const rss = s.exit ? undefined : memory.get(s.pid);
       const found = agents.get(s.id) ?? [];
+      const file = s.argv[0] ?? '';
       return {
         id: s.id,
-        program: path.basename(s.argv[0] ?? ''),
-        ...(anyAgentCli(s.argv[0] ?? '') && { agent: true }),
+        program: path.basename(file),
+        ...(anyAgentCli(file) && { agent: true }),
+        // As the sleep itself tells it (desktop/term-sleep.ts `resumableConversation`).
+        ...(found.length === 1 && agentRuns(found[0].provider, file) && { sleepable: true }),
         cwd: s.cwd,
         agents: found,
         // Not looked up while hidden (it would not leave anyway).
@@ -713,7 +716,8 @@ export function parseEach(
 
 /**
  * Does it to each of these sessions, one after another, exactly as its row's own button would:
- * one that refuses stays as it was, with its reason, and the others go on.
+ * one that refuses stays as it was, with its reason, and the others go on. One that fell asleep
+ * by itself before its turn is asleep all the same.
  */
 export async function eachAction(
   deps: TermActionDeps,
@@ -721,11 +725,13 @@ export async function eachAction(
   action: EachAction,
 ): Promise<EachOutcome[]> {
   const out: EachOutcome[] = [];
+  const asleep = (session: string) => action === 'sleep' && !!deps.asleep?.(session);
   for (const session of sessions)
     out.push(
       await builtinAction(deps, session, action).then(
-        (done) => ({ session, done: !!done }),
-        (error: Error) => ({ session, done: false, why: error.message }),
+        (done) => ({ session, done: !!done || asleep(session) }),
+        (error: Error) =>
+          asleep(session) ? { session, done: true } : { session, done: false, why: error.message },
       ),
     );
   return out;

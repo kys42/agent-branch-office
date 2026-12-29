@@ -74,6 +74,7 @@ async function setup(page: Page, options: Options = {}) {
           agents: [{ id: 's4', name: '테스트 정리', title: '테스트 정리', provider: 'claude' }],
           project: { key: 'repo:app', name: 'app' },
           startedAt: now - 10 * 60_000,
+          sleepable: true,
           pid: 4545,
           windowOpen: false,
           attached: 0,

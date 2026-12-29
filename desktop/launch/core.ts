@@ -307,6 +307,7 @@ export function launchResult(
         ...((outcome.command ?? outcome.probe.command) && {
           command: outcome.command ?? outcome.probe.command,
         }),
+        ...(outcome.session && { session: outcome.session }),
       };
   }
 }

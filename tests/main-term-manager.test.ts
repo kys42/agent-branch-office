@@ -6,7 +6,7 @@ import { demoSnapshot } from '../src/lib/demo.js';
 import { m } from '../src/shared/i18n/index.js';
 import type { BuiltinListing, BuiltinSessionRow } from '../src/shared/term-list.js';
 import type { Preferences } from '../src/shared/types.js';
-import { mainFunction, mainHandler } from './main-source.js';
+import { mainFunction, mainHandler, mainOption } from './main-source.js';
 
 /** What desktop/main.ts lets the terminal manager do (#572, #573), run as it is written there. */
 
@@ -117,6 +117,46 @@ test('several at once: only sleeping and closing, for valid sessions', async () 
     [Array.from({ length: 501 }, (_, i) => `ao-${i}`), 'dismiss'],
   ])
     await assert.rejects(ask('each', sessions, action), { message: m().desktop.badRequest });
+});
+
+test('several at once are done through the rows’ own actions, and what became of each is answered', async () => {
+  const asked: string[] = [];
+  const sender = { id: 7 };
+  const handler = (sleep: (id: string) => Promise<boolean>) =>
+    mainHandler('office:term-manager', {
+      trustedManager: () => {},
+      parseEach,
+      eachAction,
+      // The manager's own row actions, for the window that asks.
+      managerActions: (from: unknown) => {
+        assert.equal(from, sender);
+        return { sleep, dismiss: (id: string) => !!asked.push(`dismiss ${id}`) };
+      },
+      m,
+    });
+  const sleeping = handler(async (id) => {
+    asked.push(`sleep ${id}`);
+    if (id === 'ao-2') throw new Error('일하는 중이에요');
+    return true;
+  });
+  assert.deepEqual(await sleeping({ sender }, 'each', ['ao-1', 'ao-2'], 'sleep'), [
+    { session: 'ao-1', done: true },
+    { session: 'ao-2', done: false, why: '일하는 중이에요' },
+  ]);
+  assert.deepEqual(await sleeping({ sender }, 'each', ['ao-3'], 'dismiss'), [
+    { session: 'ao-3', done: true },
+  ]);
+  assert.deepEqual(asked, ['sleep ao-1', 'sleep ao-2', 'dismiss ao-3']);
+});
+
+test('the list says when the person last put the panel widths back', () => {
+  const at = (preferences: object | null) =>
+    mainOption('builtinListing', 'widthsResetAt', {
+      delivery: { latest: preferences && { preferences } },
+    })();
+  assert.equal(at({ panelWidthsResetAt: 5 }), 5);
+  assert.equal(at({}), undefined);
+  assert.equal(at(null), undefined);
 });
 
 test('a colleague asked for outside the office: a card by the dock, else the big office', () => {

@@ -15,6 +15,7 @@ import {
 } from '../shared/term-add';
 import { m } from '../shared/i18n';
 import { newestRunning, type TermGroup } from '../shared/term-list';
+import type { LaunchResult } from '../shared/launch';
 import type { OfficeZone, Session } from '../shared/types';
 
 /** What the office answered for one opening of the menu (an agent session's projects). */
@@ -41,25 +42,25 @@ export function useTermAdd({
   groups,
   notify,
   created,
+  ask,
   aside,
-  shown,
   arrive,
   takes,
 }: {
   hidden: boolean;
   groups: TermGroup[];
   notify: (message: string) => void;
-  /** A new empty terminal started: its session id (chosen in the manager). */
+  /** A new session started here: its id (chosen in the manager). */
   created: (session: string) => void;
+  /** A new session was asked for; what it returns says main answered (`TermAsked.ask`). */
+  ask: () => () => void;
   /** An empty terminal was asked for: where the keyboard waits for it. */
   aside: () => HTMLElement | null;
-  /** The session shown now. */
-  shown: () => string | null;
   /**
-   * The sheet closed after a start here, with `beside` shown when it was opened: the keyboard goes
-   * to the new session if it shows already, else waits for it.
+   * The sheet closed after a start here: the keyboard goes to the new session (none while it is
+   * not answered) if it shows already, else waits for it.
    */
-  arrive: (beside: string | null) => void;
+  arrive: (session?: string) => void;
   /** Whether this may have the keyboard back: not a terminal while another session is on its way. */
   takes: (el: HTMLElement) => boolean;
 }) {
@@ -182,8 +183,8 @@ export function useTermAdd({
     officeFailed: !!officeNow?.failed,
   });
 
-  /** A start here was asked for in the sheet that is up: the session shown then. */
-  const started = useRef<{ beside: string | null } | null>(null);
+  /** The start asked for in the sheet that is up, unless it failed; its session once there. */
+  const started = useRef<{ session?: string } | null>(null);
   const agent = useCallback(() => {
     if (!entry || !items.agent.available) return;
     ticket.current++;
@@ -191,12 +192,22 @@ export function useTermAdd({
     setMenu(null);
     setSheet(entry);
   }, [entry, items.agent.available]);
-  const starting = useCallback(
-    (on: boolean) => {
-      started.current = on ? { beside: shown() } : null;
-    },
-    [shown],
-  );
+  // Each start ends its own waiting only: its answer may come after its sheet was closed, with
+  // another one started from the next sheet.
+  const starting = useCallback(() => {
+    const start: { session?: string } = {};
+    started.current = start;
+    const answered = ask();
+    return (answer?: LaunchResult) => {
+      answered();
+      if (answer?.state !== 'launched') {
+        if (started.current === start) started.current = null;
+      } else if (answer.session) {
+        start.session = answer.session;
+        created(answer.session);
+      }
+    };
+  }, [ask, created]);
 
   const closeSheet = useCallback(() => {
     setSheet(null);
@@ -206,7 +217,7 @@ export function useTermAdd({
     requestAnimationFrame(() => {
       if (!start) return giveBack(headerButton.current);
       returnTo.current = null;
-      arrive(start.beside);
+      arrive(start.session);
     });
   }, [giveBack, arrive]);
 
@@ -220,6 +231,7 @@ export function useTermAdd({
       const waiting = aside();
       waiting?.focus({ preventScroll: true });
       setBusy(true);
+      const answered = ask();
       notify(m().shell.managerAdd.opening);
       void service
         .shell(folder)
@@ -231,9 +243,12 @@ export function useTermAdd({
           notify(e.message);
           unopened.current = { waiting, from };
         })
-        .finally(() => setBusy(false));
+        .finally(() => {
+          answered();
+          setBusy(false);
+        });
     },
-    [scope, service, busy, items.shell.available, close, notify, created, aside],
+    [scope, service, busy, items.shell.available, close, notify, created, ask, aside],
   );
   // It did not open: back to the "+" it was asked from, once that can have the keyboard again,
   // unless the person took it elsewhere. Never to a terminal: they may still be typing.

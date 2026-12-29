@@ -37,6 +37,19 @@ export function mainHandler(channel: string, uses: Record<string, unknown>) {
   return run(found, uses) as (event: unknown, ...args: unknown[]) => Promise<unknown>;
 }
 
+/** The option `name` of what `callee` is given in main.ts (`builtinListing({ widthsResetAt })`). */
+export function mainOption(callee: string, name: string, uses: Record<string, unknown>) {
+  const found = first((node) => {
+    if (!ts.isCallExpression(node) || node.expression.getText() !== callee) return undefined;
+    const given = node.arguments[0];
+    if (!given || !ts.isObjectLiteralExpression(given)) return undefined;
+    const option = given.properties.find((p) => p.name?.getText() === name);
+    return option && ts.isPropertyAssignment(option) ? option.initializer.getText() : undefined;
+  });
+  if (!found) throw new Error(`main.ts gives ${callee} no ${name}`);
+  return run(`(${found})`, uses) as (...args: unknown[]) => unknown;
+}
+
 /** A function declared in main.ts. */
 export function mainFunction(name: string, uses: Record<string, unknown>) {
   const found = first((node) =>

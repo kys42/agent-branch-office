@@ -73,6 +73,8 @@ export async function setup(page: Page, options: Options = {}) {
           id,
           program: 'claude',
           agent: true,
+          // Main says it of its one conversation's own agent.
+          ...(!rest.agents && { sleepable: true }),
           cwd: `/Users/me/work/${project}`,
           agents: [
             {
@@ -237,7 +239,10 @@ export async function setup(page: Page, options: Options = {}) {
           },
           input: (viewId: string, data: string) => w.typed.push([viewId, data]),
           onData: () => () => {},
-          onResync: () => () => {},
+          onResync: (cb: (id: string, restore: string, cols: number, rows: number) => void) => {
+            w.resync = cb;
+            return () => {};
+          },
           onLost: (cb: (id: string) => void) => {
             w.lose = cb;
             return () => {};

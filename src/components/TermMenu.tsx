@@ -56,27 +56,18 @@ export function TermMenu({
     setAt({ left, top });
   }, [anchor, step, ready]);
 
-  // The first item that can be chosen takes the focus (each step; once placed, since a hidden
-  // menu cannot take it), unless the person already moved to one that can.
+  // The first item that can be chosen takes the focus, on opening (once placed: a hidden menu
+  // cannot take it) and at each new step; the first of all when none can yet. From then on only the
+  // person moves it: an item that turns off under it (another list, an answer) keeps it, and Enter
+  // does nothing there, rather than do what stands next to it.
   const placed = !!at;
-  const stepRef = useRef(step);
   useEffect(() => {
     if (!placed) return;
-    const moved = stepRef.current !== step;
-    stepRef.current = step;
-    const on = document.activeElement;
-    if (
-      !moved &&
-      on instanceof HTMLElement &&
-      menu.current?.contains(on) &&
-      on.getAttribute('aria-disabled') !== 'true'
-    )
-      return;
     const first =
       menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ??
       menu.current?.querySelector<HTMLElement>('[role="menuitem"]');
     first?.focus();
-  }, [step, ready, placed]);
+  }, [step, placed]);
 
   useEffect(() => {
     const down = (e: PointerEvent) => {

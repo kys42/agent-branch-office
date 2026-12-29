@@ -61,6 +61,11 @@ export interface BuiltinSessionRow {
   program: string;
   /** The program is an agent's own CLI (its adapter says so), not a shell or another program. */
   agent?: boolean;
+  /**
+   * Its program is the agent of the one conversation found here (that agent's adapter says so,
+   * whatever its executable is called): ended, that conversation can go on in a new session.
+   */
+  sleepable?: boolean;
   /** The session's folder. Empty while screen content is hidden. */
   cwd: string;
   /** The conversations of the office found running here (none when not located). */
@@ -282,11 +287,11 @@ export const TERM_MANAGER_PREVIEW_COLS = 160;
 export const TERM_MANAGER_PREVIEW_MS = 5000;
 
 /**
- * Whether a row offers 지금 재우기: running, with one office conversation found in it whose agent
- * is the session's own program (main checks again before anything ends).
+ * Whether a row offers 지금 재우기: running, and main says its program can be ended and resumed
+ * (`sleepable`; checked again before anything ends).
  */
-export const rowSleepable = (r: BuiltinSessionRow) =>
-  rowRunning(r) && r.agents.length === 1 && r.program === r.agents[0].provider;
+export const rowSleepable = (r: Pick<BuiltinSessionRow, 'exit' | 'asleep' | 'sleepable'>) =>
+  rowRunning(r) && !!r.sleepable;
 
 /** Has a live process now: neither ended nor asleep. */
 export const rowRunning = (r: Pick<BuiltinSessionRow, 'exit' | 'asleep'>) => !r.exit && !r.asleep;

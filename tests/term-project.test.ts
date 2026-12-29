@@ -11,6 +11,7 @@ const row = (id: string, project: string, over: Partial<BuiltinSessionRow> = {})
     id,
     program: 'claude',
     agent: true,
+    sleepable: true,
     cwd: `/work/${project}`,
     agents: [{ id: `s-${id}`, name: id, provider: 'claude' }],
     startedAt: 1,
@@ -33,7 +34,12 @@ const menu = (rows: BuiltinSessionRow[], key = 'p', order = ['p'], sleepOn = tru
   );
 
 test('all that run are asked to sleep when one of them rests, so those that stay are counted', () => {
-  const shell = row('shell', 'p', { program: 'zsh', agent: undefined, agents: [] });
+  const shell = row('shell', 'p', {
+    program: 'zsh',
+    agent: undefined,
+    sleepable: undefined,
+    agents: [],
+  });
   const asleep = row('z', 'p', { asleep: { at: 1 } });
   const ended = row('e', 'p', { exit });
   const all = [row('a', 'p'), busy('b', 'p'), shell, asleep, ended, row('x', 'q')];
@@ -122,4 +128,29 @@ test('a request names distinct sessions and one of the two actions', () => {
     [null, 'dismiss'],
   ])
     assert.throws(() => parseEach(sessions, action));
+});
+
+test('one that automatic sleep put to sleep before its turn counts as slept, not as refused', async () => {
+  const asleep = new Set(['a']);
+  const deps = {
+    show: async () => {},
+    hide: () => false,
+    kill: async () => true,
+    asleep: (id: string) => asleep.has(id),
+    // `b` falls asleep while it is looked at: the sleep itself does nothing, or says it is gone.
+    sleep: async (id: string) => {
+      if (id === 'd') return false;
+      asleep.add(id);
+      if (id === 'c') throw new Error('gone');
+      return false;
+    },
+  };
+  assert.deepEqual(await eachAction(deps, ['a', 'b', 'c', 'd'], 'sleep'), [
+    { session: 'a', done: true },
+    { session: 'b', done: true },
+    { session: 'c', done: true },
+    { session: 'd', done: false },
+  ]);
+  // Closing is another matter: an asleep one is not ended.
+  assert.deepEqual(await eachAction(deps, ['a'], 'dismiss'), [{ session: 'a', done: false }]);
 });
