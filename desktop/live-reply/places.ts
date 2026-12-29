@@ -53,10 +53,19 @@ export class LivePlaces {
     /** An answer came or changed. */
     private readonly changed: () => void,
     private readonly now: () => number = Date.now,
+    /**
+     * Whether the collector is there. While it is not, nothing is asked (a question would start it
+     * again, past its own limit on that) and nothing known before counts.
+     */
+    private readonly available: () => boolean = () => true,
   ) {}
 
   /** Null: not known yet. */
   readonly of = ({ provider, cwd, nativeId }: LivePlace): LiveLocation | null => {
+    if (!this.available()) {
+      this.entries.clear();
+      return null;
+    }
     const key = JSON.stringify([provider, cwd, nativeId]);
     const now = this.now();
     let entry = this.entries.get(key);
@@ -86,7 +95,7 @@ export class LivePlaces {
         const due = [...this.entries.values()]
           .filter((e) => !done.has(e) && now - e.askedAt > FRESH_MS)
           .slice(0, ASK_MAX);
-        if (!due.length) break;
+        if (!due.length || !this.available()) break;
         for (const e of due) {
           done.add(e);
           e.askedAt = now;

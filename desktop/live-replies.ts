@@ -138,6 +138,9 @@ export class LiveReplies {
 
   constructor(private readonly options: LiveRepliesOptions) {
     this.now = options.now ?? Date.now;
+    // What an app that died left: its marks would let sessions go on writing until this one
+    // listens, or knows that it should not.
+    this.clear();
   }
 
   /** Whether it listens now: only then is there anything to look for. */
@@ -193,21 +196,27 @@ export class LiveReplies {
     this.scan();
   }
 
-  /** Stops, whatever was on; also clears what an app that died left behind. */
-  stop() {
-    this.listening = false;
-    this.terminals = null;
-    this.watcher?.close();
-    this.watcher = null;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+  /** Marks first, then every file, then the folder. */
+  private clear() {
     for (const name of this.names(MARK)) this.remove(name);
     for (const name of this.names()) this.remove(name);
     try {
       rmdirSync(this.options.dir);
     } catch {
-      // Something else in it, or a part written just now: `listen(false)` looks again.
+      // Not there, something else in it, or a part written just now: `listen(false)` looks again.
     }
+  }
+
+  /** Stops, whatever was on. */
+  stop() {
+    this.listening = false;
+    this.terminals = null;
+    this.starting.clear();
+    this.watcher?.close();
+    this.watcher = null;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.clear();
     const keys = [...this.talks.keys()];
     this.talks.clear();
     for (const key of keys) this.tell(key);

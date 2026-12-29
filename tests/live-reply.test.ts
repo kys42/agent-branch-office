@@ -41,6 +41,7 @@ import { LIVE_REPLY_ENV, SIGNALS_ENV } from '../desktop/terminal-host.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 import {
   LIVE_TEXT_MAX,
+  ownKeys,
   reconcileLive,
   type LiveLocation,
   type LiveReply,
@@ -49,6 +50,7 @@ import type { OfficeEvent, Session } from '../src/shared/types.js';
 import { conversationEvents } from '../src/shared/conversation.js';
 import { demoSnapshot } from '../src/lib/demo.js';
 import { OfficeService } from '../server/service.js';
+import { ServiceBridge } from '../server/bridge.js';
 
 /*
  * Replies shown while they are written: the hook's real shell command, the parts put together,
@@ -347,6 +349,7 @@ test('Only a session the office may read is marked; left out later, all of it go
 
 test('A message of more parts than may wait still gets its end', async (t) => {
   const o = office(t);
+  o.clock.now = Date.now(); // The hook's own files carry the real time.
   for (let index = 0; index < 450; index++) o.part({ index, delta: `${index}\n` });
   await runHook(
     JSON.stringify(event({ index: 450, final: true, delta: '끝' })),
@@ -770,10 +773,125 @@ test('After a lost part nothing piles up: the beginning stays, the end is still 
   assert.deepEqual([reply.state, reply.partial, reply.text], ['done', true, 'a\n']);
 });
 
+test('A finished reply past its time keeps its record from the next one, still written', (t) => {
+  const o = office(t);
+  o.part({ delta: 'OK', final: true });
+  o.clock.now += 400;
+  const second = o.clock.now;
+  o.part({ message_id: 'm2', delta: 'OK, more\n' });
+  const first = said('e', 'OK', second + 50 - T);
+  const look = () => {
+    const r = reconcileLive(o.live.of('claude', SID), [first]);
+    return [r.bubbles.map((b) => [b.key, b.text]), [...r.keys]];
+  };
+  const right = [[['live:m2', 'OK, more\n']], [['e', 'live:m1']]];
+  assert.deepEqual(look(), right);
+  o.clock.now += DONE_MS + 1;
+  o.part({ message_id: 'm2', index: 1, delta: 'and more\n' });
+  assert.deepEqual(o.texts(), ['dropped:OK', 'writing:OK, more\nand more\n']);
+  right[0][0][1] = 'OK, more\nand more\n';
+  assert.deepEqual(look(), right);
+});
+
+test('A key has one owner: a match that does not hold is taken back', () => {
+  let owned = new Map<string, string>();
+  const shown = new Set<string>();
+  const events = [said('a', 'Checking A', 100)];
+  const step = (list: LiveReply[]) => {
+    const r = reconcileLive(list, events);
+    for (const b of r.bubbles) shown.add(b.key);
+    owned = ownKeys(owned, list, r, shown);
+    const keys = [...events.map((e) => owned.get(e.id) ?? e.id), ...r.bubbles.map((b) => b.key)];
+    assert.equal(new Set(keys).size, keys.length, keys.join());
+    return keys;
+  };
+  const l = (text: string, over: Partial<LiveReply> = {}) => live('m1', text, 200, over);
+  // Drawn before the record of the message before it came in.
+  const early = events.splice(0);
+  assert.deepEqual(step([l('Checking')]), ['live:m1']);
+  events.push(...early);
+  assert.deepEqual(step([l('Checking')]), ['live:m1']); // Taken for it, for now.
+  assert.deepEqual(step([l('Checking B')]), ['a', 'live:m1']);
+  events.push(said('b', 'Checking B', 300));
+  assert.deepEqual(step([l('Checking B', { state: 'done' })]), ['a', 'live:m1']);
+  // Settled once the reply is let go.
+  assert.deepEqual(step([]), ['a', 'live:m1']);
+});
+
+test('A dead collector is never asked, nor started again by it; meanwhile all is closed', async (t) => {
+  const dir = path.dirname(temp(t));
+  const file = path.join(dir, 'worker.cjs');
+  const starts = path.join(dir, 'starts');
+  writeFileSync(
+    file,
+    `require('node:fs').appendFileSync(${JSON.stringify(starts)}, 'x');
+    require('node:worker_threads').parentPort.on('message', (m) => {
+      if (m.method === 'die') return process.exit(1);
+      require('node:worker_threads').parentPort.postMessage({ id: m.id, result: (m.args[0] ?? []).map(() => ({ projects: ['open'] })) });
+    });`,
+  );
+  const bridge = new ServiceBridge(file, undefined, [150]);
+  t.after(() => bridge.close(10));
+  let asked = 0;
+  const places = new LivePlaces(
+    (list) => {
+      asked++;
+      return bridge.call('projectsAt', [list]);
+    },
+    () => {},
+    Date.now,
+    () => !bridge.dead,
+  );
+  const at = () => places.of({ provider: 'claude', cwd: '/x' });
+  const until = async (ok: () => unknown) => {
+    for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(ok());
+  };
+  const count = () => (existsSync(starts) ? readFileSync(starts, 'utf8').length : 0);
+  await until(at);
+  const failed = () => new Promise((r) => bridge.once('failure', r));
+  let gone = failed();
+  bridge.call('die').catch(() => {});
+  await gone;
+  const before = asked;
+  assert.equal(at(), null);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual([at(), asked, count()], [null, before, 1]);
+  // Back by its own recovery: asked again.
+  await until(at);
+  assert.equal(count(), 2);
+  // Its budget is spent: it stays down, however often this looks.
+  gone = failed();
+  bridge.call('die').catch(() => {});
+  await gone;
+  for (let i = 0; i < 30; i++) {
+    assert.equal(at(), null);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.deepEqual([count(), bridge.dead], [2, true]);
+});
+
+test('What a dead app left is cleared as soon as there is a listener, before it listens', async (t) => {
+  const dir = temp(t);
+  mkdirSync(dir);
+  for (const name of ['ao-1.on', 'ao-1.7']) writeFileSync(path.join(dir, name), '');
+  const live = new LiveReplies({ dir, adapters: [claudeLiveReplies] });
+  assert.equal(existsSync(dir), false);
+  assert.equal(live.on, false);
+  await runHook(JSON.stringify(event({ delta: 'x' })), path.join(dir, 'ao-1'));
+  assert.equal(existsSync(dir), false);
+});
+
 test('Nothing of a launch is kept while not listening', (t) => {
   const o = office(t);
+  const { argv } = session('ao-2');
+  const kept = () => (o.live as unknown as { starting: Map<string, unknown> }).starting.size;
+  o.live.begin('ao-2', '/x', argv);
+  assert.equal(kept(), 1);
   o.live.listen(false);
-  o.live.begin('ao-2', '/x', session('ao-2').argv);
+  assert.equal(kept(), 0);
+  assert.equal(o.live.begin('ao-2', '/x', argv), path.join(o.dir, 'ao-2'));
+  assert.equal(kept(), 0);
   o.live.listen(true);
   assert.deepEqual(readdirSync(o.dir), []);
   o.live.alive([session('ao-2')]);

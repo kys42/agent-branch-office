@@ -3031,6 +3031,8 @@ function setupIPC() {
   const livePlaces = new LivePlaces(
     (places) => bridge.call('projectsAt', [places]),
     () => liveReplies.refresh(),
+    Date.now,
+    () => !bridge.dead,
   );
   const liveReplies: LiveReplies = new LiveReplies({
     dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
@@ -4243,6 +4245,8 @@ function setupIPC() {
   followLive();
   bridge.on('snapshot', followLive);
   bridge.on('patch', followLive);
+  // The collector is gone: nothing can be told open until it is back.
+  bridge.on('failure', () => liveReplies.refresh());
   const liveTimer = setInterval(() => {
     followLive();
     if (!liveReplies.on) return;

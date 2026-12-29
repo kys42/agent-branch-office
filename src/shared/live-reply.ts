@@ -178,3 +178,22 @@ export function reconcileLive(
   }
   return { bubbles, keys };
 }
+
+/**
+ * Which key each message of the record is drawn with, by its id: `owned` from before, brought up
+ * to date with this `match`. A match is provisional while its reply is live (more of its text may
+ * show it was another's), and stays as it was once the reply is gone. Only keys that were drawn
+ * (`drawn`) are handed over, and each has one owner.
+ */
+export function ownKeys(
+  owned: ReadonlyMap<string, string>,
+  live: readonly LiveReply[] | undefined,
+  match: Reconciled,
+  drawn: ReadonlySet<string>,
+): Map<string, string> {
+  const provisional = (key: string) =>
+    !!live?.some(({ id }) => key === `live:${id}` || key.startsWith(`live:${id}:`));
+  const next = new Map([...owned].filter(([, key]) => !provisional(key)));
+  for (const [id, key] of match.keys) if (drawn.has(key) && !next.has(id)) next.set(id, key);
+  return next;
+}

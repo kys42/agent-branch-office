@@ -215,6 +215,30 @@ test('another agent’s message arrives while a reply is written: the reply goes
   await expect(done).toContainText('14번째 문단');
 });
 
+test('a first match that does not hold is taken back: every bubble once', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await open(page);
+  const at = { startedAt: START + 200, updatedAt: START + 250 };
+  await write(page, reply('Checking', at));
+  await expect(writing(page)).toHaveCount(1);
+  await record(page, { id: 'a', phase: 'commentary', text: 'Checking A', at: START + 100 });
+  await expect(writing(page)).toHaveCount(0);
+  await write(page, reply('Checking B', at));
+  await expect(writing(page)).toContainText('Checking B');
+  await expect(page.locator('[data-event-id="a"]')).toContainText('Checking A');
+  await record(page, { id: 'b', phase: 'commentary', text: 'Checking B', at: START + 300 });
+  await expect(writing(page)).toHaveCount(0);
+  await write(page);
+  const said = page.locator('.conversation-message', { hasText: 'Checking' });
+  await expect(said).toHaveCount(2);
+  const groups = await page
+    .locator('.conversation-message[data-group-id]')
+    .evaluateAll((all) => all.map((el) => el.getAttribute('data-group-id')));
+  expect(new Set(groups).size).toBe(groups.length);
+  expect(errors.filter((e) => e.includes('same key'))).toEqual([]);
+});
+
 test('a reader further up is left alone', async ({ page }) => {
   await open(page);
   await write(page, reply(lines(3)));

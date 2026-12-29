@@ -51,7 +51,7 @@ import { writeClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { intlLocale } from '../shared/i18n';
 import { expandedNow, latestMessageId, messageFold } from '../shared/latest-expand';
-import { reconcileLive, type LiveBubble, type LiveReply } from '../shared/live-reply';
+import { ownKeys, reconcileLive, type LiveBubble, type LiveReply } from '../shared/live-reply';
 import { useHeldText } from '../lib/useHeldText';
 const NOTHING_PICKED: SharedBubble[] = [];
 const NO_BUBBLES: LiveBubble[] = [];
@@ -379,8 +379,7 @@ export function Conversation({
   const drawnLive = useRef(new Set<string>());
   const liveKeys = useRef(new Map<string, string>());
   for (const b of bubbles) drawnLive.current.add(b.key);
-  for (const [id, key] of live.keys)
-    if (drawnLive.current.has(key) && !liveKeys.current.has(id)) liveKeys.current.set(id, key);
+  liveKeys.current = ownKeys(liveKeys.current, writing, live, drawnLive.current);
   const keyOf = (id: string) => liveKeys.current.get(id) ?? id;
   useEffect(() => {
     const ids = new Set(events.map((e) => keyOf(e.id)));
