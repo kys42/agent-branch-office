@@ -259,7 +259,8 @@ export const settings = {
   panels: {
     title: 'Panel widths',
     reset: 'Reset panel widths',
-    resetHint: "Puts the big office's left menu and right column back to their default widths.",
+    resetHint:
+      "Puts the big office's left menu and right column, and the terminal manager's list, back to their default widths.",
     resetDone: 'Panel widths are back to their defaults.',
   },
   terminalTitle: 'Terminal and answers',

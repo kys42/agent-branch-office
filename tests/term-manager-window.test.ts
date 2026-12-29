@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { FakeWindow } from './fake-electron.js';
+import { mainAssigned, mainFunction, mainHandler } from './main-source.js';
+import { m } from '../src/shared/i18n/index.js';
 import type { Preferences, ShortcutStatus } from '../src/shared/types.js';
 
 const { TermManagerWindow } = await import('../desktop/term-manager.js');
@@ -74,27 +75,55 @@ test('it hears whether a global shortcut is held', async () => {
   });
 });
 
-// main.ts itself runs only in Electron: that it lets the manager ask, and tells it, is read there.
-test('main answers the manager’s question about the shortcuts, and tells it of a change', () => {
-  const main = fs.readFileSync('desktop/main.ts', 'utf8').replace(/\s+/g, ' ');
-  const body = (start: string, end: string) => {
-    const from = main.indexOf(start);
-    assert.ok(from >= 0, start);
-    return main.slice(from, main.indexOf(end, from));
+test('main answers the manager, and no other window, whether a shortcut is held', async () => {
+  const page = {};
+  const uses = {
+    fromManager: (e: { sender: unknown }) => e.sender === page,
+    trusted: () => {
+      throw new Error('untrusted');
+    },
+    shortcuts: {
+      retry: () => {},
+      quickSwitch: { status: () => 'quick' },
+      nextTodo: { status: () => 'next' },
+    },
+    quickSwitch: {},
+    fromSwitch: () => false,
+    m,
   };
-  assert.match(body('const shortcutStatus = (', '};'), /if \(!fromManager\(e\)\) trusted\(e\);/);
-  const asks = (channel: string, which: string) => {
-    const handler = body(`ipcMain.handle('${channel}'`, "ipcMain.handle('office:c");
-    const at = handler.indexOf(`if (action === 'status') return shortcutStatus(e, '${which}')`);
-    assert.ok(at > 0, channel);
-    // Before anything that refuses the manager.
-    assert.doesNotMatch(handler.slice(0, at), /\btrusted\(e\)/, channel);
-  };
-  asks('office:quick-switch', 'quickSwitch');
-  asks('office:next-todo', 'nextTodo');
-  assert.match(
-    body('const tellShortcut =', '};'),
-    /termManager\?\.shortcutChanged\(channel, status\)/,
-  );
-  assert.match(main, /termManager\.prefsChanged\(delivery\.latest\?\.preferences\)/);
+  const shortcutStatus = mainFunction('shortcutStatus', uses);
+  for (const [channel, held] of [
+    ['office:quick-switch', 'quick'],
+    ['office:next-todo', 'next'],
+  ]) {
+    const ask = mainHandler(channel, { ...uses, shortcutStatus });
+    const answer = async (sender: unknown, action: string) => ask({ sender }, action);
+    assert.equal(await answer(page, 'status'), held);
+    await assert.rejects(answer({}, 'status'), /untrusted/);
+    // And nothing else of these channels.
+    await assert.rejects(answer(page, 'open'), /untrusted/);
+  }
+});
+
+test('main hands the manager every preferences it reads', () => {
+  const read: unknown[] = [];
+  mainAssigned('builtinPrefsChanged', {
+    restorer: { prefsChanged: () => {} },
+    offerSleepNotice: () => {},
+    offerRestored: () => {},
+    delivery: { latest: { preferences: 'as read' } },
+    termManager: { prefsChanged: (p: unknown) => read.push(p) },
+  })();
+  assert.deepEqual(read, ['as read']);
+});
+
+test('main tells the manager when a shortcut is held or let go', () => {
+  const told: unknown[][] = [];
+  const tell = mainFunction('tellShortcut', {
+    main: null,
+    settingsWindow: null,
+    termManager: { shortcutChanged: (...args: unknown[]) => told.push(args) },
+  })('office:next-todo-status') as (status: string) => void;
+  tell('status');
+  assert.deepEqual(told, [['office:next-todo-status', 'status']]);
 });

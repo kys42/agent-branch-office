@@ -143,6 +143,8 @@ export const app: Messages['app'] = {
       termNumber: { label: '번호로 세션 고르기', hint: '' },
       termNext: { label: '다음 세션', hint: '잠든 세션은 건너뛰어요' },
       termPrevious: { label: '이전 세션', hint: '' },
+      termListFind: { label: '목록에서 찾기', hint: '이름·프로젝트·브랜치·메시지로' },
+      termListPick: { label: '고르기 · 열기 · 닫기', hint: '목록의 찾기 칸에서' },
       termNew: { label: '새 세션', hint: '' },
       termReopen: { label: '끝난 세션 이어서 다시 열기', hint: '' },
       termFind: { label: '터미널에서 찾기', hint: '' },

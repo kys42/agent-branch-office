@@ -17,6 +17,7 @@ import {
 } from '../src/shared/shortcuts.js';
 import { addMenuKey } from '../src/shared/term-add.js';
 import { macTermKey, termShortcut } from '../src/shared/term-keys.js';
+import { findKey, findKeyLabel } from '../src/shared/term-find.js';
 import { managerKey } from '../src/shared/term-list.js';
 import { en } from '../src/shared/i18n/locales/en/index.js';
 import { ko } from '../src/shared/i18n/locales/ko/index.js';
@@ -100,6 +101,7 @@ const HANDLERS: Record<ShortcutPart, (e: Press, mac: boolean) => string> = {
           : '',
   terminal: (e, mac) => {
     if (isTermHelpKey(e, mac)) return 'help';
+    if (findKey(e, mac)) return 'find in list';
     if (addMenuKey(e)) return 'add';
     const own = managerKey(e);
     if (own) return JSON.stringify(own);
@@ -134,6 +136,8 @@ const DOES: Record<string, string[]> = {
   termNumber: ['{"number":1}', '{"number":9}'],
   termNext: ['{"step":1}', '{"step":1}'],
   termPrevious: ['{"step":-1}', '{"step":-1}'],
+  termListFind: ['find in list'],
+  termListPick: ['', '', '', ''],
   termNew: ['add'],
   termReopen: ['{"reopen":true}', ''],
   termFind: ['find'],
@@ -262,6 +266,11 @@ test('keys are written as each system writes them', () => {
   assert.deepEqual(both('Mod+='), ['⌘+', 'Ctrl++']);
   assert.deepEqual(both('-'), ['−', '−']);
   assert.deepEqual(both('?'), ['?', '?']);
+  // As the list's own button says it.
+  for (const mac of [true, false]) {
+    const [keys] = shortcutsOf('terminal', { mac }).find((r) => r.id === 'termListFind')!.keys;
+    assert.equal(shortcutLabel(keys, mac), findKeyLabel(mac));
+  }
   // No ⌘ off a Mac, in any part.
   for (const part of SHORTCUT_PARTS)
     for (const row of shortcutsOf(part, { mac: false }))

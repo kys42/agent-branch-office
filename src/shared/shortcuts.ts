@@ -68,6 +68,8 @@ const LIST = {
     termNumber: { mac: ['Mod+1', 'Mod+9'], range: true },
     termNext: { mac: ['Shift+Mod+]'], keys: ['Control+Tab'] },
     termPrevious: { mac: ['Shift+Mod+['], keys: ['Control+Shift+Tab'] },
+    termListFind: { mac: ['Mod+P'], other: ['Control+Shift+P'] },
+    termListPick: { keys: ['Up', 'Down', 'Enter', 'Esc'] },
     termNew: { mac: ['Mod+N'] },
     termReopen: { mac: ['Mod+R'], keys: ['Enter'] },
     termFind: { mac: ['Mod+F'] },

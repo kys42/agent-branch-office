@@ -2,7 +2,15 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { Preferences, ShortcutStatus } from '../../src/shared/types';
 import './korean';
-import { selects, setup, type Options } from './term-manager-fixture';
+import {
+  item,
+  nav,
+  project,
+  refreshed,
+  selects,
+  setup,
+  type Options,
+} from './term-manager-fixture';
 
 // #577: one list of the app's keys, opened by `?` in the big office and by ⌘/ (or the button
 // beside ⚙) in the terminal manager. What the list holds is checked in tests/shortcuts.test.ts.
@@ -296,6 +304,178 @@ test.describe('on a Mac', () => {
     await expect.poll(() => typed(page)).toEqual(['view-ao-3 w']);
   });
 
+  // Whom the person types for is one rule, the list's (src/shared/term-asked.ts, #573).
+  const settings = (page: Page) => page.getByRole('dialog', { name: '터미널 설정' });
+  const panels = {
+    'the help': {
+      open: (page: Page) => page.keyboard.press('Meta+/'),
+      on: help,
+      outside: { x: 5, y: 5 },
+    },
+    '⚙': {
+      open: (page: Page) => page.getByRole('button', { name: '터미널 설정' }).click(),
+      on: settings,
+      outside: { x: 100, y: 690 },
+    },
+  };
+  for (const [name, { open, on, outside }] of Object.entries(panels))
+    for (const how of ['Esc', 'a press outside']) {
+      const closed = async (page: Page) => {
+        if (how === 'Esc') await page.keyboard.press('Escape');
+        else await page.mouse.click(outside.x, outside.y);
+        await expect(on(page)).toHaveCount(0);
+      };
+
+      test(`terminal window: the session left the list behind ${name} (${how}): no session gets the keys`, async ({
+        page,
+      }) => {
+        await terminal(page);
+        await open(page);
+        await expect(on(page)).toBeVisible();
+        await page.evaluate(() => {
+          const w = window as any;
+          w.rows = w.rows.filter((r: any) => r.id !== 'ao-1');
+        });
+        // The next one shows by itself: nobody asked for it.
+        await expect(page.locator('.xterm-rows')).toContainText('restored-ao-2', {
+          timeout: 8_000,
+        });
+        await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+        await closed(page);
+        await expect(nav(page)).toBeFocused();
+        await page.keyboard.type('ls');
+        await page.keyboard.press('Enter');
+        await refreshed(page);
+        await page.keyboard.type('ls');
+        expect(await typed(page)).toEqual([]);
+        expect(await selects(page)).toEqual(['ao-1', 'ao-2']);
+      });
+
+      test(`terminal window: the next session is not there yet behind ${name} (${how}): the old one gets no keys`, async ({
+        page,
+      }) => {
+        await terminal(page);
+        await page.evaluate(() => ((window as any).holdSelect = true));
+        await page.keyboard.press('Control+Tab');
+        await expect.poll(() => selects(page)).toHaveLength(2);
+        const next = (await selects(page))[1];
+        await open(page);
+        await expect(on(page)).toBeVisible();
+        await closed(page);
+        await expect(nav(page)).toBeFocused();
+        await page.keyboard.type('ls');
+        expect(await typed(page)).toEqual([]);
+        await page.evaluate(() => (window as any).releaseSelect());
+        await expect(page.locator('.xterm-rows')).toContainText(`restored-${next}`);
+        await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+        await page.keyboard.type('w');
+        await expect.poll(() => typed(page)).toEqual([`view-${next} w`]);
+      });
+    }
+
+  for (const what of ['wake', 'reopen'] as const)
+    for (const when of ['behind the help', 'after it'])
+      test(`terminal window: a session on its way (${what}) that comes ${when} gets the keys, and no other`, async ({
+        page,
+      }) => {
+        await terminal(page);
+        await page.evaluate(() => {
+          const w = window as any;
+          w.onAct = () => new Promise((done) => (w.acted = done));
+        });
+        if (what === 'wake') {
+          await project(page, 'repo:docs').locator('.term-manager-fold-line').click();
+          await item(page, 'ao-6').locator('.term-manager-row').click();
+        } else {
+          // From the terminal of the ended one, which had the keyboard.
+          await page.evaluate(() =>
+            Object.assign(
+              (window as any).rows.find((r: any) => r.id === 'ao-1'),
+              { reopen: true, exit: { code: 0, signal: null, at: Date.now() } },
+            ),
+          );
+          await expect(item(page, 'ao-1')).toHaveAttribute('data-state', 'ended', {
+            timeout: 8_000,
+          });
+          await page.keyboard.press('Meta+r');
+        }
+        await expect
+          .poll(() => page.evaluate(() => (window as any).acts))
+          .toEqual([[what === 'wake' ? 'ao-6' : 'ao-1', what]]);
+        await page.keyboard.press('Meta+/');
+        await expect(help(page)).toBeVisible();
+        const comes = async () => {
+          await page.evaluate(() => {
+            const w = window as any;
+            w.rows = w.rows.filter((r: any) => r.id !== w.acts[0][0]);
+            w.rows.unshift(w.row('ao-21', 'docs', '이어서 하는 일', 0));
+            w.mainSelects('ao-21');
+            w.acted();
+          });
+          await expect(page.locator('.xterm-rows')).toContainText('restored-ao-21');
+          await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+        };
+        if (when === 'behind the help') await comes();
+        await expect(page.locator('.xterm-helper-textarea')).not.toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(help(page)).toHaveCount(0);
+        if (when === 'after it') {
+          await page.waitForTimeout(200);
+          await expect(page.locator('.xterm-helper-textarea')).not.toBeFocused();
+          await page.keyboard.type('ls');
+          expect(await typed(page)).toEqual([]);
+          await comes();
+        }
+        await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+        await page.keyboard.type('w');
+        await expect.poll(() => typed(page)).toEqual(['view-ao-21 w']);
+      });
+
+  test('terminal window: a session chosen in the list attaches behind the help: closing gives it the keys', async ({
+    page,
+  }) => {
+    await terminal(page);
+    await page.evaluate(() => ((window as any).attach = 'hold'));
+    await item(page, 'ao-3').locator('.term-manager-row').click();
+    await page.waitForFunction(() => (window as any).releaseAttach);
+    // The keyboard waits on its row until then.
+    await expect(item(page, 'ao-3').locator('.term-manager-row')).toBeFocused();
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    await page.evaluate(() => (window as any).releaseAttach());
+    await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+    await page.keyboard.type('w');
+    await expect.poll(() => typed(page)).toEqual(['view-ao-3 w']);
+  });
+
+  test('terminal window: a menu of the list keeps ⌘/ waiting; behind the help ⌘P and Enter wait', async ({
+    page,
+  }) => {
+    await terminal(page);
+    await page.getByRole('button', { name: 'shop 메뉴' }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Meta+/');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await expect(help(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    await page.keyboard.press('Meta+p');
+    await expect(page.locator('.term-manager-find')).toHaveCount(0);
+    await expect(help(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    // With it closed the key is the list's again, and the help gives the keyboard back to it.
+    await page.keyboard.press('Meta+p');
+    const box = page.locator('.term-manager-find input');
+    await expect(box).toBeFocused();
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(box).toBeFocused();
+  });
+
   test('terminal window: closing never takes the keys from what the person pressed', async ({
     page,
   }) => {
@@ -372,6 +552,11 @@ test.describe('elsewhere', () => {
     expect(await keys(part(page, 'terminal'))).toEqual([
       'Ctrl+Tab',
       'Ctrl+Shift+Tab',
+      'Ctrl+Shift+P',
+      '↑',
+      '↓',
+      'Enter',
+      'Esc',
       'Enter',
       'Ctrl+Shift+/',
     ]);

@@ -15,6 +15,7 @@ import {
 } from '../shared/term-add';
 import { m } from '../shared/i18n';
 import { newestRunning, type TermGroup } from '../shared/term-list';
+import type { LaunchResult } from '../shared/launch';
 import type { OfficeZone, Session } from '../shared/types';
 
 /** What the office answered for one opening of the menu (an agent session's projects). */
@@ -32,24 +33,37 @@ interface OfficeAnswer {
  * shell may open in, refusals); the manager only draws this. ⌘N opens the header's menu.
  * While the menu or the sheet is up (`overlay`) the manager's own keys and its terminal's
  * autofocus wait; closing gives the keyboard back to what had it before (the terminal, a row).
- * Not when an empty terminal was chosen: the person types on for the new one, so until it shows
- * the keyboard waits where no session has it (`aside`).
+ * Not when a new session was asked for, an empty terminal or an agent's from the sheet (#573):
+ * the person types on for the new one, so until it shows the keyboard waits where no session has
+ * it (`aside`).
  */
 export function useTermAdd({
   hidden,
   groups,
   notify,
   created,
+  ask,
   aside,
+  arrive,
+  takes,
   blocked = false,
 }: {
   hidden: boolean;
   groups: TermGroup[];
   notify: (message: string) => void;
-  /** A new empty terminal started: its session id (chosen in the manager). */
+  /** A new session started here: its id (chosen in the manager). */
   created: (session: string) => void;
+  /** A new session was asked for; what it returns says main answered (`TermAsked.ask`). */
+  ask: () => () => void;
   /** An empty terminal was asked for: where the keyboard waits for it. */
   aside: () => HTMLElement | null;
+  /**
+   * The sheet closed after a start here: the keyboard goes to the new session (none while it is
+   * not answered) if it shows already, else waits for it.
+   */
+  arrive: (session?: string) => void;
+  /** Whether this may have the keyboard back: not a terminal while another session is on its way. */
+  takes: (el: HTMLElement) => boolean;
   /** The shortcut help is over the window: ⌘N waits. */
   blocked?: boolean;
 }) {
@@ -81,12 +95,16 @@ export function useTermAdd({
   const mainNow = menu && main?.ticket === menu.ticket ? main : null;
   const officeNow = menu && office?.ticket === menu.ticket ? office : null;
 
-  const giveBack = useCallback((fallback: HTMLElement | null | undefined) => {
-    const to = returnTo.current;
-    returnTo.current = null;
-    const target = to && to.isConnected && to !== document.body ? to : fallback;
-    target?.focus();
-  }, []);
+  const giveBack = useCallback(
+    (fallback: HTMLElement | null | undefined) => {
+      const to = returnTo.current;
+      returnTo.current = null;
+      if (!to || !to.isConnected || to === document.body) return fallback?.focus();
+      if (takes(to)) to.focus();
+      else aside()?.focus({ preventScroll: true });
+    },
+    [takes, aside],
+  );
 
   const menuRef = useRef(menu);
   menuRef.current = menu;
@@ -168,18 +186,43 @@ export function useTermAdd({
     officeFailed: !!officeNow?.failed,
   });
 
+  /** The start asked for in the sheet that is up, unless it failed; its session once there. */
+  const started = useRef<{ session?: string } | null>(null);
   const agent = useCallback(() => {
     if (!entry || !items.agent.available) return;
     ticket.current++;
+    started.current = null;
     setMenu(null);
     setSheet(entry);
   }, [entry, items.agent.available]);
+  // Each start ends its own waiting only: its answer may come after its sheet was closed, with
+  // another one started from the next sheet.
+  const starting = useCallback(() => {
+    const start: { session?: string } = {};
+    started.current = start;
+    const answered = ask();
+    return (answer?: LaunchResult) => {
+      answered();
+      if (answer?.state !== 'launched') {
+        if (started.current === start) started.current = null;
+      } else if (answer.session) {
+        start.session = answer.session;
+        created(answer.session);
+      }
+    };
+  }, [ask, created]);
 
   const closeSheet = useCallback(() => {
     setSheet(null);
+    const start = started.current;
+    started.current = null;
     // After the dialog's own focus handling, which goes back to the menu item that is gone.
-    requestAnimationFrame(() => giveBack(headerButton.current));
-  }, [giveBack]);
+    requestAnimationFrame(() => {
+      if (!start) return giveBack(headerButton.current);
+      returnTo.current = null;
+      arrive(start.session);
+    });
+  }, [giveBack, arrive]);
 
   const shell = useCallback(
     (cwd: string | null) => {
@@ -191,6 +234,7 @@ export function useTermAdd({
       const waiting = aside();
       waiting?.focus({ preventScroll: true });
       setBusy(true);
+      const answered = ask();
       notify(m().shell.managerAdd.opening);
       void service
         .shell(folder)
@@ -202,9 +246,12 @@ export function useTermAdd({
           notify(e.message);
           unopened.current = { waiting, from };
         })
-        .finally(() => setBusy(false));
+        .finally(() => {
+          answered();
+          setBusy(false);
+        });
     },
-    [scope, service, busy, items.shell.available, close, notify, created, aside],
+    [scope, service, busy, items.shell.available, close, notify, created, ask, aside],
   );
   // It did not open: back to the "+" it was asked from, once that can have the keyboard again,
   // unless the person took it elsewhere. Never to a terminal: they may still be typing.
@@ -281,6 +328,8 @@ export function useTermAdd({
     agent,
     shell,
     onReturn,
+    /** The sheet's `onStarting`. */
+    starting,
     closeSheet,
     /** A group's scope: its project, and its rows' folders (its newest running session's first). */
     groupScope: (group: TermGroup): TermAddScope => ({

@@ -10,7 +10,7 @@ import {
   builtinPlan,
   type BuiltinDestinationDeps,
 } from '../desktop/launch/destinations.js';
-import { LaunchCore, type LaunchTarget } from '../desktop/launch/core.js';
+import { LaunchCore, launchResult, type LaunchTarget } from '../desktop/launch/core.js';
 import { PendingLaunches } from '../desktop/pending-launch.js';
 import { LaunchQueue } from '../desktop/launch/pipeline.js';
 import { TERM_HOST_PROTOCOL } from '../desktop/term-host/protocol.js';
@@ -512,6 +512,9 @@ test('the core offers the built-in terminal only while it is on', async () => {
   assert.equal(core.support('win32').supported, false);
   const outcome = await core.start(NEW, 'builtin', { confirm: async () => true });
   assert.equal(outcome.state, 'launched');
+  // The page that asked is told which session it is (the terminal manager shows it).
+  const answer = launchResult('builtin', outcome);
+  assert.equal('session' in answer && answer.session, 'ao-test');
   // Reserved like a Terminal window: a second start right away is cautioned.
   assert.equal((await core.guard(NEW)(true)).state, 'open');
 });

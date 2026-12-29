@@ -1,8 +1,8 @@
 // The fixed order of the terminal list's projects (#572), shared by the terminal manager and
 // Settings › 내장 터미널. A project keeps the place it first took: activity, calls, sleeping and
 // ending never move it, so a session is found where it was (its ⌘ number is its own besides,
-// term-numbers.ts). The order is a plain list of project keys: moving a project is one more
-// function over that list.
+// term-numbers.ts). Only the person moves one (`moveProject`, #573). The order is a plain list of
+// project keys.
 import type { BuiltinSessionRow, TermGroup } from './term-list';
 
 /**
@@ -83,6 +83,24 @@ export function joinOrders(order: readonly string[], known: readonly string[]): 
     next.splice(above === undefined ? 0 : next.indexOf(above) + 1, 0, key);
   });
   return next;
+}
+
+/**
+ * The order with one project a step up or down among those listed now (`listed`, as drawn): it
+ * changes places with that neighbour, and the ones between them, not listed now, stay where they
+ * are. Null: it is at that end already, or has no place (the unnamed group).
+ */
+export function moveProject(
+  order: readonly string[],
+  key: string,
+  step: 1 | -1,
+  listed: readonly string[],
+): string[] | null {
+  const drawn = listed.filter((k) => order.includes(k));
+  const at = drawn.indexOf(key);
+  const other = at < 0 ? undefined : drawn[at + step];
+  if (other === undefined) return null;
+  return order.map((k) => (k === key ? other : k === other ? key : k));
 }
 
 /** The groups in that order; ones without a place yet keep theirs, below (the unnamed one last). */

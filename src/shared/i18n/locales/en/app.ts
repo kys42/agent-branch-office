@@ -145,6 +145,8 @@ export const app = {
       termNumber: { label: 'Pick a session by number', hint: '' },
       termNext: { label: 'Next session', hint: 'Skips asleep sessions' },
       termPrevious: { label: 'Previous session', hint: '' },
+      termListFind: { label: 'Find in the list', hint: 'By name, project, branch, or message' },
+      termListPick: { label: 'Pick · Open · Close', hint: "In the list's find box" },
       termNew: { label: 'New session', hint: '' },
       termReopen: { label: 'Resume an ended session', hint: '' },
       termFind: { label: 'Find in terminal', hint: '' },

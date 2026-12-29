@@ -53,6 +53,12 @@ export interface LaunchHooks {
   notify: (message: string) => void;
   /** Closes the sheet (after a launch that needs nothing more from it). */
   close: () => void;
+  /**
+   * A start in the built-in terminal was asked for: a page that shows its sessions waits for the
+   * new one, whatever becomes of the sheet meanwhile. What it returns is told that very start's
+   * answer (none when it failed).
+   */
+  starting?: () => (answer?: LaunchResult) => void;
   /** The existing "bring back to the office": true once stored. */
   onReturn?: (id: string) => unknown;
 }
@@ -321,12 +327,19 @@ export function useLaunch(entry: LaunchEntry, hooks: LaunchHooks) {
       // The entry's own preselection, left as it was, is not the person's choice to remember.
       const keep =
         !preferred || destination !== preferred || choseDestination.current === destination;
-      let answer: LaunchResult = await api.launch({
-        intent,
-        destination,
-        action: 'start',
-        ...(!keep && { remember: false as const }),
-      });
+      // The built-in terminal: a page that shows its sessions waits for this one.
+      const answered = destination === 'builtin' ? hooksRef.current.starting?.() : undefined;
+      let answer: LaunchResult | undefined;
+      try {
+        answer = await api.launch({
+          intent,
+          destination,
+          action: 'start',
+          ...(!keep && { remember: false as const }),
+        });
+      } finally {
+        answered?.(answer);
+      }
       if (stale(ticket, answer)) return;
       // tmux keeps it in the background: open it in a terminal right away unless turned off.
       if (answer.state === 'launched' && destination === 'tmux' && openAfter && opensTmux) {
