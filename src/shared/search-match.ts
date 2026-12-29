@@ -1,0 +1,253 @@
+import type { Session } from './types';
+import { PROVIDERS } from './types';
+import { messageExcerpt } from './activity';
+import { sessionName } from './office';
+import { zoneLabel } from './zones';
+
+/**
+ * What a typed search matches, how well, and which characters to mark. Every session search (the
+ * ⌘K palette, the quick switch, the office lists, the memory drawer, the server's record search)
+ * asks here, so they agree; the views only draw.
+ */
+
+/** Case, spacing and composed/decomposed Korean (NFC/NFD) never decide a match. */
+export const searchNorm = (s: string) =>
+  s.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** The words of a normalized query. */
+export const searchWords = (q: string) => q.split(' ').filter(Boolean);
+
+/** Better matches are smaller. */
+export const MATCH = {
+  /** The whole name or title. */
+  exact: 0,
+  prefix: 1,
+  /** The words as typed, inside the name or title. */
+  phrase: 2,
+  /** Every word in the name or title, apart. */
+  words: 3,
+  /** The words as typed in the project, area, alias or remote office. */
+  place: 4,
+  /** Every word somewhere in the above. */
+  spread: 5,
+  /** Only with the provider's name. */
+  provider: 6,
+} as const;
+export type MatchTier = (typeof MATCH)[keyof typeof MATCH];
+
+const hasAll = (text: string, words: readonly string[]) => words.every((w) => text.includes(w));
+
+/** How well the name or title alone matches a normalized query; null when they do not. */
+export function titleTier(s: Session, q: string): MatchTier | null {
+  const names = [searchNorm(sessionName(s)), searchNorm(s.title)];
+  if (names.includes(q)) return MATCH.exact;
+  if (names.some((n) => n.startsWith(q))) return MATCH.prefix;
+  if (names.some((n) => n.includes(q))) return MATCH.phrase;
+  return hasAll(names.join(' '), searchWords(q)) ? MATCH.words : null;
+}
+
+const placesOf = (s: Session) =>
+  [
+    s.alias,
+    s.project,
+    s.area?.name ?? '',
+    zoneLabel(s),
+    s.remote?.label ?? '',
+    ...(s.remote?.tags ?? []),
+  ].filter(Boolean);
+
+/**
+ * How well a session matches a normalized query; null when it does not. While the screen content
+ * is hidden only the provider's name is searched: a match must not tell what a name says.
+ */
+export function matchTier(s: Session, q: string, privacy = false): MatchTier | null {
+  if (!q) return MATCH.exact;
+  const words = searchWords(q);
+  const provider = searchNorm(PROVIDERS[s.provider].name);
+  if (privacy) return hasAll(provider, words) ? MATCH.provider : null;
+  const title = titleTier(s, q);
+  if (title !== null) return title;
+  const places = searchNorm(placesOf(s).join(' '));
+  if (places.includes(q)) return MATCH.place;
+  const all = searchNorm(`${sessionName(s)} ${s.title} ${places}`);
+  if (hasAll(all, words)) return MATCH.spread;
+  return hasAll(`${all} ${provider}`, words) ? MATCH.provider : null;
+}
+
+/** The sessions a query matches, best first; the given order decides between equal matches. */
+export function rankSessions(sessions: readonly Session[], query: string, privacy = false) {
+  const q = searchNorm(query);
+  if (!q) return [...sessions];
+  return sessions
+    .flatMap((session) => {
+      const tier = matchTier(session, q, privacy);
+      return tier === null ? [] : [{ session, tier }];
+    })
+    .sort((a, b) => a.tier - b.tier)
+    .map((x) => x.session);
+}
+
+/** For record searches: those whose name or title matches first, best first; the rest as given. */
+export function titledFirst(sessions: Iterable<Session>, query: string): Session[] {
+  const q = searchNorm(query);
+  const titled: { session: Session; tier: number }[] = [];
+  const rest: Session[] = [];
+  for (const session of sessions) {
+    const tier = q ? titleTier(session, q) : null;
+    if (tier === null) rest.push(session);
+    else titled.push({ session, tier });
+  }
+  return [...titled.sort((a, b) => a.tier - b.tier).map((x) => x.session), ...rest];
+}
+
+/**
+ * Lists that keep their groups while searching (what to do next, projects): rows best first in
+ * each group, and the group holding the best match on top.
+ */
+export function rankGroups<G extends { sessions: Session[] }>(
+  groups: readonly G[],
+  query: string,
+  privacy = false,
+): G[] {
+  const q = searchNorm(query);
+  if (!q) return [...groups];
+  return groups
+    .map((g) => {
+      const sessions = rankSessions(g.sessions, q, privacy);
+      const best = sessions.length ? matchTier(sessions[0], q, privacy)! : Infinity;
+      return { group: { ...g, sessions }, best };
+    })
+    .sort((a, b) => (a.best === b.best ? 0 : a.best - b.best))
+    .map((x) => x.group);
+}
+
+// ── Highlights ──
+
+export type Range = readonly [start: number, end: number];
+
+/** One typed character as it may be stored: composed, or decomposed (never half a syllable). */
+function charPattern(c: string) {
+  const literal = c.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  const apart = c.normalize('NFD');
+  if (apart === c) return literal;
+  return `(?:${literal}|${apart}(?![\\u11a8-\\u11ff\\p{M}]))`;
+}
+
+interface Patterns {
+  phrase: RegExp;
+  words: RegExp;
+}
+let last: { q: string; patterns: Patterns } | undefined;
+function patternsFor(q: string): Patterns {
+  if (last?.q === q) return last.patterns;
+  const words = searchWords(q).map((w) => [...w].map(charPattern).join(''));
+  // Longest first: a word that begins another never cuts its mark short.
+  const apart = [...words].sort((a, b) => b.length - a.length);
+  const patterns = {
+    phrase: new RegExp(words.join('\\s+'), 'giu'),
+    words: new RegExp(apart.join('|'), 'giu'),
+  };
+  last = { q, patterns };
+  return patterns;
+}
+
+/** Where to mark `text`, in its own characters: the words as typed, else each word it holds. */
+export function matchRanges(text: string, query: string): Range[] {
+  const q = searchNorm(query);
+  if (!q || !text) return [];
+  const { phrase, words } = patternsFor(q);
+  const find = (pattern: RegExp) =>
+    [...text.matchAll(pattern)].map((m): Range => [m.index, m.index + m[0].length]);
+  const whole = find(phrase);
+  return whole.length ? whole : find(words);
+}
+
+/** `text` cut into marked and plain pieces. */
+export function highlightParts(text: string, query: string): { text: string; hit: boolean }[] {
+  const out: { text: string; hit: boolean }[] = [];
+  let at = 0;
+  for (const [start, end] of matchRanges(text, query)) {
+    if (start > at) out.push({ text: text.slice(at, start), hit: false });
+    out.push({ text: text.slice(start, end), hit: true });
+    at = end;
+  }
+  if (at < text.length || !out.length) out.push({ text: text.slice(at), hit: false });
+  return out;
+}
+
+/** The second half of a surrogate pair, a mark, or a Korean vowel/final: not a place to cut. */
+const inside = (text: string, at: number) =>
+  at > 0 && at < text.length && /[\udc00-\udfff\p{M}\u1160-\u11ff]/u.test(text.charAt(at));
+
+/** The piece of `text` of about `size` characters that shows its first match, `lead` before it. */
+export function matchWindow(text: string, query: string, size: number, lead: number): Range {
+  const first = matchRanges(text, query)[0];
+  let start = first ? Math.max(0, first[0] - lead) : 0;
+  let end = Math.min(text.length, start + size);
+  while (inside(text, start)) start--;
+  while (inside(text, end)) end--;
+  return [start, end];
+}
+
+/** One line of `text` around its first match, with … where it was cut. */
+export function searchExcerpt(text: string, query: string, size = 120, lead = 16) {
+  const plain = text.replace(/\s+/g, ' ').trim();
+  const [start, end] = matchWindow(plain, query, size, lead);
+  return `${start > 0 ? '…' : ''}${plain.slice(start, end).trim()}${end < plain.length ? '…' : ''}`;
+}
+
+/**
+ * A stored text as one line around its match, without its markdown — unless only the markdown
+ * source (a code block, a link's address) holds what was searched.
+ */
+export function recordLine(text: string, query: string, size = 120, lead = 16) {
+  const plain = messageExcerpt(text, Infinity);
+  return searchExcerpt(matchRanges(plain, query).length ? plain : text, query, size, lead);
+}
+
+/** How much of a name a list row surely shows, in columns (a Korean character takes two). */
+const NAME_COLUMNS = 56;
+function shownHead(name: string) {
+  let columns = 0;
+  let at = 0;
+  for (const c of name) {
+    columns += c.codePointAt(0)! >= 0x1100 ? 2 : 1;
+    if (columns > NAME_COLUMNS) break;
+    at += c.length;
+  }
+  return name.slice(0, at);
+}
+
+/**
+ * What a row must add for its match to be seen: the fields holding the searched words that the
+ * row's own text (name and zone, or `shown`) does not show — a title behind an alias, the far end
+ * of a long name, a project under a custom zone, a remote office's tag.
+ */
+export function matchReveals(
+  s: Session,
+  query: string,
+  shown: readonly string[] = [sessionName(s), zoneLabel(s)],
+): string[] {
+  const q = searchNorm(query);
+  if (!q) return [];
+  const visible = shown.map((x) => searchNorm(shownHead(x)));
+  const out: string[] = [];
+  const add = (field: string) => {
+    out.push(searchExcerpt(field, q, 80));
+    visible.push(searchNorm(field));
+  };
+  const name = sessionName(s);
+  // The words as typed in the title or name are the reason, even if a visible field has them apart.
+  if (!visible.some((x) => x.includes(q))) {
+    const whole = [s.title, name].find((x) => searchNorm(x).includes(q));
+    if (whole) add(whole);
+  }
+  const missing = () => searchWords(q).filter((w) => !visible.some((x) => x.includes(w)));
+  for (const field of [s.title, name, ...placesOf(s), PROVIDERS[s.provider].name]) {
+    const words = missing();
+    if (!words.length) break;
+    const text = searchNorm(field);
+    if (words.some((w) => text.includes(w))) add(field);
+  }
+  return out;
+}

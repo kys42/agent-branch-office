@@ -46,6 +46,7 @@ import { Roster } from './Roster';
 import { officeSchedule } from '../shared/lifecycle';
 import { sessionScopeLabel } from '../shared/residents';
 import { RestLounge } from './RestLounge';
+import { rankSessions } from '../shared/search-match';
 import { Sprite } from './Sprite';
 import type { ReceiptHandler } from '../lib/useOffice';
 import { useI18n } from '../lib/i18n';
@@ -240,22 +241,12 @@ export function OfficeWorkspace({
     const owner = selected ? model.view(selected) : undefined;
     if (owner) setZone(owner.zone);
   }, [selected]);
-  const filtered = zones[zone]
+  const listed = zones[zone]
     .filter(
       (s) =>
         (zone !== 'archive' || matchesArchive(s, criteria)) &&
         (filter === 'all' || s.provider === filter) &&
-        (!project || zone !== 'office' || projectKey(s) === project.key) &&
-        [
-          sessionName(s),
-          s.project,
-          s.area?.name ?? '',
-          s.remote?.label ?? '',
-          ...(s.remote?.tags ?? []),
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(query.toLowerCase()),
+        (!project || zone !== 'office' || projectKey(s) === project.key),
     )
     .sort(
       (a, b) =>
@@ -264,6 +255,7 @@ export function OfficeWorkspace({
         (sort === 'frequent' ? (b.openCount || 0) - (a.openCount || 0) : 0) ||
         b.updatedAt - a.updatedAt,
     );
+  const filtered = rankSessions(listed, query, prefs.privacy);
   useEffect(() => {
     try {
       localStorage.setItem(key, JSON.stringify({ zone, sort, view: officeView, order: listOrder }));

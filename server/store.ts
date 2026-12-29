@@ -3,6 +3,13 @@ import {
   type ArchivePage,
   type ArchiveQuery,
 } from '../src/shared/archive-query.js';
+import {
+  matchWindow,
+  rankSessions,
+  searchNorm,
+  searchWords,
+  titledFirst,
+} from '../src/shared/search-match.js';
 import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
@@ -1351,7 +1358,7 @@ export class OfficeStore {
       { archived } = this.partition(prefs);
     const all = [...this.catalog(prefs, locale, archived)];
     const matches = all
-      .filter((s) => archiveMatches(s, q))
+      .filter((s) => archiveMatches(s, q, prefs.privacy))
       .sort(
         (a, b) =>
           Number(!!b.favorite) - Number(!!a.favorite) ||
@@ -1360,7 +1367,7 @@ export class OfficeStore {
           b.updatedAt - a.updatedAt,
       );
     const start = Math.min(q.page, Math.max(0, Math.ceil(matches.length / 40) - 1)) * 40;
-    const rows = matches.slice(start, start + 40),
+    const rows = rankSessions(matches, q.query, prefs.privacy).slice(start, start + 40),
       parents: Record<string, string> = {};
     for (const s of rows) {
       const parent = parentSession(s, all);
@@ -1667,9 +1674,13 @@ export class OfficeStore {
         .slice(offset, offset + size)
         .map((session) => ({ session, snippet: session.action, eventId: null }));
     // Trigrams prune cold rows. Short words and punctuation still use literal matching.
-    const terms = q.toLocaleLowerCase().split(/\s+/);
+    const terms = searchWords(searchNorm(q));
     const hits: SearchHit[] = [];
     const long = terms.filter((t) => [...t].length >= 3);
+    // Stored text may hold Korean decomposed (NFD), as macOS file names do: either form counts.
+    const indexed = [...new Set(long.flatMap((t) => [t, t.normalize('NFD')]))]
+      .map((t) => '"' + t.replaceAll('"', '""') + '"')
+      .join(' OR ');
     const candidates =
       this.hasArchive && long.length === terms.length
         ? new Set(
@@ -1677,7 +1688,7 @@ export class OfficeStore {
               .prepare(
                 'SELECT DISTINCT session_id FROM archive_events WHERE rowid IN (SELECT rowid FROM archive_fts WHERE archive_fts MATCH ?)',
               )
-              .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+              .all(indexed)
               .map((r) => r.session_id),
           )
         : null;
@@ -1687,12 +1698,13 @@ export class OfficeStore {
             .prepare(
               'SELECT id FROM indexed_sessions WHERE rowid NOT IN (SELECT rowid FROM transcript_fts WHERE transcript_fts MATCH ?)',
             )
-            .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+            .all(indexed)
             .map((r) => r.id),
         )
       : null;
     const read = this.db.prepare('SELECT data FROM sessions WHERE id=?');
-    for (const summary of summaries) {
+    // A name or title that matches is what was looked for: before any number of newer mentions.
+    for (const summary of titledFirst(summaries, q)) {
       if ((provider && summary.provider !== provider) || (options.notesOnly && !summary.notes))
         continue;
       const staged = this.staged.get(summary.id)?.row;
@@ -1716,30 +1728,33 @@ export class OfficeStore {
         ...s.artifacts,
       ]
         .join(' ')
+        .normalize('NFC')
         .toLowerCase();
-      const combined =
-        base +
-        ' ' +
-        s.events
-          .map((e) => e.text)
-          .join(' ')
-          .toLowerCase();
+      const spoken = s.events.map((e) => e.text.normalize('NFC').toLowerCase());
+      const combined = base + ' ' + spoken.join(' ');
       if (!terms.every((t) => combined.includes(t))) continue;
       if (offset > 0) {
         offset--;
         continue;
       }
-      const event = s.events.find((e) => terms.some((t) => e.text.toLowerCase().includes(t)));
+      // The message that says it as typed, else one with every word, else one with any of them.
+      const said = [
+        (e: string) => e.includes(terms.join(' ')),
+        (e: string) => terms.every((t) => e.includes(t)),
+        (e: string) => terms.some((t) => e.includes(t)),
+      ];
+      let index = -1;
+      for (const holds of said) if ((index = spoken.findIndex(holds)) >= 0) break;
+      const event = s.events[index];
       const text =
         event?.text ??
         ([s.notes, s.sourcePath, s.title].find(
-          (x) => x && terms.some((t) => x.toLowerCase().includes(t)),
+          (x) => x && terms.some((t) => searchNorm(x).includes(t)),
         ) ||
           s.title);
-      const at = Math.max(0, text.toLowerCase().indexOf(terms[0]) - 70);
       hits.push({
         session: summary,
-        snippet: text.slice(at, at + 280),
+        snippet: text.slice(...matchWindow(text, q, 280, 70)),
         eventId: event?.id ?? null,
       });
       if (hits.length >= size) break;

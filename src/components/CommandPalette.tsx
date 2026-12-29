@@ -5,11 +5,18 @@ import type { OfficeNotice, SearchHit, Session } from '../shared/types';
 import { PROVIDERS } from '../shared/types';
 import { api } from '../lib/api';
 import { sessionName } from '../shared/office';
-import { paletteNorm, paletteSessions, paletteStep } from '../shared/palette';
+import {
+  paletteNorm,
+  paletteRecords,
+  paletteSessions,
+  paletteStep,
+  paletteTitled,
+} from '../shared/palette';
+import { recordLine, searchWords } from '../shared/search-match';
 import { paletteCommandMatches, paletteListsCommands } from '../shared/palette-commands';
-import { messageExcerpt } from '../shared/activity';
 import { triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
 import { ago } from '../lib/format';
+import { Highlight, SearchReveal } from './Highlight';
 import { Sprite } from './Sprite';
 import { useI18n } from '../lib/i18n';
 
@@ -94,10 +101,13 @@ export function CommandPalette({
       try {
         const result = demo
           ? sessions
-              .filter((s) => norm(`${s.title} ${s.notes} ${s.action}`).includes(q))
+              .filter((s) => {
+                const text = norm(`${s.title} ${s.notes} ${s.action}`);
+                return searchWords(q).every((w) => text.includes(w));
+              })
               .map((session) => ({ session, snippet: session.action, eventId: null }))
           : await api.search(query);
-        if (live) setHits(result.slice(0, 5));
+        if (live) setHits(result);
       } catch {
         if (live) setHits([]);
       } finally {
@@ -117,8 +127,8 @@ export function CommandPalette({
       privacy,
       switching ? 'recent' : 'office',
       helpers,
+      privacy ? [] : paletteTitled(hits, sessions, q),
     );
-    const shownIds = new Set(people.map((s) => s.id));
     const out: { title: string; items: Item[] }[] = [];
     if (people.length)
       out.push({
@@ -142,12 +152,11 @@ export function CommandPalette({
         title: t.palette.sections.actions,
         items: acts.map((action) => ({ kind: 'action', action })),
       });
-    const extra = hits.filter((h) => !shownIds.has(h.session.id) || h.snippet);
     if (q.length >= 2 && !privacy)
       out.push({
         title: t.palette.sections.records,
         items: [
-          ...extra.map((hit) => ({ kind: 'hit' as const, hit })),
+          ...paletteRecords(hits, people).map((hit) => ({ kind: 'hit' as const, hit })),
           ...(switching || !onDeepSearch ? [] : [{ kind: 'deep' as const, query }]),
         ],
       });
@@ -270,13 +279,22 @@ export function CommandPalette({
                         </span>
                         <div>
                           <b>
-                            {privacy
-                              ? PROVIDERS[item.session.provider].name
-                              : sessionName(item.session)}
+                            {privacy ? (
+                              PROVIDERS[item.session.provider].name
+                            ) : (
+                              <Highlight text={sessionName(item.session)} query={q} />
+                            )}
                           </b>
                           <small>
-                            {privacy ? t.palette.hidden : zoneLabel(item.session)} ·{' '}
-                            {ago(item.session.updatedAt)}
+                            {privacy ? (
+                              t.palette.hidden
+                            ) : (
+                              <>
+                                <SearchReveal session={item.session} query={q} />
+                                <Highlight text={zoneLabel(item.session)} query={q} />
+                              </>
+                            )}{' '}
+                            · {ago(item.session.updatedAt)}
                           </small>
                         </div>
                         <em className={`palette-group group-${item.group}`}>
@@ -294,9 +312,14 @@ export function CommandPalette({
                           />
                         </span>
                         <div>
-                          <b>{sessionName(item.hit.session)}</b>
+                          <b>
+                            <Highlight text={sessionName(item.hit.session)} query={q} />
+                          </b>
                           <small>
-                            {messageExcerpt(item.hit.snippet || item.hit.session.action, 120)}
+                            <Highlight
+                              text={recordLine(item.hit.snippet || item.hit.session.action, q)}
+                              query={q}
+                            />
                           </small>
                         </div>
                       </>

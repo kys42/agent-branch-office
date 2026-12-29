@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { demoSnapshot } from '../src/lib/demo.js';
+import { paletteRecords, paletteSessions, paletteTitled } from '../src/shared/palette.js';
+import { awayList } from '../src/shared/dock-plus.js';
+import {
+  highlightParts,
+  MATCH,
+  matchReveals,
+  matchTier,
+  rankGroups,
+  rankSessions,
+  recordLine,
+  searchExcerpt,
+  searchNorm,
+  titledFirst,
+} from '../src/shared/search-match.js';
+import type { SearchHit, Session } from '../src/shared/types.js';
+
+const base = demoSnapshot().sessions[0];
+const mk = (id: string, over: Partial<Session> = {}): Session => ({
+  ...base,
+  id,
+  title: `작업 ${id}`,
+  alias: '',
+  project: 'agent',
+  provider: 'claude',
+  updatedAt: 1000,
+  status: 'leave',
+  pinned: false,
+  events: [],
+  notes: '',
+  area: undefined,
+  workspace: undefined,
+  actor: undefined,
+  resident: undefined,
+  remote: undefined,
+  attachedTo: undefined,
+  relation: undefined,
+  ...over,
+});
+const ids = (list: readonly Session[]) => list.map((s) => s.id);
+const marked = (text: string, q: string) =>
+  highlightParts(text, q)
+    .map((p) => (p.hit ? `[${p.text}]` : p.text))
+    .join('');
+const Q = '운영 모니터링';
+
+test('a session matches by how well: title, then its places, then the provider', () => {
+  const tier = (over: Partial<Session>, q = Q) => matchTier(mk('x', over), searchNorm(q));
+  assert.equal(tier({ title: '운영 모니터링' }), MATCH.exact);
+  assert.equal(tier({ title: '운영  모니터링 화면' }), MATCH.prefix);
+  assert.equal(tier({ title: '푸드샷 운영 모니터링' }), MATCH.phrase);
+  assert.equal(tier({ title: '모니터링 서버 운영' }), MATCH.words);
+  assert.equal(tier({ title: '화면', project: '운영 모니터링' }), MATCH.place);
+  assert.equal(tier({ title: '모니터링', project: '운영' }), MATCH.spread);
+  assert.equal(tier({ title: '운영' }, '운영 claude'), MATCH.provider);
+  assert.equal(tier({ title: '운영' }), null);
+  // The alias is the name shown; the title behind it still counts as a title.
+  assert.equal(tier({ title: '화면', alias: '운영 모니터링' }), MATCH.exact);
+  assert.equal(tier({ title: '운영 모니터링', alias: '네모' }), MATCH.exact);
+});
+
+test('case and composed/decomposed Korean do not matter, for matches and marks', () => {
+  const nfd = '푸드샷 운영 모니터링 API'.normalize('NFD');
+  assert.equal(matchTier(mk('x', { title: nfd }), searchNorm(Q)), MATCH.phrase);
+  assert.equal(matchTier(mk('x', { title: 'API 점검' }), searchNorm('api')), MATCH.prefix);
+  assert.equal(marked(nfd, 'api'), `${'푸드샷 운영 모니터링 '.normalize('NFD')}[API]`);
+  assert.equal(marked(nfd, Q).normalize('NFC'), '푸드샷 [운영 모니터링] API');
+  assert.equal(marked('푸드샷 운영 모니터링', Q.normalize('NFD')), '푸드샷 [운영 모니터링]');
+  // Never the first half of a decomposed syllable.
+  assert.equal(marked('각'.normalize('NFD'), '가'), '각'.normalize('NFD'));
+});
+
+test('marks the words as typed, else each word; markup and symbols are plain text', () => {
+  assert.equal(marked('운영\n모니터링 · 운영', Q), '[운영\n모니터링] · 운영');
+  assert.equal(marked('모니터링 서버 운영', Q), '[모니터링] 서버 [운영]');
+  assert.equal(marked('a.c abc (x)', 'a.c'), '[a.c] abc (x)');
+  assert.equal(marked('<b>a-b</b> C++', '<b> c++'), '[<b>]a-b</b> [C++]');
+  assert.equal(marked('그대로', ''), '그대로');
+  assert.equal(marked('', 'x'), '');
+});
+
+test('typing ranks by match before the list is cut; triage and recency break ties', () => {
+  const weak = Array.from({ length: 30 }, (_, i) =>
+    mk(`weak-${i}`, {
+      project: '운영 모니터링',
+      status: 'call',
+      updatedAt: 10_000 + i,
+    }),
+  );
+  const titled = mk('titled', { title: '푸드샷 운영 모니터링', updatedAt: 1 });
+  const exact = mk('exact', { title: '운영 모니터링', updatedAt: 0 });
+  const all = [...weak, titled, exact];
+  for (const order of ['office', 'recent'] as const) {
+    const found = ids(paletteSessions(all, [], Q, false, order));
+    assert.deepEqual(found.slice(0, 3), ['exact', 'titled', 'weak-29'], order);
+    assert.equal(found.length, order === 'office' ? 8 : 20);
+  }
+  // Nothing typed: as before, who needs the person or the latest.
+  assert.equal(paletteSessions(all, [], '', false, 'office')[0].id, 'weak-29');
+  assert.equal(paletteSessions(all, [], '', false, 'recent')[0].id, 'weak-29');
+});
+
+test('hidden content is searched by provider only, and a recorded title does not slip in', () => {
+  const titled = mk('t', { title: Q });
+  assert.deepEqual(paletteSessions([titled], [], Q, true, 'office', undefined, [titled]), []);
+  assert.deepEqual(rankSessions([titled], Q, true), []);
+  assert.deepEqual(ids(rankSessions([titled], 'claude', true)), ['t']);
+});
+
+test('a title only the record search knows joins the colleagues, above weaker matches', () => {
+  const place = mk('place', { project: Q, updatedAt: 9000 });
+  const same = mk('same', { title: `푸드샷 ${Q}`, updatedAt: 1 });
+  const old = mk('old', { title: `예전 ${Q}`, updatedAt: 500, archived: true });
+  const body = mk('body', { updatedAt: 9999 });
+  const hit = (session: Session, eventId: string | null, snippet = Q): SearchHit => ({
+    session,
+    eventId,
+    snippet,
+  });
+  const hits = [
+    hit(old, null, old.title),
+    hit(same, null, same.title),
+    ...Array.from({ length: 7 }, (_, i) => hit(mk(`b${i}`), `e${i}`)),
+    hit(body, 'e'),
+  ];
+  const listed = [place, same, body];
+  const titled = paletteTitled(hits, listed, Q);
+  assert.deepEqual(ids(titled), ['old']);
+  const people = paletteSessions(listed, [], Q, false, 'office', undefined, titled);
+  // An equal match that arrives later does not push away what was already first.
+  assert.deepEqual(ids(people), ['same', 'old', 'place']);
+  const records = paletteRecords(hits, people);
+  assert.equal(records.length, 5);
+  assert.ok(
+    records.every((h) => h.eventId !== null),
+    'titles already above are not repeated',
+  );
+});
+
+test('groups keep their rows together, the best match first', () => {
+  const groups = [
+    { key: 'a', sessions: [mk('a1', { project: Q }), mk('a2', { project: Q })] },
+    { key: 'b', sessions: [mk('b1', { project: Q }), mk('b2', { title: Q })] },
+  ];
+  const ranked = rankGroups(groups, Q);
+  assert.deepEqual(
+    ranked.map((g) => [g.key, ids(g.sessions)]),
+    [
+      ['b', ['b2', 'b1']],
+      ['a', ['a1', 'a2']],
+    ],
+  );
+  assert.deepEqual(rankGroups(groups, ' '), groups);
+  assert.deepEqual(ids(awayList([groups[0].sessions[0], groups[1].sessions[1]], Q)), ['b2', 'a1']);
+  assert.deepEqual(ids(titledFirst([mk('x'), mk('t', { title: Q })], Q)), ['t', 'x']);
+});
+
+test('a row adds the matching field it does not show', () => {
+  assert.deepEqual(matchReveals(mk('x', { title: Q }), Q), []);
+  assert.deepEqual(matchReveals(mk('x', { title: Q, alias: '네모' }), Q), [Q]);
+  assert.deepEqual(
+    matchReveals(mk('x', { title: '운영', alias: '네모', project: '모니터링' }), Q),
+    ['운영'],
+  );
+  assert.deepEqual(matchReveals(mk('x'), 'claude'), ['Claude Code']);
+  // Past what a row shows of a long name: the part that matched.
+  const long = mk('x', { title: `${'아주 긴 제목 '.repeat(12)}${Q}` });
+  assert.match(matchReveals(long, Q)[0], /^….*운영 모니터링$/);
+});
+
+test('snippets are cut around the match, never through a character', () => {
+  const text = `${'앞말 '.repeat(60)}${Q}${' 뒷말'.repeat(60)}`;
+  const line = searchExcerpt(text, Q, 60);
+  assert.ok(line.startsWith('…') && line.endsWith('…'));
+  assert.ok(line.indexOf(Q) >= 0 && line.indexOf(Q) <= 20);
+  assert.equal(searchExcerpt('짧은 글', '없음'), '짧은 글');
+  assert.doesNotMatch(
+    searchExcerpt(`${'😀'.repeat(40)}${Q}`, Q, 30, 15),
+    /[\ud800-\udfff](?<!\p{Extended_Pictographic})/u,
+  );
+  assert.equal(recordLine(`## 제목\n**${Q}** 확인`, Q), `제목 ${Q} 확인`);
+  // Only the code block holds it: show the source rather than a line without the match.
+  assert.match(recordLine('설명\n```\nconst monitor = 1\n```', 'monitor'), /const monitor/);
+});
