@@ -746,30 +746,35 @@ test('a step asked for while the messages are still read waits for them; the las
   expect(await page.evaluate(() => (window as any).said)).toContain('세는 중…');
 });
 
+test('the words are looked up once typing pauses, not at every key', async ({ page }) => {
+  await card(page, talk(['바나나 하나', '바나나 둘', '바람']));
+  await page.keyboard.press('Meta+f');
+  await expect(box(page)).toBeFocused();
+  // The page's clock stands still: however slow the machine, no pause passes by itself.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await box(page).pressSequentially('바나나');
+  await page.waitForTimeout(300);
+  await expect(count(page)).toHaveText('');
+  await page.clock.runFor(100);
+  await page.waitForTimeout(100);
+  await expect(count(page)).toHaveText('');
+  await page.clock.runFor(50);
+  await expect(count(page)).toHaveText('2/2');
+});
+
 test('typing stays smooth in a long conversation', async ({ page }) => {
   test.setTimeout(90_000);
   await longCard(page);
   await page.evaluate(() => {
     const w = window as any;
-    const state = () =>
-      `${document.querySelector('.conversation-find .term-find-count')!.textContent} ${CSS.highlights.get('card-find')?.size}`;
     w.keys = [];
     window.addEventListener(
       'input',
       () => {
         const at = performance.now();
-        const before = state();
-        const key: any = {};
-        w.keys.push(key);
-        // The next task: all the key press itself set off is done.
-        const { port1, port2 } = new MessageChannel();
-        port1.onmessage = () => {
-          key.block = Math.round((performance.now() - at) * 10) / 10;
-          key.searched = state() !== before;
-        };
-        port2.postMessage(0);
         requestAnimationFrame(() =>
-          setTimeout(() => (key.frame = Math.round((performance.now() - at) * 10) / 10)),
+          setTimeout(() => w.keys.push(Math.round((performance.now() - at) * 10) / 10)),
         );
       },
       true,
@@ -778,19 +783,15 @@ test('typing stays smooth in a long conversation', async ({ page }) => {
   const words = '바나나 우유와 함께';
   await box(page).pressSequentially(words, { delay: 60 });
   await expect(count(page)).toHaveText('4800/4800', { timeout: 30_000 });
-  type Key = { block: number; frame: number; searched: boolean };
-  const keys = await page.evaluate(() => (window as any).keys as Key[]);
-  const middle = (of: 'block' | 'frame') =>
-    keys.map((k) => k[of]).toSorted((a, b) => a - b)[Math.floor(keys.length / 2)];
+  const keys = await page.evaluate(() => (window as any).keys as number[]);
+  expect(keys).toHaveLength(words.length);
+  const middle = keys.toSorted((a, b) => a - b)[Math.floor(keys.length / 2)];
   test.info().annotations.push({
     type: 'typing',
-    description: `400 drawn: a key blocks ${middle('block')} ms, its frame is there after ${middle('frame')} ms (medians)`,
+    description: `400 drawn: the frame after a key is there in ${middle} ms (median), ${Math.max(...keys)} ms (worst)`,
   });
-  expect(keys).toHaveLength(words.length);
-  // However slow the machine: a key press never searches, that waits for a pause.
-  expect(keys.filter((k) => k.searched)).toEqual([]);
-  // A few milliseconds; far below what looking the words up in all of them takes.
-  expect(middle('block')).toBeLessThan(150);
+  // About 10 ms here: only a key press that is held up by the messages comes near this.
+  expect(middle).toBeLessThan(250);
 });
 
 test('more of the same words keep the place; new words start at the newest', async ({ page }) => {
