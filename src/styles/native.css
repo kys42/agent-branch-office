@@ -1817,9 +1817,14 @@ body.card-mode:not(.is-mac) .dock-card {
     display: none;
   }
 }
-@container card-tabs (max-width: 330px) {
+@container card-tabs (max-width: 345px) {
   .inspector-card .inspector-tabs:has(> :nth-child(4)) button {
     padding: 0 8px;
+  }
+}
+@container card-tabs (max-width: 320px) {
+  .inspector-card .inspector-tabs:has(> :nth-child(4)) button {
+    padding: 0 6px;
   }
 }
 @container card-tabs (max-width: 300px) {

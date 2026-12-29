@@ -197,6 +197,9 @@ async function checkCard(page: Page, at: string) {
   // The outputs tab, with its count, among them.
   expect(tabs.length).toBe(4);
   expect(tabs, `${at} tabs`).not.toContain(false);
+  // One line of them at the column's usual widths; only a narrower card takes a second.
+  if ((await box(page, '.inspector-card')).width >= 330)
+    expect((await box(page, '.inspector-tabs')).height, `${at} one line of tabs`).toBeLessThan(40);
   const hint = page.locator('.terminal-send-placeholder');
   await expect(hint).toBeVisible();
   await expect(hint).toHaveCSS('text-overflow', 'ellipsis');
