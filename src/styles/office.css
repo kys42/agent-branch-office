@@ -1892,7 +1892,8 @@
 /* A list's name gives way before anything touches the zoom controls. */
 .hud-bottom-left > .background-records {
   flex: 0 3 auto;
-  min-width: 56px;
+  /* Its icon, number and arrow without the name. */
+  min-width: 92px;
 }
 .hud-bottom-left > .background-records > summary {
   max-width: 100%;
@@ -2067,6 +2068,10 @@
   .hud-bottom .background-records .chev {
     display: none;
   }
+  .hud-bottom-left > .background-records {
+    flex: none;
+    min-width: 0;
+  }
 }
 /* The second list starts further right: a little narrower, it still ends inside the stage. */
 @container hud (max-width: 900px) {
@@ -2083,7 +2088,7 @@
     width: min(340px, 100%);
   }
 }
-@container hud (max-width: 760px) {
+@container hud (max-width: 840px) {
   .is-zone-focus .hud-bottom-left > .hud-pill:has(~ .background-records):not(.hud-call) {
     display: none;
   }

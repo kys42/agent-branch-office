@@ -347,7 +347,8 @@ export function OfficeWorkspace({
   const workspaceFooter = (
     <>
       {model.veiled.length + model.veiledHelpers.length > 0 && (
-        <details className="background-records veiled-records">
+        // One list open at a time: on a narrow stage both open in the same spot.
+        <details className="background-records veiled-records" name="office-records">
           <summary title={t.office.veiled.summary}>
             <EyeOff size={13} />
             <span className="records-label">{t.office.veiled.summary}</span>{' '}
@@ -387,7 +388,7 @@ export function OfficeWorkspace({
         </details>
       )}
       {hidden.length > 0 && (
-        <details className="background-records">
+        <details className="background-records" name="office-records">
           <summary title={t.office.records.summary}>
             <Layers size={13} />
             <span className="records-label">{t.office.records.summary}</span> <b>{hidden.length}</b>

@@ -142,7 +142,7 @@ async function checkRow(page: Page, at: string) {
     )
     .toEqual([]);
   const cut = await page
-    .locator('.stage-hud .hud-pill:visible')
+    .locator('.stage-hud :is(.hud-pill, summary):visible')
     .evaluateAll((pills) =>
       pills.filter((p) => p.scrollWidth > p.clientWidth + 1).map((p) => p.textContent),
     );
@@ -375,4 +375,15 @@ test('a zone sign pointed at comes over the bubble that reaches it', async ({ pa
     return el.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 1.5));
   });
   expect(top).toBe(true);
+});
+
+test('one of the two lists is open at a time, each over the same corner', async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 740 });
+  await open(page, { records: true });
+  const lists = page.locator('.stage-hud details');
+  await lists.last().locator('summary').click();
+  await expect(lists.last().locator('.background-pop')).toBeVisible();
+  await lists.first().locator('summary').click();
+  await expect(lists.first().locator('.background-pop')).toBeVisible();
+  await expect(lists.last().locator('.background-pop')).toBeHidden();
 });
