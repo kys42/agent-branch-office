@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { EyeOff, LoaderCircle, Power, SquareTerminal } from 'lucide-react';
+import { EyeOff, LoaderCircle, PanelRightOpen, Power, SquareTerminal } from 'lucide-react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isMac } from '../lib/platform';
@@ -37,7 +37,9 @@ type Status = 'connecting' | 'live' | 'away' | 'ended' | 'error';
  * once it is attached, whether it must not take the keyboard (something of the manager is over
  * it, or another session was asked for). `onFollowing`: whether the end of its running screen is in
  * sight now: not while it attaches or is detached, after it failed, was lost or ended, nor scrolled
- * up from it.
+ * up from it. `resizing`: its room is being dragged; the terminal is fitted once that is over, so
+ * the program there is not told a new size at every step. `card`: opens the work card of the
+ * colleague in it (none in a plain terminal).
  */
 export default function TermPanel({
   target,
@@ -47,6 +49,8 @@ export default function TermPanel({
   ended: endedFromList,
   holdFocus,
   onFollowing,
+  resizing = false,
+  card,
 }: {
   target: TermTarget;
   embedded?: boolean;
@@ -59,7 +63,16 @@ export default function TermPanel({
   ended?: { reopen: boolean; restart: boolean; onReopen: () => void; onDismiss: () => void };
   holdFocus?: () => boolean;
   onFollowing?: (following: boolean) => void;
+  resizing?: boolean;
+  card?: { label: string; open: () => void };
 }) {
+  const resizingRef = useRef(resizing);
+  resizingRef.current = resizing;
+  /** Fits the terminal to its room now. */
+  const fitNow = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!resizing) fitNow.current?.();
+  }, [resizing]);
   const holdFocusRef = useRef(holdFocus);
   holdFocusRef.current = holdFocus;
   const titleRef = useRef(onTitle);
@@ -236,8 +249,11 @@ export default function TermPanel({
         void term.command({ type: 'resize', viewId, ...next }).catch(() => {});
       }, 60);
     };
-    const observer = new ResizeObserver(refit);
+    const observer = new ResizeObserver(() => {
+      if (!resizingRef.current) refit();
+    });
     observer.observe(el);
+    fitNow.current = refit;
     const visible = () => document.visibilityState !== 'hidden';
 
     const attach = async () => {
@@ -308,6 +324,7 @@ export default function TermPanel({
     follow();
     return () => {
       alive = false;
+      fitNow.current = null;
       document.removeEventListener('visibilitychange', follow);
       clearTimeout(resizeTimer);
       observer.disconnect();
@@ -406,6 +423,18 @@ export default function TermPanel({
         <span className="mini-shell-path" title={target.cwd}>
           {target.cwd}
         </span>
+        {card && (
+          <button
+            type="button"
+            className="mini-shell-btn icon"
+            data-term-card
+            aria-label={card.label}
+            title={card.label}
+            onClick={card.open}
+          >
+            <PanelRightOpen size={13} aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           className="mini-shell-btn danger"

@@ -45,18 +45,21 @@ export function LaunchSheet({
   privacy,
   notify,
   onClose,
+  onStarting,
   onReturn,
 }: {
   entry: LaunchEntry;
   privacy: boolean;
   notify: (message: string) => void;
   onClose: () => void;
+  /** `LaunchHooks.starting`. */
+  onStarting?: (on: boolean) => void;
   onReturn?: (id: string) => unknown;
 }) {
   const { t } = useI18n();
   const s = t.launchSheet;
   const id = useId();
-  const l = useLaunch(entry, { notify, close: onClose, onReturn });
+  const l = useLaunch(entry, { notify, close: onClose, starting: onStarting, onReturn });
   const { draft, busy } = l;
   // On the sheet, not on its fields: the draft stays while another kind hides them.
   const [start] = useState(draft);

@@ -168,6 +168,9 @@ const api: OfficeAPI = {
           preview: (sessions: string[]) => action('office:term-manager', 'preview', sessions),
           act: (session: string, what: string) =>
             action('office:term-manager', 'act', session, what),
+          each: (sessions: string[], what: string) =>
+            action('office:term-manager', 'each', sessions, what),
+          card: (session: string) => action('office:term-manager', 'card', session),
           adds: () => action('office:term-manager', 'adds'),
           shell: (cwd: string) => action('office:term-manager', 'shell', cwd),
           onSelect: (cb: (session: string, previous?: string) => void) => {

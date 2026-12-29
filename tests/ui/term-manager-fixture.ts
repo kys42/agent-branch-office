@@ -34,6 +34,11 @@ export async function setup(page: Page, options: Options = {}) {
       w.receipts = [];
       /** What was typed into which view: [viewId, data]. */
       w.typed = [];
+      /** The sizes the terminal shown was told: [viewId, cols, rows]. */
+      w.resizes = [];
+      /** Whose work card was asked for, by its row, and what was asked of several sessions. */
+      w.cards = [];
+      w.eachAsked = [];
       w.lists = 0;
       w.attach = options.attach;
       /** A session's screen as its attach answers it, when not the short default. */
@@ -193,6 +198,12 @@ export async function setup(page: Page, options: Options = {}) {
             await w.onAct?.(id, what);
             return true;
           },
+          // What became of each: `onEach` says (and changes the rows), else all were done.
+          each: async (ids: string[], what: string) => {
+            w.eachAsked.push([what, ids]);
+            return (await w.onEach?.(ids, what)) ?? ids.map((session) => ({ session, done: true }));
+          },
+          card: async (id: string) => void w.cards.push(id),
           onSelect: (cb: (id: string) => void) => {
             w.mainSelects = cb;
             return () => {};
@@ -211,6 +222,7 @@ export async function setup(page: Page, options: Options = {}) {
         },
         term: {
           command: async (c: any) => {
+            if (c.type === 'resize') w.resizes.push([c.viewId, c.cols, c.rows]);
             if (c.type === 'attach') {
               // `attach`: 'hold' answers once `releaseAttach` is called, 'fail' never attaches.
               if (w.attach === 'fail') throw new Error('붙지 못했어요');

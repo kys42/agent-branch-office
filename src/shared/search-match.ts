@@ -31,7 +31,7 @@ export const MATCH = {
   place: 4,
   /** Every word somewhere in the above. */
   spread: 5,
-  /** Only with the provider's name. */
+  /** Only with the rest: the provider's name, what a terminal's session said last. */
   provider: 6,
 } as const;
 export type MatchTier = (typeof MATCH)[keyof typeof MATCH];
@@ -60,22 +60,40 @@ const placesOf = (s: Session) =>
     ...(s.remote?.tags ?? []),
   ].filter(Boolean);
 
+/** What a search looks at in one listed thing: a match in `names` says the most, `rest` least. */
+export interface Searched {
+  names: readonly string[];
+  /** Where it belongs: its project, area, folder, branch. */
+  places: readonly string[];
+  rest: readonly string[];
+}
+
+/** How well it matches a normalized query; null when it does not. */
+export function searchedTier(s: Searched, q: string): MatchTier | null {
+  if (!q) return MATCH.exact;
+  const words = searchWords(q);
+  const title = namesTier(s.names, q);
+  if (title !== null) return title;
+  const places = searchNorm(s.places.join(' '));
+  if (places.includes(q)) return MATCH.place;
+  const all = `${searchNorm(s.names.join(' '))} ${places}`;
+  if (hasAll(all, words)) return MATCH.spread;
+  return hasAll(`${all} ${searchNorm(s.rest.join(' '))}`, words) ? MATCH.provider : null;
+}
+
+const searchedOf = (s: Session): Searched => ({
+  names: [s.title, sessionName(s)],
+  places: placesOf(s),
+  rest: [PROVIDERS[s.provider].name],
+});
+
 /**
  * How well a session matches a normalized query; null when it does not. While the screen content
  * is hidden only the provider's name is searched: a match must not tell what a name says.
  */
 export function matchTier(s: Session, q: string, privacy = false): MatchTier | null {
-  if (!q) return MATCH.exact;
-  const words = searchWords(q);
-  const provider = searchNorm(PROVIDERS[s.provider].name);
-  if (privacy) return hasAll(provider, words) ? MATCH.provider : null;
-  const title = titleTier(s, q);
-  if (title !== null) return title;
-  const places = searchNorm(placesOf(s).join(' '));
-  if (places.includes(q)) return MATCH.place;
-  const all = searchNorm(`${sessionName(s)} ${s.title} ${places}`);
-  if (hasAll(all, words)) return MATCH.spread;
-  return hasAll(`${all} ${provider}`, words) ? MATCH.provider : null;
+  const all = searchedOf(s);
+  return searchedTier(privacy ? { names: [], places: [], rest: all.rest } : all, q);
 }
 
 /** The sessions a query matches, best first; the given order decides between equal matches. */
@@ -364,6 +382,23 @@ export function matchReveals(
   columns: number = NAME_COLUMNS.palette,
   shown: readonly string[] = [sessionName(s), zoneLabel(s)],
 ): string[] {
+  const all = searchedOf(s);
+  return searchedReveals([...all.names, ...all.places, ...all.rest], query, columns, shown, [
+    ...all.names,
+  ]);
+}
+
+/**
+ * `matchReveals` for the fields themselves. `phrased`: those where the words as typed are the
+ * reason it is listed, even if a visible field has them apart.
+ */
+export function searchedReveals(
+  fields: readonly string[],
+  query: string,
+  columns: number,
+  shown: readonly string[],
+  phrased: readonly string[] = fields,
+): string[] {
   const q = searchNorm(query);
   if (!q) return [];
   const visible = shown.map((x) => searchNorm(shownHead(x, columns)));
@@ -374,13 +409,11 @@ export function matchReveals(
     out.push(part);
     visible.push(searchNorm(part), sought);
   };
-  const name = sessionName(s);
-  // The words as typed in the title or name are the reason, even if a visible field has them apart.
   if (!visible.some((x) => x.includes(q))) {
-    const whole = [s.title, name].find((x) => searchNorm(x).includes(q));
+    const whole = phrased.find((x) => searchNorm(x).includes(q));
     if (whole) add(whole, q);
   }
-  for (const field of [s.title, name, ...placesOf(s), PROVIDERS[s.provider].name]) {
+  for (const field of fields) {
     const text = searchNorm(field);
     for (const word of searchWords(q))
       if (text.includes(word) && !visible.some((x) => x.includes(word))) add(field, word);

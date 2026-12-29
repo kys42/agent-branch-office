@@ -32,8 +32,9 @@ interface OfficeAnswer {
  * shell may open in, refusals); the manager only draws this. ⌘N opens the header's menu.
  * While the menu or the sheet is up (`overlay`) the manager's own keys and its terminal's
  * autofocus wait; closing gives the keyboard back to what had it before (the terminal, a row).
- * Not when an empty terminal was chosen: the person types on for the new one, so until it shows
- * the keyboard waits where no session has it (`aside`).
+ * Not when a new session was asked for, an empty terminal or an agent's from the sheet (#573):
+ * the person types on for the new one, so until it shows the keyboard waits where no session has
+ * it (`aside`).
  */
 export function useTermAdd({
   hidden,
@@ -41,6 +42,9 @@ export function useTermAdd({
   notify,
   created,
   aside,
+  shown,
+  arrive,
+  takes,
 }: {
   hidden: boolean;
   groups: TermGroup[];
@@ -49,6 +53,15 @@ export function useTermAdd({
   created: (session: string) => void;
   /** An empty terminal was asked for: where the keyboard waits for it. */
   aside: () => HTMLElement | null;
+  /** The session shown now. */
+  shown: () => string | null;
+  /**
+   * The sheet closed after a start here, with `beside` shown when it was opened: the keyboard goes
+   * to the new session if it shows already, else waits for it.
+   */
+  arrive: (beside: string | null) => void;
+  /** Whether this may have the keyboard back: not a terminal while another session is on its way. */
+  takes: (el: HTMLElement) => boolean;
 }) {
   const service = api.termManager;
   const support = useLaunchSupport();
@@ -78,12 +91,16 @@ export function useTermAdd({
   const mainNow = menu && main?.ticket === menu.ticket ? main : null;
   const officeNow = menu && office?.ticket === menu.ticket ? office : null;
 
-  const giveBack = useCallback((fallback: HTMLElement | null | undefined) => {
-    const to = returnTo.current;
-    returnTo.current = null;
-    const target = to && to.isConnected && to !== document.body ? to : fallback;
-    target?.focus();
-  }, []);
+  const giveBack = useCallback(
+    (fallback: HTMLElement | null | undefined) => {
+      const to = returnTo.current;
+      returnTo.current = null;
+      if (!to || !to.isConnected || to === document.body) return fallback?.focus();
+      if (takes(to)) to.focus();
+      else aside()?.focus({ preventScroll: true });
+    },
+    [takes, aside],
+  );
 
   const menuRef = useRef(menu);
   menuRef.current = menu;
@@ -165,18 +182,33 @@ export function useTermAdd({
     officeFailed: !!officeNow?.failed,
   });
 
+  /** A start here was asked for in the sheet that is up: the session shown then. */
+  const started = useRef<{ beside: string | null } | null>(null);
   const agent = useCallback(() => {
     if (!entry || !items.agent.available) return;
     ticket.current++;
+    started.current = null;
     setMenu(null);
     setSheet(entry);
   }, [entry, items.agent.available]);
+  const starting = useCallback(
+    (on: boolean) => {
+      started.current = on ? { beside: shown() } : null;
+    },
+    [shown],
+  );
 
   const closeSheet = useCallback(() => {
     setSheet(null);
+    const start = started.current;
+    started.current = null;
     // After the dialog's own focus handling, which goes back to the menu item that is gone.
-    requestAnimationFrame(() => giveBack(headerButton.current));
-  }, [giveBack]);
+    requestAnimationFrame(() => {
+      if (!start) return giveBack(headerButton.current);
+      returnTo.current = null;
+      arrive(start.beside);
+    });
+  }, [giveBack, arrive]);
 
   const shell = useCallback(
     (cwd: string | null) => {
@@ -278,6 +310,8 @@ export function useTermAdd({
     agent,
     shell,
     onReturn,
+    /** The sheet's `onStarting`. */
+    starting,
     closeSheet,
     /** A group's scope: its project, and its rows' folders (its newest running session's first). */
     groupScope: (group: TermGroup): TermAddScope => ({

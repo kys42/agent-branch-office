@@ -33,6 +33,8 @@ export interface BuiltinSessionAgent {
   said?: string;
   /** Waiting for the person, or with an unread result. Missing: neither. */
   news?: TermNews;
+  /** At work or waiting for the person now: 지금 재우기 would refuse it (#573). */
+  busy?: boolean;
   /** The plain name of the branch it works on, when the office knows one. */
   branch?: string;
   /**
@@ -131,6 +133,8 @@ export interface BuiltinListing {
   early?: boolean;
   /** How much a row's line says (`preferences.builtinTerminalRowLine`). Missing: simple. */
   rowLine?: TermRowLine;
+  /** When the person last put the panel widths back (`preferences.panelWidthsResetAt`). */
+  widthsResetAt?: number;
   /**
    * The person's reading preferences (`cardReadSettings`): whether looking at a result reads it,
    * and after how long. Missing: nothing is read here.
@@ -324,6 +328,13 @@ export function managerRows(
 /** The latest message of the conversations running in a row (the newest first), if any. */
 export const rowMessage = (row: Pick<BuiltinSessionRow, 'agents'>) =>
   row.agents.find((a) => a.said?.trim())?.said?.trim() ?? '';
+
+/**
+ * Whose work card a row opens (#573): the conversation that waits for the person when several run
+ * there, else the newest one. None: a plain terminal, or names are hidden.
+ */
+export const rowColleague = (row: Pick<BuiltinSessionRow, 'agents'>) =>
+  row.agents.find((a) => a.news === 'calling') ?? row.agents.at(0);
 
 /**
  * Whether an agent runs in a row: its program is one, or a conversation is linked there (an

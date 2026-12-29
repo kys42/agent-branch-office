@@ -15,6 +15,7 @@ export function PanelResizer({
   controls,
   onWidth,
   onReset,
+  onDragging,
 }: {
   /** Which column it sizes: 'left' grows to the right, 'right' grows to the left. */
   edge: 'left' | 'right';
@@ -27,10 +28,15 @@ export function PanelResizer({
   controls?: string;
   onWidth: (width: number) => void;
   onReset: () => void;
+  /** A drag starts, and is over: what is costly to fit can wait for its end. */
+  onDragging?: (on: boolean) => void;
 }) {
   const start = useRef<{ x: number; width: number } | null>(null);
   const clamp = (w: number) => Math.round(Math.min(Math.max(w, min), Math.max(min, max)));
+  const dragging = useRef(onDragging);
+  dragging.current = onDragging;
   const stop = () => {
+    if (start.current) dragging.current?.(false);
     start.current = null;
     document.body.classList.remove('is-resizing');
   };
@@ -54,6 +60,7 @@ export function PanelResizer({
         e.currentTarget.setPointerCapture(e.pointerId);
         start.current = { x: e.clientX, width };
         document.body.classList.add('is-resizing');
+        dragging.current?.(true);
       }}
       onPointerMove={(e) => {
         if (!start.current) return;
