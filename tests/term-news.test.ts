@@ -29,6 +29,7 @@ import {
 } from '../src/shared/term-list.js';
 import { officeZone } from '../src/shared/office.js';
 import { buildOfficeModel, waitsForPerson } from '../src/shared/office-model.js';
+import { isTodoGroup } from '../src/shared/triage.js';
 import type { OfficeNotice, Preferences, Session, Snapshot } from '../src/shared/types.js';
 
 /** What waits for the person in the terminal list (#572): the office's own rule, per row. */
@@ -369,61 +370,91 @@ const CASES: Record<string, { sessions: Session[]; notices?: OfficeNotice[] }> =
   },
 };
 
-/** What the office's own model says of a conversation (`waitsForPerson`), and what it waits for. */
-const byModel = (office: Snapshot, id: string): TermNews | null => {
-  const v = buildOfficeModel(office, now).view(id);
-  if (!v || !waitsForPerson(v)) return null;
-  return v.group === 'results' && !v.needsPerson ? 'result' : 'calling';
-};
-/** The marks with a terminal per conversation, helpers' too. */
-const marks = (office: Snapshot) =>
+/** The marked rows with a terminal for each of these conversations. */
+const marks = (office: Snapshot, sessions = office.sessions) =>
   withOfficeNews(
-    office.sessions.map((s) => row(`t-${s.id}`, [s.id])),
+    sessions.map((s) => row(`t-${s.id}`, [s.id])),
     office,
     { now },
-  ).map((r) => [r.agents[0].id, rowNews(r)] as const);
+  ).flatMap((r) => (rowNews(r) ? [[r.agents[0].id, rowNews(r)!] as const] : []));
+/** Who waits by the office's own model (`waitsForPerson`), for something of its own. */
+const waiting = (office: Snapshot) => {
+  const model = buildOfficeModel(office, now);
+  return office.sessions.flatMap((s) => {
+    const v = model.view(s.id);
+    if (!v || !waitsForPerson(v) || !isTodoGroup(v.group)) return [];
+    return [[s.id, v.group === 'attention' ? 'calling' : 'result'] as const];
+  });
+};
 
-test('the marks are the office model’s own, whatever the case', () => {
+test('the marks are the office model’s own, whatever the case, each at one row', () => {
   const same = (name: string, office: Snapshot) => {
     const told = marks(office);
-    assert.deepEqual(
-      told,
-      office.sessions.map((s) => [s.id, byModel(office, s.id)]),
-      name,
+    assert.deepEqual(told, waiting(office), name);
+    // Its helpers without a terminal: as many marks, theirs at the colleague's.
+    const mains = marks(
+      office,
+      office.sessions.filter((s) => !s.relation),
     );
-    return told.filter(([, news]) => news).map(([id]) => id);
+    assert.equal(mains.length, told.length, name);
+    return { told: told.map(([id]) => id), mains: mains.map(([id]) => id) };
   };
-  const alone = Object.entries(CASES).flatMap(([name, { sessions, notices }]) =>
+  const alone = Object.entries(CASES).map(([name, { sessions, notices }]) =>
     same(name, officeOf(sessions, notices)),
   );
   const everyone = officeOf(
     Object.values(CASES).flatMap((c) => c.sessions),
     Object.values(CASES).flatMap((c) => c.notices ?? []),
   );
-  assert.deepEqual(same('all of them together', everyone), alone);
-  // Who that is: those gone home too, nobody hidden or archived; a helper's call at both.
-  assert.deepEqual(alone, [
-    'now',
-    'old',
-    'pin',
-    'late',
-    'rest',
-    'back',
-    'host',
-    'help',
-    // Its colleague went home: the question is the helper's alone.
-    'helpz',
-  ]);
+  const all = same('all of them together', everyone);
+  assert.deepEqual(
+    all.told,
+    alone.flatMap((a) => a.told),
+  );
+  // Who that is: those gone home too, nobody hidden or archived; a helper's call at the helper.
+  const own = ['now', 'old', 'pin', 'late', 'rest', 'back'];
+  assert.deepEqual(all.told, [...own, 'help', 'helpz']);
+  assert.deepEqual(all.mains, [...own, 'host', 'hostz']);
   // More than the office's own numbers, which leave the lounge out (STATUS-POLICY §3).
   const { attention, results } = buildOfficeModel(everyone, now).counts;
-  assert.ok(alone.length > attention + results);
+  assert.ok(all.told.length > attention + results);
 });
 
-test('a helper’s call is told at its colleague, with or without a terminal of its own', () => {
+test('a helper’s call is told where the helper runs, else at its colleague: one question, one row', () => {
+  const told = (office: Snapshot, rows: BuiltinSessionRow[]) => {
+    const listed = withOfficeNews(rows, office, { now });
+    return [listed.map(rowNews), newsCounts(listed).calling];
+  };
+  const [host, help] = [row('1', ['host']), row('2', ['help'])];
   const office = officeOf([session('host'), helperOf('host', 'help')]);
-  const told = (rows: BuiltinSessionRow[]) => withOfficeNews(rows, office, { now }).map(rowNews);
-  assert.deepEqual(told([row('1', ['host'])]), ['calling']);
-  assert.deepEqual(told([row('1', ['host']), row('2', ['help'])]), ['calling', 'calling']);
+  // The colleague waits by the office's rule, but its terminal has no question to answer.
+  assert.equal(waitsForPerson(buildOfficeModel(office, now).view('host')!), true);
+  assert.deepEqual(told(office, [host, help]), [[null, 'calling'], 1]);
+  assert.deepEqual(told(office, [host]), [['calling'], 1]);
+  // A result of the colleague's own stays its own; without the helper's row the call is stronger.
+  const both = officeOf([session('host'), helperOf('host', 'help')], [notice('host', 'r')]);
+  assert.deepEqual(told(both, [host, help]), [['result', 'calling'], 1]);
+  assert.deepEqual(told(both, [host]), [['calling'], 1]);
+  // Whichever of the two the office lists first.
+  const turned = { ...both, sessions: [...both.sessions].reverse() };
+  assert.deepEqual(told(turned, [host]), [['calling'], 1]);
+  // A helper's helper: at the nearest one listed.
+  const deep = officeOf([
+    session('host'),
+    helperOf('host', 'help', { status: 'work' }),
+    helperOf('help', 'deep'),
+  ]);
+  assert.deepEqual(told(deep, [host, help]), [[null, 'calling'], 1]);
+  assert.deepEqual(told(deep, [host]), [['calling'], 1]);
+});
+
+test('a colleague of several runs is told at the run that says it', () => {
+  const actor = { id: 'fox', name: '여우' } as Session['actor'];
+  const rows = [row('1', ['one']), row('2', ['two'])];
+  const told = (office: Snapshot) => withOfficeNews(rows, office, { now }).map(rowNews);
+  const runs = [session('one', { actor }), session('two', { actor, updatedAt: now - 60_000 })];
+  assert.deepEqual(told(officeOf(runs, [notice('one', 'r')])), ['result', null]);
+  assert.deepEqual(told(officeOf(runs, [call('one')])), ['calling', null]);
 });
 
 test('the off-work time changes no mark, by the real store’s own clock', async () => {

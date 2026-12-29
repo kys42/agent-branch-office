@@ -5,7 +5,7 @@ import { TERM_SESSION } from './term-view';
 import type { ReadableNotice } from './notices';
 import type { OfficeNews } from './office-news';
 
-/** What a conversation has for the person (#572), by the office's own model (`colleagueNews`). */
+/** What a conversation has for the person (#572), by the office's own model (`officeNews`). */
 export type TermNews = OfficeNews;
 
 /** An office conversation found running in a session (located like a jump). */

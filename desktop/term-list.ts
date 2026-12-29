@@ -26,7 +26,7 @@ import { InOrder } from '../src/shared/in-order.js';
 import { isFinalNotice, isInboxNotice, type ReadableNotice } from '../src/shared/notices.js';
 import { nativeProjectKey, projectKey } from '../src/shared/office.js';
 import { buildOfficeModel } from '../src/shared/office-model.js';
-import { colleagueNews } from '../src/shared/office-news.js';
+import { officeNews } from '../src/shared/office-news.js';
 import { applyZone, zoneLabel } from '../src/shared/zones.js';
 import {
   parseManagerSession,
@@ -437,12 +437,12 @@ export const TERM_REPLIES_MAX = 100;
 
 /**
  * The rows with what the office knows now of the conversations in them (#572): whether each
- * waits for the person or has an unread result, by the office's own model (`colleagueNews`: in
- * the office or the lounge), its branch, and its latest message. The same for running, asleep and ended rows: an ended one
- * keeps its conversation from when it ran, not its state from then. A conversation in several
- * rows (ended here, resumed in another) tells its state in the first one listed, the one it runs
- * or sleeps in: it waits once, not twice. Rows whose conversations are left out (screen content
- * hidden) get nothing.
+ * waits for the person or has an unread result, by the office's own model (`officeNews`: in the
+ * office or the lounge), its branch, and its latest message. The same for running, asleep and
+ * ended rows: an ended one keeps its conversation from when it ran, not its state from then. A
+ * conversation in several rows (ended here, resumed in another) tells its state in the first one
+ * listed, the one it runs or sleeps in: it waits once, not twice. Rows whose conversations are
+ * left out (screen content hidden) get nothing.
  *
  * `selected`: the session the manager shows. Only it carries its final replies, for looking at
  * it to read, and only while it runs: an ended or asleep one has no screen that says them.
@@ -457,7 +457,8 @@ export function withOfficeNews(
   const sessions = new Map(
     snapshot.sessions.filter((s) => ids.has(s.id) && !s.remote).map((s) => [s.id, s]),
   );
-  const model = buildOfficeModel(snapshot, now);
+  const listed = new Set(sessions.keys());
+  const news = officeNews(buildOfficeModel(snapshot, now), snapshot.sessions, listed);
   const repliesOf = (id: string) =>
     (snapshot.notices ?? [])
       .filter((n) => n.sessionId === id && isFinalNotice(n) && isInboxNotice(n))
@@ -475,12 +476,12 @@ export function withOfficeNews(
     said.add(s.id);
     const latest = conversationSaid(s);
     const replies = looked ? repliesOf(s.id) : [];
-    const news = colleagueNews(model.view(s.id));
+    const own = news.get(s.id);
     return {
       ...known,
       ...(latest && { said: latest }),
       ...(branch && { branch }),
-      ...(news && { news }),
+      ...(own && { news: own }),
       ...(replies.length && { replies }),
     };
   };
