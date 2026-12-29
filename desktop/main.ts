@@ -371,9 +371,6 @@ else {
       shortcuts.release();
       quickSwitch?.dispose();
     });
-    // The person came to the app: keys another app had may be free by now.
-    app.on('browser-window-focus', () => shortcuts.retry());
-    app.on('did-become-active', () => shortcuts.retry());
     shellWindows = new ShellWindows({
       index,
       preload: path.join(__dirname, 'preload.cjs'),
@@ -1046,6 +1043,7 @@ const tellShortcut = (channel: string) => (status: ShortcutStatus) => {
     if (w && !w.isDestroyed()) w.webContents.send(channel, status);
 };
 const shortcuts = new AppShortcuts({
+  app,
   // Electron's own, looked up on each use: only there once the app is ready.
   keys: {
     register: (keys, press) => globalShortcut.register(keys, press),

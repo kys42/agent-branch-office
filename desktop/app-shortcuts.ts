@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import {
   nextTodoSetting,
   nextTodoWanted,
@@ -25,6 +26,8 @@ export class AppShortcuts {
   readonly recording = new ShortcutRecording(() => this.sync());
   constructor(
     private options: {
+      /** Electron's app. */
+      app: EventEmitter;
       keys: ShortcutKeys;
       mac: boolean;
       /** A quiet run never takes a key from the person's other apps. */
@@ -39,6 +42,9 @@ export class AppShortcuts {
     const { keys } = options;
     this.quickSwitch = new GlobalShortcut({ name: 'Quick switch', keys, ...options.quickSwitch });
     this.nextTodo = new GlobalShortcut({ name: 'Next to-do', keys, ...options.nextTodo });
+    // The person came to the app: keys another app had may be free by now.
+    for (const event of ['browser-window-focus', 'did-become-active'])
+      options.app.on(event, () => this.retry());
   }
 
   /** `prefs`: the settings just read, when they are newer than what `now` tells. */

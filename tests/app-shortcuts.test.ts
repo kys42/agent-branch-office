@@ -26,7 +26,9 @@ function setup({
     press: () => void pressed.push(name),
     changed: (s: { registered: boolean }) => void told.push(`${name} ${s.registered}`),
   });
+  const app = new EventEmitter();
   const it = new AppShortcuts({
+    app,
     keys: {
       register: (keys, press) => {
         if (held.has(keys) || others.has(keys)) return false;
@@ -43,7 +45,7 @@ function setup({
     nextTodo: use('next'),
   });
   it.sync();
-  return { it, now, held, others, pressed, told, keys: () => [...held.keys()].sort() };
+  return { it, app, now, held, others, pressed, told, keys: () => [...held.keys()].sort() };
 }
 const BOTH = [QUICK_SWITCH_DEFAULT, NEXT_TODO_DEFAULT].sort();
 
@@ -99,13 +101,21 @@ test('with the same keys the quick switch has them, and gives them up when turne
   assert.deepEqual(pressed, ['switch', 'next']);
 });
 
-test('keys another app had are taken on a retry, not on each snapshot', () => {
-  const { it, others, told, keys } = setup({ taken: BOTH });
-  assert.deepEqual(told, ['switch false', 'next false']);
-  others.clear();
-  it.sync();
-  assert.deepEqual(keys(), []);
-  it.retry();
-  assert.deepEqual(keys(), BOTH);
-  assert.deepEqual(told.slice(2), ['switch true', 'next true']);
+test('keys another app had are taken once the person comes to the app or its settings', () => {
+  for (const comes of [
+    ({ it }: ReturnType<typeof setup>) => it.retry(),
+    ({ app }: ReturnType<typeof setup>) => app.emit('browser-window-focus'),
+    ({ app }: ReturnType<typeof setup>) => app.emit('did-become-active'),
+  ]) {
+    const all = setup({ taken: BOTH });
+    const { it, others, told, keys } = all;
+    assert.deepEqual(told, ['switch false', 'next false']);
+    others.clear();
+    // Not on each snapshot.
+    it.sync();
+    assert.deepEqual(keys(), []);
+    comes(all);
+    assert.deepEqual(keys(), BOTH);
+    assert.deepEqual(told.slice(2), ['switch true', 'next true']);
+  }
 });
