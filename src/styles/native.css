@@ -484,6 +484,35 @@
   }
 }
 
+/* A column dragged wide leaves the toolbar this little even in a wide window. */
+@container bar (max-width: 600px) {
+  .stage-toolbar-end .office-policy {
+    display: none;
+  }
+}
+@container bar (max-width: 530px) {
+  /* The zone tabs become icons; their names stay for assistive tech and on hover. */
+  .zone-tabs[role='tablist'] button svg {
+    display: block;
+  }
+  .zone-tab-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container bar (max-width: 440px) {
+  .toolbar-title,
+  .live-badge:not(.demo, .paused) {
+    display: none;
+  }
+  .toolbar-spacer {
+    margin-inline: -5px;
+  }
+}
+
 /* The lounge is a night room inside the window; its own labels stay light. */
 .rest-lounge .rest-pod-open h3 {
   color: #f2e8da;
@@ -498,6 +527,14 @@
   position: relative;
 }
 @media (max-width: 1100px) and (min-width: 861px) {
+  /* What the page shows is laid out in the room left beside the floating column, never under it.
+     The toolbar alone keeps the whole width. */
+  .app.has-dock .main-content {
+    padding-right: var(--dock-w);
+  }
+  .app.has-dock .main-content > .toolbar {
+    margin-right: calc(-1 * var(--dock-w));
+  }
   .app-body > .inspector {
     top: var(--bar-h);
     bottom: 0;
@@ -507,6 +544,10 @@
   }
 }
 @media (max-width: 860px) {
+  /* The menu is at the bottom here: the toolbar holds the traffic lights. */
+  body.is-mac .app-header {
+    padding-left: 84px;
+  }
   .stage-toolbar-end .office-policy,
   .stage-toolbar-end .icon-btn,
   .toolbar-title {
@@ -1098,13 +1139,14 @@ body.card-mode:not(.is-mac) .dock-card {
   align-items: center;
   gap: 8px;
   padding: 8px 12px 0;
+  /* By the card's own width: in the big office it is narrow in a wide window too. */
+  container: card-tabs / inline-size;
 }
 .inspector-card .inspector-tabs {
   flex: 1;
   min-width: 0;
-  /* Never under the filter or the switch: a narrow card scrolls its tabs sideways. */
-  overflow-x: auto;
-  scrollbar-width: none;
+  /* Never under the filter or the switch: tabs that do not fit go to a second line. */
+  flex-wrap: wrap;
   margin: 0;
   padding: 0;
   gap: 2px;
@@ -1371,12 +1413,32 @@ body.card-mode:not(.is-mac) .dock-card {
   background: none;
   box-shadow: none;
 }
+/* The chat box's placeholder, drawn over the empty box: one line that ends in an ellipsis. */
 .terminal-send-chat textarea::placeholder {
+  /* One line here too, or the box would grow to fit it. */
   white-space: nowrap;
   overflow: hidden;
+  color: transparent;
+}
+.terminal-send-placeholder {
+  display: none;
+  grid-area: 1 / 1;
+  align-self: center;
+  min-width: 0;
+  padding: 0 14px;
+  overflow: hidden;
+  font-size: calc(12.5px * var(--read-scale));
+  line-height: 1.5;
+  white-space: nowrap;
   text-overflow: ellipsis;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.terminal-send-chat textarea:placeholder-shown + .terminal-send-placeholder {
+  display: block;
 }
 .terminal-send-chat textarea {
+  grid-area: 1 / 1;
   min-height: 38px;
   max-height: 140px;
   padding: 9px 14px;
@@ -1745,6 +1807,22 @@ body.card-mode:not(.is-mac) .dock-card {
 
 /* A narrow card keeps the progress switch, drops its word (its name stays for assistive tech). */
 @media (max-width: 440px) {
+  .card-progress-switch span {
+    display: none;
+  }
+}
+/* In the big office too, once the tabs need the word's room (a fourth tab, a very narrow card). */
+@container card-tabs (max-width: 416px) {
+  .inspector-tabs:has(> :nth-child(4)) ~ .card-progress-switch span {
+    display: none;
+  }
+}
+@container card-tabs (max-width: 330px) {
+  .inspector-card .inspector-tabs:has(> :nth-child(4)) button {
+    padding: 0 8px;
+  }
+}
+@container card-tabs (max-width: 300px) {
   .card-progress-switch span {
     display: none;
   }

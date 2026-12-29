@@ -1001,10 +1001,12 @@ export function Office({
           {phase === 'night' || phase === 'dusk' ? <Moon size={12} /> : <Sun size={12} />}
           {t.office.phase[phase]}
           <i />
-          {t.office.hud.counts(layout.projects.length, primary.length)}
-          {sessions.length - primary.length > 0
-            ? ` · ${t.office.hud.helpers(sessions.length - primary.length)}`
-            : ''}
+          <span className="hud-counts">
+            {t.office.hud.counts(layout.projects.length, primary.length)}
+            {sessions.length - primary.length > 0
+              ? ` · ${t.office.hud.helpers(sessions.length - primary.length)}`
+              : ''}
+          </span>
           {working > 0 && (
             <>
               <i />

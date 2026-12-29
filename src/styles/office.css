@@ -61,6 +61,9 @@
 .zone-tabs button.active + button::before {
   opacity: 0;
 }
+.zone-tab-name {
+  font-weight: inherit;
+}
 .zone-tabs button svg {
   color: var(--text-2);
 }
@@ -623,6 +626,10 @@
 }
 .project-floor-mark:has(.zone-mark-focus:hover) {
   background: rgba(52, 38, 30, 0.96);
+}
+/* Pointed at or focused, the sign and its buttons come over a bubble that reaches them. */
+.project-floor-mark:is(:hover, :focus-within) {
+  z-index: 12;
 }
 /* With the project panel (#540) the sign opens it; zooming is one of its items. */
 .zone-mark-focus[aria-haspopup] {
@@ -1855,9 +1862,46 @@
   align-items: center;
   gap: 6px;
 }
+/* Beside the zoom controls; sized by the stage, so it says less on a narrow one. */
 .hud-bottom-left {
   left: 12px;
-  max-width: calc(100% - 200px);
+  right: 188px;
+  container: hud / inline-size;
+  pointer-events: none;
+}
+.hud-bottom-left > * {
+  flex: none;
+  pointer-events: auto;
+}
+.hud-bottom-left > .hud-pill:not(.hud-call) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.hud-pill > :is(svg, i, em) {
+  flex: none;
+}
+.hud-counts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container hud (max-width: 300px) {
+  .hud-counts,
+  .hud-counts + i {
+    display: none;
+  }
+}
+/* With the hidden and past colleagues' lists there too, those keep their place. */
+@container hud (max-width: 480px) {
+  .hud-pill:not(.hud-call):has(~ .background-records) {
+    display: none;
+  }
+  .background-records > summary {
+    font-size: 0;
+  }
+  .background-records > summary b {
+    font-size: 12px;
+  }
 }
 .hud-bottom-right {
   right: 12px;

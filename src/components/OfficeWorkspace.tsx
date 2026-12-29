@@ -298,6 +298,8 @@ export function OfficeWorkspace({
           <button
             key={z.id}
             role="tab"
+            // A narrow toolbar shows only the icon.
+            title={t.office.zones[z.id]}
             aria-selected={zone === z.id}
             className={zone === z.id ? 'active' : ''}
             onClick={() => {
@@ -306,7 +308,7 @@ export function OfficeWorkspace({
             }}
           >
             <z.icon size={15} strokeWidth={1.9} />
-            {t.office.zones[z.id]}
+            <b className="zone-tab-name">{t.office.zones[z.id]}</b>
             <span>{zoneSize(z.id)}</span>
           </button>
         ))}
