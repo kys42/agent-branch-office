@@ -803,8 +803,10 @@ test('typing stays smooth in a long conversation', async ({ page }) => {
   const words = '바나나 우유와 함께';
   await box(page).pressSequentially(words, { delay: 60 });
   await expect(count(page)).toHaveText('4800/4800', { timeout: 30_000 });
-  const keys = await page.evaluate(() => (window as any).keys as number[]);
-  expect(keys).toHaveLength(words.length);
+  // The count is there from the words before the last key on; its own frame comes a moment later.
+  const timed = () => page.evaluate(() => (window as any).keys as number[]);
+  await expect.poll(async () => (await timed()).length).toBe(words.length);
+  const keys = await timed();
   const middle = keys.toSorted((a, b) => a - b)[Math.floor(keys.length / 2)];
   test.info().annotations.push({
     type: 'typing',
