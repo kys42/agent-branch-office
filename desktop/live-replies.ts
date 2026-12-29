@@ -37,6 +37,8 @@ import type { LiveReplyAdapter } from './live-reply/types.js';
 export const DONE_MS = 10_000;
 /** Two messages closer than this could be taken for each other (`reconcileLive`). */
 const CLOSE_MS = 5_000;
+/** Finished ones kept for that at most, of one conversation. */
+const CLOSE_MAX = 20;
 /** With no part for this long, an unfinished one is taken as stopped. */
 export const SILENT_MS = 45_000;
 /** A file that cannot be read as a part is given up after this long (it is written at once). */
@@ -121,6 +123,8 @@ export class LiveReplies {
   private readonly starting = new Map<string, { session: LiveTerminal; at: number }>();
   /** What each terminal session told last (or was started with): its conversation and record. */
   private readonly told = new Map<string, Pick<Source, 'nativeId' | 'record'>>();
+  /** The conversation each terminal session's signals named last. */
+  private readonly signalled = new Map<string, string>();
   /** Messages let go of, by `<conversation>:<id>`. */
   private readonly gone = new Set<string>();
   /** Files read already (kept on disk until their message ends). */
@@ -224,6 +228,15 @@ export class LiveReplies {
    */
   alive(sessions: readonly LiveTerminal[] | null) {
     if (sessions) this.terminals = sessions;
+    // Its signals name another conversation than before (`/clear`): that one is asked about now.
+    for (const { id, nativeId } of sessions ?? []) {
+      if (!nativeId || this.signalled.get(id) === nativeId) continue;
+      this.signalled.set(id, nativeId);
+      if (this.told.get(id)?.nativeId !== nativeId) this.told.set(id, { nativeId });
+    }
+    if (sessions)
+      for (const id of this.signalled.keys())
+        if (!sessions.some((s) => s.id === id)) this.signalled.delete(id);
     if (!this.listening) return;
     this.gate();
     this.scan();
@@ -407,8 +420,9 @@ export class LiveReplies {
     let next = Infinity;
     for (const [key, list] of this.talks) {
       const kept: Message[] = [];
-      /** When the next one that still shows began. */
-      let live = Infinity;
+      /** When the next one began, in a run of close ones up to one that still shows. */
+      let run = Infinity;
+      let past = 0;
       let newer = false;
       // From the newest: how long one is kept may depend on those after it.
       for (const m of [...list].reverse()) {
@@ -428,14 +442,15 @@ export class LiveReplies {
           m.dropped = stopped || due;
           changed.add(key);
         }
-        // Kept, not drawn, only while one that still shows began right after it: its message of
-        // the record stays its own, never taken for that one's.
-        if (due && live - m.updatedAt >= CLOSE_MS) {
+        // Kept, not drawn, only in such a run: its message of the record stays its own. Without it
+        // the next one would take that, the one after the next one's, and so on.
+        const close = run - m.updatedAt < CLOSE_MS;
+        if (due && (!close || ++past > CLOSE_MAX)) {
           this.forget(key, m);
           continue;
         }
         if (!due) next = Math.min(next, limit - quiet + 1);
-        if (!m.dropped) live = m.startedAt;
+        if (!m.dropped || close) run = m.startedAt;
         kept.unshift(m);
       }
       if (kept.length === list.length) continue;

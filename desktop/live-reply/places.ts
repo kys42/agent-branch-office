@@ -11,7 +11,7 @@ export interface Place {
 export const PENDING_MS = 5_000;
 /** An answer is asked for again after this long, and forgotten when unused for `UNUSED_MS`. */
 const FRESH_MS = 1_400;
-const UNUSED_MS = 120_000;
+const UNUSED_MS = 10_000;
 const ASK_MAX = 200;
 
 interface Entry {
@@ -42,7 +42,8 @@ export class LivePlaces {
     const key = JSON.stringify([provider, cwd, nativeId]);
     const now = this.now();
     let entry = this.entries.get(key);
-    if (!entry) {
+    // Not looked at for a while: what was true then is asked again before it counts.
+    if (!entry || now - entry.usedAt > UNUSED_MS) {
       const place = { provider, cwd, ...(nativeId && { nativeId }) };
       entry = { place, projects: null, since: now, askedAt: -Infinity, usedAt: now };
       this.entries.set(key, entry);
@@ -55,7 +56,8 @@ export class LivePlaces {
   private async look() {
     if (this.asking) return;
     this.asking = true;
-    let told = false;
+    // Each at most once a round: slow answers never keep it going.
+    const done = new Set<Entry>();
     try {
       // Every place asked about in this turn goes in one question.
       await Promise.resolve();
@@ -64,22 +66,27 @@ export class LivePlaces {
         for (const [key, e] of this.entries)
           if (now - e.usedAt > UNUSED_MS) this.entries.delete(key);
         const due = [...this.entries.values()]
-          .filter((e) => now - e.askedAt > FRESH_MS)
+          .filter((e) => !done.has(e) && now - e.askedAt > FRESH_MS)
           .slice(0, ASK_MAX);
         if (!due.length) break;
-        for (const e of due) e.askedAt = now;
+        for (const e of due) {
+          done.add(e);
+          e.askedAt = now;
+        }
         const answers = await this.ask(due.map((e) => e.place));
+        let told = false;
         due.forEach((e, i) => {
+          e.askedAt = this.now();
           if (JSON.stringify(e.projects) === JSON.stringify(answers[i])) return;
           e.projects = answers[i];
           told = true;
         });
+        if (told) this.changed();
       }
     } catch {
       // The collector is away: what is known stays, the rest is asked again.
     } finally {
       this.asking = false;
     }
-    if (told) this.changed();
   }
 }

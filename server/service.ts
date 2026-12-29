@@ -1712,8 +1712,8 @@ export class OfficeService extends EventEmitter {
     return !same;
   }
   /**
-   * The projects each of these works in, as the collector names them: a folder resolved as a
-   * session's is, by where its conversation works when that is known. For what is told before the
+   * The projects each of these works in, as the collector names them: its folder's, resolved as a
+   * session's is, and where its conversation works when that is known. For what is told before the
    * record has it (desktop only: it also answers for what is left out of the office).
    */
   async projectsAt(
@@ -1722,15 +1722,19 @@ export class OfficeService extends EventEmitter {
     const known = places.map((p) =>
       p.nativeId ? this.store.placeOf(`${p.provider}:${p.nativeId}`) : null,
     );
-    const resolved = await enrichWorkspaces(
-      places.map(({ provider, cwd }, i) => ({
-        provider,
-        cwd,
-        project: redact(path.basename(cwd), 120),
-        workingLocation: known[i]?.workingLocation,
-      })),
-    );
-    return resolved.map((s, i) => [...new Set([s.project, known[i]?.project ?? s.project])]);
+    const at = places.map(({ provider, cwd }) => ({
+      provider,
+      cwd,
+      project: redact(path.basename(cwd), 120),
+    }));
+    // The folder itself too: where the conversation worked last may be another project.
+    const [here, there] = await Promise.all([
+      enrichWorkspaces(at),
+      enrichWorkspaces(at.map((p, i) => ({ ...p, workingLocation: known[i]?.workingLocation }))),
+    ]);
+    return here.map(({ project }, i) => [
+      ...new Set([project, there[i].project, known[i]?.project ?? project]),
+    ]);
   }
   async call(method: string, args: unknown[] = []): Promise<unknown> {
     switch (method) {

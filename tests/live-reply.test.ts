@@ -451,6 +451,21 @@ test('Left out by the project the collector names: a subfolder, a worktree, work
   await until(() => readdirSync(dir).length > 0);
   assert.deepEqual(readdirSync(dir), ['ao-open.on']);
   assert.ok(asked > 0);
+  // Its last work was in the open project; it speaks from the other one now.
+  service.store.upsert(
+    [
+      {
+        ...moved,
+        id: 'claude:back',
+        nativeId: 'back',
+        project: 'open-project',
+        workingLocation: { path: open, at: Date.now(), source: 'file-edit' },
+      },
+    ],
+    'claude',
+  );
+  const back = { provider: 'claude' as const, cwd: secret, nativeId: 'back' };
+  assert.deepEqual(await service.projectsAt([back]), [['private-project', 'open-project']]);
   // The one that may write goes on from a subfolder of the other: read by nobody, gone.
   writeFileSync(
     path.join(dir, 'ao-open.1'),
@@ -517,6 +532,58 @@ test('Places: asked once together, kept while the collector is away, given up wh
   assert.deepEqual(at('/c'), ['c']);
 });
 
+test('Places: slow answers are told as they come; one not used for a while is asked again first', async () => {
+  let now = 0;
+  let changes = 0;
+  let asked = 0;
+  let answer = 'open';
+  const places = new LivePlaces(
+    async (list) => {
+      asked++;
+      now += 2000; // Slower than an answer stays fresh.
+      return list.map(() => [answer]);
+    },
+    () => changes++,
+    () => now,
+  );
+  const at = (i: number) => places.of({ provider: 'claude', cwd: `/${i}` });
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 250; i++) at(i);
+  await settle();
+  assert.deepEqual([asked, changes, at(0), at(249)], [2, 2, ['open'], ['open']]);
+  await settle();
+  answer = 'private';
+  now += 60_000;
+  assert.equal(at(0), null);
+  await settle();
+  assert.deepEqual(at(0), ['private']);
+});
+
+test('Another conversation in the same terminal is asked about for itself', (t) => {
+  const o = office(t);
+  const run = (nativeId?: string) => o.live.alive([{ id: 'ao-1', cwd: '/x', nativeId }]);
+  run(SID);
+  o.part({ delta: 'a\n' });
+  o.out.add(SID);
+  run(SID);
+  assert.deepEqual(readdirSync(o.dir), []);
+  run('other');
+  assert.deepEqual(readdirSync(o.dir), ['ao-1.on']);
+});
+
+test('Alike messages close together: each keeps its own of the record', (t) => {
+  const o = office(t);
+  const events: OfficeEvent[] = [];
+  for (let i = 0; i < 4; i++) {
+    o.part({ message_id: `m${i}`, delta: '네', final: i < 3 });
+    if (i < 3) events.push(said(`e${i}`, '네', o.clock.now - T + 50));
+    o.clock.now += 1800;
+  }
+  o.clock.now += 6800;
+  o.live.scan();
+  assert.deepEqual(drawn(o.live.of('claude', SID), events), ['네']);
+});
+
 test('A signal file tells which conversation its terminal runs', () => {
   const line = (id: string) => `v2 {"hook_event_name":"PreToolUse","session_id":"${id}"}\n`;
   assert.equal(lastSignalled(line('a') + line('b') + '{"session_id":"c"}\n'), 'b');
@@ -551,7 +618,7 @@ test('Many messages in a row: only those that may still be mixed up are kept', (
     o.live.scan();
     most = Math.max(most, o.texts().length);
   }
-  assert.ok(most <= 5, String(most));
+  assert.ok(most <= 25, String(most));
   o.clock.now += DONE_MS;
   o.live.scan();
   assert.deepEqual(o.texts(), []);
