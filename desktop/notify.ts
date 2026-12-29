@@ -160,9 +160,12 @@ export class Notifier {
     if (now) this.show(now, { canReply: takes && mayReply(now, latest) });
   }
 
-  /** The app's own word on something the person just did: shown whatever news is turned on. */
-  say(item: NotifyItem) {
-    this.show(item);
+  /**
+   * The app's own word on something the person just did: shown whatever news is turned on.
+   * `seen`: told once whether it really showed (`confirmShown`).
+   */
+  say(item: NotifyItem, seen: (shown: boolean) => void) {
+    this.show(item, { seen });
   }
 
   /**

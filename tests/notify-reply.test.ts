@@ -201,8 +201,11 @@ class FakeNotification {
   emit(event: string, ...args: unknown[]) {
     for (const handler of this.handlers.get(event) ?? []) handler(...args);
   }
+  /** Set: what the system answers in place of having shown it. */
+  static refuses = false;
   show() {
-    this.shown = true;
+    this.shown = !FakeNotification.refuses;
+    this.emit(this.shown ? 'show' : 'failed');
   }
   close() {
     this.closed = true;
@@ -290,7 +293,7 @@ test('No field where it cannot be delivered, on another system, or for anything 
     ]),
   );
   others.n.app({ key: 'k', title: 't', body: 'b' });
-  others.n.say(item({ kind: 'error' }));
+  others.n.say(item({ kind: 'error' }), () => {});
   assert.equal(others.n.recorded.length, 4, 'shown at once, not after a look');
   assert.ok(others.n.recorded.every((r) => !r.hasReply && !r.reply));
   assert.equal(looks, 0);
@@ -348,11 +351,27 @@ test('What changed during the look counts: read, a dialog, hidden screen content
   assert.deepEqual(await during((n) => n.dispose()), []);
 });
 
+test('The app’s own word tells whether it really showed', () => {
+  const told: boolean[] = [];
+  const say = (n: Notifier) => n.say(item({ kind: 'error' }), (shown) => told.push(shown));
+  const { n } = notifier({ record: false });
+  say(n);
+  FakeNotification.refuses = true;
+  try {
+    say(n);
+  } finally {
+    FakeNotification.refuses = false;
+  }
+  // Recorded runs show none: taken as shown.
+  say(notifier({ record: true }).n);
+  assert.deepEqual(told, [true, false, true]);
+});
+
 test('Quitting takes down the notifications with a field, which nothing would hear any more', async () => {
   const { n, made } = notifier({ record: false, replies: {} });
   n.observe(office({}, {}, [news('f')]));
   await tick();
-  n.say(item({ kind: 'error' }));
+  n.say(item({ kind: 'error' }), () => {});
   n.dispose();
   assert.deepEqual(
     made.map((x) => x.closed),
@@ -362,15 +381,15 @@ test('Quitting takes down the notifications with a field, which nothing would he
 
 test('One let go to stay within the last few is taken down when it has a field', async () => {
   const { n, made } = notifier({ record: false, replies: {} });
-  n.say(item({ kind: 'error' }));
+  n.say(item({ kind: 'error' }), () => {});
   n.observe(office({}, {}, [news('f')]));
   await tick();
   const field = made[1];
   assert.equal(field.options.hasReply, true);
-  for (let i = 0; i < LIVE_MAX - 1; i++) n.say(item({ kind: 'error' }));
+  for (let i = 0; i < LIVE_MAX - 1; i++) n.say(item({ kind: 'error' }), () => {});
   // The oldest of all, without one, is let go quietly as before.
   assert.deepEqual([made[0].closed, field.closed], [false, false]);
-  n.say(item({ kind: 'error' }));
+  n.say(item({ kind: 'error' }), () => {});
   assert.equal(field.closed, true, 'no field is left that nothing hears');
   assert.equal(made.filter((x) => x.closed).length, 1);
 });
@@ -409,12 +428,15 @@ function replies(options: {
   ) => Promise<SendResult>;
   /** What an earlier run left. */
   file?: ReturnType<typeof memoryFile>;
+  /** Whether its notification shows (it does); `null`: not known yet (`seen`). */
+  shown?: boolean | null;
 }) {
   const file = options.file ?? memoryFile();
   const shelf = new ReplyShelf(file);
   const sends: string[] = [];
   const read: string[] = [];
   const said: NotifyItem[] = [];
+  const seen: ((shown: boolean) => void)[] = [];
   let kept = 0;
   /** What was already written down when the send began. */
   let onDisk = '';
@@ -434,9 +456,13 @@ function replies(options: {
     read: async (id) => read.push(id),
     shelf,
     kept: () => kept++,
-    say: (it) => said.push(it),
+    say: (it, told) => {
+      said.push(it);
+      if (options.shown === null) seen.push(told);
+      else told(options.shown ?? true);
+    },
   });
-  return { flow, shelf, file, sends, read, said, kept: () => kept, onDisk: () => onDisk };
+  return { flow, shelf, file, sends, read, said, seen, kept: () => kept, onDisk: () => onDisk };
 }
 /** Any window, no card open. */
 const ANY = [1, []] as const;
@@ -694,6 +720,92 @@ test('A run that ends while a reply is on its way: the next one says it may have
   const after = replies({ file: memoryFile(next.file.text) });
   after.flow.officeChanged();
   assert.deepEqual(after.said, []);
+});
+
+test('Its mark stays until the notification really showed: a run that ends first leaves it to the next', async () => {
+  const maybe = async () => Promise.reject(new UnconfirmedSendError('모름'));
+  const refused = async () => Promise.reject(new TerminalInputError('거절'));
+  const t = m().desktop.notify;
+  for (const [send, tell, words] of [
+    [maybe, 'maybe', t.replyMaybeSent],
+    [refused, 'not', t.replyNotSent],
+  ] as const) {
+    const r = replies({ send, shown: null });
+    await r.flow.answer(ID, '이어서');
+    assert.equal(r.said.length, 1);
+    // Put up, not shown yet: in no chat box, where it would look like any draft; said once.
+    r.flow.officeChanged();
+    assert.deepEqual([r.said.length, r.flow.handOut(...ANY), r.kept()], [1, [], 0], tell);
+    assert.equal(JSON.parse(r.file.text!)[0].tell, tell);
+    // The app went before it showed: the next run says it.
+    const next = replies({ file: memoryFile(r.file.text) });
+    next.flow.officeChanged();
+    assert.equal(next.said.length, 1, tell);
+    assert.ok(next.said[0].body.startsWith(words), tell);
+    // Shown: told for good, and off to the chat box as a plain draft.
+    r.seen[0](true);
+    assert.equal(r.kept(), 1);
+    assert.equal(JSON.parse(r.file.text!)[0].tell, undefined);
+    const [given] = r.flow.handOut(...ANY);
+    assert.deepEqual([given.text, 'tell' in given], ['이어서', false]);
+  }
+});
+
+test('No notification can show: the words go to the chat box all the same, and the card says it', async () => {
+  const r = replies({
+    send: async () => Promise.reject(new UnconfirmedSendError('모름')),
+    shown: false,
+  });
+  await r.flow.answer(ID, '이어서');
+  assert.equal(r.kept(), 1, 'not locked away');
+  // Not said again and again while no window took it.
+  r.flow.officeChanged();
+  assert.equal(r.said.length, 1);
+  // Not in a chat box yet when the app goes: still untold for the next run.
+  assert.equal(JSON.parse(r.file.text!)[0].tell, 'maybe');
+  const [given] = r.flow.handOut(...ANY);
+  assert.deepEqual([given.id, given.text, given.tell], [ID, '이어서', 'maybe']);
+  r.shelf.drop(given.key);
+  assert.equal(r.file.text, '[]');
+});
+
+test('A notification that cannot even be put up locks nothing away', async () => {
+  const shelf = new ReplyShelf(memoryFile());
+  let kept = 0;
+  const flow = new NotifyReplies({
+    snapshot: () => office(),
+    locked: () => true,
+    sendEnabled: async () => true,
+    target: async () => null,
+    send: async () => ({ status: 'sent', message: '' }),
+    read: async () => undefined,
+    shelf,
+    kept: () => kept++,
+    say: () => {
+      throw new Error('no notifications');
+    },
+  });
+  await flow.answer(ID, '이어서');
+  assert.equal(kept, 1);
+  assert.equal(flow.handOut(...ANY)[0].tell, 'not');
+});
+
+test('Nothing waiting: a window that asks costs no look at the office; else one model for all', async () => {
+  let looks = 0;
+  let models = 0;
+  const all = office();
+  // Read once by each model built (and by nothing else in a hand-out).
+  const notices = all.notices;
+  Object.defineProperty(all, 'notices', { get: () => (models++, notices) });
+  const r = replies({ snapshot: () => (looks++, all), locked: () => true });
+  const open = all.sessions.slice(0, 5).map((s) => ({ window: 1, card: s.id, focused: false }));
+  assert.deepEqual(r.flow.handOut(1, open), []);
+  assert.equal(looks, 0);
+  await r.flow.answer(ID, '하나');
+  await r.flow.answer(ID, '둘');
+  models = 0;
+  assert.equal(r.flow.handOut(1, open).length, 2);
+  assert.equal(models, 1);
 });
 
 test('Quitting waits for a reply on its way, but not for long', async () => {

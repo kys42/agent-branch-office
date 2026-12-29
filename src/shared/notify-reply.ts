@@ -44,17 +44,24 @@ export function replyStop(
  * Whose card a click on this conversation's notification opens: its chat box keeps the words.
  * Null while the office does not have the colleague: no card, so no box to put them in.
  */
-export function replyCard(
+export const replyCard = (snapshot: Snapshot | null, sessionId: string, now?: number) =>
+  replyCards(snapshot, now)(sessionId);
+
+/** `replyCard` for several conversations of one office: its model is built once, if at all. */
+export function replyCards(
   snapshot: Snapshot | null,
-  sessionId: string,
   now = Date.now(),
-): string | null {
-  // Looked for first: asked on every change of the office while a reply waits.
-  const here = snapshot?.sessions.some(
-    (s) => s.id === sessionId || s.resident?.sessionIds?.includes(sessionId),
-  );
-  if (!here) return null;
-  return buildOfficeModel(snapshot, now).view(sessionId)?.session.id ?? sessionId;
+): (sessionId: string) => string | null {
+  let model: ReturnType<typeof buildOfficeModel> | undefined;
+  return (sessionId) => {
+    // Looked for first: asked on every change of the office while a reply waits.
+    const here = snapshot?.sessions.some(
+      (s) => s.id === sessionId || s.resident?.sessionIds?.includes(sessionId),
+    );
+    if (!here) return null;
+    model ??= buildOfficeModel(snapshot, now);
+    return model.view(sessionId)?.session.id ?? sessionId;
+  };
 }
 
 /** A colleague's card on screen in a window: its chat box may be being typed in. */

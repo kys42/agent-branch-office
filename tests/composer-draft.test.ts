@@ -121,6 +121,42 @@ for (const [name, putAfter] of putters) {
   });
 }
 
+test('A reply that could not be saved leaves no trace: what the person writes next is theirs', () => {
+  const store = localStorage as unknown as { setItem(key: string, value: string): void };
+  const set = store.setItem;
+  for (const refused of ['reply-draft:', 'reply-draft-applied:', 'reply-draft-note:']) {
+    items.clear();
+    setComposerDraft(BOX, 'X');
+    const before = [...items];
+    store.setItem = (key, value) => {
+      if (key.startsWith(`office:${refused}`)) throw new Error('full');
+      set(key, value);
+    };
+    assert.equal(keepInComposerDraft(BOX, 'k', '답장', 'maybe'), false, refused);
+    assert.deepEqual([...items], before, refused);
+    store.setItem = set;
+    // X is on its way; the person writes on, as the app would have put it.
+    setComposerDraft(BOX, 'X\n\n손으로 이어 쓴 글');
+    clearSentDraft(BOX, 'X');
+    assert.equal(composerDraft(BOX), 'X\n\n손으로 이어 쓴 글', refused);
+  }
+});
+
+test('What the card says of a kept reply stays as long as the box holds anything', () => {
+  const note = () => items.get('office:reply-draft-note:v1:live:demo:0');
+  keepInComposerDraft(BOX, 'told', '알린 답장');
+  assert.equal(note(), undefined);
+  keepInComposerDraft(BOX, 'a', '하나', 'maybe');
+  assert.equal(note(), 'maybe');
+  // That one of them may have gone matters more than that another did not.
+  keepInComposerDraft(BOX, 'b', '둘', 'not');
+  assert.equal(note(), 'maybe');
+  setComposerDraft(BOX, '고친 글');
+  assert.equal(note(), 'maybe');
+  clearSentDraft(BOX, '고친 글');
+  assert.equal(note(), undefined);
+});
+
 test('A message sent whole empties the box; one typed on by hand stays as it is', () => {
   setComposerDraft(BOX, 'X');
   clearSentDraft(BOX, 'X');

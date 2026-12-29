@@ -43,6 +43,13 @@ const joinedKey = (key: string) =>
  */
 const cutKey = (key: string) => key.replace(/^office:reply-draft:/, 'office:reply-draft-cut:');
 
+/**
+ * What the card says of a kept reply in its box that no notification could tell of (#575):
+ * `maybe` it went, or it did `not`. As long as the box holds anything.
+ */
+const noteKey = (key: string) => key.replace(/^office:reply-draft:/, 'office:reply-draft-note:');
+export type KeptNote = 'maybe' | 'not';
+
 function list(key: string): string[] {
   try {
     const rows: unknown = JSON.parse(read(key) || '[]');
@@ -55,7 +62,10 @@ function putList(key: string, rows: string[]) {
   if (rows.length || read(key)) put(key, rows.length ? JSON.stringify(rows) : '');
 }
 
-/** Something is about to be put after `before`, by the app and not typed. */
+/**
+ * Something was put after `before`, by the app and not typed. Noted only once the box really
+ * holds that: else what the person writes there would be taken for it.
+ */
 function join(key: string, before: string) {
   if (before.trim()) putList(joinedKey(key), [...list(joinedKey(key)), before]);
 }
@@ -66,7 +76,10 @@ function write(key: string, value: string) {
   const held = list(joinedKey(key));
   const still = held.filter((before) => value.startsWith(draftHead(before)));
   if (still.length < held.length) putList(joinedKey(key), still);
-  if (!value) putList(cutKey(key), []);
+  if (!value) {
+    putList(cutKey(key), []);
+    if (read(noteKey(key))) put(noteKey(key), '');
+  }
   for (const listener of listeners) listener();
 }
 
@@ -121,8 +134,8 @@ export function addToComposerDraft(draftKey: string, text: string) {
   const before = read(key);
   const next = addToDraft(before, text);
   if (next === null) return false;
-  join(key, before);
   write(key, next);
+  join(key, before);
   return true;
 }
 
@@ -134,15 +147,39 @@ function applied(): string[] {
   return Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
 }
 
+/** Saves all of it, or (throwing) leaves everything as it was. */
+function saveAll(rows: [key: string, value: string][]) {
+  const before = rows.map(([key]) => localStorage.getItem(key));
+  let saved = 0;
+  try {
+    for (const [key, value] of rows) {
+      localStorage.setItem(key, value);
+      saved++;
+    }
+  } catch (error) {
+    rows.slice(0, saved).forEach(([key], i) => {
+      const old = before[i];
+      if (old === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, old);
+    });
+    throw error;
+  }
+}
+
 /**
  * Puts words the person already sent off (a notification's reply that did not go out, #575)
  * after what the colleague's chat box holds, whatever the length: nothing typed is cut or
  * turned away, and a send of too much says so. True once they are in: `replyKey` is remembered,
  * so the same reply handed out again (the app never heard it was kept) adds nothing, even after
  * the person sent or erased it. False, and nothing changes, when it could not be saved: the app
- * then keeps them.
+ * then keeps them. `tell`: the card says how it went, saved with the words or not at all.
  */
-export function keepInComposerDraft(draftKey: string, replyKey: string, text: string) {
+export function keepInComposerDraft(
+  draftKey: string,
+  replyKey: string,
+  text: string,
+  tell?: KeptNote,
+) {
   const key = storageKey(draftKey);
   try {
     let done: string[] = [];
@@ -153,22 +190,21 @@ export function keepInComposerDraft(draftKey: string, replyKey: string, text: st
       if (!(error instanceof SyntaxError)) throw error;
     }
     if (done.includes(replyKey)) return true;
-    const stored = localStorage.getItem(key);
     const before = read(key);
+    const note = noteKey(key);
+    saveAll([
+      [key, addToDraft(before, text, Infinity)!],
+      // Without it, the next time would add the reply again.
+      [APPLIED_KEY, JSON.stringify([...done, replyKey].slice(-APPLIED_MAX))],
+      // Two in one box: that one of them may have gone matters more.
+      ...(tell ? [[note, read(note) === 'maybe' ? 'maybe' : tell] as [string, string]] : []),
+    ]);
+    unsaved.delete(key);
+    if (tell) unsaved.delete(note);
     join(key, before);
-    localStorage.setItem(key, addToDraft(before, text, Infinity)!);
-    try {
-      localStorage.setItem(APPLIED_KEY, JSON.stringify([...done, replyKey].slice(-APPLIED_MAX)));
-    } catch (error) {
-      // Both or neither: without the note, the next time would add it again.
-      if (stored === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, stored);
-      throw error;
-    }
   } catch {
     return false;
   }
-  unsaved.delete(key);
   for (const listener of listeners) listener();
   return true;
 }
@@ -183,8 +219,8 @@ export function useComposerDraft(draftKey?: string) {
       if (!key) return () => {};
       listeners.add(listener);
       const changed = (event: StorageEvent) => {
-        if (event.key !== key && event.key !== null) return;
-        unsaved.delete(key);
+        if (event.key !== null && event.key !== key && event.key !== noteKey(key)) return;
+        unsaved.delete(event.key ?? key);
         listener();
       };
       window.addEventListener('storage', changed);
@@ -197,6 +233,8 @@ export function useComposerDraft(draftKey?: string) {
   );
   const snapshot = useCallback(() => (key ? read(key) : ''), [key]);
   const saved = useSyncExternalStore(subscribe, snapshot, () => '');
+  const noted = useCallback(() => (key ? read(noteKey(key)) : ''), [key]);
+  const note = useSyncExternalStore(subscribe, noted, () => '');
   // An edit renders this box at once, store listener or not: React puts a controlled box back to
   // the value it rendered right after the input event, so a keystroke the store's subscription
   // did not pass on in time (a card still mounting under load) was wiped from the box, and the
@@ -213,6 +251,8 @@ export function useComposerDraft(draftKey?: string) {
   };
   return {
     text: key ? saved : localText,
+    /** What the card says of a reply kept here (`keepInComposerDraft`), or null. */
+    keptNote: note === 'maybe' || note === 'not' ? (note as KeptNote) : null,
     setText,
     // Sending may finish after closing the popup or editing from another window.
     // Clear only the text that actually went out, using the captured destination key.

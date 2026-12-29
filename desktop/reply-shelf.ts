@@ -34,6 +34,8 @@ export const SHELF_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 export class ReplyShelf {
   private replies: ShelvedReply[];
   private handedAt = new Map<string, number>();
+  /** Those no notification can tell of: for the chat box all the same, their mark with them. */
+  private released = new Set<string>();
 
   constructor(
     private readonly file: SleepFile,
@@ -54,7 +56,7 @@ export class ReplyShelf {
     return key;
   }
 
-  /** How it went is known, and left to the next run to tell. */
+  /** How it went is known, and still to be told: by this run, or else by the next. */
   leave(key: string, tell: 'maybe' | 'not') {
     this.change(key, tell);
   }
@@ -62,6 +64,11 @@ export class ReplyShelf {
   /** Told that it did not go out, or may not have: for its card's chat box. */
   keep(key: string) {
     this.change(key, undefined);
+  }
+
+  /** Not told, and no notification can: its card says it, beside the words. */
+  release(key: string) {
+    this.released.add(key);
   }
 
   /** Sent, or saved in the chat box. */
@@ -76,13 +83,16 @@ export class ReplyShelf {
 
   /** Those not told about: on their way in this run, or left by one that ended. */
   untold(): ShelvedReply[] {
-    return this.replies.filter((r) => r.tell);
+    return this.replies.filter((r) => r.tell && !this.released.has(r.key));
   }
 
   /** The ones waiting for a chat box that `may` go in it now, and that no window has. */
   due(may: (reply: ShelvedReply) => boolean, now = Date.now()): ShelvedReply[] {
     return this.replies.filter(
-      (r) => !r.tell && now - (this.handedAt.get(r.key) ?? -Infinity) >= SHELF_LEASE_MS && may(r),
+      (r) =>
+        (!r.tell || this.released.has(r.key)) &&
+        now - (this.handedAt.get(r.key) ?? -Infinity) >= SHELF_LEASE_MS &&
+        may(r),
     );
   }
 
@@ -96,7 +106,11 @@ export class ReplyShelf {
   private only(stays: (reply: ShelvedReply) => boolean) {
     const left = this.replies.filter(stays);
     if (left.length === this.replies.length) return;
-    for (const r of this.replies) if (!left.includes(r)) this.handedAt.delete(r.key);
+    for (const r of this.replies)
+      if (!left.includes(r)) {
+        this.handedAt.delete(r.key);
+        this.released.delete(r.key);
+      }
     this.replies = left;
     this.save();
   }

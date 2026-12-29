@@ -8,6 +8,7 @@ import {
 } from '../src/shared/notify-plan.js';
 import {
   replyCard,
+  replyCards,
   replyStop,
   takesKept,
   type OpenCard,
@@ -60,8 +61,11 @@ export interface NotifyReplyDeps {
   shelf: ReplyShelf;
   /** A reply waits on the shelf for its card's chat box. */
   kept(): void;
-  /** Shows a notification of its own, whatever kinds of news are on: the person just replied. */
-  say(item: NotifyItem): void;
+  /**
+   * Shows a notification of its own, whatever kinds of news are on: the person just replied.
+   * `seen` is told once whether it really showed.
+   */
+  say(item: NotifyItem, seen: (shown: boolean) => void): void;
 }
 
 /** What a reply is stopped for before anything is typed, in words. */
@@ -75,6 +79,8 @@ export const NOTIFY_REPLY_QUIT_MS = 5000;
 export class NotifyReplies {
   /** On their way in this run, by their shelf keys. */
   private running = new Map<string, Promise<void>>();
+  /** Their notification was put up, and has not shown yet. */
+  private telling = new Set<string>();
   /** The app is quitting: nothing more is typed, and outcomes are left to the next run to tell. */
   private closing = false;
   /** Gives up what waits before typing (an asleep session being woken, or queued to be). */
@@ -168,24 +174,32 @@ export class NotifyReplies {
    * The replies `window` may put in their cards' chat boxes now, handed to it. None while screen
    * content is hidden (a chat box shows what it holds), nor one whose colleague is not in the
    * office: both wait on the shelf. `open`: the cards on screen, whose own window takes theirs.
+   * `tell`: no notification could say how it went, so the card does.
    */
   handOut(
     window: number,
     open: readonly OpenCard[],
     now = Date.now(),
-  ): { key: string; id: string; text: string }[] {
+  ): { key: string; id: string; text: string; tell?: 'maybe' | 'not' }[] {
+    if (!this.deps.shelf.due(() => true, now).length) return [];
     const latest = this.deps.snapshot();
-    const cards = open.map((o) => ({ ...o, card: replyCard(latest, o.card) ?? o.card }));
-    const placeable = this.placeable(latest);
+    const cardOf = replyCards(latest);
+    const cards = open.map((o) => ({ ...o, card: cardOf(o.card) ?? o.card }));
+    const placeable = this.placeable(latest, cardOf);
     return this.deps.shelf
-      .hand((r) => placeable(r) && takesKept(cards, window, replyCard(latest, r.sessionId)!), now)
-      .map(({ key, sessionId, text }) => ({ key, id: replyCard(latest, sessionId)!, text }));
+      .hand((r) => placeable(r) && takesKept(cards, window, cardOf(r.sessionId)!), now)
+      .map(({ key, sessionId, text, tell }) => ({
+        key,
+        id: cardOf(sessionId)!,
+        text,
+        ...(tell && { tell }),
+      }));
   }
 
   /**
    * The office changed (each snapshot): what waited for it, for a colleague to come back, for
    * hiding to be turned off, or for a window that took it and never kept it, may go now. The
-   * first one also tells, once, of those a run that ended left: on their way, or not sent.
+   * first one also tells of those a run that ended left: on their way, or not told yet.
    */
   officeChanged(now = Date.now()) {
     this.deps.shelf.expire(now);
@@ -193,19 +207,29 @@ export class NotifyReplies {
     if (!latest || this.closing) return;
     const { closed, interrupted } = m().desktop.notify.replyStop;
     for (const { key, sessionId, tell } of this.deps.shelf.untold())
-      if (!this.running.has(key))
+      if (!this.running.has(key) && !this.telling.has(key))
         this.back(key, sessionId, tell === 'maybe' ? interrupted : closed, {
           maybe: tell === 'maybe',
         });
-    if (this.deps.shelf.due(this.placeable(latest), now).length) this.deps.kept();
+    this.offer(now);
   }
 
-  private placeable(latest: Snapshot | null) {
+  /** Tells the windows when something may go in a chat box now. */
+  private offer(now = Date.now()) {
+    if (this.deps.shelf.due(this.placeable(this.deps.snapshot()), now).length) this.deps.kept();
+  }
+
+  private placeable(latest: Snapshot | null, cardOf = replyCards(latest)) {
     return (r: { sessionId: string }) =>
-      !!latest && !latest.preferences.privacy && replyCard(latest, r.sessionId) !== null;
+      !!latest && !latest.preferences.privacy && cardOf(r.sessionId) !== null;
   }
 
   /**
+   * Says how it went, and only then lets the words go to their chat box: there they look like
+   * any draft. The mark in the file goes once the notification really showed; a run that ends
+   * before that leaves it to the next. One that cannot show (turned off for the app, failed)
+   * locks nothing away: the words go with the mark, and the card says it.
+   *
    * `inside`: the reason comes from the send and may name a job or a folder: left out while
    * screen content is hidden. `maybe`: it may have gone out all the same.
    */
@@ -215,18 +239,17 @@ export class NotifyReplies {
     reason: string,
     { inside = false, maybe = false } = {},
   ) {
+    this.deps.shelf.leave(key, maybe ? 'maybe' : 'not');
     // Quitting: a notification now would go with the app. The next run tells of it.
-    if (this.closing) return this.deps.shelf.leave(key, maybe ? 'maybe' : 'not');
-    this.deps.shelf.keep(key);
+    if (this.closing) return;
     const latest = this.deps.snapshot();
     const privacy = !!latest?.preferences.privacy;
     const card = replyCard(latest, sessionId);
     /** Where the words are, said as it is: in the box only when they may go there now. */
     const place = card === null ? 'gone' : privacy ? 'hidden' : 'card';
-    if (place === 'card') this.deps.kept();
     const who = latest && card !== null ? colleagueResolver(latest)(sessionId) : undefined;
     const t = m().desktop.notify;
-    this.deps.say({
+    const item: NotifyItem = {
       key: `reply:${key}`,
       kind: 'error',
       title: (privacy ? who?.provider : who?.name) ?? t.summaryTitle,
@@ -241,6 +264,19 @@ export class NotifyReplies {
       silent: !notifyPreferences(latest?.preferences).sound,
       count: 1,
       finals: 0,
-    });
+    };
+    this.telling.add(key);
+    const told = (shown: boolean) => {
+      if (!this.telling.delete(key)) return;
+      if (shown) this.deps.shelf.keep(key);
+      else this.deps.shelf.release(key);
+      this.offer();
+    };
+    try {
+      this.deps.say(item, told);
+    } catch (error) {
+      console.error('Reply notification:', error);
+      told(false);
+    }
   }
 }

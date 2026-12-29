@@ -4171,7 +4171,7 @@ function setupIPC() {
     read: (id) => bridge.call('readReplies', [id, Date.now()]),
     shelf: replyShelf,
     kept: repliesKept,
-    say: (item) => notifier.say(item),
+    say: (item, seen) => notifier.say(item, seen),
   });
   // Test runs type in a notification of a colleague no terminal runs, which gets no field.
   if (quiet || recordNotifications)

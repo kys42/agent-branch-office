@@ -1571,8 +1571,11 @@ export interface OfficeAPI {
    * app until that window says it is in the box (`done`).
    */
   keptReplies?: {
-    /** `id`: whose card's chat box it goes in. */
-    list(): Promise<{ key: string; id: string; text: string }[]>;
+    /**
+     * `id`: whose card's chat box it goes in. `tell`: no notification could say that it did
+     * `not` go, or `maybe` did, so the card says it.
+     */
+    list(): Promise<{ key: string; id: string; text: string; tell?: 'maybe' | 'not' }[]>;
     done(key: string): Promise<void>;
     onChange(callback: () => void): () => void;
   };

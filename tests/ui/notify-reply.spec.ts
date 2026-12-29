@@ -15,7 +15,7 @@ const KEPT = { key: 'k1', id: 'demo:0', text: '알림에서 쓴 답장\n두 번�
 async function desktop(
   page: Page,
   options: {
-    kept?: (typeof KEPT)[];
+    kept?: { key: string; id: string; text: string; tell?: 'maybe' | 'not' }[];
     draft?: string;
     /** Storage refuses the drafts, or only the note of which replies went in. */
     blocked?: 'drafts' | 'note';
@@ -193,6 +193,33 @@ test('the big office takes one with no card open, however long', async ({ page }
   await page.goto('/?lang=ko');
   await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key())).toBe(long);
   expect(await page.evaluate(() => (window as any).done)).toEqual(['k1']);
+});
+
+for (const [tell, words] of [
+  ['maybe', '답장이 갔는지 확인하지 못했어요. 다시 보내기 전에'],
+  ['not', '답장을 보내지 못해서 여기에 두었어요'],
+] as const)
+  test(`one no notification could tell of (${tell}) is told of in its card, until it is dealt with`, async ({
+    page,
+  }) => {
+    await desktop(page, { kept: [{ ...KEPT, tell }] });
+    // Taken by the big office with no card open; the card is opened later.
+    await page.goto('/');
+    await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key())).toBe(KEPT.text);
+    await page.goto('/?card=1#card');
+    const line = page.locator('.terminal-send-kept');
+    await expect(line).toContainText(words);
+    await expect(field(page)).toHaveValue(KEPT.text);
+    await field(page).press('Enter');
+    await expect(field(page)).toHaveValue('');
+    await expect(line).toHaveCount(0);
+  });
+
+test('one already told of by its notification brings no line', async ({ page }) => {
+  await desktop(page, { kept: [KEPT] });
+  await page.goto('/#card');
+  await expect(field(page)).toHaveValue(KEPT.text);
+  await expect(page.locator('.terminal-send-kept')).toHaveCount(0);
 });
 
 test('a message on its way leaves the box alone: a reply added meanwhile does not send it again', async ({
