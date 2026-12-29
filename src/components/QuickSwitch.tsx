@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import {
   AppWindow,
   Building2,
-  BellRing,
   Eye,
   EyeOff,
   Footprints,
   LayoutGrid,
+  ListTodo,
   Minimize2,
   PanelsLeftBottom,
   Rows3,
@@ -25,7 +25,7 @@ import { CommandPalette, type PaletteAction } from './CommandPalette';
 import { PetAppearanceContext } from './PetAppearanceContext';
 
 const ICONS: Record<SwitchCommand, (privacy: boolean) => ReactNode> = {
-  'next-todo': () => <BellRing size={15} />,
+  'next-todo': () => <ListTodo size={15} />,
   main: () => <Building2 size={15} />,
   'dock-pet': () => <Footprints size={15} />,
   'dock-row': () => <Rows3 size={15} />,

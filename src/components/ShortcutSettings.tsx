@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { BellRing, Keyboard } from 'lucide-react';
+import { Keyboard, ListTodo } from 'lucide-react';
 import type { OfficeAPI, Preferences, ShortcutStatus } from '../shared/types';
 import {
   acceleratorFromKeys,
@@ -51,7 +51,7 @@ export function ShortcutSettings({
       />
       <ShortcutRow
         id="next-todo"
-        icon={<BellRing size={18} />}
+        icon={<ListTodo size={18} />}
         title={p.nextTodo.settingTitle}
         hint={p.nextTodo.settingHint(acceleratorLabel(next.keys, isMac))}
         toggle={p.nextTodo.toggle}

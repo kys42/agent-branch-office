@@ -1,54 +1,80 @@
 import { test, expect, type Page } from '@playwright/test';
 import { demoSnapshot } from '../../src/lib/demo';
 import { sessionName } from '../../src/shared/office';
-import type { Snapshot } from '../../src/shared/types';
+import { QUICK_SWITCH_SIZE } from '../../src/shared/quick-switch';
+import type { QuickSwitchContext, Session, Snapshot } from '../../src/shared/types';
 import './korean';
 
-/** The quick switch window (`#switch`) with a desktop bridge that records what it asks for. */
-async function open(page: Page, snapshot: Snapshot) {
-  await page.addInitScript((s) => {
-    const w = window as any;
-    w.fixture = s;
-    w.calls = [];
-    w.office = {
-      snapshot: async () => structuredClone(w.fixture),
-      detail: async (id: string) =>
-        structuredClone(w.fixture.sessions.find((x: any) => x.id === id)),
-      visit: async () => structuredClone(w.fixture),
-      artifacts: async () => [],
-      search: async () => [],
-      subscribe: () => () => {},
-      notices: async () => structuredClone(w.fixture),
-      quickSwitch: {
-        open: async () => void w.calls.push(['open']),
-        close: async () => void w.calls.push(['close']),
-        select: async (id: string) => void w.calls.push(['select', id]),
-        command: async (id: string) => void w.calls.push(['command', id]),
-        context: async () => ({ mode: 'row', tiny: false, termManager: false }),
-        status: async () => ({
-          enabled: true,
-          keys: 'Alt+CommandOrControl+K',
-          registered: true,
-          failed: false,
-        }),
-        onOpen: (cb: () => void) => {
-          w.reopen = cb;
+// SWITCH_SHOTS=<dir>: pictures of the window for a look, light and dark.
+const SHOTS = process.env.SWITCH_SHOTS;
+async function shots(page: Page, name: string) {
+  if (!SHOTS) return;
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${SHOTS}/${name}-${colorScheme}.png` });
+  }
+}
+
+/**
+ * The quick switch window (`#switch`) with a desktop bridge that records what it asks for.
+ * `context`: what the main process tells it besides the dock's look.
+ */
+async function open(page: Page, snapshot: Snapshot, context: Partial<QuickSwitchContext> = {}) {
+  await page.addInitScript(
+    ({ s, context }) => {
+      const w = window as any;
+      w.fixture = s;
+      w.calls = [];
+      w.office = {
+        snapshot: async () => structuredClone(w.fixture),
+        detail: async (id: string) =>
+          structuredClone(w.fixture.sessions.find((x: any) => x.id === id)),
+        visit: async () => structuredClone(w.fixture),
+        artifacts: async () => [],
+        search: async () => [],
+        subscribe: (cb: any) => {
+          w.publish = () => {
+            w.fixture.version = (w.fixture.version ?? 0) + 1;
+            cb(structuredClone(w.fixture));
+          };
           return () => {};
         },
-      },
-    };
-  }, snapshot);
+        notices: async () => structuredClone(w.fixture),
+        quickSwitch: {
+          open: async () => void w.calls.push(['open']),
+          close: async () => void w.calls.push(['close']),
+          select: async (id: string) => void w.calls.push(['select', id]),
+          command: async (id: string) => void w.calls.push(['command', id]),
+          context: async () => ({ mode: 'row', tiny: false, termManager: false, ...context }),
+          status: async () => ({
+            enabled: true,
+            keys: 'Alt+CommandOrControl+K',
+            registered: true,
+            failed: false,
+          }),
+          onOpen: (cb: () => void) => {
+            w.reopen = cb;
+            return () => {};
+          },
+        },
+      };
+    },
+    { s: snapshot, context },
+  );
   await page.goto('/#switch');
 }
 
-/** Distinct last-activity times, newest not first in the list as given. */
+/** Distinct last-activity times, newest not first in the list as given; nobody waiting. */
 function fixture() {
   const s = demoSnapshot();
   const now = Date.now();
   s.sessions = s.sessions.map((x, i) => ({
     ...x,
     updatedAt: now - ((i * 5) % s.sessions.length) * 60_000,
+    status: ['call', 'error'].includes(x.status) ? ('idle' as const) : x.status,
   }));
+  s.notices = [];
   return s;
 }
 const calls = (page: Page) => page.evaluate(() => (window as any).calls as unknown[][]);
@@ -202,4 +228,195 @@ test('Quick switch lets the list be used again when a choice is refused', async 
   await expect
     .poll(async () => (await calls(page)).map((c) => c[0]))
     .toEqual(['refused', 'select']);
+});
+
+/** Those of the office waiting for an answer, latest first: J/K's order with nobody pinned. */
+function waiting(s: Snapshot, count: number) {
+  const office = s.sessions
+    .filter((x) => x.zone === 'office')
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  // Not the session last active: that one stays the first choice, further down.
+  const calling = office.slice(1, 1 + count);
+  for (const x of calling) x.status = 'call';
+  return { calling, last: office[0] };
+}
+const byActivity = (s: Snapshot) => [...s.sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+const names = (list: Session[]) => list.map((x) => new RegExp(sessionName(x)));
+
+test('Quick switch puts those waiting for an answer on top, the last session still chosen', async ({
+  page,
+}) => {
+  const s = fixture();
+  const { calling, last } = waiting(s, 4);
+  // The window's own size: what is chosen has to be in sight below the group.
+  await page.setViewportSize(QUICK_SWITCH_SIZE);
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const top = dialog.getByRole('group', { name: '응답 필요' }).getByRole('option');
+  const recent = dialog.getByRole('group', { name: '최근 세션' }).getByRole('option');
+  // Three at most; the fourth stays among the recent ones, with its mark, and nobody twice.
+  await expect(top).toHaveText(names(calling.slice(0, 3)));
+  const rest = byActivity(s).filter((x) => !calling.slice(0, 3).includes(x));
+  await expect(recent).toHaveText(names(rest));
+  await expect(recent.filter({ hasText: sessionName(calling[3]) })).toContainText('나를 기다려요');
+  // Enter goes where it always did: the session last active.
+  const chosen = dialog.getByRole('option', { selected: true });
+  await expect(chosen).toContainText(sessionName(last));
+  await expect(chosen).toBeInViewport({ ratio: 1 });
+  await shots(page, 'calling');
+  // ↓ the one before it, ↑ up into those waiting.
+  await page.keyboard.press('ArrowDown');
+  await expect(dialog.getByRole('option', { selected: true })).toContainText(sessionName(rest[1]));
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect(dialog.getByRole('option', { selected: true })).toContainText(
+    sessionName(calling[2]),
+  );
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page)).toEqual([['select', calling[2].id]]);
+});
+
+test('Quick switch keeps the row the person moved to when a call comes in above it', async ({
+  page,
+}) => {
+  const s = fixture();
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const [first, second] = byActivity(s);
+  const selected = dialog.getByRole('option', { selected: true });
+  await expect(selected).toContainText(sessionName(first));
+  await expect(dialog.getByRole('group', { name: '응답 필요' })).toHaveCount(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(selected).toContainText(sessionName(second));
+  const caller = byActivity(s).findLast((x) => x.zone === 'office')!;
+  await page.evaluate((id) => {
+    const w = window as any;
+    w.fixture.sessions.find((x: any) => x.id === id).status = 'call';
+    w.publish();
+  }, caller.id);
+  await expect(dialog.getByRole('group', { name: '응답 필요' }).getByRole('option')).toContainText(
+    sessionName(caller),
+  );
+  await expect(selected).toContainText(sessionName(second));
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page)).toEqual([['select', second.id]]);
+});
+
+test("The waiting group goes by the big office's J/K: another computer's only while shown there", async ({
+  page,
+}) => {
+  const s = fixture();
+  const { calling } = waiting(s, 2);
+  calling[0].remote = {
+    ...calling[0].remote,
+    officeId: 'office-b',
+    label: 'Office B',
+  } as Session['remote'];
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const top = dialog.getByRole('group', { name: '응답 필요' }).getByRole('option');
+  await expect(top).toHaveText(names([calling[1]]));
+  await page.evaluate(() =>
+    (window as any).reopen({
+      mode: 'row',
+      tiny: false,
+      termManager: false,
+      walk: { room: 'all', sort: 'recent' },
+    }),
+  );
+  await expect(top).toHaveText(names(calling));
+});
+
+test('A search in the quick switch has no waiting group: the matches, best first', async ({
+  page,
+}) => {
+  const s = fixture();
+  const { calling } = waiting(s, 2);
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  await expect(dialog.getByRole('group', { name: '응답 필요' })).toBeVisible();
+  await page.getByRole('combobox').fill(sessionName(calling[1]));
+  await expect(dialog.getByRole('group', { name: '응답 필요' })).toHaveCount(0);
+  const found = dialog.getByRole('group', { name: '동료' }).getByRole('option').first();
+  await expect(found).toContainText(sessionName(calling[1]));
+  await expect(found).toHaveAttribute('aria-selected', 'true');
+});
+
+test('Opened by next to-do with nobody waiting, the quick switch says so until someone does', async ({
+  page,
+}) => {
+  const s = fixture();
+  await page.setViewportSize(QUICK_SWITCH_SIZE);
+  await open(page, s, { nobody: true });
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const note = dialog.getByText('지금 기다리는 동료가 없어요.');
+  await expect(note).toBeVisible();
+  // The list is the usual one, the last session chosen; a search puts the line away.
+  await expect(dialog.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('combobox')).toHaveAccessibleDescription(
+    '지금 기다리는 동료가 없어요.',
+  );
+  await shots(page, 'nobody');
+  await page.getByRole('combobox').fill('설정');
+  await expect(note).toHaveCount(0);
+  await page.getByRole('combobox').fill('');
+  await expect(note).toBeVisible();
+  await page.evaluate((id) => {
+    const w = window as any;
+    w.fixture.sessions.find((x: any) => x.id === id).status = 'call';
+    w.publish();
+  }, s.sessions[0].id);
+  await expect(dialog.getByRole('group', { name: '응답 필요' })).toBeVisible();
+  await expect(note).toHaveCount(0);
+  // Opened the usual way afterwards: nothing said, whoever waits.
+  await page.evaluate((id) => {
+    const w = window as any;
+    w.fixture.sessions.find((x: any) => x.id === id).status = 'idle';
+    w.publish();
+  }, s.sessions[0].id);
+  await expect(note).toBeVisible();
+  await page.evaluate(() =>
+    (window as any).reopen({ mode: 'row', tiny: false, termManager: false, nobody: false }),
+  );
+  await expect(dialog.getByRole('group', { name: '최근 세션' })).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
+
+test('The waiting group hides names with the screen content', async ({ page }) => {
+  const s = fixture();
+  const { calling } = waiting(s, 2);
+  s.preferences.privacy = true;
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const top = dialog.getByRole('group', { name: '응답 필요' }).getByRole('option');
+  await expect(top).toHaveCount(2);
+  for (const x of s.sessions) await expect(dialog).not.toContainText(sessionName(x));
+  await expect(top.first()).toContainText('내용 숨김');
+  await shots(page, 'private');
+  expect(calling).toHaveLength(2);
+});
+
+test('The quick switch finds the next to-do command', async ({ page }) => {
+  await open(page, fixture());
+  await page.getByRole('combobox').fill('다음 할 일');
+  const command = page
+    .getByRole('group', { name: '이동 · 설정' })
+    .getByRole('option', { name: /다음 할 일/ });
+  await command.click();
+  await expect.poll(() => calls(page)).toEqual([['command', 'next-todo']]);
+});
+
+test.describe('in English', () => {
+  test.use({ locale: 'en-US' });
+  test('Quick switch says who waits, narrow too', async ({ page }) => {
+    const s = fixture();
+    s.preferences.locale = 'en';
+    waiting(s, 2);
+    await page.setViewportSize({ width: 420, height: 460 });
+    await open(page, s, { nobody: true });
+    const dialog = page.getByRole('dialog', { name: 'Quick switch' });
+    await expect(dialog.getByRole('group', { name: 'Needs your reply' })).toBeVisible();
+    await expect(dialog.getByText('No one is waiting for you now.')).toHaveCount(0);
+    await shots(page, 'calling-en-narrow');
+  });
 });

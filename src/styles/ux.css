@@ -1101,7 +1101,7 @@ body.switch-mode .palette {
 .quick-switch-hint {
   margin-top: 6px;
 }
-.quick-switch-warn {
+.setting-row .quick-switch-warn {
   margin-top: 6px;
   color: var(--st-error);
 }
