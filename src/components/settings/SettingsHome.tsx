@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
@@ -15,47 +15,33 @@ import {
 import { settingsState } from '../../shared/settings-state';
 import { menuText } from '../../shared/settings-text';
 import { Toggle } from '../Toggle';
-import { usePageActive, useSettings } from './context';
+import { useReadInSight, useSettings } from './context';
 import { PAGE_ICONS } from './icons';
 
 /**
  * The phone's and the other offices' state. Neither says when another window changed it (the
- * offices do through the snapshot while they are on), so it is read again each time the home comes
- * into sight and each time the person comes back to this window.
+ * offices do through the snapshot while they are on), so it is read again whenever it is looked at.
  */
 function useConnections() {
   const { env, snapshot } = useSettings();
-  const active = usePageActive();
   const [mobile, setMobile] = useState<MobileSettings>();
   const [federation, setFederation] = useState<FederationState>();
-  useEffect(() => {
-    if (!active) return;
-    // Only the latest reading counts: an older one may answer after it.
-    let latest = 0;
-    const read = () => {
-      if (document.hidden) return;
-      const mine = ++latest;
-      if (env.phone)
-        void api.mobile!({ action: 'state' }).then(
-          (s) => mine === latest && setMobile(s),
-          // Not read: the row says nothing rather than something old.
-          () => mine === latest && setMobile(undefined),
-        );
-      if (env.federation && !snapshot.federation)
-        void api.federation!({ action: 'state' }).then(
-          (s) => mine === latest && setFederation(s),
-          () => mine === latest && setFederation(undefined),
-        );
-    };
-    read();
-    window.addEventListener('focus', read);
-    document.addEventListener('visibilitychange', read);
-    return () => {
-      latest = -1;
-      window.removeEventListener('focus', read);
-      document.removeEventListener('visibilitychange', read);
-    };
-  }, [active, env.phone, env.federation, !snapshot.federation]);
+  // Only the latest reading counts: an older one may answer after it.
+  const latest = useRef(0);
+  useReadInSight(() => {
+    const mine = ++latest.current;
+    if (env.phone)
+      void api.mobile!({ action: 'state' }).then(
+        (s) => mine === latest.current && setMobile(s),
+        // Not read: the row says nothing rather than something old.
+        () => mine === latest.current && setMobile(undefined),
+      );
+    if (env.federation && !snapshot.federation)
+      void api.federation!({ action: 'state' }).then(
+        (s) => mine === latest.current && setFederation(s),
+        () => mine === latest.current && setFederation(undefined),
+      );
+  }, `${env.phone} ${env.federation} ${!snapshot.federation}`);
   return { mobile, federation: snapshot.federation ?? federation };
 }
 

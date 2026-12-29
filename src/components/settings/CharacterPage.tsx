@@ -1,42 +1,17 @@
-import { useEffect, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import { DESK_CHAIRS, DESK_ITEMS, DESK_MONITORS, DESK_TOPS, deskLook } from '../../shared/desks';
-import { projectKey } from '../../shared/office';
 import { PET_ACCESSORIES, PET_CHARACTERS, petLook } from '../../shared/pets';
-import { PROVIDER_IDS, PROVIDERS, type Provider } from '../../shared/types';
-import { zoneLabel } from '../../shared/zones';
-import { DeskCustomizer, DeskPreview, type DeskZone } from '../DeskCustomizer';
-import { PetCustomizer } from '../PetCustomizer';
+import { PROVIDER_IDS, PROVIDERS } from '../../shared/types';
+import { DeskPreview } from '../DeskCustomizer';
 import { Sprite } from '../Sprite';
-import { usePageActive, useSettings } from './context';
+import { useSettings } from './context';
 import { Group, Row, SwitchRow } from './rows';
 
 export function CharacterPage() {
   const { t } = useI18n();
   const g = t.settingsMenu.sections;
-  const { snapshot, prefs: p, onPrefs } = useSettings();
-  const active = usePageActive();
-  const [customizing, setCustomizing] = useState<Provider | null>(null);
-  const [decorating, setDecorating] = useState(false);
-  // A deep link opened another page: a dialog must not wait unseen on this one.
-  useEffect(() => {
-    if (active) return;
-    setCustomizing(null);
-    setDecorating(false);
-  }, [active]);
-  // Project zones with desks in the office, for a project's own desk look — and any project
-  // already dressed, even with nobody in it now, so its look can still be changed or reset.
-  const deskZones: DeskZone[] = [
-    ...new Map([
-      ...Object.keys(p.deskAppearance?.projects ?? {}).map(
-        (key) => [key, { key, name: key }] as const,
-      ),
-      ...snapshot.sessions
-        .filter((s) => s.zone === 'office' && !s.attachedTo && !s.remote)
-        .map((s) => [projectKey(s), { key: projectKey(s), name: zoneLabel(s) }] as const),
-    ]).values(),
-  ].sort((a, b) => a.name.localeCompare(b.name));
+  const { prefs: p, onPrefs, editLook } = useSettings();
   const desk = deskLook(p.deskAppearance);
   return (
     <>
@@ -52,7 +27,7 @@ export function CharacterPage() {
                     type="button"
                     className="pet-provider-card"
                     key={provider}
-                    onClick={() => setCustomizing(provider)}
+                    onClick={() => editLook.character(provider)}
                     aria-label={t.pets.providerLabel(PROVIDERS[provider].short)}
                   >
                     <div className={`pet-provider-portrait face-${provider}`}>
@@ -80,7 +55,7 @@ export function CharacterPage() {
             <button
               type="button"
               className="desk-settings-card"
-              onClick={() => setDecorating(true)}
+              onClick={editLook.desks}
               aria-label={t.desks.open}
             >
               <DeskPreview look={desk} scale={0.6} />
@@ -105,21 +80,6 @@ export function CharacterPage() {
           onChange={() => onPrefs({ reducedMotion: !p.reducedMotion })}
         />
       </Group>
-      {customizing && (
-        <PetCustomizer
-          provider={customizing}
-          onPrefs={onPrefs}
-          onClose={() => setCustomizing(null)}
-        />
-      )}
-      {decorating && (
-        <DeskCustomizer
-          zones={deskZones}
-          privacy={p.privacy}
-          onPrefs={onPrefs}
-          onClose={() => setDecorating(false)}
-        />
-      )}
     </>
   );
 }

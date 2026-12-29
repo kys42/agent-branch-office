@@ -40,6 +40,7 @@ import { RulesPage } from './settings/RulesPage';
 import { SettingsHome } from './settings/SettingsHome';
 import { useSettingsSearch, type PickedSetting } from './settings/SettingsSearch';
 import { TerminalPage } from './settings/TerminalPage';
+import { useLookEditors } from './settings/useLookEditors';
 import { useReleaseCheck } from './settings/useReleaseCheck';
 import { VIEW_ICONS, ViewPage, ViewsPage } from './settings/ViewsPage';
 export type { SettingsSection } from '../shared/settings';
@@ -53,11 +54,14 @@ function lastPage(): SettingsRoute | null {
     return null;
   }
 }
-/** What scrolls the settings: the window's own page, or the big office's content. */
-function scrollerOf(el: HTMLElement | null): HTMLElement {
-  for (let up = el; up; up = up.parentElement)
+/**
+ * What scrolls the settings: the window's own page, the big office's content, or, in a narrow
+ * office, the whole document (`body`'s own overflow is the document's there, not the body's).
+ */
+function scrollerOf(el: HTMLElement | null): Element {
+  for (let up = el; up && up !== document.body; up = up.parentElement)
     if (/auto|scroll/.test(getComputedStyle(up).overflowY)) return up;
-  return document.documentElement;
+  return document.scrollingElement ?? document.documentElement;
 }
 const inSight = (el: HTMLElement | null | undefined): el is HTMLElement =>
   !!el && el.getClientRects().length > 0;
@@ -95,6 +99,7 @@ export function Settings(props: SettingsProps) {
   const asks = !!answers && !!onAnswers;
   const env = useMemo(() => settingsEnv({ demo, send, answers: asks }), [demo, send, asks]);
   const brief = useBriefSwitch(prefs.sessionBrief, onPrefs);
+  const look = useLookEditors(snapshot, onPrefs);
   const release = useReleaseCheck(prefs.updatePreviewChannel === true);
   const go = useRef<(route: SettingsRoute) => void>(() => {});
   const value: SettingsValue = {
@@ -111,6 +116,7 @@ export function Settings(props: SettingsProps) {
     onAnswers,
     toggleBrief: brief.toggle,
     release,
+    editLook: look.edit,
     open: (route) => go.current(route),
   };
   return (
@@ -121,8 +127,10 @@ export function Settings(props: SettingsProps) {
         focusSection={props.focusSection}
         onSectionFocused={props.onSectionFocused}
         go={go}
+        covered={!!brief.dialog || !!look.dialog}
       />
       {brief.dialog}
+      {look.dialog}
     </SettingsContext.Provider>
   );
 }
@@ -133,12 +141,15 @@ function Shell({
   focusSection,
   onSectionFocused,
   go,
+  covered,
 }: {
   env: SettingsEnv;
   layout: 'page' | 'popup';
   focusSection: SettingsProps['focusSection'];
   onSectionFocused: SettingsProps['onSectionFocused'];
   go: React.RefObject<(route: SettingsRoute) => void>;
+  /** A dialog of the settings is over the page. */
+  covered: boolean;
 }) {
   const { t } = useI18n();
   const menu = t.settingsMenu;
@@ -221,10 +232,16 @@ function Shell({
     root.current?.querySelector<HTMLElement>(`.settings-pane[data-pane="${CSS.escape(key)}"]`);
   useLayoutEffect(() => {
     const how = arrive.current;
-    arrive.current = null;
     const pane = pageOf();
     if (!how || !pane) return;
     const scroller = scrollerOf(root.current);
+    // A link turned the page under an open dialog: the focus stays in it, and the page is arrived
+    // at once it closes.
+    if (covered) {
+      scroller.scrollTop = 0;
+      return;
+    }
+    arrive.current = null;
     if (how.kind === 'back') {
       scroller.scrollTop = scrolls.current.get(key) ?? 0;
       const row = pane.querySelector<HTMLElement>(`[data-settings-page="${CSS.escape(how.from)}"]`);
@@ -236,8 +253,8 @@ function Shell({
     scroller.scrollTop = 0;
     const top = () => pane.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
     top();
-    if (how.kind === 'at') return reveal(pane, how.target, top);
-  }, [arrivals]);
+    if (how.kind === 'at') return reveal(pane, how.target, top, scroller);
+  }, [arrivals, covered]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing || !route) return;
@@ -373,12 +390,20 @@ type PickedAt = { kind: 'at'; target: PickedSetting };
 /**
  * Brings one part of a page into sight: opens the folds around it, scrolls there, marks it for a
  * moment and gives it the focus. A part drawn a little later (a panel that asks the app first) is
- * waited for; one that never comes leaves its nearest neighbour, or the page's top.
+ * waited for; one that never comes leaves its nearest neighbour, or the page's top. What is drawn
+ * later still, above it (the running sessions), does not push it out of sight again. All of it
+ * only until the person scrolls, presses or types: from then on the page is theirs.
  */
-function reveal(pane: HTMLElement, target: PickedSetting, top: () => void): () => void {
+function reveal(
+  pane: HTMLElement,
+  target: PickedSetting,
+  top: () => void,
+  scroller: Element,
+): () => void {
   const { setting, section } = target;
+  if (!setting && !section) return () => {};
   let mark: ReturnType<typeof setTimeout> | undefined;
-  let marked: HTMLElement | undefined;
+  let landed: HTMLElement | undefined;
   const find = (id: string | undefined, attribute: string) => {
     const el = id && pane.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`);
     if (!el) return null;
@@ -386,42 +411,63 @@ function reveal(pane: HTMLElement, target: PickedSetting, top: () => void): () =
       if (up instanceof HTMLDetailsElement) up.open = true;
     return inSight(el) ? el : null;
   };
+  /** Where the page was left, to tell the person's own scrolling from what is done here. */
+  let place = { at: 0, height: 0 };
+  const show = (el: HTMLElement) => {
+    el.scrollIntoView({ block: setting ? 'center' : 'start' });
+    place = { at: scroller.scrollTop, height: scroller.scrollHeight };
+  };
   const land = (id: string | undefined): boolean => {
     const el = setting ? find(id, 'data-setting') : find(section, 'data-guide-section');
     if (!el) return false;
     if (target.more && id === setting)
       el.querySelector<HTMLButtonElement>('.setting-info[aria-expanded=false]')?.click();
-    el.scrollIntoView({ block: setting ? 'center' : 'start' });
+    show(el);
     el.focus({ preventScroll: true });
     if (setting) {
       el.dataset.found = '';
-      marked = el;
       mark = setTimeout(() => delete el.dataset.found, FOUND_MS);
     }
+    landed = el;
     return true;
   };
-  const done = () => {
-    clearTimeout(mark);
-    if (marked) delete marked.dataset.found;
-  };
-  if ((!setting && !section) || land(setting)) return done;
+
   const waiting = document.activeElement;
   const watch = new MutationObserver(() => {
     // Moved on meanwhile: leave the focus where the person put it.
-    if (document.activeElement !== waiting || land(setting)) stop();
+    if (document.activeElement !== waiting) leave();
+    else if (land(setting)) watch.disconnect();
   });
-  const late = setTimeout(() => {
-    stop();
-    if (document.activeElement !== waiting) return;
-    if (!setting || !land(settingItem(setting).within)) top();
-  }, DRAW_MS);
-  const stop = () => {
-    watch.disconnect();
-    clearTimeout(late);
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const grown = new ResizeObserver(() => {
+    if (landed?.isConnected && scroller.scrollHeight !== place.height) show(landed);
+  });
+  const scrolled = () => {
+    if (landed && scroller.scrollHeight === place.height && scroller.scrollTop !== place.at)
+      leave();
   };
-  watch.observe(pane, { childList: true, subtree: true });
+  const ACTS = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+  const leave = () => {
+    watch.disconnect();
+    grown.disconnect();
+    clearTimeout(late);
+    for (const act of ACTS) window.removeEventListener(act, leave, true);
+    window.removeEventListener('scroll', scrolled, true);
+  };
+  for (const act of ACTS) window.addEventListener(act, leave, { capture: true, passive: true });
+  window.addEventListener('scroll', scrolled, true);
+  grown.observe(pane);
+  if (!land(setting)) {
+    watch.observe(pane, { childList: true, subtree: true });
+    late = setTimeout(() => {
+      watch.disconnect();
+      if (document.activeElement !== waiting) return leave();
+      if (!setting || !land(settingItem(setting).within)) top();
+    }, DRAW_MS);
+  }
   return () => {
-    stop();
-    done();
+    leave();
+    clearTimeout(mark);
+    if (landed) delete landed.dataset.found;
   };
 }

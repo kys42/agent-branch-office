@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
-import { m } from '../shared/i18n';
 import { useI18n } from '../lib/i18n';
 import { isLoopback, type MobileCommand, type MobileSettings as State } from '../shared/mobile';
+import { useReadInSight } from './settings/context';
 import { Group, Row } from './settings/rows';
 import './mobile-settings.css';
 /** Same as the toasts in the dock, cards and settings window. */
@@ -13,6 +13,7 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
+    [unread, setUnread] = useState(false),
     [notice, setNotice] = useState(''),
     [show, setShow] = useState(false);
   const mounted = useRef(true),
@@ -24,37 +25,55 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
     noticeTimer.current = text ? setTimeout(() => setNotice(''), NOTICE_MS) : null;
     setNotice(text);
   }, []);
-  const [address, setAddress] = useState('127.0.0.1'),
-    [port, setPort] = useState(4321);
-  const accept = (s: State) => {
-    setState(s);
-    setAddress(s.address);
-    setPort(s.port);
-  };
+  /** An address or port chosen and not applied yet: reading the state again leaves it alone. */
+  const [draft, setDraft] = useState<{ address?: string; port?: number }>({});
+  /** Asked for by a press, and not answered yet. */
+  const asked = useRef(false);
   const reload = useCallback(async () => {
     if (!api.mobile) return;
     const version = ++requestVersion.current;
+    asked.current = true;
     setLoading(true);
     setError('');
     try {
       const next = await api.mobile({ action: 'state' });
-      if (mounted.current && version === requestVersion.current) accept(next);
+      if (!mounted.current || version !== requestVersion.current) return;
+      setState(next);
+      setUnread(false);
     } catch {
-      if (mounted.current && version === requestVersion.current)
-        setError(m().mobile.settingsLoadFailed);
+      if (mounted.current && version === requestVersion.current) setUnread(true);
     } finally {
-      if (mounted.current && version === requestVersion.current) setLoading(false);
+      if (mounted.current && version === requestVersion.current) {
+        asked.current = false;
+        setLoading(false);
+      }
     }
   }, []);
   useEffect(() => {
     mounted.current = true;
-    void reload();
     return () => {
       mounted.current = false;
+      asked.current = false;
       requestVersion.current++;
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
     };
-  }, [reload]);
+  }, []);
+  // Another window may have turned it on or off, moved it or changed the code. Read quietly: what
+  // is being typed keeps its field, and a press on its way is not overtaken.
+  useReadInSight(() => {
+    if (!api.mobile || asked.current) return;
+    if (!state) return void reload();
+    const version = ++requestVersion.current;
+    const mine = () => mounted.current && version === requestVersion.current;
+    void api.mobile({ action: 'state' }).then(
+      (next) => {
+        if (!mine()) return;
+        setState(next);
+        setUnread(false);
+      },
+      () => mine() && setUnread(true),
+    );
+  });
   useEffect(() => {
     if (privacy) setShow(false);
   }, [privacy]);
@@ -68,7 +87,7 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
               <p role="status">{t.mobile.loading}</p>
             ) : (
               <>
-                <p role="alert">{error}</p>
+                <p role="alert">{t.mobile.settingsLoadFailed}</p>
                 <button type="button" className="setting-action" onClick={() => void reload()}>
                   {t.mobile.refreshServer}
                 </button>
@@ -78,18 +97,27 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
         </Group>
       </div>
     );
+  // While it runs its fields are locked: they say where it is.
+  const { address, port } = state.running ? state : { ...state, ...draft };
   const command = async (value: MobileCommand) => {
     const version = ++requestVersion.current;
+    asked.current = true;
     setBusy(true);
     setError('');
     flash('');
     try {
       const next = await api.mobile!(value);
-      if (mounted.current && version === requestVersion.current) accept(next);
+      if (!mounted.current || version !== requestVersion.current) return;
+      setState(next);
+      setUnread(false);
+      if (value.action === 'configure') setDraft({});
     } catch (e) {
       if (mounted.current && version === requestVersion.current) setError((e as Error).message);
     } finally {
-      if (mounted.current && version === requestVersion.current) setBusy(false);
+      if (mounted.current && version === requestVersion.current) {
+        asked.current = false;
+        setBusy(false);
+      }
     }
   };
   const copy = async (value: string) => {
@@ -103,7 +131,7 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
     }
   };
   const off = busy || loading;
-  const wrong = error || state.error;
+  const wrong = error || (unread && t.mobile.settingsLoadFailed) || state.error;
   return (
     <div className="mobile-settings">
       <Group>
@@ -176,9 +204,9 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
                     aria-label={t.mobile.addressLabel}
                     value={address}
                     disabled={off || state.running}
-                    onChange={(e) => setAddress(e.target.value)}
+                    onChange={(e) => setDraft({ ...draft, address: e.target.value })}
                   >
-                    {[...new Set([...state.addresses, state.address])].map((a) => (
+                    {[...new Set([...state.addresses, state.address, address])].map((a) => (
                       <option key={a} value={a}>
                         {isLoopback(a) ? t.mobile.loopback : `Tailscale · ${a}`}
                       </option>
@@ -194,7 +222,7 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
                     max={65535}
                     value={port}
                     disabled={off || state.running}
-                    onChange={(e) => setPort(Number(e.target.value))}
+                    onChange={(e) => setDraft({ ...draft, port: Number(e.target.value) })}
                   />
                 </label>
               </div>

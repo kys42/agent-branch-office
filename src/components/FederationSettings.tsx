@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { edited } from '../lib/unfinished';
 import { OFFICE_COLORS, OFFICE_SWATCH, type OfficeColor } from '../shared/federation';
+import { useReadInSight } from './settings/context';
 import { Group, Row } from './settings/rows';
 import type { FederationCommand, FederationState, PeerInput } from '../shared/federation';
 
@@ -13,20 +14,22 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
   const [state, setState] = useState<FederationState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Only the latest answer counts, and a command's own is not overtaken by a reading. */
+  const latest = useRef(0);
   useEffect(() => {
-    let active = true;
-    if (snapshot) {
-      setState(snapshot);
-      return;
-    }
+    if (!snapshot) return;
+    latest.current++;
+    setState(snapshot);
+  }, [snapshot]);
+  // The snapshot carries it while it is on. Off, another window may have changed it.
+  useReadInSight(() => {
+    if (snapshot || busy) return;
+    const mine = ++latest.current;
     void api.federation?.({ action: 'state' }).then(
-      (s) => active && setState(s),
+      (s) => mine === latest.current && setState(s),
       () => {},
     );
-    return () => {
-      active = false;
-    };
-  }, [snapshot]);
+  }, !snapshot);
   // Where the focus was in the form being saved: back there after, unless it went elsewhere.
   const back = useRef<{ office: string; at: number } | null>(null);
   const section = useRef<HTMLDivElement>(null);
@@ -42,6 +45,7 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
   }, [busy]);
   if (!api.federation || !state) return null;
   const command = async (value: FederationCommand) => {
+    latest.current++;
     setBusy(true);
     setError('');
     try {
