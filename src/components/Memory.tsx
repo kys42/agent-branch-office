@@ -12,23 +12,26 @@ import {
 import type { Bookmark, Provider, SearchHit, Session } from '../shared/types';
 import { PROVIDER_IDS, PROVIDERS, MOODS } from '../shared/types';
 import { api } from '../lib/api';
+import { Highlight } from './Highlight';
 import { Sprite } from './Sprite';
 import { ago } from '../lib/format';
-import { messageExcerpt } from '../shared/activity';
+import {
+  matchReveals,
+  NAME_COLUMNS,
+  recordLine,
+  searchNorm,
+  searchWords,
+  titledFirst,
+} from '../shared/search-match';
 import { useI18n } from '../lib/i18n';
 import { platformKeys } from '../lib/platform';
 import { Bookmarks } from './Bookmarks';
-function Highlight({ text, query }: { text: string; query: string }) {
-  const q = query.trim();
-  if (!q) return <>{text}</>;
-  const parts = text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'));
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.toLowerCase() === q.toLowerCase() ? <mark key={i}>{part}</mark> : part,
-      )}
-    </>
-  );
+/** The stored text around the match, after any matching field the card does not show. */
+function memoryLine(s: Session, snippet: string, query: string) {
+  const line = recordLine(snippet || s.action, query, 240, 40);
+  const held = searchNorm(line);
+  const fields = matchReveals(s, query, NAME_COLUMNS.list, [s.alias || s.title, s.project]);
+  return [...fields.filter((f) => !held.includes(searchNorm(f))), line].join(' · ');
 }
 export function Memory({
   sessions,
@@ -75,13 +78,16 @@ export function Memory({
     const timer = setTimeout(async () => {
       try {
         const result = demo
-          ? sessions
-              .filter(
-                (s) =>
-                  `${s.title} ${s.alias} ${s.project} ${s.notes}`.includes(query) &&
-                  (filter === 'all' || s.provider === filter),
-              )
-              .map((session) => ({ session, snippet: session.action, eventId: null }))
+          ? titledFirst(
+              sessions.filter((s) => {
+                const text = searchNorm(`${s.title} ${s.alias} ${s.project} ${s.notes}`);
+                return (
+                  searchWords(searchNorm(query)).every((w) => text.includes(w)) &&
+                  (filter === 'all' || s.provider === filter)
+                );
+              }),
+              privacy ? '' : query,
+            ).map((session) => ({ session, snippet: session.action, eventId: null }))
           : await api.search(query, filter === 'all' ? undefined : filter, {
               offset,
               notesOnly,
@@ -98,7 +104,7 @@ export function Memory({
       active = false;
       clearTimeout(timer);
     };
-  }, [query, filter, demo, sessions, mode, offset, notesOnly]);
+  }, [query, filter, demo, sessions, mode, offset, notesOnly, privacy]);
   const results = (demo ? hits : hits.slice(0, 50)).filter((h) => !notesOnly || h.session.notes);
   return (
     <div className="memory-page page">
@@ -200,7 +206,7 @@ export function Memory({
                 </button>
               </div>
             )}
-            <span>{t.memory.sort}</span>
+            <span>{query.trim() && !privacy ? t.memory.sortMatch : t.memory.sort}</span>
           </div>
           {error && <div className="inline-error">{error}</div>}
           <div className="memory-grid">
@@ -212,16 +218,26 @@ export function Memory({
                 <div className="memory-card-body">
                   <div className="memory-card-top">
                     <span className="project-label">
-                      {privacy ? t.memory.hiddenProject : s.project}
+                      {privacy ? (
+                        t.memory.hiddenProject
+                      ) : (
+                        <Highlight text={s.project} query={query} />
+                      )}
                     </span>
                     <span className="memory-provider">{PROVIDERS[s.provider].short}</span>
                   </div>
-                  <h3>{privacy ? t.memory.hiddenTitle : s.alias || s.title}</h3>
+                  <h3>
+                    {privacy ? (
+                      t.memory.hiddenTitle
+                    ) : (
+                      <Highlight text={s.alias || s.title} query={query} />
+                    )}
+                  </h3>
                   <p>
                     {privacy ? (
                       t.memory.hiddenBody
                     ) : (
-                      <Highlight text={messageExcerpt(snippet || s.action, 240)} query={query} />
+                      <Highlight text={memoryLine(s, snippet, query)} query={query} />
                     )}
                   </p>
                   <div className="memory-card-bottom">

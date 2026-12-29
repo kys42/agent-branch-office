@@ -1233,6 +1233,7 @@ export default function App() {
       {palette && snapshot && (
         <CommandPalette
           sessions={model.residents}
+          room={roomsEnabled ? activeRoom : undefined}
           notices={notices}
           actions={actions}
           demo={demo}

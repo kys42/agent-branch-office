@@ -30,6 +30,8 @@ import { branchInfo } from '../shared/branch';
 import { messageExcerpt, sessionActivity } from '../shared/activity';
 import { ago, date, time } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { rankGroups } from '../shared/search-match';
+import { Highlight, SearchReveal } from './Highlight';
 import { Sprite } from './Sprite';
 import { officeLabel } from '../shared/rooms';
 import { useBringBack } from '../lib/useBringBack';
@@ -86,7 +88,10 @@ export function OfficeList({
 }) {
   const { t } = useI18n();
   const copy = t.office.list;
-  const groups = useMemo(() => officeListGroups(sessions, order), [sessions, order]);
+  const groups = useMemo(
+    () => rankGroups(officeListGroups(sessions, order), query, privacy),
+    [sessions, order, query, privacy],
+  );
   // Built once per office, not per heading or keystroke.
   const projectHides = useMemo(
     () => (tools && order === 'project' ? projectVeilIds(model) : undefined),
@@ -249,11 +254,14 @@ export function OfficeList({
                         <span className="office-list-copy">
                           <strong>
                             <span>
-                              {privacy
-                                ? PROVIDERS[s.provider].name
-                                : helper
-                                  ? helperName(s)
-                                  : sessionName(s)}
+                              {privacy ? (
+                                PROVIDERS[s.provider].name
+                              ) : (
+                                <Highlight
+                                  text={helper ? helperName(s) : sessionName(s)}
+                                  query={query}
+                                />
+                              )}
                             </span>
                             {s.pinned && <Pin size={11} aria-label={copy.pinned} />}
                             {view?.veiled && (
@@ -337,6 +345,7 @@ export function OfficeList({
                             </span>
                           )}
                           <small>
+                            {!privacy && <SearchReveal session={s} query={query} />}
                             {privacy
                               ? t.roster.hidden
                               : messageExcerpt(result?.text ?? sessionActivity(s).text, 180)}
@@ -346,7 +355,13 @@ export function OfficeList({
                       <span className="office-list-project">
                         <span className="office-list-project-name">
                           <Folder size={12} aria-hidden="true" />
-                          <span>{privacy ? t.app.sidebar.hiddenProject : zoneLabel(s)}</span>
+                          <span>
+                            {privacy ? (
+                              t.app.sidebar.hiddenProject
+                            ) : (
+                              <Highlight text={zoneLabel(s)} query={query} />
+                            )}
+                          </span>
                         </span>
                         <small>
                           {!privacy && (

@@ -3,6 +3,15 @@ import {
   type ArchivePage,
   type ArchiveQuery,
 } from '../src/shared/archive-query.js';
+import {
+  indexQuery,
+  matchWindow,
+  namesTier,
+  rankSessions,
+  searchNorm,
+  searchWords,
+  titledFirst,
+} from '../src/shared/search-match.js';
 import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
@@ -86,7 +95,12 @@ import {
 import { applyZone } from '../src/shared/zones.js';
 import { snapshotEvents } from '../src/shared/speech.js';
 import { getLocale, m, messagesFor, type Locale } from '../src/shared/i18n/index.js';
-import { CANONICAL, canonicalProject, localizeSession } from '../src/shared/canonical.js';
+import {
+  CANONICAL,
+  canonicalProject,
+  localizeSession,
+  localizeTitle,
+} from '../src/shared/canonical.js';
 import { mergePetCustomization, normalizePetCustomization } from '../src/shared/pets.js';
 import { mergeDeskCustomization, normalizeDeskCustomization } from '../src/shared/desks.js';
 
@@ -1330,12 +1344,11 @@ export class OfficeStore {
   }
   private *catalog(prefs: Preferences, locale: Locale, ids?: Set<string>) {
     const query = this.db.prepare(
-      `SELECT s.id,c.summary,p.data,m.missing FROM sessions s JOIN session_catalog c ON s.id=c.id LEFT JOIN personal p ON p.id=s.id LEFT JOIN source_state m ON m.id=s.id ORDER BY s.updated_at DESC,s.id DESC`,
+      `SELECT s.id,c.summary,p.data,m.missing FROM sessions s JOIN session_catalog c ON s.id=c.id LEFT JOIN personal p ON p.id=s.id LEFT JOIN source_state m ON m.id=s.id ${ids ? 'WHERE s.id IN (SELECT value FROM json_each(?)) ' : ''}ORDER BY s.updated_at DESC,s.id DESC`,
     );
     const personal = new Map<string, string>();
-    for (const r of query.iterate()) {
+    for (const r of ids ? query.iterate(JSON.stringify([...ids])) : query.iterate()) {
       const id = String(r.id);
-      if (ids && !ids.has(id)) continue;
       const raw = this.staged.get(id)?.resident ?? (JSON.parse(String(r.summary)) as Session);
       if (!this.visible(raw, prefs)) continue;
       personal.clear();
@@ -1345,13 +1358,42 @@ export class OfficeStore {
       yield localizeSession(s, locale);
     }
   }
+  /**
+   * The catalog for a record search: names and titles that match first, best first, then the
+   * rest, newest first. Only ids are kept on the way; summaries are read as the page needs them.
+   */
+  private *titledCatalog(q: string, locale: Locale): Generator<Session> {
+    const prefs = this.preferences();
+    const tiers = new Map<string, number>();
+    const titles = this.db.prepare(
+      `SELECT s.id, json_extract(c.summary,'$.title') AS title, json_extract(c.summary,'$.nativeTitle') AS nativeTitle,
+        json_extract(c.summary,'$.cwd') AS cwd, json_extract(c.summary,'$.project') AS project,
+        coalesce(json_extract(p.data,'$.alias'), json_extract(c.summary,'$.alias')) AS alias
+      FROM sessions s JOIN session_catalog c ON s.id=c.id LEFT JOIN personal p ON p.id=s.id
+      ORDER BY s.updated_at DESC,s.id DESC`,
+    );
+    for (const r of titles.iterate()) {
+      const id = String(r.id);
+      const s = this.staged.get(id)?.resident ?? (r as unknown as Session);
+      const title = localizeTitle(s, locale);
+      const tier = namesTier([String(r.alias || title), title], q);
+      if (tier !== null) tiers.set(id, tier);
+    }
+    const titled = [...tiers.keys()].sort((a, b) => tiers.get(a)! - tiers.get(b)!);
+    for (let i = 0; i < titled.length; i += 100) {
+      const ids = titled.slice(i, i + 100);
+      const byId = new Map([...this.catalog(prefs, locale, new Set(ids))].map((s) => [s.id, s]));
+      for (const id of ids) if (byId.has(id)) yield byId.get(id)!;
+    }
+    for (const s of this.catalog(prefs, locale)) if (!tiers.has(s.id)) yield s;
+  }
   archivePage(q: ArchiveQuery): ArchivePage {
     const prefs = this.preferences(),
       locale = getLocale(),
       { archived } = this.partition(prefs);
     const all = [...this.catalog(prefs, locale, archived)];
     const matches = all
-      .filter((s) => archiveMatches(s, q))
+      .filter((s) => archiveMatches(s, q, prefs.privacy))
       .sort(
         (a, b) =>
           Number(!!b.favorite) - Number(!!a.favorite) ||
@@ -1360,7 +1402,7 @@ export class OfficeStore {
           b.updatedAt - a.updatedAt,
       );
     const start = Math.min(q.page, Math.max(0, Math.ceil(matches.length / 40) - 1)) * 40;
-    const rows = matches.slice(start, start + 40),
+    const rows = rankSessions(matches, q.query, prefs.privacy).slice(start, start + 40),
       parents: Record<string, string> = {};
     for (const s of rows) {
       const parent = parentSession(s, all);
@@ -1656,28 +1698,26 @@ export class OfficeStore {
     const size = options.lookahead ? 51 : 50;
     let offset = options.offset ?? 0;
     const q = query.trim().slice(0, 200);
-    const summaries =
+    const cataloged =
       this.hasArchive &&
-      this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='session_catalog'").get()
-        ? this.catalog(this.preferences(), locale)
-        : this.list(false, locale);
+      !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='session_catalog'").get();
     if (!q)
-      return [...summaries]
+      return [...(cataloged ? this.catalog(this.preferences(), locale) : this.list(false, locale))]
         .filter((s) => (!options.notesOnly || s.notes) && (!provider || s.provider === provider))
         .slice(offset, offset + size)
         .map((session) => ({ session, snippet: session.action, eventId: null }));
     // Trigrams prune cold rows. Short words and punctuation still use literal matching.
-    const terms = q.toLocaleLowerCase().split(/\s+/);
+    const terms = searchWords(searchNorm(q));
     const hits: SearchHit[] = [];
-    const long = terms.filter((t) => [...t].length >= 3);
+    const indexed = indexQuery(searchNorm(q));
     const candidates =
-      this.hasArchive && long.length === terms.length
+      this.hasArchive && indexed
         ? new Set(
             this.db
               .prepare(
                 'SELECT DISTINCT session_id FROM archive_events WHERE rowid IN (SELECT rowid FROM archive_fts WHERE archive_fts MATCH ?)',
               )
-              .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+              .all(indexed)
               .map((r) => r.session_id),
           )
         : null;
@@ -1687,12 +1727,20 @@ export class OfficeStore {
             .prepare(
               'SELECT id FROM indexed_sessions WHERE rowid NOT IN (SELECT rowid FROM transcript_fts WHERE transcript_fts MATCH ?)',
             )
-            .all(long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
+            .all(indexed)
             .map((r) => r.id),
         )
       : null;
     const read = this.db.prepare('SELECT data FROM sessions WHERE id=?');
-    for (const summary of summaries) {
+    // A name or title that matches is what was looked for: before any number of newer mentions.
+    // While names are hidden the order must not tell which of them matched: newest first only.
+    const prefs = this.preferences();
+    const ranked = prefs.privacy ? '' : searchNorm(q);
+    for (const summary of !cataloged
+      ? titledFirst(this.list(false, locale), ranked)
+      : ranked
+        ? this.titledCatalog(ranked, locale)
+        : this.catalog(prefs, locale)) {
       if ((provider && summary.provider !== provider) || (options.notesOnly && !summary.notes))
         continue;
       const staged = this.staged.get(summary.id)?.row;
@@ -1716,30 +1764,34 @@ export class OfficeStore {
         ...s.artifacts,
       ]
         .join(' ')
+        .normalize('NFC')
         .toLowerCase();
-      const combined =
-        base +
-        ' ' +
-        s.events
-          .map((e) => e.text)
-          .join(' ')
-          .toLowerCase();
+      const spoken = s.events.map((e) => e.text.normalize('NFC').toLowerCase());
+      const combined = base + ' ' + spoken.join(' ');
       if (!terms.every((t) => combined.includes(t))) continue;
       if (offset > 0) {
         offset--;
         continue;
       }
-      const event = s.events.find((e) => terms.some((t) => e.text.toLowerCase().includes(t)));
+      // The message that says it as typed, else one with every word, else one with any of them.
+      const every = (e: string) => terms.every((t) => e.includes(t));
+      const said = [
+        (e: string) => every(e) && searchNorm(e).includes(terms.join(' ')),
+        every,
+        (e: string) => terms.some((t) => e.includes(t)),
+      ];
+      let index = -1;
+      for (const holds of said) if ((index = spoken.findIndex(holds)) >= 0) break;
+      const event = s.events[index];
       const text =
         event?.text ??
         ([s.notes, s.sourcePath, s.title].find(
-          (x) => x && terms.some((t) => x.toLowerCase().includes(t)),
+          (x) => x && terms.some((t) => searchNorm(x).includes(t)),
         ) ||
           s.title);
-      const at = Math.max(0, text.toLowerCase().indexOf(terms[0]) - 70);
       hits.push({
         session: summary,
-        snippet: text.slice(at, at + 280),
+        snippet: text.slice(...matchWindow(text, q, 280, 70)),
         eventId: event?.id ?? null,
       });
       if (hits.length >= size) break;

@@ -1,5 +1,6 @@
 import type { OfficeZone, Session } from './types';
-import { projectKey, sessionName } from './office';
+import { projectKey } from './office';
+import { rankSessions } from './search-match';
 import { zoneLabel } from './zones';
 import { conversationChoices, type ConversationChoice } from './launch-sheet';
 import { awayColleagues } from './summon-existing';
@@ -60,20 +61,12 @@ export type AwayRoom = Extract<OfficeZone, 'waiting' | 'archive'>;
 
 /**
  * Who the ＋'s 데려오기 lists from a room: its colleagues (not helpers on someone's desk), newest
- * first, matching `query` by name, project or area. Privacy matches nothing by name: the list
+ * first; while `query` is typed, those it matches, the best match first. Privacy matches nothing by name: the list
  * hides names, so a search must not reveal them.
  */
 export function awayList(sessions: Session[], query = '', privacy = false): Session[] {
-  const q = privacy ? '' : query.trim().toLowerCase();
-  return sessions
+  const newest = sessions
     .filter((s) => !s.attachedTo)
-    .filter(
-      (s) =>
-        !q ||
-        [sessionName(s), s.project, s.area?.name ?? '', zoneLabel(s)]
-          .join(' ')
-          .toLowerCase()
-          .includes(q),
-    )
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  return rankSessions(newest, privacy ? '' : query);
 }
