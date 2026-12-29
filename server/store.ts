@@ -1490,6 +1490,16 @@ export class OfficeStore {
     if (!this.visible(s, prefs)) throw new Error(m().server.store.excluded);
     return s;
   }
+  /** Where the collector last had a session, also one left out of the office; null: not known. */
+  placeOf(id: string): Pick<Session, 'project' | 'workingLocation'> | null {
+    const staged = this.staged.get(id)?.row;
+    const row = staged
+      ? undefined
+      : (this.db.prepare('SELECT data FROM sessions WHERE id=?').get(id) as
+          { data: string } | undefined);
+    const s = staged ?? (row && (JSON.parse(row.data) as Session));
+    return s ? { project: s.project, workingLocation: s.workingLocation } : null;
+  }
   get(id: string, locale: Locale = getLocale()): Session {
     const prefs = this.preferences();
     const stored = this.stored(id, prefs);

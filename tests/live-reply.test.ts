@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -28,12 +28,15 @@ import {
 } from '../desktop/launch/claude-hooks.js';
 import { builtinDestination } from '../desktop/launch/destinations.js';
 import type { LaunchTarget } from '../desktop/launch/core.js';
+import { LivePlaces, PENDING_MS } from '../desktop/live-reply/places.js';
 import { DONE_MS, LiveReplies, LiveReplyViews, SILENT_MS } from '../desktop/live-replies.js';
-import { CLAUDE_SIGNAL_SETTINGS } from '../desktop/prompts/claude-signals.js';
+import { CLAUDE_SIGNAL_SETTINGS, lastSignalled } from '../desktop/prompts/claude-signals.js';
 import { LIVE_REPLY_ENV, SIGNALS_ENV } from '../desktop/terminal-host.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 import { LIVE_TEXT_MAX, reconcileLive, type LiveReply } from '../src/shared/live-reply.js';
-import type { OfficeEvent } from '../src/shared/types.js';
+import type { OfficeEvent, Session } from '../src/shared/types.js';
+import { demoSnapshot } from '../src/lib/demo.js';
+import { OfficeService } from '../server/service.js';
 
 /*
  * Replies shown while they are written: the hook's real shell command, the parts put together,
@@ -184,12 +187,14 @@ test('A launch gets the signals as they were and the live replies, in one value'
 function office(t: { after(f: () => void): void }, dir = temp(t)) {
   const clock = { now: 1_800_000_000_000 };
   const out = new Set<string>();
+  const pending = new Set<string>();
   const make = () =>
     new LiveReplies({
       dir,
       adapters: [claudeLiveReplies],
       now: () => clock.now,
-      allowed: ({ cwd, record }) => !out.has(cwd ?? '') && !out.has(record ?? ''),
+      allowed: ({ cwd, record, nativeId }) =>
+        pending.has(cwd ?? '') ? null : ![cwd, record, nativeId].some((x) => out.has(x ?? '')),
     });
   let live = make();
   live.listen(true);
@@ -200,6 +205,8 @@ function office(t: { after(f: () => void): void }, dir = temp(t)) {
     clock,
     /** Folders left out of the office. */
     out,
+    /** Folders whose project is not known yet. */
+    pending,
     parts: () => readdirSync(dir).filter((f) => /\.\d+$/.test(f)),
     get live() {
       return live;
@@ -366,6 +373,186 @@ test('A finished one is kept, not drawn, while the one right after it is written
   assert.deepEqual(drawn(replies, [e as OfficeEvent]), ['OK\nnext\nnext\nnext\n']);
   o.part({ message_id: 'm2', index: 4, final: true });
   o.clock.now += DONE_MS + 1;
+  o.live.scan();
+  assert.deepEqual(o.texts(), []);
+});
+
+test('Left out by the project the collector names: a subfolder, a worktree, work moved there', async (t) => {
+  const root = path.dirname(temp(t));
+  const git = (...args: string[]) =>
+    execFileSync('git', [
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      ...args,
+    ]);
+  const repo = (name: string) => {
+    const dir = path.join(root, name);
+    mkdirSync(path.join(dir, 'src'), { recursive: true });
+    git('-C', dir, 'init', '-q');
+    git('-C', dir, 'commit', '--allow-empty', '-qm', 'init');
+    return dir;
+  };
+  const secret = repo('private-project');
+  const open = repo('open-project');
+  const tree = path.join(root, 'some-task');
+  git('-C', secret, 'worktree', 'add', '-qb', 'task', tree);
+  const service = new OfficeService(path.join(root, 'data'), root);
+  t.after(() => service.shutdown());
+  // A conversation started in the open project that works in the other one now.
+  const moved: Session = {
+    ...demoSnapshot().sessions[0],
+    id: 'claude:moved',
+    provider: 'claude',
+    nativeId: 'moved',
+    cwd: open,
+    project: 'private-project',
+    workingLocation: { path: secret, at: Date.now(), source: 'file-edit' },
+  };
+  service.store.upsert([moved], 'claude');
+  service.store.preferences({ excludedProjects: ['private-project'] });
+
+  const dir = path.join(root, 'term-live');
+  let asked = 0;
+  const places: LivePlaces = new LivePlaces(
+    (list) => {
+      asked++;
+      return service.call('projectsAt', [list]) as Promise<string[][]>;
+    },
+    () => live.refresh(),
+  );
+  const live: LiveReplies = new LiveReplies({
+    dir,
+    adapters: [claudeLiveReplies],
+    allowed: ({ provider, cwd, nativeId }) => {
+      const projects = places.of({ provider, cwd: cwd!, nativeId });
+      return projects && !projects.includes('private-project');
+    },
+  });
+  live.listen(true);
+  t.after(() => live.stop());
+  live.begin('ao-new', path.join(secret, 'src'));
+  live.begin('ao-resumed', open, 'moved');
+  live.alive([
+    { id: 'ao-sub', cwd: path.join(secret, 'src') },
+    { id: 'ao-tree', cwd: tree },
+    { id: 'ao-moved', cwd: open, nativeId: 'moved' },
+    { id: 'ao-open', cwd: path.join(open, 'src') },
+  ]);
+  // Not known yet: nobody writes.
+  assert.deepEqual(readdirSync(dir), []);
+  const until = async (ok: () => boolean) => {
+    for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(ok());
+  };
+  await until(() => readdirSync(dir).length > 0);
+  assert.deepEqual(readdirSync(dir), ['ao-open.on']);
+  assert.ok(asked > 0);
+  // The one that may write goes on from a subfolder of the other: read by nobody, gone.
+  writeFileSync(
+    path.join(dir, 'ao-open.1'),
+    JSON.stringify(event({ cwd: path.join(secret, 'src'), delta: 'no\n' })),
+  );
+  live.scan();
+  await until(() => !readdirSync(dir).includes('ao-open.1'));
+  assert.deepEqual(live.of('claude', SID), []);
+});
+
+test('A project known late: nothing is written before, a part that came waits', async (t) => {
+  const o = office(t);
+  o.pending.add('/x');
+  o.live.alive([{ id: 'ao-1', cwd: '/x' }]);
+  assert.deepEqual(readdirSync(o.dir), []);
+  o.pending.clear();
+  o.live.refresh();
+  assert.deepEqual(readdirSync(o.dir), ['ao-1.on']);
+  // It moves to a folder not known yet; told to be fine, then the next one told not to be.
+  o.pending.add('/y').add('/z');
+  o.part({ cwd: '/y', delta: 'a\n' });
+  assert.deepEqual([o.texts(), o.parts().length], [[], 1]);
+  o.pending.delete('/y');
+  o.live.refresh();
+  assert.deepEqual(o.texts(), ['writing:a\n']);
+  o.part({ cwd: '/z', index: 1, delta: 'no\n' });
+  o.out.add('/z');
+  o.pending.clear();
+  o.live.refresh();
+  assert.deepEqual(o.texts(), ['writing:a\n']);
+  assert.equal(o.parts().length, 1);
+});
+
+test('Places: asked once together, kept while the collector is away, given up when it never tells', async () => {
+  let now = 0;
+  let away = false;
+  let changes = 0;
+  const asked: number[] = [];
+  const places = new LivePlaces(
+    async (list) => {
+      asked.push(list.length);
+      if (away) throw new Error('away');
+      return list.map((p) => [p.cwd.slice(1)]);
+    },
+    () => changes++,
+    () => now,
+  );
+  const at = (cwd: string) => places.of({ provider: 'claude', cwd });
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([at('/a'), at('/b')], [null, null]);
+  await settle();
+  assert.deepEqual([asked, changes, at('/a'), at('/b')], [[2], 1, ['a'], ['b']]);
+  away = true;
+  now += 2000;
+  assert.deepEqual([at('/a'), at('/c')], [['a'], null]);
+  await settle();
+  now += PENDING_MS + 1;
+  assert.deepEqual([at('/a'), at('/c')], [['a'], false]);
+  await settle();
+  away = false;
+  now += 2000;
+  at('/c');
+  await settle();
+  assert.deepEqual(at('/c'), ['c']);
+});
+
+test('A signal file tells which conversation its terminal runs', () => {
+  const line = (id: string) => `v2 {"hook_event_name":"PreToolUse","session_id":"${id}"}\n`;
+  assert.equal(lastSignalled(line('a') + line('b') + '{"session_id":"c"}\n'), 'b');
+  assert.equal(lastSignalled(''), undefined);
+});
+
+test('Without its end told, the next one ends it for good', (t) => {
+  const o = office(t);
+  o.part({ delta: 'A\n' });
+  o.clock.now += 1000;
+  o.part({ message_id: 'm2', delta: 'B', final: true });
+  assert.deepEqual(o.texts(), ['dropped:A\n', 'done:B']);
+  for (let i = 0; i < 80; i++) {
+    o.clock.now += 1000;
+    o.live.scan();
+    assert.ok(!o.texts().some((x) => x.startsWith('writing')), o.texts().join());
+  }
+  assert.deepEqual(o.texts(), []);
+  // A part of it that comes after all starts nothing, and ends nobody else.
+  o.part({ message_id: 'm3', delta: 'C\n' });
+  o.clock.now += 100;
+  o.part({ index: 1, delta: 'late\n' });
+  assert.deepEqual(o.texts(), ['writing:C\n']);
+});
+
+test('Many messages in a row: only those that may still be mixed up are kept', (t) => {
+  const o = office(t);
+  let most = 0;
+  for (let i = 0; i < 300; i++) {
+    o.part({ message_id: `m${i}`, delta: `${i}`, final: true });
+    o.clock.now += 4000;
+    o.live.scan();
+    most = Math.max(most, o.texts().length);
+  }
+  assert.ok(most <= 5, String(most));
+  o.clock.now += DONE_MS;
   o.live.scan();
   assert.deepEqual(o.texts(), []);
 });

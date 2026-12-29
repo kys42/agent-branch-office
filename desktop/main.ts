@@ -24,9 +24,10 @@ import {
 } from '../src/shared/launch.js';
 import { clipText, LAUNCH_CONFIRM_LIMITS, type ClipLimits } from '../src/shared/launch-confirm.js';
 import { runCommand } from '../server/adapters/claude-live.js';
-import { redact } from '../server/adapters/normalize.js';
 import { LiveReplies, LiveReplyViews } from './live-replies.js';
 import { LIVE_REPLY_ADAPTERS } from './live-reply/index.js';
+import { LivePlaces } from './live-reply/places.js';
+import { lastSignalled } from './prompts/claude-signals.js';
 import { describeShell, loginShell, MiniShells } from './mini-shell.js';
 import {
   fromManagerFrame,
@@ -3025,14 +3026,23 @@ function setupIPC() {
   // What its sessions are writing now, before their record has it: kept in this process and given
   // only to the windows showing that conversation. A session tells it only
   // while this app listens (its mark is there).
-  const liveReplies = new LiveReplies({
+  // Left out by the project the collector resolves (a subfolder, a worktree), never by the
+  // folder's own name.
+  const livePlaces = new LivePlaces(
+    (places) => bridge.call('projectsAt', [places]),
+    () => liveReplies.refresh(),
+  );
+  const liveReplies: LiveReplies = new LiveReplies({
     dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
     adapters: LIVE_REPLY_ADAPTERS,
-    // The project as the collector names it (server/adapters/normalize.ts).
-    allowed: ({ provider, cwd, record }) =>
-      excludedFromOffice({ provider, officeProject: cwd && redact(path.basename(cwd), 120) }) ===
-        false &&
-      (provider !== 'claude' || !record || inReadClaudeDir(record)),
+    allowed: ({ provider, cwd, record, nativeId }) => {
+      if (!cwd || (provider === 'claude' && record && !inReadClaudeDir(record))) return false;
+      const projects = livePlaces.of({ provider, cwd, nativeId });
+      return (
+        projects &&
+        projects.every((officeProject) => excludedFromOffice({ provider, officeProject }) === false)
+      );
+    },
   });
   app.on('will-quit', () => liveReplies.stop());
   // Its sessions keep running in the daemon: only this app's connection ends.
@@ -3070,7 +3080,7 @@ function setupIPC() {
             return undefined;
           }
         },
-        liveReply: (id, target) => liveReplies.begin(id, target.cwd),
+        liveReply: (id, target) => liveReplies.begin(id, target.cwd, target.nativeId),
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).
@@ -4236,10 +4246,21 @@ function setupIPC() {
   bridge.on('patch', followLive);
   const liveTimer = setInterval(() => {
     followLive();
-    void builtinTerminals.sessions().then(
-      (list) => liveReplies.alive(list?.sessions ?? []),
-      () => liveReplies.alive(null),
-    );
+    void builtinTerminals
+      .sessions()
+      .then((list) =>
+        Promise.all(
+          (list?.sessions ?? []).map(async ({ id, cwd }) => {
+            // Running since before this app: its conversation may work in another project.
+            const signals = await builtinTerminals.signals(id).catch(() => null);
+            return { id, cwd, nativeId: signals ? lastSignalled(signals) : undefined };
+          }),
+        ),
+      )
+      .then(
+        (sessions) => liveReplies.alive(sessions),
+        () => liveReplies.alive(null),
+      );
   }, 1500);
   liveTimer.unref();
   app.once('before-quit', () => clearInterval(liveTimer));

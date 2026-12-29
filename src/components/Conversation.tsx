@@ -921,9 +921,10 @@ export function Conversation({
               event={g.events[0]}
               speakers={speakers}
               notify={notify}
-              // Read while it was written: it stays open as it was.
+              // Read while it was written: open as it was until something newer is recorded.
               expanded={
-                expanded.get(keyOf(g.id)) ?? (g.writing || liveKeys.current.has(g.id) || undefined)
+                expanded.get(keyOf(g.id)) ??
+                (g.writing || (g.id === latestId && liveKeys.current.has(g.id)) || undefined)
               }
               onExpand={(open) => toggleMessage(keyOf(g.id), open)}
               latest={g.events[0].id === latestId}

@@ -33,7 +33,7 @@ import {
   sameOrInside,
 } from '../src/shared/claude-dirs.js';
 import { RecordWindowCache } from './adapters/record-window.js';
-import { parseRecords, hash } from './adapters/normalize.js';
+import { parseRecords, hash, redact } from './adapters/normalize.js';
 import { codexMetadata, type CodexMeta } from './adapters/codex.js';
 import { readOpenClawDatabases } from './adapters/openclaw.js';
 import { readAntigravity } from './adapters/antigravity.js';
@@ -1711,8 +1711,42 @@ export class OfficeService extends EventEmitter {
     if (!same) this.hint(0);
     return !same;
   }
+  /**
+   * The projects each of these works in, as the collector names them: a folder resolved as a
+   * session's is, by where its conversation works when that is known. For what is told before the
+   * record has it (desktop only: it also answers for what is left out of the office).
+   */
+  async projectsAt(
+    places: { provider: Provider; cwd: string; nativeId?: string }[],
+  ): Promise<string[][]> {
+    const known = places.map((p) =>
+      p.nativeId ? this.store.placeOf(`${p.provider}:${p.nativeId}`) : null,
+    );
+    const resolved = await enrichWorkspaces(
+      places.map(({ provider, cwd }, i) => ({
+        provider,
+        cwd,
+        project: redact(path.basename(cwd), 120),
+        workingLocation: known[i]?.workingLocation,
+      })),
+    );
+    return resolved.map((s, i) => [...new Set([s.project, known[i]?.project ?? s.project])]);
+  }
   async call(method: string, args: unknown[] = []): Promise<unknown> {
     switch (method) {
+      case 'projectsAt':
+        return this.projectsAt(
+          z
+            .array(
+              z.object({
+                provider: providerSchema,
+                cwd: z.string().min(1).max(4096),
+                nativeId: z.string().max(400).optional(),
+              }),
+            )
+            .max(200)
+            .parse(args[0]),
+        );
       case 'confirmedDialogs':
         return this.confirmedDialogs(
           z

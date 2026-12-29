@@ -159,6 +159,33 @@ test('a reply grows while written, then the record takes the same bubble', async
   await expect(done).toContainText('14번째 문단');
 });
 
+test('a long reply stays open until something newer is recorded, or as the person left it', async ({
+  page,
+}) => {
+  await open(page);
+  const say = async (n: number) => {
+    const at = START + n * 10_000;
+    const id = `m${n}`;
+    await write(page, reply(lines(14), { id, startedAt: at, updatedAt: at + 100 }));
+    await expect(writing(page)).toContainText('14번째 문단');
+    await record(page, { id: `n${n}`, phase: 'final', text: lines(14).trim(), at: at + 100 });
+    await expect(writing(page)).toHaveCount(0);
+    await expect(message(n)).toContainText('14번째 문단');
+  };
+  const message = (n: number) => page.locator(`[data-event-id="n${n}"]`);
+  await say(1);
+  await write(page);
+  await expect(message(1)).toContainText('14번째 문단');
+  await say(2);
+  await expect(message(1)).not.toContainText('14번째 문단');
+  // Opened by the person: it stays so.
+  await message(1).locator('[aria-expanded="false"]').click();
+  await expect(message(1)).toContainText('14번째 문단');
+  await say(3);
+  await expect(message(1)).toContainText('14번째 문단');
+  await expect(message(2)).not.toContainText('14번째 문단');
+});
+
 test('a reader further up is left alone', async ({ page }) => {
   await open(page);
   await write(page, reply(lines(3)));
