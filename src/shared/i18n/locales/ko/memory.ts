@@ -16,6 +16,7 @@ export const memory: Messages['memory'] = {
   next: '다음',
   results: (n) => `${n}개의 기억`,
   sort: '최근 활동순',
+  sortMatch: '제목 일치 먼저 · 최근 활동순',
   hiddenProject: '프로젝트',
   hiddenTitle: '숨긴 작업 기록',
   hiddenBody: '내용을 숨기고 있어요.',

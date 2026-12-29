@@ -57,6 +57,51 @@ test('Search supports Korean substrings, punctuation, user notes and provider sc
     assert.equal(s.search('모서리').length, 1);
     assert.deepEqual(s.search('" OR *'), []);
   }));
+test('Search puts a matching title before any number of newer mentions, and shows the match', () =>
+  fixture((s) => {
+    const said = (id: string, at: number, text: string, title?: string) => ({
+      ...session(id),
+      updatedAt: at,
+      ...(title ? { title } : {}),
+      events: session(id).events.map((e) => ({ ...e, text })),
+    });
+    const now = Date.now();
+    const mentions = Array.from({ length: 60 }, (_, i) =>
+      said(`m${i}`, now - i, `${'앞말 '.repeat(100)}운영 모니터링 이야기`, `작업 ${i}`),
+    );
+    const titled = said('titled', now - 9e6, '다른 이야기', '푸드샷 운영 모니터링');
+    // As macOS writes file names: Korean in pieces.
+    const pieces = said('pieces', now - 8e6, '배포점검표 확인'.normalize('NFD'), '작업');
+    s.upsert([...mentions, titled, pieces], 'codex');
+    const hits = s.search('운영 모니터링');
+    assert.equal(hits.length, 50);
+    assert.equal(hits[0].session.id, titled.id);
+    assert.match(hits[1].snippet, /운영 모니터링/);
+    const next = s.search('운영 모니터링', undefined, 'ko', { offset: 50 });
+    assert.equal(next.length, 11);
+    assert.ok(!next.some((h) => h.session.id === titled.id));
+    assert.equal(s.search('모니터링 운영')[0].session.id, titled.id);
+    // Names hidden: the order says nothing about which title matched.
+    s.preferences({ privacy: true });
+    assert.equal(s.search('운영 모니터링')[0].session.id, mentions[0].id);
+    s.preferences({ privacy: false });
+    const mixed = `/작업/${'문서함'.normalize('NFD')}`;
+    const both = said('both', now - 7e6, '', '경로');
+    both.events = ['beta then alpha', 'alpha\nbeta', mixed].map((text, i) => ({
+      ...both.events[0],
+      id: `both-${i}`,
+      text,
+    }));
+    s.upsert([both], 'codex');
+    for (let i = 0; i < 6; i++) s.archive.indexBatch();
+    assert.equal(s.search('alpha beta')[0].eventId, 'both-1');
+    assert.equal(s.search(mixed)[0]?.eventId, 'both-2');
+    assert.equal(s.search(mixed.normalize('NFC'))[0]?.eventId, 'both-2');
+    assert.deepEqual(
+      s.search('배포점검표').map((h) => h.session.id),
+      [pieces.id],
+    );
+  }));
 test('Excluded projects disappear from list, search, detail and handoff', () =>
   fixture((s) => {
     const a = session();
