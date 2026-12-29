@@ -231,6 +231,13 @@ export function TermManagerWindow() {
     [service, refresh],
   );
 
+  const sidebar = useRef<HTMLElement>(null);
+  /** The session shown when an empty terminal was asked for. */
+  const besideNew = useRef<string | null>(null);
+  const aside = useCallback(() => {
+    besideNew.current = selectedRef.current;
+    return sidebar.current;
+  }, []);
   // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
   // new session is chosen here.
   const add = useTermAdd({
@@ -242,7 +249,16 @@ export function TermManagerWindow() {
       void refresh();
       void choose(id);
     },
+    aside,
   });
+  /**
+   * Another session was asked for and does not show yet (an empty terminal opening, one just
+   * chosen): what the person types is meant for that one, so this one takes no keys meanwhile.
+   */
+  const passing = (session: string) =>
+    wanted.current !== session || (add.busy && besideNew.current === session);
+  const passingRef = useRef(passing);
+  passingRef.current = passing;
   /** The "+" menu, the launch sheet or ⚙ is up: the window's own keys wait (they act behind it). */
   const overlay = add.overlay || settingsOpen;
   const overlayRef = useRef(overlay);
@@ -462,7 +478,7 @@ export function TermManagerWindow() {
       )
         return;
       const row = rowsRef.current.find((r) => r.id === selectedRef.current);
-      if (!row?.exit) return;
+      if (!row?.exit || passingRef.current(row.id)) return;
       e.preventDefault();
       e.stopPropagation();
       reopenRef.current();
@@ -551,7 +567,6 @@ export function TermManagerWindow() {
 
   /** What waits for the person, over every session listed (folded ones too). */
   const counts = useMemo(() => newsCounts(groups.flatMap((g) => g.rows)), [groups]);
-  const sidebar = useRef<HTMLElement>(null);
   useListFocus(
     sidebar,
     overlay,
@@ -869,7 +884,7 @@ export function TermManagerWindow() {
       </header>
       <TermDaemonStatus health={listing?.health} variant="banner" onDone={() => void refresh()} />
       <div className="term-manager-body">
-        <nav className="term-manager-list" aria-label={s.list} ref={sidebar}>
+        <nav className="term-manager-list" aria-label={s.list} ref={sidebar} tabIndex={-1}>
           <div className="term-manager-list-head">
             <span>{t.shell.managerAdd.sessions}</span>
             {counts.calling > 0 && (
@@ -1010,7 +1025,7 @@ export function TermManagerWindow() {
                     : undefined;
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
-                holdFocus={overlay}
+                holdFocus={() => overlay || passing(target.session)}
                 onFollowing={(on) => follow(target.session, on)}
                 ended={(() => {
                   const row = rows.find((r) => r.id === target.session);

@@ -32,6 +32,8 @@ export async function setup(page: Page, options: Options = {}) {
       w.acts = [];
       w.saved = [];
       w.receipts = [];
+      /** What was typed into which view: [viewId, data]. */
+      w.typed = [];
       w.lists = 0;
       w.attach = options.attach;
       /** A session's screen as its attach answers it, when not the short default. */
@@ -171,6 +173,8 @@ export async function setup(page: Page, options: Options = {}) {
           select: async (id: string) => {
             w.selects.push(id);
             const r = w.rows.find((x: any) => x.id === id);
+            // `holdSelect`: answered once `releaseSelect` is called.
+            if (w.holdSelect) await new Promise((done) => (w.releaseSelect = done));
             return { session: id, title: r?.program ?? id, cwd: r?.cwd ?? '' };
           },
           preview: async (ids: string[]) =>
@@ -193,6 +197,13 @@ export async function setup(page: Page, options: Options = {}) {
             w.mainSelects = cb;
             return () => {};
           },
+          adds: async () => ({ folders: ['/Users/me/work/shop'], home: '/Users/me' }),
+          // An empty terminal: open once the spec calls `shellOpened(id)`, or `shellFailed(error)`.
+          shell: () =>
+            new Promise((done, fail) => {
+              w.shellOpened = done;
+              w.shellFailed = fail;
+            }),
           onReplaced: (cb: (id: string, previous: string) => void) => {
             w.mainReplaced = cb;
             return () => {};
@@ -212,7 +223,7 @@ export async function setup(page: Page, options: Options = {}) {
               };
             }
           },
-          input: () => {},
+          input: (viewId: string, data: string) => w.typed.push([viewId, data]),
           onData: () => () => {},
           onResync: () => () => {},
           onLost: (cb: (id: string) => void) => {

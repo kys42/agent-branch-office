@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 interface Held {
   el: HTMLElement;
   session?: string;
-  project?: string;
 }
 
 /** Still there to take keys: in the page and not turned off. */
@@ -17,8 +16,10 @@ const nowhere = () => !document.activeElement || document.activeElement === docu
  * is dropped, and the button that had the keyboard goes with it. The browser then leaves the
  * keyboard on the page itself, where Tab starts over and Enter means something else. After each
  * drawing: the same session's row, else the fold line it went behind (`foldOf`: that project), else
- * the selected row, else the first thing of the list. Never while the person moved it elsewhere,
- * or `held` (a menu or a panel over the window has it).
+ * the selected row, else the list itself, where Enter does nothing. Never another session's row,
+ * however near: what the person goes on typing would choose it (Enter) and then go to its
+ * terminal. Never while the person moved it elsewhere, or `held` (a menu or a panel over the
+ * window has it).
  */
 export function useListFocus(
   list: RefObject<HTMLElement | null>,
@@ -33,7 +34,6 @@ export function useListFocus(
         ? {
             el,
             session: el.closest<HTMLElement>('[data-term-session]')?.dataset.termSession,
-            project: el.closest<HTMLElement>('[data-term-project]')?.dataset.termProject,
           }
         : null;
     };
@@ -58,17 +58,15 @@ export function useListFocus(
     if (!was || !nav || held || alive(was.el)) return;
     if (!nowhere() && document.activeElement !== was.el) return;
     const find = (selector: string) => nav.querySelector<HTMLElement>(selector);
-    const session = (id: string) => `li[data-term-session="${CSS.escape(id)}"]`;
-    const project = (key: string) => `[data-term-project="${CSS.escape(key)}"]`;
-    const fold = was.session === undefined ? undefined : foldOf(was.session);
+    const own = was.session;
+    const fold = own === undefined ? undefined : foldOf(own);
     const next =
-      (was.session !== undefined
-        ? find(`${session(was.session)} .term-manager-row`)
-        : was.project !== undefined && find(`${project(was.project)} .term-manager-row`)) ||
-      (fold !== undefined && find(`${project(fold)} .term-manager-fold-line`)) ||
+      (own !== undefined && find(`li[data-term-session="${CSS.escape(own)}"] .term-manager-row`)) ||
+      (fold !== undefined &&
+        find(`[data-term-project="${CSS.escape(fold)}"] .term-manager-fold-line`)) ||
       find('li[aria-current="true"] .term-manager-row') ||
-      find('.term-manager-row, button:not(:disabled)');
+      nav;
     // The list stays where it is scrolled: it did not move by the person's act.
-    next?.focus({ preventScroll: true });
+    next.focus({ preventScroll: true });
   });
 }

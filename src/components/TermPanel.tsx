@@ -33,10 +33,11 @@ type Status = 'connecting' | 'live' | 'away' | 'ended' | 'error';
  * buttons (on top, close). Its commands name the session, so main never attaches or ends one
  * the manager has already switched away from. `onTitle`: the title its program sets (OSC 0/2)
  * as it changes, for the manager's row name. `heading`: the name shown in the bar instead of
- * the session's own title (the manager's row name: nickname, session title, …). `holdFocus`:
- * something of the manager is over it (its "+" menu, the launch sheet): attaching does not take
- * the keyboard then. `onFollowing`: whether the end of its running screen is in sight now: not
- * while it attaches or is detached, after it failed, was lost or ended, nor scrolled up from it.
+ * the session's own title (the manager's row name: nickname, session title, …). `holdFocus`: asked
+ * once it is attached, whether it must not take the keyboard (something of the manager is over
+ * it, or another session was asked for). `onFollowing`: whether the end of its running screen is in
+ * sight now: not while it attaches or is detached, after it failed, was lost or ended, nor scrolled
+ * up from it.
  */
 export default function TermPanel({
   target,
@@ -44,7 +45,7 @@ export default function TermPanel({
   onTitle,
   heading,
   ended: endedFromList,
-  holdFocus = false,
+  holdFocus,
   onFollowing,
 }: {
   target: TermTarget;
@@ -56,7 +57,7 @@ export default function TermPanel({
    * to be restarted, and the actions. A window asks main itself.
    */
   ended?: { reopen: boolean; restart: boolean; onReopen: () => void; onDismiss: () => void };
-  holdFocus?: boolean;
+  holdFocus?: () => boolean;
   onFollowing?: (following: boolean) => void;
 }) {
   const holdFocusRef = useRef(holdFocus);
@@ -278,7 +279,7 @@ export default function TermPanel({
         }
         setStatus('live');
         refit();
-        if (!holdFocusRef.current) xterm.focus();
+        if (!holdFocusRef.current?.()) xterm.focus();
       } catch (e) {
         if (!alive) return;
         setStatus('error');

@@ -282,12 +282,13 @@ test('asleep into the fold: the keyboard goes to its line; out of an open one it
   });
   await expect(item(page, 'ao-2')).not.toHaveAttribute('data-folded', 'true');
   await expect(row).toBeFocused();
-  // The line went with it: from there, to its project's rows.
+  // The line went with it.
   await change(page, (w) => delete w.rows.find((r: any) => r.id === 'ao-2').asleep.waking);
   await line.focus();
   await change(page, (w) => delete w.rows.find((r: any) => r.id === 'ao-2').asleep);
   await expect(line).toHaveCount(0);
-  await expect(item(page, 'ao-5').locator('.term-manager-row')).toBeFocused();
+  // To the session shown, never to one that happens to be near: Enter would choose that.
+  await expect(item(page, 'ao-1').locator('.term-manager-row')).toBeFocused();
 });
 
 test('woken as a new session: the keyboard goes to the one now shown', async ({ page }) => {

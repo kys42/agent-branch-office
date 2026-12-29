@@ -370,6 +370,10 @@ body.shell-mode {
   background: var(--bg-1);
   border-right: 1px solid var(--line-2);
 }
+/* The keyboard waits on the list itself (useListFocus): its ring inside, where it is not cut. */
+.term-manager-list:focus-visible {
+  outline-offset: -2px;
+}
 .term-manager-list ul {
   margin: 0;
   padding: 4px;
