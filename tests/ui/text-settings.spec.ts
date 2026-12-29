@@ -288,7 +288,12 @@ test('the settings page picks size and font with a live preview', async ({ page 
   await expect(section.getByRole('heading', { name: '글자' })).toBeVisible();
   const sizes = section.getByRole('group', { name: '글자 크기' });
   const fonts = section.getByRole('group', { name: '글꼴' });
-  await expect(sizes.getByRole('button')).toHaveText(['작게', '보통', '크게', '더 크게']);
+  await expect(sizes.locator('button[aria-pressed]')).toHaveText([
+    '작게',
+    '보통',
+    '크게',
+    '더 크게',
+  ]);
   await expect(fonts.getByRole('button')).toHaveText(['시스템 기본', 'Pretendard', '고정폭']);
   await expect(sizes.getByRole('button', { name: '보통' })).toHaveAttribute('aria-pressed', 'true');
   await expect(fonts.getByRole('button', { name: '시스템 기본' })).toHaveAttribute(
@@ -395,12 +400,9 @@ test('the settings window deep-links to the text section and applies the size at
   await expect(page.locator('.settings-page')).toHaveAttribute('data-page', 'look');
   const section = page.locator('[data-guide-section="text"]');
   await expect(section.getByRole('heading', { name: 'Text' })).toBeInViewport();
-  await expect(section.getByRole('group', { name: 'Text size' }).getByRole('button')).toHaveText([
-    'Small',
-    'Normal',
-    'Large',
-    'Larger',
-  ]);
+  await expect(
+    section.getByRole('group', { name: 'Text size' }).locator('button[aria-pressed]'),
+  ).toHaveText(['Small', 'Normal', 'Large', 'Larger']);
   await expect(
     section.getByRole('group', { name: 'Text size' }).getByRole('button', { name: 'Larger' }),
   ).toHaveAttribute('aria-pressed', 'true');

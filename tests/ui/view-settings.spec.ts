@@ -177,12 +177,9 @@ test('four screens, each with a page: a preview, the main choices, the rest unde
   await goPage(page, 'views/dock');
   await expect(preview(page, '사무실 줄·바닥').getByText('동료 0')).toHaveCount(1);
   await goPage(page, 'views/pet');
-  await expect(pane(page).getByRole('group', { name: '셀 항목' }).getByRole('button')).toHaveText([
-    '나를 기다려요',
-    '확인할 결과',
-    '일하는 중',
-    '대기 중',
-  ]);
+  await expect(
+    pane(page).getByRole('group', { name: '셀 항목' }).locator('button[aria-pressed]'),
+  ).toHaveText(['나를 기다려요', '확인할 결과', '일하는 중', '대기 중']);
   expect(await saved(page)).toEqual([]);
 });
 

@@ -281,7 +281,7 @@ test('settings: turning the beta on asks once (engine first); updates follow eve
     sessionBrief: { enabled: true, engine: 'claude', noticeSeen: true },
   });
   // Events, not a clock: no interval or concurrency to set.
-  await expect(section).toContainText('에이전트가 답을 마쳤을 때와 내가 메시지를 보냈을 때');
+  await expect(section).toContainText('에이전트가 답을 마치거나 내가 메시지를 보내면');
   await expect(section.getByRole('combobox')).toHaveCount(1);
   const usage = section.locator('.brief-usage');
   await expect(usage.getByRole('row', { name: /오늘/ })).toContainText('$0.0084');

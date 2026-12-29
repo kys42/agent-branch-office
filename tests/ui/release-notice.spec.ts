@@ -166,7 +166,7 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   await page.evaluate(() => ((window as any).holdStartup = true));
   await preview.click();
   await expect(page.locator('.release-banner')).toHaveCount(0);
-  await expect(row).toContainText('지금 GitHub에 한 번 물어봐요.');
+  await expect(row).toContainText('새 버전이 있는지 지금 GitHub에 물어봐요.');
   await page.evaluate(() => {
     (window as any).holdStartup = false;
     (window as any).releaseStartup();
@@ -179,14 +179,14 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   await expect(row).toContainText('확인하는 중');
   await preview.click();
   await expect(preview).toHaveAttribute('aria-checked', 'true');
-  await expect(row).toContainText('지금 GitHub에 한 번 물어봐요.');
+  await expect(row).toContainText('새 버전이 있는지 지금 GitHub에 물어봐요.');
   await page.evaluate(() => {
     (window as any).hold = false;
     (window as any).release();
   });
   await page.waitForTimeout(200);
   await expect(row).not.toContainText('최신 버전이에요.');
-  await expect(row).toContainText('지금 GitHub에 한 번 물어봐요.');
+  await expect(row).toContainText('새 버전이 있는지 지금 GitHub에 물어봐요.');
 
   // Paged through the recent releases without a build for this computer: not "up to date".
   await page.evaluate(() => ((window as any).inconclusive = true));
