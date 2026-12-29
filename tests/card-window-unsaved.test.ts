@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { BrowserWindow, WebContents } from 'electron';
 import { FakeWindow } from './fake-electron.js';
+import { takesKept } from '../src/shared/notify-reply.js';
 import type { CardTarget } from '../src/shared/types.js';
 
 const { CardWindows } = await import('../desktop/card-windows.js');
@@ -109,6 +110,23 @@ for (const [how, open] of [
       assert.equal(FakeWindow.getAllWindows().filter((w) => c.showing(w) === 'a').length, 1);
     });
   });
+
+test('left in place it still takes a reply kept for its colleague (#575), nothing else does', async () => {
+  await cards(({ it, reveal, type }) => {
+    const written = reveal('a');
+    type(written);
+    const next = reveal('b');
+    // As desktop/main.ts asks: the cards, then the big office, which has the same colleague open.
+    const main = { window: 1, card: 'a', focused: false };
+    const open = [...it.openCards(), main];
+    const takes = (window: number, card: string) => takesKept(open, window, card);
+    assert.equal(takes(written.webContents.id, 'a'), true);
+    assert.equal(takes(next.webContents.id, 'a'), false);
+    assert.equal(takes(main.window, 'a'), false);
+    assert.equal(takes(next.webContents.id, 'b'), true);
+    assert.equal(takes(written.webContents.id, 'b'), false);
+  });
+});
 
 test('left for another app it stays with its words, and goes once they are saved', async () => {
   await cards(({ reveal, type, wait, showing }) => {

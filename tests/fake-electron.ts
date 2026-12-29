@@ -23,6 +23,7 @@ export class FakeWindow extends EventEmitter {
   sent: [string, unknown][] = [];
   bounds: { x: number; y: number; width: number; height: number };
   webContents = Object.assign(new EventEmitter(), {
+    id: 100 + this.id,
     send: (channel: string, value: unknown) => void this.sent.push([channel, value]),
     focus: none,
     isLoadingMainFrame: () => this.loading,
