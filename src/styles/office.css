@@ -1913,12 +1913,12 @@
 .hud-pill > :is(svg, i) {
   flex: none;
 }
-.hud-pill > :is(.hud-counts, em) {
+.hud-pill > :is(.hud-phase, .hud-counts, em) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.hud-pill > em {
+.hud-pill > :is(.hud-phase, em) {
   flex-shrink: 0.2;
 }
 .hud-pill,
