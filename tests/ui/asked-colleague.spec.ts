@@ -168,7 +168,8 @@ test('Asked for the colleague whose card is open already, nothing has to wait', 
   await card(page).locator('#notes').fill('아직 저장 안 한 메모');
   await ask(page, 'run-1');
   await page.waitForTimeout(300);
-  await expect(page.locator('.toast')).toHaveCount(0);
+  // Counted now: a retrying check would outwait a toast.
+  expect(await page.locator('.toast').count()).toBe(0);
   await expect(card(page).locator('#notes')).toHaveValue('아직 저장 안 한 메모');
 });
 
