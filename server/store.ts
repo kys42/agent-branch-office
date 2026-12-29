@@ -5,6 +5,8 @@ import {
 } from '../src/shared/archive-query.js';
 import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
+import { migrateAgentRows } from './agent-rows.js';
+import { recordId } from '../src/shared/agent-messages.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
 import {
   usageSince,
@@ -14,7 +16,7 @@ import {
 } from '../src/shared/usage-period.js';
 import { RATE_VERSION, entryCost, entryTokens, summarizeCost } from './pricing.js';
 import { recoverWorkspace, workspaceProof } from '../src/shared/workspace-recovery.js';
-import { validOfficeSchedule } from '../src/shared/lifecycle.js';
+import { opensTurn, validOfficeSchedule } from '../src/shared/lifecycle.js';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
@@ -228,7 +230,10 @@ export class OfficeStore {
       this.cached = new Map();
     } else this.db.exec('PRAGMA query_only=ON');
     this.indexedNotices = prepareNoticeIndex(this.db, readOnly);
-    if (!readOnly) this.archive.init();
+    if (!readOnly) {
+      this.archive.init();
+      migrateAgentRows(this.db);
+    }
     this.hasArchive = !!this.db
       .prepare("SELECT 1 FROM sqlite_master WHERE name='archive_events'")
       .get();
@@ -857,6 +862,16 @@ export class OfficeStore {
     // (`OfficeEvent.command`): the same request in other words, so its receipts stay and it is
     // never news again. A record's words never change otherwise.
     const commands = new Set(s.events.filter((e) => e.command).map((e) => e.id));
+    // So does one whose record also held another agent's message: only the person's words are left.
+    // A notice of such a message alone goes: the person asked nothing.
+    for (const e of s.events) {
+      if (e.kind !== 'agent') continue;
+      commands.add(recordId(e.id));
+      for (const id of [e.id, e.legacyId]) {
+        const old = id && io.get(`${s.id}::${id}`);
+        if (old && old.kind === 'request') io.del(old.id);
+      }
+    }
     for (const n of all) {
       if (n.kind !== 'request' || !commands.has(n.eventId)) continue;
       const before = versions.get(n.eventId);
@@ -916,11 +931,11 @@ export class OfficeStore {
           : n,
       );
     }
-    // A later human request or resumed work resolves a prior attention cue, not its unread record.
+    // A later request, another agent's message or resumed work resolves a prior attention cue, not its unread record.
     const resumed = s.events
       .filter(
         (e) =>
-          e.kind === 'user' ||
+          opensTurn(e) ||
           (e.kind === 'tool' && e.intent !== 'request-input') ||
           e.lifecycle === 'completed' ||
           e.lifecycle === 'aborted',
@@ -1995,7 +2010,7 @@ export class OfficeStore {
     const s = this.get(id, locale);
     if (s.revision !== revision) throw new Error(m().server.store.changed);
     const excerpts = s.events
-      .filter((e) => ['user', 'assistant', 'lifecycle'].includes(e.kind))
+      .filter((e) => ['user', 'agent', 'assistant', 'lifecycle'].includes(e.kind))
       .slice(-8);
     const t = messagesFor(locale).server.handoff;
     const f = t.field;

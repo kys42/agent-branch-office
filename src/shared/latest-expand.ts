@@ -15,13 +15,14 @@ export const LATEST_PREVIEW_LINES = 30;
 type Kinded = { id: string; kind: string };
 
 /**
- * The message the chat is "at": the last one shown that is not tool work or a lifecycle note
- * (the latest agent reply, or the person's request when that is the last thing said).
+ * The message the chat is "at": the last one shown that is not tool work, a lifecycle note or
+ * another agent's message (the latest reply, or the person's request when that is the last thing
+ * said).
  */
 export function latestMessageId(events: readonly Kinded[]): string | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const kind = events[i].kind;
-    if (kind === 'tool' || kind === 'result' || kind === 'lifecycle') continue;
+    if (kind === 'tool' || kind === 'result' || kind === 'lifecycle' || kind === 'agent') continue;
     return events[i].id;
   }
   return null;

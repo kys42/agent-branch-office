@@ -51,6 +51,7 @@ export function bookmarkLine(e: OfficeEvent, max: number): BookmarkLine {
     eventId: e.id,
     kind: e.kind,
     ...(e.phase ? { phase: e.phase } : {}),
+    ...(e.agent ? { agent: e.agent } : {}),
     at: e.at,
     ...clip(e.text, max),
     ...(e.excerpt ? { excerpt: true } : {}),
@@ -58,14 +59,14 @@ export function bookmarkLine(e: OfficeEvent, max: number): BookmarkLine {
 }
 /** Another form of the same message, as the conversation folds it (`conversationEvents`). */
 const twin = (e: OfficeEvent, target: OfficeEvent) =>
-  (e.kind === 'user' || e.kind === 'assistant') &&
+  (e.kind === 'user' || e.kind === 'agent' || e.kind === 'assistant') &&
   e.kind === target.kind &&
   e.phase === target.phase &&
   e.text === target.text &&
   Math.abs(e.at - target.at) < 3000;
 /**
  * How `target` came about, from the conversation events before index `end` (where it is, or
- * would be): the person's last request before it and the colleague's messages since, tool calls
+ * would be): the person's last request before it and what the agents said since, tool calls
  * only counted. A request itself has none. Another form of the same message is not context.
  */
 export function bookmarkContext(
@@ -83,7 +84,7 @@ export function bookmarkContext(
       context.request = bookmarkLine(e, REQUEST_TEXT);
       break;
     }
-    if (e.kind === 'assistant') said.push(e);
+    if (e.kind === 'assistant' || e.kind === 'agent') said.push(e);
     else if (e.kind === 'tool' || e.kind === 'result') context.tools++;
   }
   said.reverse();

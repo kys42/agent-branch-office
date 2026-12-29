@@ -42,6 +42,8 @@ export interface SpeakerLabels {
   you: string;
   /** The colleague, as the office names it. */
   name: string;
+  /** Another agent whose message this session got, by name when known. */
+  agent: (from?: string) => string;
   tool: string;
   result: string;
   /** Anything else in the work log (a session starting or ending). */
@@ -49,16 +51,22 @@ export interface SpeakerLabels {
 }
 
 /** Who a bubble says spoke: the copy's speaker line reads exactly as the bubble's own. */
-export function bubbleSpeaker(kind: OfficeEvent['kind'], labels: SpeakerLabels): string {
+export function bubbleSpeaker(
+  kind: OfficeEvent['kind'],
+  labels: SpeakerLabels,
+  from?: string,
+): string {
   return kind === 'user'
     ? labels.you
     : kind === 'assistant'
       ? labels.name
-      : kind === 'tool'
-        ? labels.tool
-        : kind === 'result'
-          ? labels.result
-          : labels.other;
+      : kind === 'agent'
+        ? labels.agent(from)
+        : kind === 'tool'
+          ? labels.tool
+          : kind === 'result'
+            ? labels.result
+            : labels.other;
 }
 
 /** One picked bubble: who said it and its whole text (the Markdown source, never the folded view). */

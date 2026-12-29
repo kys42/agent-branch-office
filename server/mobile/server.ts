@@ -472,13 +472,14 @@ export class MobileServer {
         await this.agent(req, generation, input.id);
         result = {
           id: input.id,
-          events: detail.events.map(({ id, kind, phase, at, text, excerpt }) => ({
+          events: detail.events.map(({ id, kind, phase, at, text, excerpt, agent }) => ({
             id,
             kind,
             phase,
             at,
             text,
             excerpt,
+            agent,
           })),
           older: !!detail.olderEvents,
         } satisfies MobileDetail;

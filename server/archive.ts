@@ -1,3 +1,4 @@
+import { recordId } from '../src/shared/agent-messages.js';
 import { m } from '../src/shared/i18n/index.js';
 import {
   existsSync,
@@ -169,7 +170,22 @@ export class Archive {
     const signatures = new Set(next.events.map((e) => JSON.stringify([e.at, e.kind, e.text])));
     const put = this.db.prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)');
     const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
+    const stale = this.db.prepare(
+      "SELECT rowid AS row FROM archive_events WHERE session_id=? AND event_id=? AND json_extract(data,'$.kind')='user'",
+    );
+    // A record that holds another agent's message (`kind: 'agent'`): an older build kept all of
+    // it as the person's request, so what it kept is replaced, not left as it was.
+    const split = new Set(
+      previous.events.filter((e) => e.kind === 'agent').map((e) => recordId(e.id)),
+    );
     for (const e of previous.events) {
+      if (split.has(recordId(e.id))) {
+        const old = stale.get(previous.id, e.id) as { row: number } | undefined;
+        if (old) {
+          this.db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(old.row);
+          this.db.prepare('DELETE FROM archive_events WHERE rowid=?').run(old.row);
+        }
+      }
       if (active.has(e.id) || signatures.has(JSON.stringify([e.at, e.kind, e.text]))) continue;
       const r = put.run(previous.id, e.id, e.at, JSON.stringify(e));
       if (r.changes) fts.run(r.lastInsertRowid, e.text);

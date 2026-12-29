@@ -1,0 +1,140 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { agentEvents, recordId, withAgentMessages } from '../src/shared/agent-messages.js';
+import { noticeContentVersion } from '../src/shared/notices.js';
+import type { Bookmark, OfficeEvent, OfficeNotice, Session } from '../src/shared/types.js';
+
+const VERSION = '1';
+const MARKS = [
+  'sent a message:',
+  'sent a message while you were working:',
+  '<teammate-message',
+  '<agent-message',
+  '<cross-session-message',
+  '[SYSTEM NOTIFICATION - NOT USER INPUT]',
+  '<subagent_notification',
+  '<subagentnotification',
+];
+const marked = `(${MARKS.map((m) => `instr(data,'${m}')`).join(' OR ')})`;
+
+/**
+ * Once per database: other agents' messages an earlier build stored as the person's requests
+ * become events of their own (`agentEvents`). A record that is collected again is rewritten from
+ * its source anyway; this covers the ones whose source is gone or out of the collected window.
+ * A request notice of such a message goes (its words stay in the conversation); one that also
+ * holds the person's words keeps them, with its read and dismissed state.
+ */
+export function migrateAgentRows(db: DatabaseSync) {
+  const key = 'agent_messages_version';
+  const done = () =>
+    db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value === VERSION;
+  if (done()) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!done()) {
+      sessions(db);
+      archived(db);
+      notices(db);
+      bookmarks(db);
+      db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(key, VERSION);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+const ids = (db: DatabaseSync, table: string) =>
+  db.prepare(`SELECT rowid AS row FROM ${table} WHERE ${marked}`).all() as { row: number }[];
+
+function sessions(db: DatabaseSync) {
+  const read = db.prepare('SELECT data FROM sessions WHERE rowid=?');
+  const write = db.prepare('UPDATE sessions SET data=? WHERE rowid=?');
+  for (const { row } of ids(db, 'sessions')) {
+    const s = JSON.parse(String(read.get(row)!.data)) as Session;
+    const next = withAgentMessages(s);
+    if (next !== s) write.run(JSON.stringify(next), row);
+  }
+}
+const providerOf = (sessionId: string) => sessionId.split(':')[0];
+
+function archived(db: DatabaseSync) {
+  const read = db.prepare('SELECT session_id,data FROM archive_events WHERE rowid=?');
+  for (const { row } of ids(db, 'archive_events')) {
+    const r = read.get(row)!;
+    const id = String(r.session_id);
+    const e = JSON.parse(String(r.data)) as OfficeEvent;
+    const parts = agentEvents([e], providerOf(id));
+    if (parts[0] === e) continue;
+    db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(row);
+    db.prepare('DELETE FROM archive_events WHERE rowid=?').run(row);
+    for (const part of parts) keepEvent(db, id, part);
+  }
+}
+/** Adds an event to the archive with its search text, unless it is there. */
+export function keepEvent(db: DatabaseSync, sessionId: string, e: OfficeEvent) {
+  const r = db
+    .prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)')
+    .run(sessionId, e.id, e.at, JSON.stringify(e));
+  if (r.changes)
+    db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)').run(r.lastInsertRowid, e.text);
+}
+
+function notices(db: DatabaseSync) {
+  const read = db.prepare('SELECT data FROM notices WHERE rowid=?');
+  const write = db.prepare('UPDATE notices SET data=? WHERE rowid=?');
+  const session = db.prepare('SELECT data FROM sessions WHERE id=?');
+  const held = db.prepare('SELECT 1 FROM archive_events WHERE session_id=? AND event_id=?');
+  for (const { row } of ids(db, 'notices')) {
+    const n = JSON.parse(String(read.get(row)!.data)) as OfficeNotice;
+    if (n.kind !== 'request') continue;
+    const e: OfficeEvent = {
+      id: n.eventId,
+      at: n.at,
+      kind: 'user',
+      text: n.text,
+      excerpt: true,
+      sourceRef: `notice:${n.id}`,
+    };
+    const parts = agentEvents([e], providerOf(n.sessionId));
+    if (parts[0] === e) continue;
+    const mine = parts.find((p) => p.kind === 'user');
+    const stored = session.get(n.sessionId);
+    const events = stored ? (JSON.parse(String(stored.data)) as Session).events : [];
+    // The excerpt can be all that is left of the message: the archive keeps it then.
+    const kept =
+      events.some((x) => recordId(x.id) === n.eventId) || !!held.get(n.sessionId, n.eventId);
+    if (!kept) for (const p of parts) if (p.kind === 'agent') keepEvent(db, n.sessionId, p);
+    if (mine)
+      write.run(
+        JSON.stringify({
+          ...n,
+          text: mine.text,
+          version: noticeContentVersion('request', mine.text, n.at),
+        }),
+        row,
+      );
+    else db.prepare('DELETE FROM notices WHERE rowid=?').run(row);
+  }
+}
+
+function bookmarks(db: DatabaseSync) {
+  const read = db.prepare('SELECT data FROM bookmarks WHERE rowid=?');
+  const write = db.prepare('UPDATE bookmarks SET data=? WHERE rowid=?');
+  for (const { row } of ids(db, 'bookmarks')) {
+    const b = JSON.parse(String(read.get(row)!.data)) as Bookmark;
+    const provider = b.source.provider;
+    // A mixed record's bookmark is the person's words; its message is in the conversation.
+    const line = <T extends Bookmark | Bookmark['context']['progress'][number]>(l: T): T => {
+      const parts = agentEvents([{ ...l, id: l.eventId }], provider);
+      const { id: _id, ...own } = parts.at(-1)!;
+      return own as unknown as T;
+    };
+    const next = line(b);
+    const asked = b.context.request && line(b.context.request);
+    next.context =
+      asked?.kind === 'agent'
+        ? { ...b.context, request: undefined, progress: [asked, ...b.context.progress] }
+        : { ...b.context, ...(asked ? { request: asked } : {}) };
+    write.run(JSON.stringify(next), row);
+  }
+}

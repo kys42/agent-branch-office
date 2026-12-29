@@ -143,8 +143,20 @@ function localizeEvent(e: OfficeEvent, locale: Locale): OfficeEvent {
   const request = e.request && localizeRequest(e.request, locale);
   // A slash command's name shows inside its text: a hidden part reads the same in both.
   const command = e.command && localizeText(e.command, locale);
-  if (text === e.text && request === e.request && command === e.command) return e;
-  return { ...e, text, ...(request ? { request } : {}), ...(command ? { command } : {}) };
+  // An agent message's text starts with its lead: a hidden part reads the same in both.
+  const agent = e.agent && {
+    ...e.agent,
+    ...(e.agent.from ? { from: localizeText(e.agent.from, locale) } : {}),
+    ...(e.agent.lead ? { lead: localizeText(e.agent.lead, locale) } : {}),
+  };
+  if (text === e.text && request === e.request && command === e.command && !agent) return e;
+  return {
+    ...e,
+    text,
+    ...(request ? { request } : {}),
+    ...(command ? { command } : {}),
+    ...(agent ? { agent } : {}),
+  };
 }
 /** Agent content stays as written; only the redaction placeholders in it are localized. */
 function localizeRequest(r: InputRequest, locale: Locale): InputRequest {

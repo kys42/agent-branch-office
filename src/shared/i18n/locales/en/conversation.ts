@@ -9,6 +9,13 @@ export const conversation = {
   hideSentHint:
     'Hide this local receipt only. The submitted message stays in the terminal or queue.',
   you: 'You',
+  agentFrom: (name?: string) => (name ? `Agent message · ${name}` : 'Agent message'),
+  agentState: {
+    available: 'Finished, now idle',
+    interrupted: 'Interrupted, now idle',
+    failed: 'Stopped after a failure',
+    idle: 'Idle',
+  },
   toolUse: 'Tool use',
   toolResult: 'Tool result',
   progressUpdate: 'Progress update',

@@ -74,6 +74,7 @@ export const shared: Messages['shared'] = {
     progress: '진행 상황',
     reply: '최종 응답',
     message: '기타 응답',
+    agent: '에이전트 메시지',
     work: '도구 기록',
   },
   notice: {

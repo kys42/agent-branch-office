@@ -77,6 +77,7 @@ export const server: Messages['server'] = {
     taskComplete: 'task_complete 이벤트 · 업무 전체 완료와는 다름',
     turnAborted: 'turn_aborted 이벤트',
     afterUser: '사용자 메시지 이후 기록',
+    afterAgent: '다른 에이전트 메시지 이후 기록',
     inputTool: '입력 요청 도구 호출 기록 · 원래 앱에서 확인',
     toolCall: '도구 호출 기록',
     toolResultWaiting: '도구 결과 기록 · 다음 응답 대기',

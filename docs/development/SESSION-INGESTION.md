@@ -253,6 +253,20 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 
 검증은 `tests/slash-commands.test.ts`, `tests/federation.test.ts`, `tests/ui/slash-command-message.spec.ts`다.
 
+## 에이전트 메시지 (#565, office-v16)
+
+- **기록 모양**: Claude Code는 다른 세션·팀원의 메시지를 user 레코드로 쓴다. `Another Claude session sent a message:` 줄, `<teammate-message teammate_id summary>`·`<agent-message from>`·`<cross-session-message from from-name>` 태그, `This came from another Claude session — …` 고정 문단이고, 첫 줄과 끝 문단은 없을 수도 있다(2.1.358 번들에서 확인).
+- **정규화(`src/shared/agent-messages.ts`)**: 레코드가 이 모양으로 **시작할 때만** 읽어 `kind: 'agent'` 이벤트로 넣는다. `agent: { from, lead, idle }`에 보낸 이·요약(또는 멈춘 이유)·대기 상태를 남기고, 글은 `lead`로 시작한다(검색·복사에 포함). 대기 알림 JSON은 한 줄(`agentLine`)과 결과 본문이 된다. 소켓 경로 같은 주소는 이름으로 쓰지 않는다.
+- **섞인 레코드**: 닫는 태그나 고정 문단 뒤의 글은 사람의 요청으로 남고 레코드 id를 그대로 쓴다. 메시지는 `<id>:agentN`이 된다. 글 중간의 태그, 한 줄 안의 인용, 끝을 알 수 없는 글은 나누지 않고 요청으로 둔다.
+- **요청이 아님**: 제목·최근 요청·`내 요청`·알림·브리핑·북마크의 요청·보낸 말풍선 짝짓기·최근 메시지 펼침에서 빠진다. 턴은 연다(`opensTurn`). 사람이 시킨 적 없는 보조 세션만 받은 메시지에서 제목을 얻는다.
+- **`<task-notification>`**: 지금까지처럼 대화에 넣지 않고, `[SYSTEM NOTIFICATION - NOT USER INPUT]` 머리말도 함께 뺀다.
+- **Codex**: `<subagent_notification>` JSON만으로 된 user 레코드를 `splitCodexNotes`가 같은 이벤트로 읽는다.
+- **이전 기록**: DB를 처음 열 때 한 번(`server/agent-rows.ts`, 설정 `agent_messages_version`) 세션·보관 이벤트·알림·북마크를 바꾼다. 메시지만 있던 요청 알림은 지우고(발췌만 남은 글은 보관 이벤트로 옮긴다), 사람의 글이 섞인 알림은 읽음·닫음을 유지한다. 다시 수집할 때도 같다.
+- **피어**: 읽는 쪽이 `X-Agent-Office-Agents: 1`을 보내면 `kind: 'agent'`를 보낸다. 이전 버전에는 `lifecycle` 기록으로 바꿔 보낸다. 이전 버전이 보낸 요청은 가져올 때 같은 함수로 읽는다.
+- **파서 의미 변경**: 파싱 캐시 stamp `office-v15` → `office-v16`. 에이전트 메시지가 있는 세션만 revision이 달라진다.
+
+검증은 `tests/agent-messages.test.ts`, `tests/teammates.test.ts`, `tests/ui/agent-messages.spec.ts`다.
+
 ## Antigravity (#464)
 
 `server/adapters/antigravity.ts`. Gemini CLI는 범위 밖이다(지원 중단 예정). 형식은 공개 리더들의 문서·구현 설명을 근거로 다시 구현했다(코드 복사 없음, 출처는 파일 머리 주석).
