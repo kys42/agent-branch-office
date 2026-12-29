@@ -791,6 +791,8 @@ export interface NotifyPreferences {
   /** Calls (a question or permission waiting) and errors. */
   calls: boolean;
   sound: boolean;
+  /** Finals get a reply field where the system has one (#575). Missing: on. */
+  reply?: boolean;
 }
 export interface Snapshot {
   archiveCount?: number;
@@ -1576,6 +1578,20 @@ export interface OfficeAPI {
    * any window, so every window re-reads them.
    */
   onDesktopSettings?: (callback: () => void) => () => void;
+  /**
+   * Desktop only (#575): replies typed in a notification that did not go out (or may not have),
+   * for their colleagues' chat boxes. Each is handed to one window at a time and is kept by the
+   * app until that window says it is in the box (`done`).
+   */
+  keptReplies?: {
+    /**
+     * `id`: whose card's chat box it goes in. `tell`: no notification could say that it did
+     * `not` go, or `maybe` did, so the card says it.
+     */
+    list(): Promise<{ key: string; id: string; text: string; tell?: 'maybe' | 'not' }[]>;
+    done(key: string): Promise<void>;
+    onChange(callback: () => void): () => void;
+  };
   /**
    * Desktop dock only: open the colleague card at a clicked desk or bubble, or (from the card)
    * close it or go to the full office.

@@ -12,7 +12,12 @@ import {
   readCodexOrigin,
   scanCodexOrigin,
 } from '../desktop/codex-queue.js';
-import { TerminalInputError, type RunOptions, type TerminalDeps } from '../desktop/terminals.js';
+import {
+  TerminalInputError,
+  UnconfirmedSendError,
+  type RunOptions,
+  type TerminalDeps,
+} from '../desktop/terminals.js';
 import { sendToCodex } from '../desktop/codex-send.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 // These tests assert the original Korean copy: pin the language so results never depend on the
@@ -242,7 +247,8 @@ test('Queueing passes text as one flag value and checks the daemon answer', asyn
   ]);
   assert.equal(calls[0].options?.timeout, 20_000);
   const odd = fakeDeps('/x', { queueOut: 'something else' });
-  await assert.rejects(queueToCodex({ threadId: THREAD }, 'hi', odd.deps), TerminalInputError);
+  // The command went through, so it may be queued: said as such, never "not sent" (#575).
+  await assert.rejects(queueToCodex({ threadId: THREAD }, 'hi', odd.deps), UnconfirmedSendError);
   const failed = fakeDeps('/x', { queueError: new Error('socket') });
   await assert.rejects(queueToCodex({ threadId: THREAD }, 'hi', failed.deps), (e: Error) => {
     assert.ok(!(e instanceof TerminalInputError));
@@ -317,4 +323,12 @@ test('the Codex queue command never outlasts the time a send has left; refused b
     (e: unknown) => (e as { nothingSent?: boolean }).nothingSent === true,
   );
   assert.equal(calls.length, before);
+  // A command that failed on the way may have queued it; one never found did not (#575).
+  const failing = (error: Error) =>
+    sendToCodex(queue, 'hi', fakeDeps('/x', { queueError: error }).deps);
+  await assert.rejects(failing(new Error('socket')), UnconfirmedSendError);
+  await assert.rejects(
+    failing(Object.assign(new Error('codex'), { code: 'ENOENT' })),
+    (e: unknown) => e instanceof TerminalInputError && !(e instanceof UnconfirmedSendError),
+  );
 });

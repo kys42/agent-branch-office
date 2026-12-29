@@ -236,7 +236,12 @@ const prefsSchema = z
       .enum(['auto', ...Object.keys(LOCALES)] as [LocalePreference, ...LocalePreference[]])
       .optional(),
     notifications: z
-      .object({ finals: z.boolean(), calls: z.boolean(), sound: z.boolean() })
+      .object({
+        finals: z.boolean(),
+        calls: z.boolean(),
+        sound: z.boolean(),
+        reply: z.boolean().optional(),
+      })
       .strict()
       .optional(),
     tinyNames: z.boolean().optional(),

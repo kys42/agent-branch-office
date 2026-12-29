@@ -379,6 +379,17 @@ export const settings = {
     finalsHint: 'Notify when a teammate finishes and sends its final reply.',
     calls: 'Calls and errors',
     callsHint: 'Notify when a teammate waits on a question or permission, or runs into an error.',
+    reply: 'Reply from notifications',
+    replyHint:
+      "Final reply notifications get a reply field when the teammate can take a message right now. It goes out just as it would from the card, and what couldn't be sent stays in the card's message box. Questions, permissions and errors never get one.",
+    /** What is off that a reply field needs: at least one of them. */
+    replyNeeds: (finals: boolean, send: boolean) =>
+      `No reply field shows right now: ${[
+        finals && '‘Final replies’ notifications',
+        send && '‘Send to terminal’',
+      ]
+        .filter(Boolean)
+        .join(' and ')} ${finals ? 'are' : 'is'} off.`,
     sound: 'Play a sound',
     soundHint:
       "Uses the system notification sound. Nothing shows for a teammate whose card you're looking at, and hidden screen content keeps notifications free of names and messages.",

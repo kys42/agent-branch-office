@@ -365,6 +365,12 @@ export const settings: Messages['settings'] = {
     finalsHint: '동료가 일을 마치고 최종 응답을 보내면 알려요.',
     calls: '호출과 오류',
     callsHint: '동료가 질문·권한 확인을 기다리거나 오류가 나면 알려요.',
+    reply: '알림에서 답장',
+    replyHint:
+      '지금 글을 받을 수 있는 동료의 최종 응답 알림에 답장 칸이 붙어요. 카드에서 보낸 것과 똑같이 전달되고, 못 보낸 글은 카드 입력칸에 남아요. 질문·권한 확인·오류 알림에는 붙지 않아요.',
+    /** What is off that a reply field needs: at least one of them. */
+    replyNeeds: (finals, send) =>
+      `지금은 ${[finals && '‘최종 응답’ 알림', send && '‘터미널로 보내기’'].filter(Boolean).join('과 ')}${send ? '가' : '이'} 꺼져 있어서 답장 칸이 보이지 않아요.`,
     sound: '소리 내기',
     soundHint:
       '시스템 알림 소리를 써요. 지금 보고 있는 동료의 카드는 알리지 않고, 화면 내용 숨기기 중에는 이름과 내용 없이 알려요.',

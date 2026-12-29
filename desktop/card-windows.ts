@@ -3,6 +3,7 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import type { CardTarget, CardWindowState } from '../src/shared/types.js';
+import type { OpenCard } from '../src/shared/notify-reply.js';
 import {
   CARD_MIN,
   CARD_SIZE,
@@ -339,10 +340,19 @@ export class CardWindows {
       .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible())
       .map((e) => e.target!.id);
   }
+  /** Which window shows whose card now, and whether it is being used (#575: its chat box). */
+  openCards(): OpenCard[] {
+    return [...this.entries]
+      .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible())
+      .map((e) => ({
+        window: e.window.webContents.id,
+        card: e.target!.id,
+        focused: e.window.isFocused(),
+      }));
+  }
   /** The colleague whose card has the keys now, or null. */
   focused() {
-    const e = [...this.entries].find((x) => !x.window.isDestroyed() && x.window.isFocused());
-    return e?.target?.id ?? null;
+    return this.openCards().find((c) => c.focused)?.card ?? null;
   }
   windows() {
     return [...this.entries].map((e) => e.window).filter((w) => !w.isDestroyed());

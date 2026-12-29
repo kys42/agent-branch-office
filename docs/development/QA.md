@@ -27,6 +27,12 @@ AGENT_OFFICE_UI_PORT=5212 AGENT_OFFICE_API_PORT=4412 npx playwright test tests/u
 
 ---
 
+# OS 알림에서 답장 · 2026-12-29 (Issue #575)
+
+- 자동 테스트는 실제 알림을 띄우지 않는다. `tests/notify-reply.test.ts`가 기록 모드와 가짜 `Notification`으로 칸이 붙는 조건, 느린 확인, 보내기·거절·불확실·잠금·숨기기·길이, 글 보관, 보내는 중 종료, 여러 창 가운데 받을 창을 본다. `tests/composer-draft.test.ts`는 보낸 글만 입력칸에서 지우는지, `tests/ui/notify-reply.spec.ts`는 설정 행과 카드 입력칸에 이어 붙이기, 보내는 중에 붙은 답장을 본다.
+- 데스크톱 smoke에 터미널 없는 동료로 답장을 거절당하는 단계를 더했다(Windows 미리보기 CI에서만 돈다).
+- 수동 확인(서명된 macOS 앱에서 남은 것): '최종 응답' 알림을 켜고 ① 칸에 써 보내면 그 터미널에 들어가고 조용한지 ② 질문·권한 알림에는 칸이 없는지 ③ 알림이 떠 있는 동안 권한 창이 열리면 거절되고 글이 카드에 남는지 ④ 잠금 화면에서 답장하면 보내지지 않고 글이 카드에 남는지 ⑤ 알림을 남긴 채 앱을 끄면 알림이 사라지는지 ⑥ 답장을 보내자마자 앱을 끄면 5초 안에 꺼지고, 끝나지 않은 답장은 다음에 켰을 때 한 번 알리는지.
+
 # 실행 시트 · 2026-11-02 (Issue #319)
 
 - `refactor/launch-core`(#322) 위 `feat/launch-sheet`에서 구현했다. 예전 `TmuxResume`·`SummonExisting`과 IPC 래퍼(`office:tmux-resume`·`tmux-summon`·`orca-launch`·`orca-summon`)를 지우고 `office:launch`에 `open`을 더했다.

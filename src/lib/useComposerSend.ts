@@ -33,7 +33,7 @@ export function useComposerSend(
   /** The composer text shown is covered (screen privacy): a second press never clears it. */
   hidden = false,
 ) {
-  const { text, setText, clearText } = useComposerDraft(draftKey);
+  const { text, setText, clearText, keptNote } = useComposerDraft(draftKey);
   const attached = useComposerImages(draftKey);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -124,6 +124,7 @@ export function useComposerSend(
     text,
     setText,
     clearText,
+    keptNote,
     attached,
     /** Something to send: text, or images alone. */
     ready: !!text.trim() || attached.images.length > 0,

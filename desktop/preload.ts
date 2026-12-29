@@ -225,6 +225,15 @@ const api: OfficeAPI = {
     ipcRenderer.on('office:desktop-settings', f);
     return () => ipcRenderer.removeListener('office:desktop-settings', f);
   },
+  keptReplies: {
+    list: () => action('office:kept-replies'),
+    done: (key) => action('office:kept-reply-done', key),
+    onChange: (cb) => {
+      const f = () => cb();
+      ipcRenderer.on('office:kept-replies', f);
+      return () => ipcRenderer.removeListener('office:kept-replies', f);
+    },
+  },
   card: (what, target, anchor) => ipcRenderer.invoke('office:card', what, target, anchor),
   cardWarm: () => ipcRenderer.invoke('office:card-warm'),
   cardUnsaved: (on) => ipcRenderer.send('office:card-unsaved', on),

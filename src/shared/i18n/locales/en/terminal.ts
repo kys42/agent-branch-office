@@ -13,6 +13,12 @@ export const terminal = {
   asleepLine: (host: string) => `${host} · asleep`,
   /** While a send to an asleep session wakes it and waits for its agent. */
   waking: 'Waking it… sends once it is ready',
+  /** #575: beside a notification's reply put in the box, when no notification could tell of it. */
+  keptReply: {
+    maybe:
+      'A reply you wrote in a notification may have been sent. Check the conversation before sending it again.',
+    not: "A reply you wrote in a notification wasn't sent, so it's here.",
+  },
   placeholder: {
     desktop: 'Send to this conversation in Codex Desktop',
     queues: "Goes straight to the Codex session · if it's busy, it runs after the current turn",
