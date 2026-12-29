@@ -230,6 +230,31 @@ test('Quick switch lets the list be used again when a choice is refused', async 
     .toEqual(['refused', 'select']);
 });
 
+/**
+ * Gone from the office with its question unanswered, as the collector gives it: the status says
+ * it went home, and what still waits is the question's unread notice.
+ */
+function away(s: Snapshot, x: Session, zone: 'waiting' | 'archive', at: number) {
+  Object.assign(x, { status: 'sleep', zone, updatedAt: at });
+  s.notices = [
+    ...(s.notices ?? []),
+    {
+      id: `${x.id}::question`,
+      sessionId: x.id,
+      eventId: 'question',
+      kind: 'attention',
+      text: '확인이 필요한 질문이 있어요',
+      at,
+      receivedAt: at,
+      version: 'q',
+      seenAt: null,
+      viewedAt: null,
+      dismissedAt: null,
+      resolvedAt: null,
+      bootstrap: false,
+    },
+  ];
+}
 /** Those of the office waiting for an answer, latest first: J/K's order with nobody pinned. */
 function waiting(s: Snapshot, count: number) {
   const office = s.sessions
@@ -405,8 +430,7 @@ test('Those waiting on another computer or left in the lounge overnight are in t
     officeId: 'office-b',
     label: 'Office B',
   } as Session['remote'];
-  calling[1].zone = 'waiting';
-  calling[1].updatedAt = Date.now() - 14 * 3600_000;
+  away(s, calling[1], 'waiting', Date.now() - 14 * 3600_000);
   await page.setViewportSize(QUICK_SWITCH_SIZE);
   // The shortcut found nobody a moment ago: what the page has now counts.
   await open(page, s, { nobody: true });
@@ -424,7 +448,7 @@ for (const how of ['hidden', 'archived'] as const)
     const s = fixture();
     const { calling } = waiting(s, 1);
     if (how === 'hidden') calling[0].hiddenAt = Date.now();
-    else calling[0].zone = 'archive';
+    else away(s, calling[0], 'archive', Date.now() - 8 * 86400_000);
     await page.setViewportSize(QUICK_SWITCH_SIZE);
     await open(page, s, { nobody: true });
     const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });

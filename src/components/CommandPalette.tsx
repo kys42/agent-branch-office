@@ -14,9 +14,14 @@ import {
   switchLists,
 } from '../shared/palette';
 import { recordLine, searchWords } from '../shared/search-match';
-import { needsPerson } from '../shared/todo-walk';
 import { paletteCommandMatches, paletteListsCommands } from '../shared/palette-commands';
-import { colleagueKey, triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
+import {
+  colleagueKey,
+  isTodoGroup,
+  triageGroup,
+  TRIAGE_LABELS,
+  type TriageGroup,
+} from '../shared/triage';
 import { ago } from '../lib/format';
 import { Highlight, SearchReveal } from './Highlight';
 import { Sprite } from './Sprite';
@@ -245,7 +250,7 @@ export function CommandPalette({
   };
   // Told by the rows on screen: never "nobody waits" above one that does. The shortcut goes to
   // everyone but those the person hid or archived (`todoQueue`), so a row left is one of them.
-  const away = flat.some((item) => item.kind === 'session' && needsPerson(item.group));
+  const away = flat.some((item) => item.kind === 'session' && isTodoGroup(item.group));
   const note = !nobody || q ? null : away ? 'away' : 'nobody';
   let index = -1;
   return (

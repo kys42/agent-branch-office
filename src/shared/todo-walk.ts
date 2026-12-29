@@ -1,6 +1,6 @@
 import type { OfficeNotice, Session } from './types';
-import type { OfficeModel } from './office-model';
-import { colleagueKey, memberIds, triage, type TriageGroup } from './triage';
+import { waitsForPerson, type OfficeModel } from './office-model';
+import { colleagueKey, isTodoGroup, memberIds, triage, type TriageGroup } from './triage';
 
 /**
  * Walking from one colleague to the next by what needs the person: the big office's J/K, and the
@@ -50,20 +50,20 @@ export function burstOrder(held: readonly string[], live: readonly string[]) {
   return [...held.filter((id) => now.has(id)), ...live.filter((id) => !before.has(id))];
 }
 
-/** A colleague in one of these groups needs the person: the rest go on by themselves. */
-export const needsPerson = (group: TriageGroup) => group === 'attention' || group === 'results';
-
 /**
- * Who needs the person now, 응답 필요 before 새 결과, each in J/K's order. Everyone the dock
- * counts so (helpers too, every computer's), whichever office the big office was left on, and the
- * lounge: a question left overnight still waits there. Not those the person hid, nor the archive.
+ * Who waits for the person now (`waitsForPerson`), 응답 필요 before 새 결과, each in J/K's order:
+ * everyone the dock counts so (helpers too, every computer's), whichever office the big office was
+ * left on, and those gone home to the lounge with a question or result still unread. A helper's
+ * question is in line itself, not its colleague for it.
  */
 export function todoQueue(model: OfficeModel, sort: WalkSort = 'recent'): WalkEntry[] {
-  const there = model.residents.filter((s) => {
+  const waiting = model.residents.filter((s) => {
     const v = model.view(s.id);
-    return !!v && !v.veiled && v.zone !== 'archive';
+    return !!v && waitsForPerson(v);
   });
-  return walkQueue(there, model.notices, sort, model.now).filter(({ group }) => needsPerson(group));
+  return walkQueue(waiting, model.notices, sort, model.now).filter(({ group }) =>
+    isTodoGroup(group),
+  );
 }
 
 /** A burst of the shortcut: its order, the colleague opened last, and when. */

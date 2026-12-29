@@ -52,6 +52,16 @@ const result = (sessionId: string): OfficeNotice => ({
   resolvedAt: null,
   bootstrap: false,
 });
+/** An unanswered question's notice: all that still says so once its colleague has gone home. */
+const asked = (sessionId: string, at = now): OfficeNotice => ({
+  ...result(sessionId),
+  id: `${sessionId}::q`,
+  eventId: 'q',
+  kind: 'attention',
+  phase: undefined,
+  text: '질문',
+  at,
+});
 const model = (sessions: Session[], notices: OfficeNotice[] = [], prefs = {}) => {
   const base = demoSnapshot();
   const snapshot: Snapshot = {
@@ -117,22 +127,30 @@ test('a helper counts on its own, whether helpers have desks or not', () => {
 });
 
 test('a question or result left in the lounge still waits; hidden and archived ones stay out', () => {
-  const late = { updatedAt: now - 14 * 60 * MIN, zone: 'waiting' as const };
+  // As the store gives them (tests/waits-for-person.test.ts): gone home, status and all.
+  const at = now - 14 * 60 * MIN;
+  const late = { status: 'sleep' as const, updatedAt: at, zone: 'waiting' as const };
+  const old = { status: 'sleep' as const, updatedAt: now - 9 * 24 * 60 * MIN };
   const sessions = [
-    make('overnight', { status: 'call', ...late }),
+    make('overnight', late),
     make('overnight-result', late),
     make('resting', late),
     make('hidden', { status: 'call', updatedAt: now - 5 * MIN, hiddenAt: now - MIN }),
-    make('hidden-late', { status: 'call', ...late, hiddenAt: now - MIN }),
-    make('archived', { status: 'call', updatedAt: now - 9 * 24 * 60 * MIN, zone: 'archive' }),
-    make('put-away', { status: 'call', archived: true, zone: 'archive' }),
+    make('hidden-late', { ...late, hiddenAt: now - MIN }),
+    make('archived', { ...old, zone: 'archive' }),
+    make('put-away', { status: 'leave', archived: true, zone: 'archive' }),
   ];
-  assert.deepEqual(queue(sessions, [result('overnight-result')]), [
+  const notices = [
+    result('overnight-result'),
+    ...['overnight', 'hidden-late', 'archived', 'put-away'].map((id) => asked(id, at)),
+  ];
+  assert.deepEqual(queue(sessions, notices), ['overnight', 'overnight-result']);
+  // One order for all: those still in the office are the later ones, not a group of their own.
+  assert.deepEqual(queue([...sessions, make('here', { status: 'call' })], notices), [
+    'here',
     'overnight',
     'overnight-result',
   ]);
-  // One order for all: those still in the office are the later ones, not a group of their own.
-  assert.deepEqual(queue([...sessions, make('here', { status: 'call' })]), ['here', 'overnight']);
 });
 
 test("another computer's colleagues wait as this one's do", () => {
