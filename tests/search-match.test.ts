@@ -17,6 +17,10 @@ import {
   searchExcerpt,
   searchNorm,
   titledFirst,
+  matchRanges,
+  phraseRanges,
+  searchHead,
+  SEARCH_CHARS,
 } from '../src/shared/search-match.js';
 import { redactionPlaceholders } from '../src/shared/canonical.js';
 import type { SearchHit, Session } from '../src/shared/types.js';
@@ -257,6 +261,18 @@ test('a long match is kept whole when it fits the excerpt', () => {
     matchReveals(mk('x', { title: `${'앞말 '.repeat(20)}${token}` }), token)[0],
     /x{70}/,
   );
+});
+
+test('a pasted text is looked for by its beginning and never refused', () => {
+  const korean = '가나다라마바사아자차각난닫랄맘밥삿앙잦찾'.repeat(1000);
+  for (const long of [korean, `${'힣 '.repeat(9000)}`, '(['.repeat(9000), '😀é'.repeat(9000)]) {
+    assert.doesNotThrow(() => matchRanges('짧은 글', long));
+    const head = searchHead(searchNorm(long));
+    assert.ok(head.length <= SEARCH_CHARS * 2);
+    assert.deepEqual(phraseRanges(`앞 ${head} 뒤`, long), [[2, 2 + head.length]]);
+    assert.deepEqual(matchRanges(`앞 ${head} 뒤`, long), [[2, 2 + head.length]]);
+  }
+  assert.equal(searchHead('짧은 글'), '짧은 글');
 });
 
 test('groups keep their rows together, the best match first', () => {

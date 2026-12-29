@@ -15,6 +15,14 @@ import { zoneLabel } from './zones';
 export const searchNorm = (s: string) =>
   s.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
 
+/**
+ * As much of a typed (or pasted) query as is looked for inside a text. Korean makes long patterns:
+ * a few hundred characters more get slow, a few thousand are refused as a regular expression.
+ */
+export const SEARCH_CHARS = 200;
+export const searchHead = (q: string) =>
+  q.length > SEARCH_CHARS ? searchNorm([...q].slice(0, SEARCH_CHARS).join('')) : q;
+
 /** The words of a normalized query. */
 export const searchWords = (q: string) => q.split(' ').filter(Boolean);
 
@@ -248,7 +256,7 @@ interface Patterns {
 let last: { q: string; patterns: Patterns } | undefined;
 function patternsFor(q: string): Patterns {
   if (last?.q === q) return last.patterns;
-  const words = searchWords(q).map((w) => [...w].map(charPattern).join(''));
+  const words = searchWords(searchHead(q)).map((w) => [...w].map(charPattern).join(''));
   // Longest first: a word that begins another never cuts its mark short.
   const apart = [...words].sort((a, b) => b.length - a.length);
   const patterns = {

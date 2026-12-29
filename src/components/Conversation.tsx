@@ -609,13 +609,18 @@ export function Conversation({
     ).find((el) => el.getBoundingClientRect().bottom > top);
     anchor.current = el ? { id: el.dataset.groupId!, top: el.getBoundingClientRect().top } : null;
   };
-  /** The person goes to the end (sent something, asked for the newest): no place is kept. */
+  /** The person goes to the end of what is shown: no place is kept. */
   const followEnd = () => {
     follow.current = true;
     holding.current = false;
     landing.current = null;
     anchor.current = null;
     setNewBelow(false);
+  };
+  /** To the newest (sent something, asked for it), also when it was let go of to read far back. */
+  const toNewest = () => {
+    followEnd();
+    if (newer) onLatest?.();
   };
   const restorePosition = () => {
     const a = anchor.current;
@@ -644,7 +649,7 @@ export function Conversation({
   const sentBefore = useRef(sentCount);
   useEffect(() => {
     if (sentCount > sentBefore.current) {
-      followEnd();
+      toNewest();
       requestAnimationFrame(() => scrollBottom());
     }
     sentBefore.current = sentCount;
@@ -719,6 +724,10 @@ export function Conversation({
         scroller.scrollHeight > programmaticHeight.current &&
         programmaticHeight.current - scroller.scrollTop - scroller.clientHeight < 120
       )
+        return;
+      // The same where less is drawn than then (the newest page alone, read again): that alone
+      // moves the view, to the very top if it is short for a moment.
+      if (following() && expected !== null && scroller.scrollHeight < programmaticHeight.current)
         return;
       programmaticTop.current = null;
       // The person scrolls on their own: their position is theirs again.
@@ -1318,8 +1327,7 @@ export function Conversation({
         <button
           className="new-messages"
           onClick={() => {
-            followEnd();
-            if (newer) onLatest?.();
+            toNewest();
             scrollBottom();
           }}
         >

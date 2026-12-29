@@ -18,7 +18,6 @@ import {
   holdSpot,
   matchCount,
   olderSpot,
-  retypedSpot,
   sameSpot,
   spotIndex,
   stepSpot,
@@ -30,7 +29,7 @@ import {
 } from '../shared/conversation-find';
 import type { ConversationView } from '../shared/conversation';
 import type { FindOlder } from '../lib/useFindBack';
-import { searchNorm } from '../shared/search-match';
+import { searchHead, searchNorm } from '../shared/search-match';
 import type { SessionDetail } from '../shared/types';
 import { intlLocale } from '../shared/i18n';
 import { FindBar } from './FindBar';
@@ -104,7 +103,7 @@ export function ConversationFind({
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(lastWords);
   const [query, setQuery] = useState(text);
-  const words = searchNorm(query);
+  const words = searchHead(searchNorm(query));
   const [index] = useState(() => new FindIndex((body) => markdownText(body, { paths })));
   const [turn, nextTurn] = useReducer((n: number) => n + 1, 0);
   const { hits, done } = useMemo(() => {
@@ -204,21 +203,18 @@ export function ConversationFind({
       }
     }
     if (due.current) {
-      const last = place.current;
-      const from = entries.find((e) => e.key === last?.spot.key);
-      const to = retypedSpot(hits, last?.spot ?? null, {
-        lines: from ? index.lines(from) : [],
-        was: last?.words ?? '',
-        words,
-      })!;
-      if (ready) {
+      const to = index.landing(entries, hits, words, place.current);
+      if (to && ready) {
         due.current = false;
+        // What was pressed before is answered by this.
+        asking.current = 0;
         return land(to);
       }
       // Where it will go is counted already.
       if (!sameSpot(to, spot)) setSpot(to);
       return;
     }
+    if (!done) return;
     // The messages may all have been gone for a moment (read anew): the place is still known.
     const last = spot ?? (place.current?.words === words ? place.current.spot : null);
     const held = last && holdSpot(hits, last);
@@ -275,6 +271,8 @@ export function ConversationFind({
   const ended = typeof back === 'object' && back?.result === 'end';
   const canLookBack = older && !!findOlder && !ended && !!words;
   const lookBack = async () => {
+    // Pressed before the words were looked up here: these come first.
+    if (text !== query) return setQuery(text);
     if (!findOlder || !words || back === 'reading') return;
     const run = new AbortController();
     reading.current = run;
@@ -371,6 +369,9 @@ export function ConversationFind({
           inputRef={input}
           value={text}
           onChange={(value, composing) => {
+            // Reading for the words before ends now, not once the new ones are looked up.
+            if (back === 'reading') stopReading();
+            above.current = null;
             setText(value);
             setResting(!composing);
           }}

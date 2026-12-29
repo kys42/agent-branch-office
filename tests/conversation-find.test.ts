@@ -274,6 +274,47 @@ test('more of the same words stay at the same place; other words start at the ne
   assert.equal(retype(spot('e1', 1, 0), '바나나', '바나나 주스'), null);
 });
 
+test('new words go to a match only once every newer message was read', () => {
+  let clock = 0;
+  const index = new FindIndex(
+    (text) => {
+      clock += 10;
+      return text.split('\n');
+    },
+    () => clock,
+  );
+  // The oldest is known to match by the line above its words, before anything was read.
+  const entries = [
+    entry(1, '인자', ['/바나나']),
+    entry(2, '바나나'),
+    entry(3, '셋'),
+    entry(4, '넷'),
+  ];
+  const landing = (words: string, place: { spot: FindSpot; words: string } | null = null) =>
+    index.landing(entries, index.hits(entries, words), words, place);
+  assert.equal(index.readSome(entries, 5), false);
+  assert.deepEqual(index.hits(entries, '바나나'), [{ key: 'e1', at: 1, count: 1 }]);
+  assert.equal(landing('바나나'), null);
+  index.readSome(entries, 5);
+  assert.equal(landing('바나나'), null);
+  // Its own message is read and all newer ones: the oldest is still unread, and does not matter.
+  assert.equal(index.readSome(entries, 5), false);
+  assert.deepEqual(landing('바나나'), spot('e2', 2, 0));
+  // Typed on from a place: that none is above it is only known once all are read.
+  const at = { spot: spot('e3', 3, 0), words: '셋' };
+  const more = [entry(1, '하나, 셋넷'), entry(3, '셋'), entry(4, '셋넷')];
+  const onward = new FindIndex(
+    (text) => ((clock += 10), [text]),
+    () => clock,
+  );
+  const go = () => onward.landing(more, onward.hits(more, '셋넷'), '셋넷', at);
+  onward.readSome(more, 5);
+  onward.readSome(more, 5);
+  assert.equal(go(), null);
+  onward.readSome(more, 5);
+  assert.deepEqual(go(), spot('e1', 1, 0));
+});
+
 // ── Earlier pages ──
 
 function record(n: number, words: Record<number, string> = {}) {

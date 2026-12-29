@@ -130,6 +130,28 @@ export class FindIndex {
     return [...e.lead, ...(this.texts.get(e.body) ?? [])];
   }
 
+  /**
+   * Where newly typed words take the reader, once that is certain (null before): a message not
+   * read yet may hold the match to go to, while an older one is known by its lead alone.
+   * `place`: the match last gone to, and the words it was of.
+   */
+  landing(
+    entries: readonly FindEntry[],
+    hits: readonly FindHit[],
+    words: string,
+    place: { spot: FindSpot; words: string } | null,
+  ): FindSpot | null {
+    const unread = entries.findLastIndex(({ body }) => !!body && !this.texts.has(body));
+    const from = entries.find((e) => e.key === place?.spot.key);
+    const to = retypedSpot(hits, place?.spot ?? null, {
+      lines: from ? this.lines(from) : [],
+      was: place?.words ?? '',
+      words,
+      partial: unread >= 0,
+    });
+    return to && entries.findIndex((e) => e.key === to.key) > unread ? to : null;
+  }
+
   /** The messages read so far that hold the words, in the conversation's order. */
   hits(entries: readonly FindEntry[], words: string): FindHit[] {
     if (words !== this.words) {
@@ -219,12 +241,13 @@ const places = (lines: readonly string[], words: string) =>
 
 /**
  * The current match after more (or less) of the same words was typed: the one at the same place,
- * else the nearest above it; from other words, finding starts again at the newest.
+ * else the nearest above it; from other words, finding starts again at the newest. `partial`: some
+ * messages were not read, so that none is above is not known (null).
  */
 export function retypedSpot(
   hits: readonly FindHit[],
   spot: FindSpot | null,
-  o: { lines: readonly string[]; was: string; words: string },
+  o: { lines: readonly string[]; was: string; words: string; partial?: boolean },
 ): FindSpot | null {
   const goesOn = !!o.was && (o.words.startsWith(o.was) || o.was.startsWith(o.words));
   if (!spot || !goesOn) return newestSpot(hits);
@@ -236,7 +259,7 @@ export function retypedSpot(
   if (n >= 0) return { ...spot, n };
   const at = hits.findIndex((h) => h.key === spot.key);
   const above = at < 0 ? hits.findLast((h) => h.at < spot.at) : hits[at - 1];
-  return lastOf(above) ?? newestSpot(hits);
+  return lastOf(above) ?? (o.partial ? null : newestSpot(hits));
 }
 
 // ── Messages not loaded yet ──
