@@ -1,11 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { messageExcerpt } from '../src/shared/activity.js';
-import {
-  agentEventId,
-  agentEvents,
-  recordId,
-  withAgentMessages,
-} from '../src/shared/agent-messages.js';
+import { agentEvents, recordId, withAgentMessages } from '../src/shared/agent-messages.js';
 import { noticeContentVersion } from '../src/shared/notices.js';
 import type {
   Bookmark,
@@ -44,9 +39,11 @@ export function migrateAgentRows(db: DatabaseSync) {
   db.exec('BEGIN IMMEDIATE');
   try {
     if (!done()) {
-      sessions(db);
-      archived(db);
-      notices(db);
+      // Records read otherwise than they were stored, by `<session>::<event>`.
+      const read = new Set<string>();
+      sessions(db, read);
+      archived(db, read);
+      notices(db, read);
       bookmarks(db);
       db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(key, VERSION);
     }
@@ -70,7 +67,7 @@ function keepOriginal(db: DatabaseSync, table: Table, row: number) {
 const ids = (db: DatabaseSync, table: Table) =>
   db.prepare(`SELECT rowid AS row FROM ${table} WHERE ${marked}`).all() as { row: number }[];
 
-function sessions(db: DatabaseSync) {
+function sessions(db: DatabaseSync, changed: Set<string>) {
   const read = db.prepare('SELECT data FROM sessions WHERE rowid=?');
   const write = db.prepare('UPDATE sessions SET data=? WHERE rowid=?');
   for (const { row } of ids(db, 'sessions')) {
@@ -78,12 +75,14 @@ function sessions(db: DatabaseSync) {
     const next = withAgentMessages(s);
     if (next === s) continue;
     keepOriginal(db, 'sessions', row);
+    const kept = new Set(next.events);
+    for (const e of s.events) if (!kept.has(e)) changed.add(`${s.id}::${e.id}`);
     write.run(JSON.stringify(next), row);
   }
 }
 const providerOf = (sessionId: string) => sessionId.split(':')[0];
 
-function archived(db: DatabaseSync) {
+function archived(db: DatabaseSync, changed: Set<string>) {
   const read = db.prepare('SELECT session_id,data FROM archive_events WHERE rowid=?');
   for (const { row } of ids(db, 'archive_events')) {
     const r = read.get(row)!;
@@ -92,6 +91,7 @@ function archived(db: DatabaseSync) {
     const parts = agentEvents([e], providerOf(id));
     if (parts[0] === e) continue;
     keepOriginal(db, 'archive_events', row);
+    changed.add(`${id}::${e.id}`);
     db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(row);
     db.prepare('DELETE FROM archive_events WHERE rowid=?').run(row);
     for (const part of parts) keepEvent(db, id, part);
@@ -106,13 +106,13 @@ export function keepEvent(db: DatabaseSync, sessionId: string, e: OfficeEvent) {
     db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)').run(r.lastInsertRowid, e.text);
 }
 
-function notices(db: DatabaseSync) {
-  const read = db.prepare('SELECT data FROM notices WHERE rowid=?');
+function notices(db: DatabaseSync, read: Set<string>) {
+  const get = db.prepare('SELECT data FROM notices WHERE rowid=?');
   const write = db.prepare('UPDATE notices SET data=? WHERE rowid=?');
   const session = db.prepare('SELECT data FROM sessions WHERE id=?');
   const held = db.prepare('SELECT data FROM archive_events WHERE session_id=? AND event_id=?');
   for (const { row } of ids(db, 'notices')) {
-    const n = JSON.parse(String(read.get(row)!.data)) as OfficeNotice;
+    const n = JSON.parse(String(get.get(row)!.data)) as OfficeNotice;
     if (n.kind !== 'request') continue;
     const e: OfficeEvent = {
       id: n.eventId,
@@ -132,11 +132,7 @@ function notices(db: DatabaseSync) {
       (inArchive && (JSON.parse(String(inArchive.data)) as OfficeEvent));
     let mine: string | undefined;
     // A record nothing was taken from: the person's, and so is its notice.
-    const split = (x: OfficeEvent) =>
-      x.kind === 'agent' ||
-      inRow.some((y) => y.id === agentEventId(x.id, 0, true)) ||
-      !!held.get(n.sessionId, agentEventId(x.id, 0, true));
-    if (whole && !split(whole)) continue;
+    if (whole && !read.has(`${n.sessionId}::${n.eventId}`)) continue;
     if (whole) mine = whole.kind === 'user' ? messageExcerpt(whole.text, 800) : undefined;
     else {
       const parts = agentEvents([e], providerOf(n.sessionId), true);

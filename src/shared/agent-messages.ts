@@ -262,7 +262,11 @@ export function splitCodexNotes(text: string, o: ReadOptions = {}): AgentSplit |
     // More on the same line is someone quoting it (a title has its lines folded).
     if (rest.trim() && !(o.title ? /^\s/ : /^[ \t]*\r?\n/).test(rest)) return undefined;
     const read = codexNote({ ...note, agent_path: note.agent_path ?? note.agentpath });
-    return read && { ...read, rest: rest.trim() };
+    // Several may stand in a row.
+    const more = read && splitCodexNotes(rest, o);
+    return (
+      read && { agents: [...read.agents, ...(more?.agents ?? [])], rest: more?.rest ?? rest.trim() }
+    );
   }
   // Stored text that stops inside it: who, and how it ended. Never past a closing tag, where the
   // person's words may be.

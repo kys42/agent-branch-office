@@ -824,6 +824,56 @@ test('A record without an id keeps the one older versions gave it', () => {
   assert.equal(event.id, hash(`${now}:user:로그에 가 보여`));
 });
 
+test('Several senders saying the same at once without ids are all kept', () => {
+  const bare = (content: string) => {
+    const { uuid: _uuid, ...r } = user('x', 1, content);
+    return r;
+  };
+  const s = parse([
+    bare(team('끝', 'teammate_id="a"')),
+    bare(team('끝', 'teammate_id="b"')),
+    bare('끝'),
+    bare('끝'),
+  ]);
+  assert.deepEqual(shape(s), [
+    ['agent', 'a', '끝'],
+    ['agent', 'b', '끝'],
+    ['user', undefined, '끝'],
+  ]);
+  assert.equal(new Set(s.events.map((e) => e.id)).size, 3);
+  assert.equal(s.events[0].id, hash(`${now - 59_000}:user:끝`));
+});
+
+test('Codex notices in a row are all read, and the question after them is the person’s', () => {
+  const s = parse([codexRec(`${codexNote('하나')}\n${codexNote('둘')}\n왜 이래?`)], 'codex');
+  assert.deepEqual(shape(s), [
+    ['agent', 'scout', '하나'],
+    ['agent', 'scout', '둘'],
+    ['user', undefined, '왜 이래?'],
+  ]);
+  assert.equal(new Set(s.events.map((e) => e.id)).size, 3);
+});
+
+test('A request notice loses the automated header its record lost, not its receipts', () =>
+  withStore((open) => {
+    let store = open();
+    const s = parse([reply('r', 3, '답')]);
+    const e = old('h', `${HEADER}\n계속해 줘`);
+    store.upsert([{ ...s, events: [e, ...s.events] }], 'claude');
+    const n = oldNotice(e, s.id);
+    store.db
+      .prepare('INSERT OR REPLACE INTO notices VALUES(?,?,?,?)')
+      .run(n.id, n.sessionId, n.at, JSON.stringify(n));
+    store.db.exec("DELETE FROM settings WHERE key='agent_messages_version'");
+    store = open();
+    assert.deepEqual(
+      notices(store)
+        .filter((x) => x.eventId === 'h')
+        .map((x) => [x.text, x.seenAt, x.dismissedAt]),
+      [['계속해 줘', now - 1000, now - 500]],
+    );
+  }));
+
 test('A bookmark read from a cut copy goes back to the person once the source is read', () =>
   withStore((open) => {
     let store = open();

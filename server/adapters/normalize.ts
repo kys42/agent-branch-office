@@ -369,8 +369,16 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
     // across continuation files silently overwrites different turns.
     // An agent's message is in a user-role record, and was that before it was told apart.
     const fallback = hash(`${at}:${kind === 'agent' ? 'user' : kind}:${identity}`);
-    const id = String(r.uuid ?? r.id ?? fallback) + suffix;
-    const legacyId = String(r.uuid ?? r.id ?? r.ordinal ?? fallback) + suffix;
+    // Two senders may say the same at once: the words alone then name the first one only.
+    const said = (e: Pick<OfficeEvent, 'kind' | 'agent'>) =>
+      JSON.stringify([e.kind, e.agent?.from, e.agent?.idle]);
+    const taken = events[seen.get(fallback + suffix) ?? -1];
+    const own =
+      taken && said(taken) !== said({ kind, agent: metadata.agent })
+        ? hash(`${fallback}:${said({ kind, agent: metadata.agent })}`)
+        : fallback;
+    const id = String(r.uuid ?? r.id ?? own) + suffix;
+    const legacyId = String(r.uuid ?? r.id ?? r.ordinal ?? own) + suffix;
     const index = seen.get(id) ?? events.length;
     seen.set(id, index);
     events[index] = {
