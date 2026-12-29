@@ -248,7 +248,7 @@ export function splitCodexNotes(text: string, o: ReadOptions = {}): AgentSplit |
   const json = CODEX_SUBAGENT_NOTE.exec(text)?.[1];
   if (!json) {
     // Stored text that stops inside it: who, and how it ended.
-    const head = o.cut && CODEX_SUBAGENT_CUT.exec(text)?.[1];
+    const head = (o.cut || o.title) && CODEX_SUBAGENT_CUT.exec(text)?.[1];
     if (!head) return undefined;
     const field = (name: string) => cutField(head, name);
     const errored = field('errored');

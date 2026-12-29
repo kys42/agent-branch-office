@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseRecords } from '../server/adapters/normalize.js';
+import { cleanTitle, parseRecords } from '../server/adapters/normalize.js';
 import { OfficeStore } from '../server/store.js';
 import { exportSession, sessionSchema, withoutAgentEvents } from '../server/federation/protocol.js';
 import {
@@ -588,6 +588,87 @@ test('A request whose excerpt stopped inside the message comes back whole, recei
       );
       assert.equal(store.search('짧은 부탁').length, 1);
     }
+  }));
+
+test('Stored text that stopped inside the message gives way to the record read again', () =>
+  withStore((open) => {
+    let store = open();
+    const s = parse([user('u', 1, '요청'), reply('r', 3, '답')]);
+    store.upsert([s], 'claude');
+    const text = `${PRE}${team('긴 본문 '.repeat(2000))}\n\n${TRAILER}\n짧은 부탁`;
+    const e = old('big', text.slice(0, 6000), -9);
+    store.db
+      .prepare('INSERT INTO archive_events VALUES(?,?,?,?)')
+      .run(s.id, e.id, e.at, JSON.stringify(e));
+    const n = oldNotice(e, s.id);
+    store.db
+      .prepare('INSERT INTO notices VALUES(?,?,?,?)')
+      .run(n.id, n.sessionId, n.at, JSON.stringify(n));
+    store.db.exec("DELETE FROM settings WHERE key='agent_messages_version'");
+    store = open();
+    assert.deepEqual(
+      store.archive.history(s.id).map((x) => [x.id, x.kind]),
+      [['big', 'agent']],
+    );
+    const read = parse([user('big', -9, text)]).events;
+    // The message past the kept window, the person's words in it.
+    const kept = { ...s, revision: 'next', events: [read[1], ...s.events] };
+    store.upsert([kept], 'claude', false, new Map([[s.id, read.slice(0, 1)]]));
+    const big = notices(store).filter((x) => x.eventId === 'big');
+    assert.deepEqual(
+      big.map((x) => [x.text, x.seenAt, x.dismissedAt]),
+      [['짧은 부탁', now - 1000, now - 500]],
+    );
+    store.upsert([{ ...s, revision: 'last' }], 'claude', false, new Map([[s.id, read]]));
+    assert.deepEqual(
+      store.archive.history(s.id).map((x) => [x.id, x.kind]),
+      [
+        ['big:agent0', 'agent'],
+        ['big', 'user'],
+      ],
+    );
+    assert.equal(store.search('짧은 부탁').length, 1);
+  }));
+
+test('A stored copy cut inside the message never replaces the record just read again', () =>
+  withStore((open) => {
+    const store = open();
+    const s = parse([user('u', 1, '요청'), reply('r', 3, '답')]);
+    const text = `${PRE}${team('긴 본문 '.repeat(2000))}\n\n${TRAILER}\n짧은 부탁`;
+    const cut = agentEvents([old('big', text.slice(0, 6000), -9)], 'claude');
+    assert.deepEqual(
+      cut.map((e) => [e.id, e.kind]),
+      [['big', 'agent']],
+    );
+    store.upsert([{ ...s, revision: 'old', events: [...cut, ...s.events] }], 'claude');
+    const read = parse([user('big', -9, text)]).events;
+    store.upsert([s], 'claude', false, new Map([[s.id, read]]));
+    assert.deepEqual(
+      store.archive.history(s.id).map((e) => [e.id, e.kind]),
+      [
+        ['big:agent0', 'agent'],
+        ['big', 'user'],
+      ],
+    );
+    assert.equal(store.search('짧은 부탁').length, 1);
+  }));
+
+test('A bookmark of several messages keeps the one that has its id; cut Codex titles go', () =>
+  withStore((open) => {
+    let store = open();
+    const s = parse([reply('r', 3, '답')]);
+    const both = `${team('하나', 'teammate_id="a"')}\n${team('둘', 'teammate_id="b"')}`;
+    const codex = parse([reply('c', 3, '답')], 'codex');
+    const title = `<subagent_notification> {"agent_path":"/root/scout","status":{"completed":"${'가'.repeat(60)}`;
+    store.upsert([{ ...s, events: [old('u', both), ...s.events] }], 'claude');
+    store.upsert([{ ...codex, id: 'codex:c', provider: 'codex', title }], 'codex');
+    const saved = store.bookmark(s.id, 'u');
+    store.db.exec("DELETE FROM settings WHERE key='agent_messages_version'");
+    store = open();
+    const b = store.bookmarkById(saved.id)!;
+    assert.deepEqual([b.eventId, b.agent?.from, b.text], ['u', 'a', '하나']);
+    assert.ok(!store.get('codex:c').title.includes('subagent'));
+    assert.equal(cleanTitle(title), '');
   }));
 
 test('Bookmarks an older version left unmarked are told apart once their source is read', () =>

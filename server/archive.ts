@@ -18,6 +18,7 @@ import type { Preferences, Session, UsageEntry } from '../src/shared/types.js';
 import { entryTokens } from './pricing.js';
 const day = 86400000;
 const tables = [
+  'agent_notices_aside',
   'sessions',
   'settings',
   'personal',
@@ -80,6 +81,12 @@ export class Archive {
             this.db.exec(`DELETE FROM main.${t}; INSERT INTO main.${t} SELECT * FROM saved.${t}`);
         if (!this.db.prepare("SELECT 1 FROM saved.sqlite_master WHERE name='archive_events'").get())
           this.db.exec('DELETE FROM archive_events');
+        if (
+          !this.db
+            .prepare("SELECT 1 FROM saved.sqlite_master WHERE name='agent_notices_aside'")
+            .get()
+        )
+          this.db.exec('DELETE FROM agent_notices_aside');
         this.db.exec(
           'DELETE FROM archive_fts; DELETE FROM indexed_sessions; DELETE FROM transcript_fts; DELETE FROM source_state; DELETE FROM file_stamps;',
         );
@@ -109,6 +116,7 @@ export class Archive {
  CREATE TRIGGER IF NOT EXISTS remove_transcript AFTER DELETE ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=old.id);DELETE FROM indexed_sessions WHERE id=old.id; END;
  CREATE TRIGGER IF NOT EXISTS invalidate_transcript AFTER INSERT ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
  CREATE TRIGGER IF NOT EXISTS invalidate_updated_transcript AFTER UPDATE OF data ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
+ CREATE TABLE IF NOT EXISTS agent_notices_aside(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS source_state(id TEXT PRIMARY KEY,missing INTEGER);
  CREATE TABLE IF NOT EXISTS file_stamps(path TEXT PRIMARY KEY,stamp TEXT,id TEXT);
  CREATE INDEX IF NOT EXISTS recent_sessions ON sessions(updated_at DESC,id DESC);`);
@@ -165,23 +173,25 @@ export class Archive {
       throw e;
     }
   }
-  retain(previous: Session, next: Session) {
+  /** `reread`: `previous` comes from the source itself, not from what was stored of it. */
+  retain(previous: Session, next: Session, reread = false) {
     const active = new Set(next.events.flatMap((e) => [e.id, e.legacyId]));
     const signatures = new Set(next.events.map((e) => JSON.stringify([e.at, e.kind, e.text])));
     const put = this.db.prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)');
     const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
     const stale = this.db.prepare(
-      "SELECT rowid AS row FROM archive_events WHERE session_id=? AND event_id=? AND (json_extract(data,'$.kind')='user' OR json_extract(data,'$.sourceRef') LIKE 'notice:%')",
+      "SELECT rowid AS row FROM archive_events WHERE session_id=? AND event_id=? AND (? OR json_extract(data,'$.sourceRef') LIKE 'notice:%')",
     );
     // A record that holds another agent's message (`kind: 'agent'`): an older build kept all of
-    // it as the person's request, or only a notice's excerpt of it is left (`migrateAgentRows`):
-    // the record itself replaces both.
+    // it as the person's request, and the upgrade (`migrateAgentRows`) had only its stored text,
+    // which may stop before the person's words. Read again from its source it replaces those;
+    // what was stored of it replaces only a notice's excerpt.
     const split = new Set(
       previous.events.filter((e) => e.kind === 'agent').map((e) => recordId(e.id)),
     );
     for (const e of previous.events) {
       if (split.has(recordId(e.id))) {
-        const old = stale.get(previous.id, e.id) as { row: number } | undefined;
+        const old = stale.get(previous.id, e.id, Number(reread)) as { row: number } | undefined;
         if (old) {
           this.db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(old.row);
           this.db.prepare('DELETE FROM archive_events WHERE rowid=?').run(old.row);

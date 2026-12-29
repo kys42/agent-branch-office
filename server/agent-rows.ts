@@ -31,7 +31,6 @@ const marked = `(${MARKS.map((m) => `instr(data,'${m}')`).join(' OR ')})`;
  * holds the person's words keeps them, with its read and dismissed state.
  */
 export function migrateAgentRows(db: DatabaseSync) {
-  db.exec('CREATE TABLE IF NOT EXISTS agent_notices_aside(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
   const key = 'agent_messages_version';
   const done = () =>
     db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value === VERSION;
@@ -131,13 +130,12 @@ function notices(db: DatabaseSync) {
         row,
       );
     else {
-      // Cut inside the message: the person may have written after it. Kept aside, with what they
-      // read and dismissed, for when the whole record is read again (`settleAgentNotices`).
-      if (!whole && n.text.endsWith('…'))
-        db.prepare('INSERT OR REPLACE INTO agent_notices_aside VALUES(?,?)').run(
-          n.id,
-          JSON.stringify(n),
-        );
+      // Stored text may stop inside the message, before what the person wrote after it. Kept aside,
+      // with what they read and dismissed, for when the record is read again (`settleAgentNotices`).
+      db.prepare('INSERT OR REPLACE INTO agent_notices_aside VALUES(?,?)').run(
+        n.id,
+        JSON.stringify(n),
+      );
       db.prepare('DELETE FROM notices WHERE rowid=?').run(row);
     }
   }
@@ -165,7 +163,9 @@ function bookmarks(db: DatabaseSync) {
     // A mixed record's bookmark is the person's words; its message is in the conversation. An
     // automated notice leaves nothing.
     const next = relabel(b, (l) => {
-      const part = agentEvents([{ ...l, id: l.eventId }], b.source.provider).at(-1);
+      const part = agentEvents([{ ...l, id: l.eventId }], b.source.provider).find(
+        (e) => e.id === l.eventId,
+      );
       return part && { kind: part.kind, text: part.text, agent: part.agent };
     });
     write.run(JSON.stringify(next), row);
@@ -195,7 +195,7 @@ export function settleAgentBookmarks(db: DatabaseSync, sessionId: string, events
   return changed;
 }
 
-/** A request notice `notices` took away on a cut excerpt, with its receipts. */
+/** A request notice `notices` took away, with its receipts. */
 export function noticeSetAside(db: DatabaseSync, id: string): OfficeNotice | undefined {
   const row = db.prepare('SELECT data FROM agent_notices_aside WHERE id=?').get(id);
   return row && (JSON.parse(String(row.data)) as OfficeNotice);

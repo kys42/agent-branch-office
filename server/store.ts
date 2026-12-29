@@ -348,13 +348,12 @@ export class OfficeStore {
       for (const s of sessions) {
         const overflow = earlier?.get(s.id);
         if (overflow?.length) {
-          this.archive.retain({ ...s, events: overflow }, s);
-          if (overflow.some((e) => e.kind === 'agent'))
-            this.settleAgentNotices(
-              s.id,
-              overflow,
-              this.noticesOnDisk(s.id, { ...s, events: overflow }),
-            );
+          this.archive.retain({ ...s, events: overflow }, s, true);
+          // With the kept window: a record's message and its words may lie on either side.
+          if (overflow.some((e) => e.kind === 'agent')) {
+            const events = [...overflow, ...s.events];
+            this.settleAgentNotices(s.id, events, this.noticesOnDisk(s.id, { ...s, events }));
+          }
         }
         if (settleAgentBookmarks(this.db, s.id, [...(overflow ?? []), ...s.events]))
           this.touchBookmarks();

@@ -219,7 +219,9 @@ export function localCommand(text: string): { line?: string } | undefined {
 export function cleanTitle(value: unknown): string {
   // A title taken from a record's first words may start with an agent's message, cut short.
   const words = String(value ?? '');
-  const text = cleanPrompt(splitAgentMessages(words, { title: true })?.rest ?? words);
+  const read =
+    splitAgentMessages(words, { title: true }) ?? splitCodexNotes(words, { title: true });
+  const text = cleanPrompt(read?.rest ?? words);
   // A DB title can be a truncated prefix without its closing context tag.
   return /^\s*(?:#{1,3}\s*)?<(?:in-app-browser-context|environment_context|external_codex_apps_open_page|INSTRUCTIONS)\b/i.test(
     text,
