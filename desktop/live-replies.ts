@@ -13,9 +13,9 @@ import {
   type FSWatcher,
 } from 'node:fs';
 import path from 'node:path';
-import { redact } from '../server/adapters/normalize.js';
 import { getLocale } from '../src/shared/i18n/index.js';
 import { LIVE_TEXT_MAX, type LiveReply } from '../src/shared/live-reply.js';
+import { redact } from '../src/shared/redact.js';
 import type { Provider } from '../src/shared/types.js';
 import type { LiveReplyAdapter } from './live-reply/types.js';
 

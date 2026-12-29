@@ -100,7 +100,9 @@ export function reconcileLive(
 ): Reconciled {
   if (!live?.length) return NONE;
   const since = live[0].startedAt - EARLY_MS;
-  const recent = events.filter((e) => e.at >= since);
+  // Another agent's message comes whenever it comes: it is no request, no reply, and says nothing
+  // of how far this one's record is.
+  const recent = events.filter((e) => e.at >= since && e.kind !== 'agent');
   const said = recent.filter((e) => e.kind === 'assistant' && !e.excerpt);
   const keys = new Map<string, string>();
   const bubbles: LiveBubble[] = [];

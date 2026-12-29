@@ -186,6 +186,35 @@ test('a long reply stays open until something newer is recorded, or as the perso
   await expect(message(2)).not.toContainText('14번째 문단');
 });
 
+test('another agent’s message arrives while a reply is written: the reply goes on, then stays open', async ({
+  page,
+}) => {
+  await open(page);
+  await write(page, reply(lines(3)));
+  await writing(page).evaluate((el) => ((el as any).mark = 'same'));
+  const note = (id: string, at: number, from: string) =>
+    record(page, { id, kind: 'agent', agent: { from }, text: '검토를 마쳤어요.', at });
+  await note('a1', START + 200, 'reviewer');
+  await note('a2', START + 300, 'tester');
+  await expect(page.locator('.message-agent')).toHaveCount(2);
+  await expect(writing(page)).toHaveCount(1);
+  const whole = { updatedAt: START + 3000 };
+  await write(page, reply(lines(14), whole));
+  await expect(writing(page)).toContainText('14번째 문단');
+  await write(page, reply(lines(14), { ...whole, state: 'done' }));
+  await note('a3', START + 5000, 'reviewer');
+  await expect(page.locator('.message-agent')).toHaveCount(3);
+  await expect(writing(page)).toHaveCount(1);
+  await record(page, { id: 'n1', phase: 'final', text: lines(14).trim(), at: START + 3100 });
+  const done = page.locator('[data-event-id="n1"]');
+  await expect(writing(page)).toHaveCount(0);
+  expect(await done.evaluate((el) => (el as any).mark)).toBe('same');
+  // Not newer in the sense of what reads open, before or after it.
+  await note('a4', START + 6000, 'tester');
+  await expect(page.locator('.message-agent')).toHaveCount(4);
+  await expect(done).toContainText('14번째 문단');
+});
+
 test('a reader further up is left alone', async ({ page }) => {
   await open(page);
   await write(page, reply(lines(3)));

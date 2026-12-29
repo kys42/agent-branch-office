@@ -33,7 +33,7 @@ import {
   sameOrInside,
 } from '../src/shared/claude-dirs.js';
 import { RecordWindowCache } from './adapters/record-window.js';
-import { parseRecords, hash, redact } from './adapters/normalize.js';
+import { parseRecords, hash } from './adapters/normalize.js';
 import { codexMetadata, type CodexMeta } from './adapters/codex.js';
 import { readOpenClawDatabases } from './adapters/openclaw.js';
 import { readAntigravity } from './adapters/antigravity.js';
@@ -78,6 +78,7 @@ import {
 } from '../src/shared/snapshot-patch.js';
 import { enrichWorkspaces, workspaceSignature } from './workspaces.js';
 import type { LiveLocation, LivePlace } from '../src/shared/live-reply.js';
+import { redact } from '../src/shared/redact.js';
 import { syncLocale } from './locale.js';
 import { deriveState } from '../src/shared/runtime.js';
 import { attachSessions, parentSession } from '../src/shared/office.js';

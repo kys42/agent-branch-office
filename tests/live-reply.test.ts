@@ -46,6 +46,7 @@ import {
   type LiveReply,
 } from '../src/shared/live-reply.js';
 import type { OfficeEvent, Session } from '../src/shared/types.js';
+import { conversationEvents } from '../src/shared/conversation.js';
 import { demoSnapshot } from '../src/lib/demo.js';
 import { OfficeService } from '../server/service.js';
 
@@ -1016,6 +1017,29 @@ test('Never lingers: stopped, the person spoke, or the record went past it', () 
   assert.deepEqual(drawn([done], [stop]), []);
   // Taken as stopped: not drawn, whatever the record says.
   assert.deepEqual(drawn([{ ...l, state: 'dropped' }], []), []);
+});
+
+test('Another agent’s message in the middle neither ends, hides nor stands for a reply', () => {
+  const note = (id: string, text: string, at: number, from = 'reviewer') =>
+    said(id, text, at, { kind: 'agent', agent: { from } });
+  const l = live('m1', '확인했습니다.', 0, { updatedAt: T + 400 });
+  for (const at of [200, 600, 5000]) {
+    const same = note('a', '확인했습니다.', at);
+    for (const state of ['writing', 'done'] as const) {
+      const r = reconcileLive([{ ...l, state }], [same]);
+      assert.deepEqual([r.bubbles.map((b) => b.text), [...r.keys]], [[l.text], []]);
+      const recorded = reconcileLive([{ ...l, state }], [same, said('e', '확인했습니다.', 450)]);
+      assert.deepEqual([recorded.bubbles, [...recorded.keys]], [[], [['e', 'live:m1']]]);
+    }
+  }
+  // Two agents, and the reply, in the same words: three messages.
+  const all = [
+    note('a', '확인했습니다.', 100),
+    note('b', '확인했습니다.', 200, 'tester'),
+    said('e', '확인했습니다.', 300),
+  ];
+  assert.equal(conversationEvents(all, 'claude').length, 3);
+  assert.equal(conversationEvents([...all, note('c', '확인했습니다.', 400)], 'claude').length, 3);
 });
 
 test('Lost parts and long messages match their message by what is there', () => {
