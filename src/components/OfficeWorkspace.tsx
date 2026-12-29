@@ -348,9 +348,10 @@ export function OfficeWorkspace({
     <>
       {model.veiled.length + model.veiledHelpers.length > 0 && (
         <details className="background-records veiled-records">
-          <summary>
+          <summary title={t.office.veiled.summary}>
             <EyeOff size={13} />
-            {t.office.veiled.summary} <b>{model.veiled.length + model.veiledHelpers.length}</b>
+            <span className="records-label">{t.office.veiled.summary}</span>{' '}
+            <b>{model.veiled.length + model.veiledHelpers.length}</b>
             <ChevronUp size={13} className="chev" />
           </summary>
           <div className="background-pop">
@@ -387,9 +388,9 @@ export function OfficeWorkspace({
       )}
       {hidden.length > 0 && (
         <details className="background-records">
-          <summary>
+          <summary title={t.office.records.summary}>
             <Layers size={13} />
-            {t.office.records.summary} <b>{hidden.length}</b>
+            <span className="records-label">{t.office.records.summary}</span> <b>{hidden.length}</b>
             <ChevronUp size={13} className="chev" />
           </summary>
           <div className="background-pop">

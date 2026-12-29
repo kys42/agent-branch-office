@@ -1862,49 +1862,63 @@
   align-items: center;
   gap: 6px;
 }
-/* Beside the zoom controls; sized by the stage, so it says less on a narrow one. */
-.hud-bottom-left {
+/* The stage's bottom row: what is going on at the left, the zoom controls at the right. They share
+   the row's real width, and a narrow row says less (the rules after the lists below). */
+.hud-bottom {
   left: 12px;
-  right: 188px;
+  right: 12px;
+  justify-content: space-between;
+  gap: 8px;
   container: hud / inline-size;
   pointer-events: none;
 }
+.hud-bottom > * > * {
+  pointer-events: auto;
+}
+.hud-bottom-left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .hud-bottom-left > * {
   flex: none;
-  pointer-events: auto;
 }
 .hud-bottom-left > .hud-pill:not(.hud-call) {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 160px;
 }
-.hud-pill > :is(svg, i, em) {
+/* A list's name gives way before anything touches the zoom controls. */
+.hud-bottom-left > .background-records {
+  flex: 0 3 auto;
+  min-width: 56px;
+}
+.hud-bottom-left > .background-records > summary {
+  max-width: 100%;
+}
+.hud-bottom-left > .background-records > summary > :not(.records-label) {
   flex: none;
 }
-.hud-counts {
+.records-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@container hud (max-width: 300px) {
-  .hud-counts,
-  .hud-counts + i {
-    display: none;
-  }
-}
-/* With the hidden and past colleagues' lists there too, those keep their place. */
-@container hud (max-width: 480px) {
-  .hud-pill:not(.hud-call):has(~ .background-records) {
-    display: none;
-  }
-  .background-records > summary {
-    font-size: 0;
-  }
-  .background-records > summary b {
-    font-size: 12px;
-  }
-}
 .hud-bottom-right {
-  right: 12px;
+  flex: none;
+  pointer-events: auto;
+}
+.hud-pill > :is(svg, i) {
+  flex: none;
+}
+.hud-pill > :is(.hud-counts, em) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-pill > em {
+  flex-shrink: 0.2;
 }
 .hud-pill,
 .background-records > summary,
@@ -2028,6 +2042,70 @@
   background: var(--bg-1);
   box-shadow: var(--shadow-pop);
   animation: modal-in 0.22s var(--ease-out);
+}
+/* The bottom row by its own width: the counts go first, then the whole status (the list and the
+   menu say the same); the calling button, the lists and the zoom always stay. */
+@container hud (max-width: 456px) {
+  .hud-counts,
+  .hud-counts + i {
+    display: none;
+  }
+}
+@container hud (max-width: 416px) {
+  .hud-bottom-left > .hud-pill:not(.hud-call) {
+    display: none;
+  }
+}
+/* With the hidden and past colleagues' lists: their icons and numbers, the names on hover. */
+@container hud (max-width: 640px) {
+  .hud-bottom-left > .hud-pill:has(~ .background-records):not(.hud-call) {
+    display: none;
+  }
+  .hud-bottom .records-label {
+    font-size: 0;
+  }
+  .hud-bottom .background-records .chev {
+    display: none;
+  }
+}
+/* The second list starts further right: a little narrower, it still ends inside the stage. */
+@container hud (max-width: 900px) {
+  .background-records ~ .background-records .background-pop {
+    width: 300px;
+  }
+}
+/* Opened, a list hangs from the row rather than its own button: it always fits the stage. */
+@container hud (max-width: 800px) {
+  .hud-bottom .background-records {
+    position: static;
+  }
+  .hud-bottom .background-records .background-pop {
+    width: min(340px, 100%);
+  }
+}
+@container hud (max-width: 760px) {
+  .is-zone-focus .hud-bottom-left > .hud-pill:has(~ .background-records):not(.hud-call) {
+    display: none;
+  }
+}
+/* Zoomed onto a zone, its way back does what "see all" does: one of the two is enough. */
+@container hud (max-width: 680px) {
+  .is-zone-focus .zoom-readout {
+    display: none;
+  }
+  .is-zone-focus .scene-controls .zone-back {
+    max-width: 90px;
+  }
+}
+@container hud (max-width: 480px) {
+  .is-zone-focus :is(.hud-counts, .hud-counts + i) {
+    display: none;
+  }
+}
+@container hud (max-width: 440px) {
+  .is-zone-focus .hud-bottom-left > .hud-pill:not(.hud-call) {
+    display: none;
+  }
 }
 .background-pop > p {
   padding: 0 4px;

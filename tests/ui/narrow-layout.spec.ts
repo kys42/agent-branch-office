@@ -15,6 +15,8 @@ interface Setup {
   /** Column widths dragged in a wide window. */
   widths?: { side?: number; dock?: number };
   paused?: boolean;
+  /** A hidden colleague and a background run: their lists join the stage's bottom row. */
+  records?: boolean;
   /** Show the card window's page with this pin. */
   popup?: 'off' | 'window';
 }
@@ -23,6 +25,18 @@ async function open(page: Page, o: Setup = {}) {
   s.archiveCount = 1284;
   s.preferences.paused = !!o.paused;
   s.sessions.find((x) => x.id === 'demo:0')!.alias = NAME;
+  if (o.records) {
+    s.sessions.push({
+      ...s.sessions[1],
+      id: 'internal',
+      nativeId: 'internal',
+      alias: '',
+      title: '내부 보조 기록',
+      officeSeat: undefined,
+      origin: { kind: 'internal', source: 'fixture' },
+    });
+    s.sessions[2].hiddenAt = Date.now() + 1000;
+  }
   await page.addInitScript(
     ({ s, o }) => {
       localStorage.setItem('office:sidebar', o.folded ? 'hidden' : 'shown');
@@ -82,7 +96,8 @@ const collisions = (page: Page, frame: string, controls: string) =>
         e.getAttribute('aria-label') || e.textContent?.trim() || e.className;
       const seen = [...root.querySelectorAll(controls)].filter((e) => {
         const r = e.getBoundingClientRect();
-        return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden';
+        // A closed list's contents keep their boxes, unseen.
+        return r.width > 1 && r.height > 1 && e.checkVisibility({ visibilityProperty: true });
       });
       const out: string[] = [];
       seen.forEach((a, i) => {
@@ -113,15 +128,32 @@ async function resize(page: Page, width: number, height: number) {
 const box = async (page: Page, selector: string) =>
   (await page.locator(selector).first().boundingBox())!;
 
+/** The stage's bottom row: nothing meets, and no pill cuts its words without an ellipsis. */
+async function checkRow(page: Page, at: string) {
+  await expect
+    .poll(
+      () =>
+        collisions(
+          page,
+          '.office-card',
+          '.stage-hud button, .stage-hud .hud-pill, .stage-hud summary',
+        ),
+      { message: at },
+    )
+    .toEqual([]);
+  const cut = await page
+    .locator('.stage-hud .hud-pill:visible')
+    .evaluateAll((pills) =>
+      pills.filter((p) => p.scrollWidth > p.clientWidth + 1).map((p) => p.textContent),
+    );
+  expect(cut, `${at} cut`).toEqual([]);
+}
+
 async function checkOffice(page: Page, at: string, withCard: boolean) {
   await expect
     .poll(() => collisions(page, '.app-header', 'button, h1, .live-badge'), { message: at })
     .toEqual([]);
-  await expect
-    .poll(() => collisions(page, '.office-card', '.stage-hud button, .stage-hud .hud-pill'), {
-      message: at,
-    })
-    .toEqual([]);
+  await checkRow(page, at);
   for (const zone of ['사무실', '대기 라운지', '보관 공간'])
     await expect(page.locator('.app-header').getByRole('tab', { name: zone })).toBeVisible();
   if (!withCard) return;
@@ -219,15 +251,52 @@ test.describe('in English', () => {
           await resize(page, width, height);
           for (const [frame, controls] of [
             ['.app-header', 'button, h1, .live-badge'],
-            ['.office-card', '.stage-hud button, .stage-hud .hud-pill'],
             ['.inspector-card', '.card-head button, .card-title, .card-tabs-row button'],
           ])
             await expect
               .poll(() => collisions(page, frame, controls), { message: `${width} ${frame}` })
               .toEqual([]);
+          await checkRow(page, `${width}`);
         }
       });
 });
+
+for (const locale of ['ko-KR', 'en-US'])
+  test.describe(`the stage's bottom row (${locale})`, () => {
+    test.use({ locale });
+    for (const records of [false, true])
+      for (const phase of ['05:40', '13:00'])
+        test(`keeps its buttons apart zoomed onto a zone or not, ${records ? 'with' : 'without'} lists, at ${phase}`, async ({
+          page,
+        }) => {
+          await page.clock.setFixedTime(new Date(`2026-12-29T${phase}:00`));
+          await page.setViewportSize({ width: 1440, height: 900 });
+          await open(page, { records });
+          await page.locator('.session-row', { hasText: NAME }).click();
+          await expect(page.locator('.inspector-card')).toBeVisible();
+          if (records) await expect(page.locator('.stage-hud summary')).toHaveCount(2);
+          for (const zoomed of [false, true]) {
+            if (zoomed) {
+              await page.locator('.zone-mark-focus').first().click();
+              await page.locator('.project-panel button').first().click();
+              await expect(page.locator('.zone-back')).toBeVisible();
+            }
+            for (const [width, height] of [...SIZES, [970, 740], [1181, 740]] as const) {
+              await resize(page, width, height);
+              await checkRow(page, `${width}${zoomed ? ' zoomed' : ''}`);
+              // Opened on a narrow stage, a list stays inside it.
+              if (records && !zoomed) {
+                const list = page.locator('.stage-hud details').last();
+                await list.locator('summary').click();
+                const pop = (await list.locator('.background-pop').boundingBox())!;
+                const stage = await box(page, '.office-card');
+                expect(pop.x + pop.width).toBeLessThanOrEqual(stage.x + stage.width + 1);
+                await list.locator('summary').click();
+              }
+            }
+          }
+        });
+  });
 
 test('a display smaller than the usual window: the toolbar clears the traffic lights', async ({
   page,
