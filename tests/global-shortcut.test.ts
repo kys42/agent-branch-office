@@ -71,6 +71,32 @@ test('keys another app holds are told as failed, and tried again only when wante
   });
 });
 
+test('refused keys are asked for again on a retry, told only when that got them', () => {
+  const sys = system(['Alt+A']);
+  const { it, told } = shortcut(sys);
+  const sync = (want: boolean) => syncShortcuts([{ shortcut: it, setting: on('Alt+A'), want }]);
+  sync(true);
+  it.retry();
+  assert.equal(sys.asked.length, 2);
+  assert.equal(it.status().failed, true);
+  assert.equal(told.length, 1, 'refused again: nothing new');
+  sys.taken.clear();
+  it.retry();
+  assert.deepEqual([...sys.held.keys()], ['Alt+A']);
+  assert.deepEqual(told.at(-1), {
+    enabled: true,
+    keys: 'Alt+A',
+    registered: true,
+    failed: false,
+  });
+  // Held, or not wanted: a retry asks for nothing.
+  it.retry();
+  sync(false);
+  it.retry();
+  assert.equal(sys.asked.length, 3);
+  assert.equal(sys.held.size, 0);
+});
+
 test('keys that pass from one shortcut to the other are free by the time they are asked for', () => {
   const sys = system();
   const one = shortcut(sys);

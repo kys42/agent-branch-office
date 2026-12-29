@@ -156,40 +156,40 @@ test('Keys another app holds are said beside the next to-do shortcut', async ({ 
   await expect(row.getByRole('alert')).toHaveCount(0);
 });
 
-test('The big office tells which office and sort its J/K goes by', async ({ page }) => {
-  const snapshot = demoSnapshot();
-  snapshot.federation = { enabled: true, peers: [] };
-  await page.addInitScript((s) => {
-    const w = window as any;
-    w.walks = [];
-    w.office = {
-      snapshot: async () => structuredClone(s),
-      detail: async () => null,
-      artifacts: async () => [],
-      terminals: async () => ({}),
-      subscribe: () => () => {},
-      visit: async () => structuredClone(s),
-      walk: (view: unknown) => w.walks.push(view),
-    };
-  }, snapshot);
-  const last = () => page.evaluate(() => (window as any).walks.at(-1));
-  await page.goto('/');
-  await expect.poll(last).toEqual({ room: 'local', sort: 'recent' });
-  // The office read: from here on it is the page's own choice that is kept.
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('office:beta-room')))
-    .toBe('local');
-  await page.evaluate(() => {
-    localStorage.setItem('office:beta-room', 'all');
-    localStorage.setItem('office:view:live', JSON.stringify({ zone: 'office', sort: 'frequent' }));
-  });
-  await page.reload();
-  await expect.poll(last).toEqual({ room: 'all', sort: 'frequent' });
-});
-
-test('A new sort of the list is told at once, with nothing else happening in the office', async ({
+test('The keys of a shortcut turned off are free; turned on again it says they are taken', async ({
   page,
 }) => {
+  const { row, quick } = await open(page, { nextTodoShortcut: false });
+  const mac = await onMac(page);
+  const main = mac ? 'Meta' : 'Control';
+  await quick.getByRole('button', { name: '바꾸기' }).click();
+  await page.keyboard.press(`Alt+Shift+${main}+k`);
+  await expect(quick.locator('kbd')).toHaveText(mac ? '⌥⇧⌘K' : 'Ctrl+Alt+Shift+K');
+  await expect(quick.getByRole('alert')).toHaveCount(0);
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await row.getByRole('switch', { name: '다음 할 일 단축키' }).click();
+  await expect(row.getByRole('alert')).toContainText('‘빠른 세션 전환 단축키’에서 쓰는 키예요');
+  await expect(quick.getByRole('alert')).toHaveCount(0);
+  expect(await saved(page)).toEqual([
+    { quickSwitchKeys: 'Alt+Shift+CommandOrControl+K' },
+    { nextTodoShortcut: true },
+  ]);
+});
+
+test('The next to-do takes the keys of a quick switch turned off, and gives way once it is on', async ({
+  page,
+}) => {
+  const { row, quick } = await open(page, { quickSwitch: false });
+  const mac = await onMac(page);
+  await row.getByRole('button', { name: '바꾸기' }).click();
+  await page.keyboard.press(`Alt+${mac ? 'Meta' : 'Control'}+k`);
+  await expect(row.locator('kbd')).toHaveText(mac ? '⌥⌘K' : 'Ctrl+Alt+K');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await quick.getByRole('switch', { name: '빠른 세션 전환 단축키' }).click();
+  await expect(row.getByRole('alert')).toContainText('‘빠른 세션 전환 단축키’에서 쓰는 키예요');
+});
+
+test("The big office tells its list's sort, at once and after a reload", async ({ page }) => {
   const snapshot = demoSnapshot();
   await page.addInitScript((s) => {
     const w = window as any;
@@ -201,13 +201,15 @@ test('A new sort of the list is told at once, with nothing else happening in the
       terminals: async () => ({}),
       subscribe: () => () => {},
       visit: async () => structuredClone(s),
-      walk: (view: unknown) => w.walks.push(view),
+      walk: (sort: unknown) => w.walks.push(sort),
     };
   }, snapshot);
   await page.goto('/');
   const last = () => page.evaluate(() => (window as any).walks.at(-1));
-  await expect.poll(last).toEqual({ room: 'local', sort: 'recent' });
+  await expect.poll(last).toBe('recent');
   await page.getByLabel('동료 정렬').selectOption('frequent');
   // Well before the office's own 15 s tick would draw the page again.
-  await expect.poll(last, { timeout: 2000 }).toEqual({ room: 'local', sort: 'frequent' });
+  await expect.poll(last, { timeout: 2000 }).toBe('frequent');
+  await page.reload();
+  await expect.poll(last).toBe('frequent');
 });

@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demoSnapshot } from '../src/lib/demo.js';
-import { buildOfficeModel } from '../src/shared/office-model.js';
+import { buildOfficeModel, tallyMembers } from '../src/shared/office-model.js';
 import {
   burstOrder,
-  DEFAULT_WALK,
   nextTodo,
   NO_BURST,
-  readWalkView,
+  readSort,
   todoQueue,
   WALK_BURST_MS,
   walkQueue,
@@ -95,8 +94,7 @@ test("the order is J/K's own: pinned first, then the list's sort", () => {
     make('pinned', { status: 'call', updatedAt: now - 9 * MIN, pinned: true }),
   ];
   const m = model(sessions);
-  const by = (sort: 'recent' | 'frequent') =>
-    todoQueue(m, { ...DEFAULT_WALK, sort }).map((w) => w.session.id);
+  const by = (sort: 'recent' | 'frequent') => todoQueue(m, sort).map((w) => w.session.id);
   assert.deepEqual(by('recent'), ['pinned', 'late', 'often']);
   assert.deepEqual(by('frequent'), ['pinned', 'often', 'late']);
   for (const sort of ['recent', 'frequent'] as const)
@@ -106,7 +104,7 @@ test("the order is J/K's own: pinned first, then the list's sort", () => {
     );
 });
 
-test('a helper at its desk counts on its own; a hidden colleague and the lounge do not', () => {
+test('a helper counts on its own, whether helpers have desks or not', () => {
   const lead = make('lead', { status: 'work', updatedAt: now });
   const helper = make('helper', {
     status: 'call',
@@ -116,32 +114,86 @@ test('a helper at its desk counts on its own; a hidden colleague and the lounge 
   assert.deepEqual(queue([lead, helper]), ['helper']);
   // Helper desks off: one that waits still has its desk, and its turn.
   assert.deepEqual(queue([lead, helper], [], { helperDesks: false }), ['helper']);
-  const hidden = make('hidden', { status: 'call', updatedAt: now - 5 * MIN, hiddenAt: now - MIN });
-  const away = make('away', { status: 'call', zone: 'waiting' });
-  assert.deepEqual(queue([hidden, away, make('here', { status: 'call' })]), ['here']);
 });
 
-test("another computer's colleagues only while the big office shows them", () => {
+test('a question or result left in the lounge still waits; hidden and archived ones stay out', () => {
+  const late = { updatedAt: now - 14 * 60 * MIN, zone: 'waiting' as const };
+  const sessions = [
+    make('overnight', { status: 'call', ...late }),
+    make('overnight-result', late),
+    make('resting', late),
+    make('hidden', { status: 'call', updatedAt: now - 5 * MIN, hiddenAt: now - MIN }),
+    make('hidden-late', { status: 'call', ...late, hiddenAt: now - MIN }),
+    make('archived', { status: 'call', updatedAt: now - 9 * 24 * 60 * MIN, zone: 'archive' }),
+    make('put-away', { status: 'call', archived: true, zone: 'archive' }),
+  ];
+  assert.deepEqual(queue(sessions, [result('overnight-result')]), [
+    'overnight',
+    'overnight-result',
+  ]);
+  // One order for all: those still in the office are the later ones, not a group of their own.
+  assert.deepEqual(queue([...sessions, make('here', { status: 'call' })]), ['here', 'overnight']);
+});
+
+test("another computer's colleagues wait as this one's do", () => {
   const remote = (officeId: string) => ({ officeId, label: officeId }) as Session['remote'];
-  const m = model([
+  const sessions = [
     make('mine', { status: 'call', updatedAt: now - 3 * MIN }),
     make('theirs', { status: 'call', updatedAt: now - 2 * MIN, remote: remote('b') }),
     make('others', { status: 'call', updatedAt: now - MIN, remote: remote('c') }),
-  ]);
-  const inRoom = (room: string) => todoQueue(m, { ...DEFAULT_WALK, room }).map((w) => w.session.id);
-  assert.deepEqual(inRoom('local'), ['mine']);
-  assert.deepEqual(inRoom('all'), ['others', 'theirs', 'mine']);
-  // This computer's never drop out: nobody sees from another app which office was left open.
-  assert.deepEqual(inRoom('b'), ['theirs', 'mine']);
+  ];
+  assert.deepEqual(queue(sessions), ['others', 'theirs', 'mine']);
 });
 
-/** Presses the shortcut over offices given one after another; whom each press opened. */
-function presses(steps: { waiting: Session[]; after?: number; here?: string }[]) {
+test('whoever the dock counts as waiting is in line, and nobody else outside the lounge', () => {
+  const helper = (id: string, patch: Partial<Session>) =>
+    make(id, {
+      relation: { kind: 'subagent', parentNativeId: 'lead', source: 'fixture' },
+      updatedAt: now - MIN,
+      ...patch,
+    });
+  const sessions = [
+    ...demoSnapshot().sessions,
+    make('lead', { status: 'work', updatedAt: now }),
+    helper('asks', { status: 'call' }),
+    helper('works', { status: 'work' }),
+    make('hidden', { status: 'call', updatedAt: now - 5 * MIN, hiddenAt: now - MIN }),
+    make('far', {
+      status: 'call',
+      remote: { officeId: 'b', label: 'b' } as Session['remote'],
+    }),
+    make('done'),
+  ];
+  const notices = [...(demoSnapshot().notices ?? []), result('done')];
+  for (const helperDesks of [true, false]) {
+    const m = model(sessions, notices, { helperDesks });
+    const counted = (['attention', 'results'] as const).flatMap((group) =>
+      tallyMembers(m, group).map((v) => `${group} ${v.session.id}`),
+    );
+    const inLine = todoQueue(m)
+      .filter(({ session }) => m.view(session.id)!.zone === 'office')
+      .map(({ group, session }) => `${group} ${session.id}`);
+    assert.ok(counted.length > 3);
+    assert.deepEqual(inLine.sort(), counted.sort());
+  }
+});
+
+/**
+ * Presses the shortcut over offices given one after another; whom each press opened. `calls`: those
+ * waiting for an answer, in front; the others have a new result.
+ */
+function presses(
+  steps: { waiting: Session[]; calls?: Session[]; after?: number; here?: string }[],
+) {
   let burst: TodoBurst = NO_BURST;
   let at = now;
-  return steps.map(({ waiting, after = 1000, here }) => {
+  return steps.map(({ waiting, calls = [], after = 1000, here }) => {
     at += after;
-    const r = nextTodo(burst, waiting, at, here ?? null);
+    const line = [
+      ...calls.map((session) => ({ group: 'attention' as const, session })),
+      ...waiting.map((session) => ({ group: 'results' as const, session })),
+    ];
+    const r = nextTodo(burst, line, at, here ?? null);
     burst = r.burst;
     return r.next?.id ?? null;
   });
@@ -177,7 +229,7 @@ test('opening one reads it: the next press still goes on, never back', () => {
   );
 });
 
-test('the order of a burst stays: one who starts waiting meanwhile comes at the end', () => {
+test('the order of a burst stays: a new one of the same kind comes at the end', () => {
   assert.deepEqual(
     presses([
       { waiting: [a, b, c] },
@@ -190,6 +242,51 @@ test('the order of a burst stays: one who starts waiting meanwhile comes at the 
   );
   assert.deepEqual(burstOrder(['x', 'y', 'z'], ['w', 'z', 'x']), ['x', 'z', 'w']);
   assert.deepEqual(burstOrder([], ['w', 'z']), ['w', 'z']);
+});
+
+test('a call that comes in goes before the results left, and nobody visited comes again for it', () => {
+  // Four results; `x` calls after the second was opened.
+  const x = make('x');
+  assert.deepEqual(
+    presses([
+      { waiting: [a, b, c, d] },
+      { waiting: [b, c, d] },
+      { waiting: [c, d], calls: [x] },
+      { waiting: [c, d], calls: [x] },
+      { waiting: [d], calls: [x] },
+      { waiting: [], calls: [x] },
+    ]),
+    ['a', 'b', 'x', 'c', 'd', 'x'],
+  );
+  // Those visited and still waiting come after everyone else, a call among them too.
+  assert.deepEqual(
+    presses([
+      { waiting: [b, c], calls: [a] },
+      { waiting: [b, c], calls: [a] },
+      { waiting: [b, c], calls: [d, a] },
+      { waiting: [b, c], calls: [d, a] },
+      { waiting: [b, c], calls: [d, a] },
+    ]),
+    ['a', 'b', 'd', 'c', 'a'],
+  );
+  // Calls that come in one after another keep the order they came in.
+  assert.deepEqual(
+    presses([
+      { waiting: [a, b] },
+      { waiting: [a, b], calls: [c] },
+      { waiting: [a, b], calls: [x, d, c] },
+      { waiting: [a, b], calls: [x, d, c] },
+      { waiting: [a, b], calls: [x, d, c] },
+    ]),
+    ['a', 'c', 'x', 'd', 'b'],
+  );
+});
+
+test('one whose result turns into a question moves up as well', () => {
+  assert.deepEqual(
+    presses([{ waiting: [a, b, c] }, { waiting: [a, b], calls: [c] }, { waiting: [a, b] }]),
+    ['a', 'c', 'b'],
+  );
 });
 
 test('the only one waiting is opened again', () => {
@@ -236,11 +333,7 @@ test('a colleague is the same one whichever of its runs speaks for it', () => {
   assert.deepEqual(presses([{ waiting: [run('r1'), b], here: 'other-run' }]), ['b']);
 });
 
-test('what the big office reports is checked', () => {
-  assert.deepEqual(readWalkView({ room: 'all', sort: 'frequent' }), {
-    room: 'all',
-    sort: 'frequent',
-  });
-  for (const bad of [null, undefined, 7, {}, { room: '', sort: 'x' }, { room: 'r'.repeat(401) }])
-    assert.deepEqual(readWalkView(bad), DEFAULT_WALK);
+test('the sort the big office reports is checked', () => {
+  assert.equal(readSort('frequent'), 'frequent');
+  for (const bad of ['recent', 'x', null, undefined, 7, {}]) assert.equal(readSort(bad), 'recent');
 });

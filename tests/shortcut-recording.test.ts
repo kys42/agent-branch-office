@@ -23,8 +23,8 @@ test('recording is on from the first page that records to the last that stops', 
   assert.deepEqual(told, [true, false]);
 });
 
-for (const gone of ['destroyed', 'did-navigate', 'render-process-gone'])
-  test(`a page that goes away while recording (${gone}) gives the shortcuts back`, () => {
+for (const gone of ['blur', 'destroyed', 'did-navigate', 'render-process-gone'])
+  test(`a page that loses the keys or goes away while recording (${gone}) gives the shortcuts back`, () => {
     const { recording, told } = setup();
     const page = new EventEmitter();
     recording.set(page, true);

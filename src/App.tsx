@@ -434,10 +434,10 @@ export default function App() {
   }));
   const rosterSort = rosterSorts[demo ? 'demo' : 'live'];
   const queue = walkQueue(ordered, notices, rosterSort).map((w) => w.session);
-  // The global next to-do shortcut walks as J/K does here (desktop/main.ts `openNextTodo`).
+  // The global next to-do shortcut (desktop/next-todo.ts) orders its own, wider walk alike.
   useEffect(() => {
-    if (!demo) api.walk?.({ room: activeRoom, sort: rosterSort });
-  }, [demo, activeRoom, rosterSort]);
+    if (!demo) api.walk?.(rosterSort);
+  }, [demo, rosterSort]);
   const todo = triage(ordered, notices).filter(
     (g): g is typeof g & { group: 'attention' | 'results' | 'working' } =>
       g.group === 'attention' || g.group === 'results' || g.group === 'working',

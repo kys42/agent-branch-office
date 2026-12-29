@@ -1,6 +1,5 @@
 import type { OfficeNotice, Session } from './types';
 import type { OfficeModel } from './office-model';
-import { ALL_ROOMS, LOCAL_ROOM, sessionRoom } from './rooms';
 import { colleagueKey, memberIds, triage, type TriageGroup } from './triage';
 
 /**
@@ -12,26 +11,11 @@ import { colleagueKey, memberIds, triage, type TriageGroup } from './triage';
 /** Presses this close together are one burst: its order stays as it was, whatever gets read. */
 export const WALK_BURST_MS = 90_000;
 
-/** What the big office's J/K goes by besides the office itself, told to the main process. */
-export interface WalkView {
-  /** The office shown there (./rooms): another computer's colleagues are walked only then. */
-  room: string;
-  /** The list's sort: by last activity, or by how often each was opened. */
-  sort: 'recent' | 'frequent';
-}
-export const DEFAULT_WALK: WalkView = { room: LOCAL_ROOM, sort: 'recent' };
-
-export const readSort = (value: unknown): WalkView['sort'] =>
+/** The big office list's sort: by last activity, or by how often each was opened. */
+export type WalkSort = 'recent' | 'frequent';
+/** A sort as it was saved or sent, checked. */
+export const readSort = (value: unknown): WalkSort =>
   value === 'frequent' ? 'frequent' : 'recent';
-/** A walk view as the page sent it, checked. */
-export function readWalkView(value: unknown): WalkView {
-  const v = value as Partial<WalkView> | null;
-  return {
-    room:
-      typeof v?.room === 'string' && v.room && v.room.length <= 400 ? v.room : DEFAULT_WALK.room,
-    sort: readSort(v?.sort),
-  };
-}
 
 export interface WalkEntry {
   group: TriageGroup;
@@ -42,7 +26,7 @@ export interface WalkEntry {
 export function walkQueue(
   sessions: readonly Session[],
   notices: OfficeNotice[],
-  sort: WalkView['sort'],
+  sort: WalkSort,
   now = Date.now(),
 ): WalkEntry[] {
   const ordered = [...sessions].sort(
@@ -66,20 +50,20 @@ export function burstOrder(held: readonly string[], live: readonly string[]) {
   return [...held.filter((id) => now.has(id)), ...live.filter((id) => !before.has(id))];
 }
 
+/** A colleague in one of these groups needs the person: the rest go on by themselves. */
+export const needsPerson = (group: TriageGroup) => group === 'attention' || group === 'results';
+
 /**
- * Who needs the person now, in J/K's order: 응답 필요, then 새 결과. As J/K does, it walks what
- * the office draws (`OfficeModel.scene`): a helper at its desk counts on its own, a hidden
- * colleague or one gone to the lounge does not. Another computer's colleagues only while the big
- * office shows them (their office, or all of them); this computer's always — asked from another
- * app, where nobody sees which office was left open.
+ * Who needs the person now, 응답 필요 before 새 결과, each in J/K's order. Everyone the dock
+ * counts so (helpers too, every computer's), whichever office the big office was left on, and the
+ * lounge: a question left overnight still waits there. Not those the person hid, nor the archive.
  */
-export function todoQueue(model: OfficeModel, view: WalkView = DEFAULT_WALK): WalkEntry[] {
-  const walked = model.scene.filter(
-    (s) => !s.remote || view.room === ALL_ROOMS || sessionRoom(s) === view.room,
-  );
-  return walkQueue(walked, model.notices, view.sort, model.now).filter(
-    ({ group }) => group === 'attention' || group === 'results',
-  );
+export function todoQueue(model: OfficeModel, sort: WalkSort = 'recent'): WalkEntry[] {
+  const there = model.residents.filter((s) => {
+    const v = model.view(s.id);
+    return !!v && !v.veiled && v.zone !== 'archive';
+  });
+  return walkQueue(there, model.notices, sort, model.now).filter(({ group }) => needsPerson(group));
 }
 
 /** A burst of the shortcut: its order, the colleague opened last, and when. */
@@ -94,26 +78,34 @@ export const NO_BURST: TodoBurst = { order: [], last: null, at: 0 };
  * Whom the shortcut opens now, and the burst to go on from. The first press takes the first in
  * line; the next ones go on from there, round at the end, over those still waiting. The one just
  * opened (read by now, or still waiting for its answer) comes again only when nobody else is
- * left. `here`: the session whose card has the keys already — going there would look like nothing
+ * left. Among those not visited yet a call goes before the results, one that came in since too.
+ * `here`: the session whose card has the keys already — going there would look like nothing
  * happened, so it too waits for the others. Null: nobody needs the person.
  */
 export function nextTodo(
   burst: TodoBurst,
-  waiting: readonly Session[],
+  waiting: readonly WalkEntry[],
   now = Date.now(),
   here: string | null = null,
 ): { next: Session | null; burst: TodoBurst } {
   const held = now - burst.at < WALK_BURST_MS ? burst : NO_BURST;
-  const byKey = new Map(waiting.map((s) => [colleagueKey(s), s]));
+  const byKey = new Map(waiting.map((w) => [colleagueKey(w.session), w]));
   // The one just opened keeps its place while it is no longer waiting: the walk goes on from it.
   const mark = held.last !== null && !byKey.has(held.last) ? [held.last] : [];
-  const order = burstOrder(held.order, [...byKey.keys(), ...mark]);
-  const from = held.last === null ? 0 : order.indexOf(held.last) + 1;
+  const line = burstOrder(held.order, [...byKey.keys(), ...mark]);
+  const from = held.last === null ? 0 : line.indexOf(held.last) + 1;
+  const ahead = line.slice(from);
+  const calls = (key: string) => byKey.get(key)?.group === 'attention';
+  const order = [
+    ...line.slice(0, from),
+    ...ahead.filter(calls),
+    ...ahead.filter((key) => !calls(key)),
+  ];
   const round = [...order.slice(from), ...order.slice(0, from)].filter((key) => byKey.has(key));
-  const at = here === null ? undefined : waiting.find((s) => memberIds(s).includes(here));
-  const mine = at && colleagueKey(at);
+  const at = here === null ? undefined : waiting.find((w) => memberIds(w.session).includes(here));
+  const mine = at && colleagueKey(at.session);
   const key =
     round.find((k) => k !== held.last && k !== mine) ?? round.find((k) => k !== mine) ?? round[0];
   if (key === undefined) return { next: null, burst: NO_BURST };
-  return { next: byKey.get(key)!, burst: { order, last: key, at: now } };
+  return { next: byKey.get(key)!.session, burst: { order, last: key, at: now } };
 }

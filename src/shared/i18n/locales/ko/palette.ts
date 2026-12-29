@@ -38,6 +38,7 @@ export const palette: Messages['palette'] = {
     taken: (keys) =>
       `${keys}를 등록하지 못했어요. 다른 앱이 쓰고 있을 수 있어요. 다른 키를 녹화해 주세요.`,
     nobody: '지금 기다리는 동료가 없어요.',
+    away: '가리거나 보관한 동료만 기다리고 있어요.',
   },
   nextTodo: {
     settingTitle: '다음 할 일 단축키',

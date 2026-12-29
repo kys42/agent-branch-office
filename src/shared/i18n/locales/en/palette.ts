@@ -36,6 +36,7 @@ export const palette = {
     taken: (keys: string) =>
       `${keys} could not be registered: another app may use it. Record another one.`,
     nobody: 'No one is waiting for you now.',
+    away: 'Only teammates you hid or archived are waiting.',
   },
   nextTodo: {
     settingTitle: 'Next up shortcut',

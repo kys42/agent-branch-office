@@ -97,9 +97,10 @@ export function QuickSwitch() {
           ...command,
           icon: ICONS[command.id as SwitchCommand](privacy),
           run: () =>
-            void api.quickSwitch
-              ?.command(command.id, command.value)
-              .catch((e: Error) => notify(e.message)),
+            api.quickSwitch?.command(command.id, command.value).catch((e: Error) => {
+              notify(e.message);
+              throw e;
+            }),
         })),
     [t, privacy, known, snapshot?.preferences.reducedMotion, context, notify],
   );
@@ -111,7 +112,7 @@ export function QuickSwitch() {
     () => quickSwitchHelpers(sessions, snapshot?.sessions ?? []),
     [sessions, snapshot?.sessions],
   );
-  const waiting = useMemo(() => todoQueue(model, context?.walk), [model, context?.walk]);
+  const waiting = useMemo(() => todoQueue(model, context?.sort), [model, context?.sort]);
   const calling = useMemo(
     () => waiting.filter((w) => w.group === 'attention').map((w) => w.session.id),
     [waiting],

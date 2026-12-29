@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { zoneLabel } from '../shared/zones';
-import { Check, CornerDownLeft, FileSearch, LoaderCircle, Search } from 'lucide-react';
+import { Check, CornerDownLeft, EyeOff, FileSearch, LoaderCircle, Search } from 'lucide-react';
 import type { OfficeNotice, SearchHit, Session } from '../shared/types';
 import { PROVIDERS } from '../shared/types';
 import { api } from '../lib/api';
@@ -14,6 +14,7 @@ import {
   switchLists,
 } from '../shared/palette';
 import { recordLine, searchWords } from '../shared/search-match';
+import { needsPerson } from '../shared/todo-walk';
 import { paletteCommandMatches, paletteListsCommands } from '../shared/palette-commands';
 import { colleagueKey, triageGroup, TRIAGE_LABELS, type TriageGroup } from '../shared/triage';
 import { ago } from '../lib/format';
@@ -28,7 +29,8 @@ export interface PaletteAction {
   keys?: string;
   icon: ReactNode;
   keywords?: string;
-  run: () => void;
+  /** The quick switch: a rejected command lets the list be used again. */
+  run: () => void | Promise<unknown>;
 }
 type Item =
   | { kind: 'session'; session: Session; group: TriageGroup }
@@ -86,7 +88,10 @@ export function CommandPalette({
   helpers?: ReadonlySet<string>;
   /** `switch`: who waits for the person's answer, first in line first (`todoQueue`). */
   calling?: readonly string[];
-  /** `switch`: opened to go to whoever waits, and nobody does: said above the list. */
+  /**
+   * `switch`: opened to go to whoever waits, and there is nobody to go to: said above the list —
+   * or, when a row shows someone who does wait, that only those put away do.
+   */
   nobody?: boolean;
   /** The office `sessions` are of, when one of several is chosen (src/shared/rooms.ts). */
   room?: string;
@@ -99,8 +104,9 @@ export function CommandPalette({
   const [picked, setPicked] = useState<string | null>(null);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
-  // The quick switch chose a session whose card is on its way: the window keeps the keys until
-  // the card has them, but no longer searches or runs anything (a second Enter, a new match).
+  // The quick switch chose a session whose card is on its way, or a command that is running: the
+  // window keeps the keys until the card has them, but no longer searches or runs anything (a
+  // second Enter, a new match).
   const [handing, setHanding] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -226,17 +232,21 @@ export function CommandPalette({
     if (!item || handing) return;
     // The quick switch window closes itself once the chosen card has the keys.
     if (!switching) onClose();
-    else if (item.kind === 'session' || item.kind === 'hit') setHanding(true);
+    else setHanding(true);
     const chosen =
       item.kind === 'session'
         ? onSelect(item.session.id)
         : item.kind === 'hit'
           ? onSelect(item.hit.session.id)
-          : undefined;
+          : item.kind === 'action'
+            ? item.action.run()
+            : onDeepSearch?.(item.query);
     if (chosen instanceof Promise) chosen.catch(() => setHanding(false));
-    if (item.kind === 'deep') onDeepSearch?.(item.query);
-    else if (item.kind === 'action') item.action.run();
   };
+  // Told by the rows on screen: never "nobody waits" above one that does. The shortcut goes to
+  // everyone but those the person hid or archived (`todoQueue`), so a row left is one of them.
+  const away = flat.some((item) => item.kind === 'session' && needsPerson(item.group));
+  const note = !nobody || q ? null : away ? 'away' : 'nobody';
   let index = -1;
   return (
     <div
@@ -286,15 +296,15 @@ export function CommandPalette({
             value={query}
             readOnly={handing}
             aria-busy={handing || undefined}
-            aria-describedby={nobody && !q ? 'palette-note' : undefined}
+            aria-describedby={note ? 'palette-note' : undefined}
             onChange={(e) => setQuery(e.target.value)}
           />
           <kbd>esc</kbd>
         </label>
-        {nobody && !q && (
+        {note && (
           <p className="palette-note" id="palette-note" role="status">
-            <Check size={14} />
-            {t.palette.quickSwitch.nobody}
+            {note === 'away' ? <EyeOff size={14} /> : <Check size={14} />}
+            {t.palette.quickSwitch[note]}
           </p>
         )}
         <div className="palette-list" id="palette-list" role="listbox" ref={list}>

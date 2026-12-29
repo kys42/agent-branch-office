@@ -247,7 +247,7 @@ const api: OfficeAPI = {
     return () => ipcRenderer.removeListener('office:select', f);
   },
   selected: (id) => ipcRenderer.send('office:selected', id),
-  walk: (view) => ipcRenderer.send('office:walk', view),
+  walk: (sort) => ipcRenderer.send('office:walk', sort),
   settings: {
     open: (section) => ipcRenderer.invoke('office:settings', section ?? null),
     onOpen: (cb) => {

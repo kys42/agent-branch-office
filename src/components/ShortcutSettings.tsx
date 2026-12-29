@@ -45,7 +45,7 @@ export function ShortcutSettings({
         setting={quick}
         defaultKeys={QUICK_SWITCH_DEFAULT}
         source={api.quickSwitch}
-        other={{ keys: next.keys, title: p.nextTodo.settingTitle }}
+        other={{ ...next, title: p.nextTodo.settingTitle }}
         onToggle={(quickSwitch) => void onPrefs({ quickSwitch })}
         onKeys={(quickSwitchKeys) => void onPrefs({ quickSwitchKeys })}
       />
@@ -58,7 +58,7 @@ export function ShortcutSettings({
         setting={next}
         defaultKeys={NEXT_TODO_DEFAULT}
         source={api.nextTodo}
-        other={{ keys: quick.keys, title: p.quickSwitch.settingTitle }}
+        other={{ ...quick, title: p.quickSwitch.settingTitle }}
         clashes={nextTodoClashes(next, quick, isMac)}
         onToggle={(nextTodoShortcut) => void onPrefs({ nextTodoShortcut })}
         onKeys={(nextTodoKeys) => void onPrefs({ nextTodoKeys })}
@@ -69,7 +69,8 @@ export function ShortcutSettings({
 
 /**
  * One shortcut: on or off, and its keys, recorded by pressing them on the focused 바꾸기 button
- * (leaving it stops recording). Keys the app's other shortcut has are not taken, and say so.
+ * (leaving it stops recording). Keys the app's other shortcut has are not taken, and say so; one
+ * turned off has none (`nextTodoClashes`: turned on again with the same keys, the warning shows).
  */
 function ShortcutRow({
   id,
@@ -94,7 +95,7 @@ function ShortcutRow({
   defaultKeys: string;
   /** Whether the system took the keys. */
   source: Pick<NonNullable<OfficeAPI['nextTodo']>, 'status' | 'onStatus'> | undefined;
-  other: { keys: string; title: string };
+  other: ShortcutSetting & { title: string };
   /** Saved with the other shortcut's keys, which hold them: this one does nothing. */
   clashes?: boolean;
   onToggle: (on: boolean) => void;
@@ -135,9 +136,9 @@ function ShortcutRow({
     return () => api.recordingShortcut?.(false);
   }, [recording]);
   // Said until either shortcut changes.
-  useEffect(() => setRefused(null), [setting.enabled, setting.keys, other.keys]);
+  useEffect(() => setRefused(null), [setting.enabled, setting.keys, other.enabled, other.keys]);
   const save = (keys: string) => {
-    if (sameKeys(keys, other.keys, isMac)) return setRefused(keys);
+    if (other.enabled && sameKeys(keys, other.keys, isMac)) return setRefused(keys);
     setRefused(null);
     if (keys !== setting.keys) onKeys(keys);
   };

@@ -2,7 +2,7 @@ import type { SnapshotMessage } from './snapshot-patch';
 import { m, type Locale, type LocalePreference } from './i18n';
 import type { PetCustomization } from './pets';
 import type { DeskCustomization } from './desks';
-import type { WalkView } from './todo-walk';
+import type { WalkSort } from './todo-walk';
 import type { Provider } from './providers';
 export { PROVIDER_IDS, type Provider } from './providers';
 /**
@@ -1151,8 +1151,8 @@ export interface QuickSwitchContext {
   /** The dock is on screen (⌘K in a pinned card can open the switch with the dock hidden). */
   shown: boolean;
   termManager: boolean;
-  /** What J/K goes by in the big office (src/shared/todo-walk.ts). Missing: the default. */
-  walk?: WalkView;
+  /** The big office list's sort (src/shared/todo-walk.ts). Missing: by last activity. */
+  sort?: WalkSort;
   /** Opened by the next to-do shortcut with nobody waiting: the window says so. */
   nobody?: boolean;
 }
@@ -1631,8 +1631,8 @@ export interface OfficeAPI {
   ) => () => void;
   /** Desktop big office only: the colleague card open now, so a notification about it is skipped. */
   selected?: (id: string | null) => void;
-  /** Desktop big office only: what its J/K goes by, for the next to-do shortcut (#574). */
-  walk?: (view: WalkView) => void;
+  /** Desktop big office only: its list's sort, for the next to-do shortcut (#574). */
+  walk?: (sort: WalkSort) => void;
   /**
    * Desktop only: the quick switch window (#466). `open` from the dock or a card (⌘K), `close`
    * and `select` from the switch window; `status` says whether the global shortcut is registered;

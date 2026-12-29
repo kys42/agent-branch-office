@@ -60,6 +60,14 @@ export class GlobalShortcut {
     if (ok) this.registered = keys;
     else this.failed = keys;
   }
+  /** Asks once more for keys the system refused. */
+  retry() {
+    if (!this.failed) return;
+    this.failed = null;
+    this.hold();
+    // Refused again: nothing new to tell.
+    if (!this.failed) this.tell();
+  }
   tell() {
     this.options.changed?.(this.status());
   }

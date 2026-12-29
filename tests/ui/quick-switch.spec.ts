@@ -395,7 +395,7 @@ test('The highlighted colleague stays so when another of its runs speaks for it'
   await expect.poll(() => calls(page)).toEqual([['select', 'run-new']]);
 });
 
-test("The waiting group goes by the big office's J/K: another computer's only while shown there", async ({
+test('Those waiting on another computer or left in the lounge overnight are in the group too', async ({
   page,
 }) => {
   const s = fixture();
@@ -405,20 +405,40 @@ test("The waiting group goes by the big office's J/K: another computer's only wh
     officeId: 'office-b',
     label: 'Office B',
   } as Session['remote'];
-  await open(page, s);
+  calling[1].zone = 'waiting';
+  calling[1].updatedAt = Date.now() - 14 * 3600_000;
+  await page.setViewportSize(QUICK_SWITCH_SIZE);
+  // The shortcut found nobody a moment ago: what the page has now counts.
+  await open(page, s, { nobody: true });
   const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
   const top = dialog.getByRole('group', { name: '응답 필요' }).getByRole('option');
-  await expect(top).toHaveText(names([calling[1]]));
-  await page.evaluate(() =>
-    (window as any).reopen({
-      mode: 'row',
-      tiny: false,
-      termManager: false,
-      walk: { room: 'all', sort: 'recent' },
-    }),
-  );
   await expect(top).toHaveText(names(calling));
+  await expect(dialog.locator('.palette-note')).toHaveCount(0);
+  await shots(page, 'lounge-remote');
 });
+
+for (const how of ['hidden', 'archived'] as const)
+  test(`"Nobody waits" is never said above a row that waits: the one ${how} is named as such`, async ({
+    page,
+  }) => {
+    const s = fixture();
+    const { calling } = waiting(s, 1);
+    if (how === 'hidden') calling[0].hiddenAt = Date.now();
+    else calling[0].zone = 'archive';
+    await page.setViewportSize(QUICK_SWITCH_SIZE);
+    await open(page, s, { nobody: true });
+    const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+    // The shortcut does not go there, so neither does the group: the row keeps its mark.
+    await expect(dialog.getByRole('group', { name: '응답 필요' })).toHaveCount(0);
+    await expect(
+      dialog.getByRole('option').filter({ hasText: sessionName(calling[0]) }),
+    ).toContainText('나를 기다려요');
+    await expect(dialog.locator('.palette-note')).toHaveText(
+      '가리거나 보관한 동료만 기다리고 있어요.',
+    );
+    await expect(dialog).not.toContainText('지금 기다리는 동료가 없어요.');
+    await shots(page, `nobody-but-${how}`);
+  });
 
 test('A search in the quick switch has no waiting group: the matches, best first', async ({
   page,
@@ -497,6 +517,32 @@ test('The quick switch finds the next to-do command', async ({ page }) => {
     .getByRole('option', { name: /다음 할 일/ });
   await command.click();
   await expect.poll(() => calls(page)).toEqual([['command', 'next-todo']]);
+});
+
+test('Enter twice on the next to-do command runs it once; refused, the list is used again', async ({
+  page,
+}) => {
+  await open(page, fixture());
+  await page.evaluate(() => {
+    const w = window as any;
+    w.office.quickSwitch.command = (id: string) =>
+      new Promise((_, reject) => {
+        w.calls.push(['command', id]);
+        w.refuse = () => reject(new Error('안 돼요'));
+      });
+  });
+  const box = page.getByRole('combobox');
+  await box.fill('다음 할 일');
+  await expect(page.getByRole('option', { selected: true })).toContainText('다음 할 일');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(box).toHaveAttribute('readonly', '');
+  expect(await calls(page)).toEqual([['command', 'next-todo']]);
+  await page.evaluate(() => (window as any).refuse());
+  await expect(page.getByText('안 돼요')).toBeVisible();
+  await expect(box).not.toHaveAttribute('readonly', '');
+  await page.keyboard.press('Enter');
+  expect(await calls(page)).toHaveLength(2);
 });
 
 test.describe('in English', () => {
