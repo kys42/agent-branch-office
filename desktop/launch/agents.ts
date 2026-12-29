@@ -4,7 +4,8 @@ import { m } from '../../src/shared/i18n/index.js';
 import type { LaunchDestinationId, LaunchKind } from '../../src/shared/launch.js';
 import type { Provider } from '../../src/shared/types.js';
 import { antigravityReadOnly } from '../../src/shared/antigravity.js';
-import { CLAUDE_SIGNAL_SETTINGS, CLAUDE_SIGNALS_SINCE } from '../prompts/claude-signals.js';
+import { CLAUDE_SIGNAL_SETTINGS } from '../prompts/claude-signals.js';
+import { CLAUDE_BUILTIN_SETTINGS, CLAUDE_BUILTIN_SETTINGS_SINCE } from './claude-hooks.js';
 
 /**
  * How each agent is started, shared by every destination (tmux, Orca, Terminal.app, a copied
@@ -61,7 +62,7 @@ export interface PlacedOption {
   shown?: string[];
   /**
    * These words make the agent tell its dialogs in the file `SIGNALS_ENV` names (its own hooks,
-   * #513): only a launch with them gets that file.
+   * #513) and its replies where `LIVE_REPLY_ENV` says: only a launch with them gets those.
    */
   signals?: true;
 }
@@ -170,14 +171,15 @@ export const AGENT_LAUNCH: Record<Provider, AgentLauncher> = {
       tmux: [{ words: ['--teammate-mode', 'in-process'], since: '2.1.16' }],
       // The built-in terminal (#401) holds one conversation per session, like the app's tmux.
       // Its sessions also get hooks of their own (#513, desktop/prompts/claude-signals.ts): which
-      // dialog is open and which call got its answer, told rather than guessed from the screen.
+      // dialog is open and which call got its answer, told rather than guessed from the screen;
+      // and what it is writing now (desktop/live-reply/claude.ts).
       builtin: [
         { words: ['--teammate-mode', 'in-process'], since: '2.1.16' },
         {
-          words: ['--settings', CLAUDE_SIGNAL_SETTINGS],
+          words: ['--settings', CLAUDE_BUILTIN_SETTINGS],
           shown: ['--settings', '<agent-office-hooks>'],
           signals: true,
-          since: CLAUDE_SIGNALS_SINCE,
+          since: CLAUDE_BUILTIN_SETTINGS_SINCE,
         },
       ],
     },
@@ -289,15 +291,17 @@ export const launchSignals = (l: AgentLaunch): boolean =>
   placedOptions(agentLauncher(l.provider), l.destination, l.version).some((o) => o.signals);
 
 /** Each word the app writes into a launch that is shown by another name (`PlacedOption.shown`). */
-const SHOWN_AS: ReadonlyMap<string, string> = new Map(
-  Object.values(AGENT_LAUNCH)
+const SHOWN_AS: ReadonlyMap<string, string> = new Map([
+  // A session started before live replies, still running: its hooks by the same name.
+  [CLAUDE_SIGNAL_SETTINGS, '<agent-office-hooks>'],
+  ...Object.values(AGENT_LAUNCH)
     .flatMap((agent) => Object.values(agent.at ?? {}).flat())
     .flatMap((o) =>
       o.shown?.length === o.words.length
         ? o.words.flatMap((word, i) => (word !== o.shown![i] ? [[word, o.shown![i]] as const] : []))
         : [],
     ),
-);
+]);
 
 /**
  * The words of a command as shown to the person (a confirmation, a tooltip, the end-session

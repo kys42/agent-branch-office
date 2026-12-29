@@ -17,6 +17,7 @@ import { TERM_HOST_PROTOCOL, type SessionSpec } from '../term-host/protocol.js';
 import {
   openInTerminalApp,
   shellQuote as posixQuote,
+  LIVE_REPLY_ENV,
   SIGNALS_ENV,
   TERM_SESSION_ENV,
 } from '../terminal-host.js';
@@ -257,6 +258,8 @@ export interface BuiltinDestinationDeps {
   newId?: () => string;
   /** The file a session's agent tells its dialogs in (`SIGNALS_ENV`, #513); none when left out. */
   signals?: (sessionId: string) => string | undefined;
+  /** Where it may tell what it is writing (`LIVE_REPLY_ENV`); nowhere when left out. */
+  liveReply?: (sessionId: string, cwd: string, argv: readonly string[]) => string | undefined;
   wait?: (ms: number) => Promise<void>;
   /**
    * A session just started for someone at this computer: its window opens (a first run may
@@ -341,6 +344,7 @@ export function builtinShellEnv(base: NodeJS.ProcessEnv, id: string): Record<str
   delete env.ORCA_TAB_ID;
   // Another session's signal file (the app started from one): only this launch's own is set.
   delete env[SIGNALS_ENV];
+  delete env[LIVE_REPLY_ENV];
   env[TERM_SESSION_ENV] = id;
   env.AGENT_OFFICE_TERM_HOST = String(TERM_HOST_PROTOCOL);
   const out: Record<string, string> = {};
@@ -456,9 +460,17 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
       try {
         // Its signal file, made now that it starts (allowed, checked); none if it cannot be.
         const signals = plan.signals ? deps.signals?.(plan.spec.id) : undefined;
-        const spec = signals
-          ? { ...plan.spec, env: { ...plan.spec.env, [SIGNALS_ENV]: signals } }
-          : plan.spec;
+        const liveReply = plan.signals
+          ? deps.liveReply?.(plan.spec.id, t.cwd, plan.spec.argv)
+          : undefined;
+        const spec = {
+          ...plan.spec,
+          env: {
+            ...plan.spec.env,
+            ...(signals && { [SIGNALS_ENV]: signals }),
+            ...(liveReply && { [LIVE_REPLY_ENV]: liveReply }),
+          },
+        };
         // Looked at again once connected (starting the daemon may take seconds).
         id = (await deps.terminals.create(spec, t.stillWanted)).id;
         // Which conversation runs in it, known right away (an ended session can resume it).

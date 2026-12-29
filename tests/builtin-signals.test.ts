@@ -13,6 +13,7 @@ import {
   parseDialog,
 } from '../desktop/prompts/index.js';
 import { agentWords, shownWords } from '../desktop/launch/agents.js';
+import { CLAUDE_BUILTIN_SETTINGS } from '../desktop/launch/claude-hooks.js';
 import {
   builtinDestination,
   builtinEnv,
@@ -243,7 +244,7 @@ const target = (over: Partial<LaunchTarget> = {}): LaunchTarget =>
   }) as LaunchTarget;
 
 test('Only the built-in terminal’s Claude gets the hooks, from the measured version on', () => {
-  const settings = ['--settings', CLAUDE_SIGNAL_SETTINGS];
+  const settings = ['--settings', CLAUDE_BUILTIN_SETTINGS];
   const has = (args: string[]) => args.join('\0').includes(settings.join('\0'));
   const words = (destination: 'builtin' | 'tmux' | 'orca', version?: string) =>
     agentWords({ ...target(), destination, version }).args;
@@ -623,14 +624,12 @@ test('A look that fails keeps a confirmed dialog a while; only a close told for 
 });
 
 test('The end-session dialog and the tooltips show the hooks by name, from any argv', () => {
-  const argv = ['claude', '--teammate-mode', 'in-process', '--settings', CLAUDE_SIGNAL_SETTINGS];
-  assert.deepEqual(shownWords(argv), [
-    'claude',
-    '--teammate-mode',
-    'in-process',
-    '--settings',
-    '<agent-office-hooks>',
-  ]);
+  // Those of a session an earlier version started (its signals alone) too: it may still run.
+  for (const settings of [CLAUDE_BUILTIN_SETTINGS, CLAUDE_SIGNAL_SETTINGS])
+    assert.deepEqual(
+      shownWords(['claude', '--teammate-mode', 'in-process', '--settings', settings]),
+      ['claude', '--teammate-mode', 'in-process', '--settings', '<agent-office-hooks>'],
+    );
   // Another settings value (the person's own) is shown as is.
   assert.deepEqual(shownWords(['claude', '--settings', '{"a":1}']), [
     'claude',

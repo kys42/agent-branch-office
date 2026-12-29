@@ -74,6 +74,20 @@ const api: OfficeAPI = {
     };
   },
   visible: () => ipcRenderer.invoke('office:visible'),
+  liveReplies: (id, cb) => {
+    const f = (
+      _: unknown,
+      of: string,
+      replies: import('../src/shared/live-reply.js').LiveReply[],
+    ) => of === id && cb(replies);
+    ipcRenderer.on('office:live-replies', f);
+    // What is being written now comes the same way, right after.
+    ipcRenderer.send('office:live-reply', 'open', id);
+    return () => {
+      ipcRenderer.removeListener('office:live-replies', f);
+      ipcRenderer.send('office:live-reply', 'close', id);
+    };
+  },
   onVisibility: (cb) => {
     const f = (_: unknown, shown: boolean) => cb(shown);
     ipcRenderer.on('office:visibility', f);

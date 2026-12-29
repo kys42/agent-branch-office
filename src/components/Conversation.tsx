@@ -51,7 +51,10 @@ import { writeClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { intlLocale } from '../shared/i18n';
 import { expandedNow, latestMessageId, messageFold } from '../shared/latest-expand';
+import { ownKeys, reconcileLive, type LiveBubble, type LiveReply } from '../shared/live-reply';
+import { useHeldText } from '../lib/useHeldText';
 const NOTHING_PICKED: SharedBubble[] = [];
+const NO_BUBBLES: LiveBubble[] = [];
 function Message({
   event,
   speakers,
@@ -68,6 +71,7 @@ function Message({
   onStartHere,
   onMenu,
   pick,
+  writing = false,
 }: {
   event: OfficeEvent;
   /** What the bubbles call each side (the copy's speaker lines read the same). */
@@ -96,6 +100,8 @@ function Message({
    * click on the bubble, Shift+click too, moves the run's end here).
    */
   pick?: { picked: boolean; start: boolean; onPick: () => void };
+  /** Still being written: not in the record yet, so only its text so far can be taken. */
+  writing?: boolean;
 }) {
   const { t } = useI18n();
   const work = event.kind === 'tool' || event.kind === 'result';
@@ -116,11 +122,13 @@ function Message({
   const folded = clipMarkdown(body, fold.limit, fold.lines);
   const long = folded !== body;
   const isOpen = expandedNow(expanded, fold);
-  const text = isOpen || !long ? body : folded;
+  const box = useRef<HTMLDivElement>(null);
+  const text = useHeldText(isOpen || !long ? body : folded, writing, box);
   const label = bubbleSpeaker(event.kind, speakers, event.agent?.from);
   return (
     <article
-      className={`conversation-message message-${event.kind} category-${conversationKind(event)}${marked ? ' is-bookmarked' : ''}${focused ? ' is-focused' : ''}${continued ? ' is-continued' : ''}${pick ? ' is-pickable' : ''}${pick?.picked ? ' is-picked' : ''}${pick?.start ? ' is-pick-start' : ''}`}
+      className={`conversation-message message-${event.kind} category-${conversationKind(event)}${marked ? ' is-bookmarked' : ''}${focused ? ' is-focused' : ''}${continued ? ' is-continued' : ''}${pick ? ' is-pickable' : ''}${pick?.picked ? ' is-picked' : ''}${pick?.start ? ' is-pick-start' : ''}${writing ? ' message-writing' : ''}`}
+      aria-busy={writing || undefined}
       data-message-category={conversationKind(event)}
       data-group-id={group}
       data-event-id={event.id}
@@ -171,7 +179,7 @@ function Message({
         {/* An agent message's own label already says what it is. */}
         {!note && (
           <span className={`message-category category-${conversationKind(event)}`}>
-            {CONVERSATION_LABELS[conversationKind(event)]}
+            {writing ? t.conversation.writing : CONVERSATION_LABELS[conversationKind(event)]}
           </span>
         )}
         <time title={date(event.at)}>{time(event.at)}</time>
@@ -216,7 +224,7 @@ function Message({
             {isRemoteId(event.id) ? t.federation.excerpt : t.conversation.excerpt}
           </small>
         )}
-        <div className="message-text">
+        <div className="message-text" ref={box}>
           {slash && (
             <code className="message-command" title={slash.command}>
               {slash.command}
@@ -274,6 +282,7 @@ export function Conversation({
   demo = false,
   selection,
   openLatest = false,
+  writing,
 }: {
   session: Session;
   notices: OfficeNotice[];
@@ -324,6 +333,8 @@ export function Conversation({
   demo?: boolean;
   /** The newest message reads open (Settings: "latest message open"); older ones stay folded. */
   openLatest?: boolean;
+  /** What the agent is writing now, before the record has it (`reconcileLive`). */
+  writing?: LiveReply[];
   /**
    * Picking a run of bubbles to copy or hand on (#377), held by the card: `range` while picking,
    * `onRange` to start, move or stop it, `onPicked` told the run's bubbles as shown (the kinds
@@ -360,10 +371,20 @@ export function Conversation({
       session.provider,
     );
   }, [session.events, notices, older, newer, session.provider]);
+  // Replies being written, less what the record already shows. The message of the record that
+  // takes a live bubble's place keeps that bubble's key: the same element goes on, so nothing
+  // blinks or jumps and a selection stays. Kept for as long as the conversation is open.
+  const live = useMemo(() => reconcileLive(writing, session.events), [writing, session.events]);
+  const bubbles = newer || filter !== 'all' ? NO_BUBBLES : live.bubbles;
+  const drawnLive = useRef(new Set<string>());
+  const liveKeys = useRef(new Map<string, string>());
+  for (const b of bubbles) drawnLive.current.add(b.key);
+  liveKeys.current = ownKeys(liveKeys.current, writing, live, drawnLive.current);
+  const keyOf = (id: string) => liveKeys.current.get(id) ?? id;
   useEffect(() => {
-    const ids = new Set(events.map((e) => e.id));
+    const ids = new Set(events.map((e) => keyOf(e.id)));
     setExpanded((old) => {
-      const kept = new Map([...old].filter(([id]) => ids.has(id)));
+      const kept = new Map([...old].filter(([id]) => ids.has(id) || drawnLive.current.has(id)));
       return kept.size === old.size ? old : kept;
     });
   }, [events]);
@@ -387,6 +408,16 @@ export function Conversation({
     return out;
   }, [events, filter, tools, hideProgress]);
   const shown = useMemo(() => groups.slice(-count), [groups, count]);
+  // What is drawn: the record's, then what is still being written.
+  const rows: ((typeof shown)[number] & { writing?: boolean })[] = [
+    ...shown,
+    ...bubbles.map((b) => ({
+      id: b.key,
+      events: [{ id: b.key, kind: 'assistant' as const, at: b.at, text: b.text, sourceRef: '' }],
+      work: false,
+      writing: true,
+    })),
+  ];
   const speakers = useMemo<SpeakerLabels>(
     () => ({
       you: t.conversation.you,
@@ -507,7 +538,8 @@ export function Conversation({
     () => (newer ? null : latestMessageId(shown.filter((g) => !g.work).map((g) => g.events[0]))),
     [shown, newer],
   );
-  const last = `${groups.at(-1)?.events.at(-1)?.id}:${sent.length}`;
+  const lastEvent = groups.at(-1)?.events.at(-1)?.id;
+  const last = `${bubbles.at(-1)?.key ?? (lastEvent && keyOf(lastEvent))}:${sent.length}`;
   // A delayed scroll event belongs to us only while it still matches the position we set.
   // Time-based grace periods also swallow the person's first wheel/keyboard input.
   const programmaticTop = useRef<number | null>(null);
@@ -870,8 +902,8 @@ export function Conversation({
               : t.conversation.loadOlder}
         </button>
       )}
-      {shown.map((g) => (
-        <Fragment key={g.id}>
+      {rows.map((g) => (
+        <Fragment key={keyOf(g.id)}>
           {runs.get(g.id)?.pause != null && (
             <div className="conversation-pause">
               <time title={date(runs.get(g.id)!.pause!)}>{pauseLabel(runs.get(g.id)!.pause!)}</time>
@@ -908,24 +940,29 @@ export function Conversation({
             </details>
           ) : (
             <Message
-              key={g.id}
+              key="message"
               event={g.events[0]}
               speakers={speakers}
               notify={notify}
-              expanded={expanded.get(g.id)}
-              onExpand={(open) => toggleMessage(g.id, open)}
+              // Read while it was written: open as it was until something newer is recorded.
+              expanded={
+                expanded.get(keyOf(g.id)) ??
+                (g.writing || (g.id === latestId && liveKeys.current.has(g.id)) || undefined)
+              }
+              onExpand={(open) => toggleMessage(keyOf(g.id), open)}
               latest={g.events[0].id === latestId}
               openLatest={openLatest}
-              group={g.id}
-              continued={runs.get(g.id)?.continued}
-              {...markOf(g.events[0])}
+              group={keyOf(g.id)}
+              continued={runs.get(g.id)?.continued && !liveKeys.current.has(g.id)}
+              writing={g.writing}
+              {...(!g.writing && markOf(g.events[0]))}
             />
           )}
           {chipRow(g.id)}
         </Fragment>
       ))}
       {chipRow(CHIPS_AT_END)}
-      {!groups.length && (
+      {!groups.length && !bubbles.length && (
         <div className="empty-small">
           <MessageSquare size={26} />
           <p>

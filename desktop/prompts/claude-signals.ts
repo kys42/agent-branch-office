@@ -155,6 +155,14 @@ export function parseClaudeSignals(text: string, sessionId: string): ClaudeSigna
 
 const SESSION = /"session_id":"([A-Za-z0-9_.:-]{1,200})"/;
 
+/** The conversation that wrote this file last: what its terminal session runs. */
+export function lastSignalled(text: string): string | undefined {
+  for (const line of text.split('\n').slice(0, -1).reverse()) {
+    const id = line.startsWith(FORMAT) && line.match(SESSION)?.[1];
+    if (id) return id;
+  }
+}
+
 /**
  * The conversations (native ids) whose hooks in this file say a dialog is open now: where to look
  * closer (`PromptTarget.confirmed`), never an answer by itself.

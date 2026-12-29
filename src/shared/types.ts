@@ -580,6 +580,8 @@ export interface Preferences {
   chatOutputs?: boolean;
   /** The card's chat shows its newest message open (a very long one folds longer). Missing: on. */
   latestOpen?: boolean;
+  /** The chat shows a reply while it is being written, where its session tells it. Missing: on. */
+  liveReply?: boolean;
   /** Tiny desks' dot also says "a final reply waits". Off: only calls and errors. Missing: on. */
   tinyFinalDot?: boolean;
   /** How the dock's pill shows at rest. Missing: `subdued`. */
@@ -1598,6 +1600,14 @@ export interface OfficeAPI {
   onCard?: (callback: (target: CardTarget | null) => void) => () => void;
   cardState?: () => Promise<CardWindowState>;
   onCardState?: (callback: (state: CardWindowState) => void) => () => void;
+  /**
+   * Desktop: what this conversation's agent is writing now, before its record has it (whole list
+   * on every change). Only sessions the app started tell it; for any other the list stays empty.
+   */
+  liveReplies?: (
+    sessionId: string,
+    callback: (replies: import('./live-reply').LiveReply[]) => void,
+  ) => () => void;
   /** Desktop: whether this window is on screen, and each time that changes. */
   visible?: () => Promise<boolean>;
   onVisibility?: (callback: (shown: boolean) => void) => () => void;

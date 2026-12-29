@@ -62,6 +62,12 @@ export const TERM_SESSION_ENV = 'AGENT_OFFICE_TERM_SESSION';
 export const SIGNALS_ENV = 'AGENT_OFFICE_SIGNALS';
 
 /**
+ * Where a built-in terminal session's agent may leave what it is writing, part by part, for the
+ * app to show meanwhile (desktop/live-replies.ts): the start of the files' path.
+ */
+export const LIVE_REPLY_ENV = 'AGENT_OFFICE_LIVE_REPLY';
+
+/**
  * `ps -E` prints the arguments followed by the environment. The caller passes the arguments
  * separately so text inside them can never pose as an environment variable.
  */

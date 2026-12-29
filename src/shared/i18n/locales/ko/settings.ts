@@ -173,6 +173,9 @@ export const settings: Messages['settings'] = {
       latestOpen: '최근 메시지 펼쳐 보기',
       latestOpenHint:
         '카드 대화에서 가장 최근 메시지는 길지 않으면 펼쳐서 보여요. 이전 메시지는 그대로 접혀 있고, 아주 긴 메시지는 더 긴 미리보기까지만 펼쳐요.',
+      liveReply: '쓰는 중인 답변 보기',
+      liveReplyHint:
+        '답변이 끝나기 전에 쓰는 대로 대화에 보여요. 이 앱의 내장 터미널에서 시작한 Claude에서만 돼요.',
       terminalButton: '터미널 관리 버튼',
       terminalButtonHint:
         '쪼꼬미·데스크 줄의 알약에 터미널 아이콘을 둬요. 누르면 터미널 관리 창이 열려요.',

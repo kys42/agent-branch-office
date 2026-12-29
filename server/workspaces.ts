@@ -91,9 +91,13 @@ export function workspaceSignature(workspace: WorkspaceIdentity | undefined): st
   const { observedAt: _checked, ...meaning } = git;
   return JSON.stringify({ ...rest, git: meaning });
 }
-export async function enrichWorkspaces(sessions: Session[]) {
+/** What a session's workspace is resolved from. */
+export type Placed = Pick<Session, 'provider' | 'project' | 'cwd' | 'workingLocation'>;
+export async function enrichWorkspaces<T extends Placed>(
+  sessions: T[],
+): Promise<(T & { workspace?: WorkspaceIdentity })[]> {
   // Bounded concurrency; never fetch remotes or reinterpret recorded branch as current HEAD.
-  const result: Session[] = [];
+  const result: (T & { workspace?: WorkspaceIdentity })[] = [];
   for (let i = 0; i < sessions.length; i += 8)
     result.push(
       ...(await Promise.all(

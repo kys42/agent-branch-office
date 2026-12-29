@@ -24,6 +24,10 @@ import {
 } from '../src/shared/launch.js';
 import { clipText, LAUNCH_CONFIRM_LIMITS, type ClipLimits } from '../src/shared/launch-confirm.js';
 import { runCommand } from '../server/adapters/claude-live.js';
+import { LiveReplies, LiveReplyViews } from './live-replies.js';
+import { LIVE_REPLY_ADAPTERS } from './live-reply/index.js';
+import { LivePlaces, mayTell } from './live-reply/places.js';
+import { lastSignalled } from './prompts/claude-signals.js';
 import { describeShell, loginShell, MiniShells } from './mini-shell.js';
 import {
   fromManagerFrame,
@@ -693,6 +697,15 @@ function buildTray(prefs = delivery.latest?.preferences) {
   );
 }
 const delivery = new SnapshotDelivery();
+/** Excluded from the office now (its project, its agent turned off); null: not known yet. */
+const excludedFromOffice = (e: Pick<SleptSession, 'provider' | 'officeProject'>) => {
+  const p = delivery.latest?.preferences;
+  if (!p) return null;
+  if (!p.enabledProviders.includes(e.provider as Provider)) return true;
+  if (e.officeProject === undefined) return false;
+  const project = canonicalProject(e.officeProject);
+  return p.excludedProjects.some((x) => canonicalProject(x) === project);
+};
 const defaultClaudeDir = () => process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude');
 /** The extra Claude config folders in the settings (src/shared/claude-dirs.ts). */
 const extraClaudeDirs = () => claudeExtraDirs(delivery.latest?.preferences, defaultClaudeDir());
@@ -713,6 +726,9 @@ const inClaudeDir = (
     throw new Error(m().claudeDirs.notRead);
   return {};
 };
+/** A Claude record in a folder read now: the default one, or one of the settings. */
+const inReadClaudeDir = (file: string) =>
+  !!claudeDirFor(extraClaudeDirs(), file) || sameOrInside(file, defaultClaudeDir());
 /** A resumed or forked conversation keeps its folder; a new one starts in the default. */
 const withClaudeDir = (t: LaunchTarget): LaunchTarget =>
   t.kind === 'new' ? t : { ...t, ...inClaudeDir(t.provider, t.from) };
@@ -1992,15 +2008,6 @@ function setupBuiltinViews(
     }
     return out;
   };
-  /** Excluded from the office now (its project, its agent turned off); null: not known yet. */
-  const excludedFromOffice = (e: Pick<SleptSession, 'provider' | 'officeProject'>) => {
-    const p = delivery.latest?.preferences;
-    if (!p) return null;
-    if (!p.enabledProviders.includes(e.provider as Provider)) return true;
-    if (e.officeProject === undefined) return false;
-    const project = canonicalProject(e.officeProject);
-    return p.excludedProjects.some((x) => canonicalProject(x) === project);
-  };
   asleepSends = {
     // As listed (a restored one excluded from the office now is not offered, #494).
     recordFor: (officeId) => asleepFor(shownAsleep(sleeper.asleep(), excludedFromOffice), officeId),
@@ -3018,6 +3025,29 @@ function setupIPC() {
       .then((list) => builtinTerminals.pruneSignals(new Set(list?.sessions.map((s) => s.id))))
       .catch(() => undefined);
   }, 60_000).unref();
+  // What its sessions are writing now, before their record has it: kept in this process and given
+  // only to the windows showing that conversation. A session tells it only
+  // while this app listens (its mark is there).
+  // Left out by the project the collector resolves (a subfolder, a worktree), never by the
+  // folder's own name.
+  const livePlaces = new LivePlaces(
+    (places) => bridge.call('projectsAt', [places]),
+    () => liveReplies.refresh(),
+    Date.now,
+    () => !bridge.dead,
+  );
+  const liveReplies: LiveReplies = new LiveReplies({
+    dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
+    adapters: LIVE_REPLY_ADAPTERS,
+    allowed: (who) =>
+      mayTell(
+        who,
+        livePlaces.of,
+        (officeProject) => excludedFromOffice({ provider: who.provider, officeProject }) === false,
+        (record) => who.provider !== 'claude' || inReadClaudeDir(record),
+      ),
+  });
+  app.on('will-quit', () => liveReplies.stop());
   // Its sessions keep running in the daemon: only this app's connection ends.
   app.on('before-quit', () => builtinTerminals.close());
   const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended, options) =>
@@ -3053,6 +3083,7 @@ function setupIPC() {
             return undefined;
           }
         },
+        liveReply: (id, cwd, argv) => liveReplies.begin(id, cwd, argv),
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).
@@ -4202,6 +4233,75 @@ function setupIPC() {
   const dialogTimer = setInterval(() => void liveDialogs.look().catch(() => undefined), 1500);
   dialogTimer.unref();
   app.once('before-quit', () => clearInterval(dialogTimer));
+  // Replies being written (desktop/live-replies.ts): listened to while they may be shown at all.
+  const liveViews = new LiveReplyViews(liveReplies, (id) => {
+    const c = (delivery.latest?.sessions ?? []).find((x) => x.id === id && !x.remote);
+    return c ? { provider: c.provider, nativeId: c.nativeId } : null;
+  });
+  liveReplies.onChange = (provider, nativeId) => liveViews.changed(provider, nativeId);
+  const followLive = () => {
+    const p = delivery.latest?.preferences;
+    if (p && builtinTerminals.supported)
+      liveReplies.listen(p.liveReply !== false && !p.privacy && !p.paused);
+  };
+  followLive();
+  bridge.on('snapshot', followLive);
+  bridge.on('patch', followLive);
+  // The collector is gone: nothing can be told open until it is back.
+  bridge.on('failure', () => liveReplies.refresh());
+  const liveTimer = setInterval(() => {
+    followLive();
+    if (!liveReplies.on) return;
+    void builtinTerminals
+      .sessions()
+      .then((list) =>
+        Promise.all(
+          (list?.sessions ?? []).map(async ({ id, cwd, argv }) => {
+            // No hook of ours in it (a shell, another agent, an older launch): nothing to read.
+            if (!LIVE_REPLY_ADAPTERS.some((a) => a.launched(argv))) return { id, cwd, argv };
+            // Its conversation may be another than it was launched with.
+            const signals = await builtinTerminals.signals(id).catch(() => null);
+            return { id, cwd, argv, nativeId: signals ? lastSignalled(signals) : undefined };
+          }),
+        ),
+      )
+      .then(
+        (sessions) => liveReplies.alive(sessions),
+        () => liveReplies.alive(null),
+      );
+  }, 1500);
+  liveTimer.unref();
+  app.once('before-quit', () => clearInterval(liveTimer));
+  const liveWindows = new WeakSet<Electron.WebContents>();
+  ipcMain.on('office:live-reply', (e, what, id) => {
+    try {
+      trusted(e);
+    } catch {
+      return;
+    }
+    if (typeof id !== 'string' || !id || id.length > 400) return;
+    const page = e.sender;
+    if (what === 'close') return liveViews.close(page.id, id);
+    if (what !== 'open') return;
+    if (!liveWindows.has(page)) {
+      liveWindows.add(page);
+      const viewer = page.id;
+      page.once('destroyed', () => liveViews.forget(viewer));
+      // A page that starts over opens what it shows again.
+      page.on('did-start-navigation', (d) => {
+        if (d.isMainFrame && !d.isSameDocument) liveViews.forget(viewer);
+      });
+    }
+    liveViews.open(
+      {
+        id: page.id,
+        send: (of, replies) => {
+          if (!page.isDestroyed()) page.send('office:live-replies', of, replies);
+        },
+      },
+      id,
+    );
+  });
   const answering = new Set<string>();
   ipcMain.handle('office:answer', async (e, id, choice): Promise<AnswerResult> => {
     trusted(e);

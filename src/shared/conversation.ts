@@ -16,13 +16,15 @@ export function conversationKind(e: OfficeEvent): ConversationKind {
   if (e.kind !== 'assistant') return 'work';
   return e.phase === 'final' ? 'reply' : e.phase === 'commentary' ? 'progress' : 'message';
 }
-export function conversationEvents(events: OfficeEvent[]) {
+export function conversationEvents(events: OfficeEvent[], provider?: string) {
   const out: OfficeEvent[] = [],
     seen = new Map<string, number>();
   for (const e of events) {
     // Codex may expose both message and event forms. Different phases are not duplicates.
     const key = `${e.kind}:${e.phase ?? ''}:${e.agent?.from ?? ''}:${e.agent?.idle ?? ''}:${e.text}`;
     if (
+      // Claude Code records a message once: the same short words twice were said twice.
+      !(provider === 'claude' && e.kind === 'assistant') &&
       ['user', 'agent', 'assistant'].includes(e.kind) &&
       Math.abs(e.at - (seen.get(key) ?? -Infinity)) < 3000
     )
@@ -84,5 +86,8 @@ export function retainedConversation(
       excerpt: true,
     });
   }
-  return conversationEvents(typedEvents(result, provider).sort((a, b) => a.at - b.at));
+  return conversationEvents(
+    typedEvents(result, provider).sort((a, b) => a.at - b.at),
+    provider,
+  );
 }

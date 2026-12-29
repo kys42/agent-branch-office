@@ -77,6 +77,8 @@ import {
   type SnapshotPatch,
 } from '../src/shared/snapshot-patch.js';
 import { enrichWorkspaces, workspaceSignature } from './workspaces.js';
+import type { LiveLocation, LivePlace } from '../src/shared/live-reply.js';
+import { redact } from '../src/shared/redact.js';
 import { syncLocale } from './locale.js';
 import { deriveState } from '../src/shared/runtime.js';
 import { attachSessions, parentSession } from '../src/shared/office.js';
@@ -241,6 +243,7 @@ const prefsSchema = z
     cardOutputs: z.boolean().optional(),
     chatOutputs: z.boolean().optional(),
     latestOpen: z.boolean().optional(),
+    liveReply: z.boolean().optional(),
     tinyFinalDot: z.boolean().optional(),
     dockPill: z.enum(['always', 'subdued', 'hover']).optional(),
     dockPillResetAt: z.number().int().min(0).optional(),
@@ -1711,8 +1714,49 @@ export class OfficeService extends EventEmitter {
     if (!same) this.hint(0);
     return !same;
   }
+  /**
+   * The projects of folders and of conversations, as the collector names them: a folder resolved
+   * as a session's is; where a conversation works, with the folder and time of its last record
+   * and the files that hold it (none: not collected). For what is told before the record has it (desktop only: it also
+   * answers for what is left out of the office).
+   */
+  async projectsAt(places: LivePlace[]): Promise<LiveLocation[]> {
+    const known = places.map((p) =>
+      p.nativeId ? this.store.placeOf(`${p.provider}:${p.nativeId}`) : null,
+    );
+    const resolved = await enrichWorkspaces(
+      places.map(
+        ({ provider, cwd = null }, i) =>
+          known[i] ?? { provider, cwd, project: redact(path.basename(cwd ?? ''), 120) },
+      ),
+    );
+    return places.map(({ nativeId }, i) => {
+      const at = known[i];
+      if (!nativeId) return { projects: [resolved[i].project] };
+      if (!at) return { projects: [] };
+      return {
+        projects: [...new Set([resolved[i].project, at.project])],
+        ...(at.cwd && { cwd: at.cwd }),
+        at: at.updatedAt,
+        records: at.records,
+      };
+    });
+  }
   async call(method: string, args: unknown[] = []): Promise<unknown> {
     switch (method) {
+      case 'projectsAt':
+        return this.projectsAt(
+          z
+            .array(
+              z.object({
+                provider: providerSchema,
+                cwd: z.string().min(1).max(4096).optional(),
+                nativeId: z.string().min(1).max(400).optional(),
+              }),
+            )
+            .max(200)
+            .parse(args[0]),
+        );
       case 'confirmedDialogs':
         return this.confirmedDialogs(
           z
