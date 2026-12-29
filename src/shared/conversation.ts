@@ -21,7 +21,7 @@ export function conversationEvents(events: OfficeEvent[]) {
     seen = new Map<string, number>();
   for (const e of events) {
     // Codex may expose both message and event forms. Different phases are not duplicates.
-    const key = `${e.kind}:${e.phase ?? ''}:${e.agent?.from ?? ''}:${e.text}`;
+    const key = `${e.kind}:${e.phase ?? ''}:${e.agent?.from ?? ''}:${e.agent?.idle ?? ''}:${e.text}`;
     if (
       ['user', 'agent', 'assistant'].includes(e.kind) &&
       Math.abs(e.at - (seen.get(key) ?? -Infinity)) < 3000

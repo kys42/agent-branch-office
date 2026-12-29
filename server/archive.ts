@@ -14,11 +14,11 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Preferences, Session, UsageEntry } from '../src/shared/types.js';
+import type { OfficeEvent, Preferences, Session, UsageEntry } from '../src/shared/types.js';
 import { entryTokens } from './pricing.js';
 const day = 86400000;
 const tables = [
-  'agent_notices_aside',
+  'agent_originals',
   'sessions',
   'settings',
   'personal',
@@ -82,11 +82,9 @@ export class Archive {
         if (!this.db.prepare("SELECT 1 FROM saved.sqlite_master WHERE name='archive_events'").get())
           this.db.exec('DELETE FROM archive_events');
         if (
-          !this.db
-            .prepare("SELECT 1 FROM saved.sqlite_master WHERE name='agent_notices_aside'")
-            .get()
+          !this.db.prepare("SELECT 1 FROM saved.sqlite_master WHERE name='agent_originals'").get()
         )
-          this.db.exec('DELETE FROM agent_notices_aside');
+          this.db.exec('DELETE FROM agent_originals');
         this.db.exec(
           'DELETE FROM archive_fts; DELETE FROM indexed_sessions; DELETE FROM transcript_fts; DELETE FROM source_state; DELETE FROM file_stamps;',
         );
@@ -116,7 +114,7 @@ export class Archive {
  CREATE TRIGGER IF NOT EXISTS remove_transcript AFTER DELETE ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=old.id);DELETE FROM indexed_sessions WHERE id=old.id; END;
  CREATE TRIGGER IF NOT EXISTS invalidate_transcript AFTER INSERT ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
  CREATE TRIGGER IF NOT EXISTS invalidate_updated_transcript AFTER UPDATE OF data ON sessions BEGIN DELETE FROM transcript_fts WHERE rowid=(SELECT rowid FROM indexed_sessions WHERE id=new.id); DELETE FROM indexed_sessions WHERE id=new.id; END;
- CREATE TABLE IF NOT EXISTS agent_notices_aside(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS agent_originals(source TEXT,id TEXT,row TEXT NOT NULL,PRIMARY KEY(source,id));
  CREATE TABLE IF NOT EXISTS source_state(id TEXT PRIMARY KEY,missing INTEGER);
  CREATE TABLE IF NOT EXISTS file_stamps(path TEXT PRIMARY KEY,stamp TEXT,id TEXT);
  CREATE INDEX IF NOT EXISTS recent_sessions ON sessions(updated_at DESC,id DESC);`);
@@ -176,7 +174,10 @@ export class Archive {
   /** `reread`: `previous` comes from the source itself, not from what was stored of it. */
   retain(previous: Session, next: Session, reread = false) {
     const active = new Set(next.events.flatMap((e) => [e.id, e.legacyId]));
-    const signatures = new Set(next.events.map((e) => JSON.stringify([e.at, e.kind, e.text])));
+    // As the conversation tells repeats apart (`conversationEvents`): two agents may say the same.
+    const signature = (e: OfficeEvent) =>
+      JSON.stringify([e.at, e.kind, e.text, e.agent?.from, e.agent?.idle]);
+    const signatures = new Set(next.events.map(signature));
     const put = this.db.prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)');
     const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
     const stale = this.db.prepare(
@@ -197,7 +198,7 @@ export class Archive {
           this.db.prepare('DELETE FROM archive_events WHERE rowid=?').run(old.row);
         }
       }
-      if (active.has(e.id) || signatures.has(JSON.stringify([e.at, e.kind, e.text]))) continue;
+      if (active.has(e.id) || signatures.has(signature(e))) continue;
       const r = put.run(previous.id, e.id, e.at, JSON.stringify(e));
       if (r.changes) fts.run(r.lastInsertRowid, e.text);
     }

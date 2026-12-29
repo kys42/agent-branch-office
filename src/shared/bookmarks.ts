@@ -63,6 +63,7 @@ const twin = (e: OfficeEvent, target: OfficeEvent) =>
   e.kind === target.kind &&
   e.phase === target.phase &&
   e.agent?.from === target.agent?.from &&
+  e.agent?.idle === target.agent?.idle &&
   e.text === target.text &&
   Math.abs(e.at - target.at) < 3000;
 /**

@@ -260,10 +260,12 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 - **섞인 레코드**: 닫는 태그나 고정 문단 뒤의 글은 사람의 요청으로 남고 레코드 id를 그대로 쓴다. 메시지는 `<id>:agentN`이 된다. 글 중간의 태그, 한 줄 안의 인용, 끝을 알 수 없는 글은 나누지 않고 요청으로 둔다.
 - **요청이 아님**: 제목·최근 요청·`내 요청`·알림·브리핑·북마크의 요청·보낸 말풍선 짝짓기·최근 메시지 펼침에서 빠진다. 턴은 연다(`opensTurn`). 사람이 시킨 적 없는 보조 세션만 받은 메시지에서 제목을 얻는다.
 - **`<task-notification>`**: 지금까지처럼 대화에 넣지 않고, `[SYSTEM NOTIFICATION - NOT USER INPUT]` 머리말도 함께 뺀다.
-- **Codex**: `<subagent_notification>` JSON만으로 된 user 레코드를 `splitCodexNotes`가 같은 이벤트로 읽는다.
+- **Codex**: `<subagent_notification>` JSON으로 시작하는 user 레코드를 `splitCodexNotes`가 같은 이벤트로 읽고, 다음 줄부터의 글은 사람의 요청으로 남긴다.
 - **이전 기록**: DB를 처음 열 때 한 번(`server/agent-rows.ts`, 설정 `agent_messages_version`) 세션·보관 이벤트·알림·북마크를 바꾼다. 메시지만 있던 요청 알림은 지우고(발췌만 남은 글은 보관 이벤트로 옮긴다), 사람의 글이 섞인 알림은 읽음·닫음을 유지한다. 다시 수집할 때도 같다.
 - **피어**: 읽는 쪽이 `X-Agent-Office-Agents: 1`을 보내면 `kind: 'agent'`를 보낸다. 이전 버전에는 `lifecycle` 기록으로 바꿔 보낸다. 이전 버전이 보낸 요청은 가져올 때 같은 함수로 읽는다.
-- **잘린 글**: 저장된 글이 메시지 안에서 끊겼으면 뒤에 사람의 글이 있었는지 알 수 없다. 지운 요청 알림은 `agent_notices_aside`(백업·복원 포함)에 따로 두고, 원본을 다시 읽을 때 사람의 글이 있으면 읽음·닫음을 되살린다.
+- **되돌릴 수 있게**: 전환은 바꾸거나 지우는 행만 같은 트랜잭션에서 `agent_originals(source, id, row)`에 원래대로 복사한다(백업·복원 포함, 행마다 처음 한 번). 끝을 알 수 없고 태그도 없는 글은 바꾸지 않는다.
+- **id 없는 기록**: 식별자는 이전 버전이 읽던 글(`identityWords`)의 해시다. 읽는 규칙이 바뀌어도 알림·북마크가 끊기지 않는다.
+- **잘린 글**: 저장된 글이 메시지 안에서 끊겼으면 뒤에 사람의 글이 있었는지 알 수 없다. 지운 요청 알림은 `agent_originals`에 남은 원래 행에서, 원본을 다시 읽을 때 사람의 글이 있으면 읽음·닫음을 되살린다.
 - **파서 의미 변경**: 파싱 캐시 stamp `office-v15` → `office-v16`, 파일 발견 stamp `v15` → `v16`(보관·대기 기록도 차례로 다시 읽는다). 에이전트 메시지가 있는 세션만 revision이 달라진다.
 
 검증은 `tests/agent-messages.test.ts`, `tests/teammates.test.ts`, `tests/ui/agent-messages.spec.ts`다.

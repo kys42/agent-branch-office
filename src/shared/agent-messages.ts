@@ -21,7 +21,7 @@ import type { AgentNote, OfficeEvent, Session } from './types';
 import { summarizeActivity } from './activity';
 import { CANONICAL, canonical } from './canonical';
 import { m } from './i18n';
-import { CODEX_SUBAGENT_CUT, CODEX_SUBAGENT_NOTE } from './codex-records';
+import { CODEX_SUBAGENT_CUT, CODEX_SUBAGENT_OPEN } from './codex-records';
 
 export interface AgentPart {
   text: string;
@@ -36,7 +36,7 @@ export interface AgentSplit {
 export interface ReadOptions {
   /** A stored notice excerpt: line breaks folded, `_` and backticks gone (`messageExcerpt`). */
   excerpt?: boolean;
-  /** The stored text was cut: a message without its end runs to the end. */
+  /** The stored text was cut: a message whose tag has no end runs to the end. */
   cut?: boolean;
   /** A title made of a record's first words: cut, its line breaks possibly folded. */
   title?: boolean;
@@ -178,7 +178,8 @@ function readOne(text: string, o: ReadOptions): { part?: AgentPart; rest: string
   if (task) {
     const rest = framed.slice(task[0].length);
     // Written on one line among other words, it is a quote.
-    return frame || o.excerpt || task[1].startsWith('\n') || !rest.trim() ? { rest } : undefined;
+    const apart = task[1].startsWith('\n') || /^[ \t]*(?:\r?\n|$)/.test(rest);
+    return frame || apart || !rest.trim() ? { rest } : undefined;
   }
   const preamble = PREAMBLE.exec(framed)?.[0].length ?? 0;
   const known = !!(frame || preamble);
@@ -207,9 +208,7 @@ function readOne(text: string, o: ReadOptions): { part?: AgentPart; rest: string
   if (!preamble) {
     const header = (text.includes('\n') ? FRAME_LINES : FRAME_FOLDED).exec(text)?.[0].length;
     if (header) return { rest: text.slice(header) };
-    return o.cut && o.excerpt && text.startsWith('[SYSTEM NOTIFICATION - NOT USER INPUT]')
-      ? { rest: '' }
-      : undefined;
+    return undefined;
   }
   // Without its tags (some records, and those an older version unwrapped): only with the fixed
   // paragraph after it, or as a notification no one types. Otherwise nothing tells where the
@@ -223,8 +222,7 @@ function readOne(text: string, o: ReadOptions): { part?: AgentPart; rest: string
       };
   }
   const note = idleNote(at.trim(), undefined, o);
-  if (note) return { part: note, rest: '' };
-  return o.cut ? { part: messagePart(at, new Map(), o), rest: '' } : undefined;
+  return note && { part: note, rest: '' };
 }
 
 /** Claude Code's user record as its parts; undefined when it holds only the person's words. */
@@ -243,24 +241,37 @@ export function splitAgentMessages(text: string, o: ReadOptions = {}): AgentSpli
   return found ? { agents, rest: rest.trim() } : undefined;
 }
 
-/** Codex's record of a subagent that finished or failed (`<subagent_notification>` JSON). */
+/**
+ * Codex's record of a subagent that finished or failed (`<subagent_notification>` JSON), and what
+ * the person wrote on the lines after it.
+ */
 export function splitCodexNotes(text: string, o: ReadOptions = {}): AgentSplit | undefined {
-  const json = CODEX_SUBAGENT_NOTE.exec(text)?.[1];
-  if (!json) {
-    // Stored text that stops inside it: who, and how it ended.
-    const head = (o.cut || o.title) && CODEX_SUBAGENT_CUT.exec(text)?.[1];
-    if (!head) return undefined;
-    const field = (name: string) => cutField(head, name);
-    const errored = field('errored');
-    const status = errored !== undefined ? { errored } : { completed: field('completed') ?? head };
-    return codexNote({ agent_path: field('agent_?path'), status });
+  const start = CODEX_SUBAGENT_OPEN.exec(text)?.[0].length;
+  if (!start) return undefined;
+  let closed = false;
+  // Its words may quote the closing tag: the end is where the JSON before it is whole.
+  for (const end of text.matchAll(/<\/subagent_?notification>/g)) {
+    closed = true;
+    let note: Record<string, unknown>;
+    try {
+      note = JSON.parse(text.slice(start, end.index)) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const rest = text.slice(end.index + end[0].length);
+    // More on the same line is someone quoting it (a title has its lines folded).
+    if (rest.trim() && !(o.title ? /^\s/ : /^[ \t]*\r?\n/).test(rest)) return undefined;
+    const read = codexNote({ ...note, agent_path: note.agent_path ?? note.agentpath });
+    return read && { ...read, rest: rest.trim() };
   }
-  try {
-    const note = JSON.parse(json);
-    return codexNote({ ...note, agent_path: note.agent_path ?? note.agentpath });
-  } catch {
-    return undefined;
-  }
+  // Stored text that stops inside it: who, and how it ended. Never past a closing tag, where the
+  // person's words may be.
+  const head = !closed && (o.cut || o.title) && CODEX_SUBAGENT_CUT.exec(text)?.[1];
+  if (!head) return undefined;
+  const errored = cutField(head, 'errored');
+  const status =
+    errored !== undefined ? { errored } : { completed: cutField(head, 'completed') ?? head };
+  return codexNote({ agent_path: cutField(head, 'agent_?path'), status });
 }
 function codexNote(note: { agent_path?: unknown; status?: unknown }): AgentSplit | undefined {
   const status = note.status;

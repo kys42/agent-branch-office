@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cleanTitle, parseRecords } from '../server/adapters/normalize.js';
+import { cleanTitle, hash, parseRecords } from '../server/adapters/normalize.js';
 import { OfficeStore } from '../server/store.js';
 import { exportSession, sessionSchema, withoutAgentEvents } from '../server/federation/protocol.js';
 import {
@@ -16,7 +16,11 @@ import {
 import { messageExcerpt, sessionActivity } from '../src/shared/activity.js';
 import { bookmarkContext } from '../src/shared/bookmarks.js';
 import { briefMessages } from '../src/shared/brief.js';
-import { conversationKind, retainedConversation } from '../src/shared/conversation.js';
+import {
+  conversationEvents,
+  conversationKind,
+  retainedConversation,
+} from '../src/shared/conversation.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 import { latestMessageId } from '../src/shared/latest-expand.js';
 import { noticeCandidates, noticeContentVersion } from '../src/shared/notices.js';
@@ -696,6 +700,269 @@ test('Bookmarks an older version left unmarked are told apart once their source 
     assert.equal(next.context.request, undefined);
     assert.equal(next.context.progress[0].kind, 'agent');
     assert.notEqual(store.bookmarkStamp(), stamp);
+  }));
+
+const codexRec = (text: string, form: 'item' | 'event' = 'item') => ({
+  timestamp: new Date(now).toISOString(),
+  ...(form === 'item'
+    ? {
+        type: 'response_item',
+        payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+      }
+    : { type: 'event_msg', payload: { type: 'user_message', message: text } }),
+});
+const codexNote = (words: string) =>
+  `<subagent_notification>\n${JSON.stringify({ agent_path: '/root/scout', status: { completed: words } })}\n</subagent_notification>`;
+
+test('A question after a Codex notice stays the person’s, also where stored text was cut', () => {
+  const ask = '이 결과가 무슨 뜻이야?';
+  for (const form of ['item', 'event'] as const)
+    assert.deepEqual(shape(parse([codexRec(`${codexNote('ok')}\n${ask}`, form)], 'codex')), [
+      ['agent', 'scout', 'ok'],
+      ['user', undefined, ask],
+    ]);
+  const long = `${codexNote('ok')}\n${ask} ${'가'.repeat(7000)}`;
+  for (const e of [
+    old('n', long.slice(0, 6000)),
+    { ...old('n', long.slice(0, 2000)), excerpt: true },
+  ]) {
+    const read = agentEvents([e], 'codex');
+    assert.deepEqual(
+      read.map((x) => [x.id, x.kind]),
+      [
+        ['n:agent0', 'agent'],
+        ['n', 'user'],
+      ],
+    );
+    assert.ok(read[1].text.startsWith(ask));
+  }
+  // On the notice's own line, or folded into one: a quote, or nobody can tell.
+  const inline = `${codexNote('ok')} ${ask}`;
+  assert.deepEqual(shape(parse([codexRec(inline)], 'codex')), [['user', undefined, inline]]);
+  const folded = { ...old('n', `${messageExcerpt(long, 800)}`), excerpt: true };
+  assert.deepEqual(agentEvents([folded], 'codex', true), [folded]);
+  // Its words may quote the closing tag.
+  assert.deepEqual(shape(parse([codexRec(codexNote('a </subagent_notification> b'))], 'codex')), [
+    ['agent', 'scout', 'a </subagent_notification> b'],
+  ]);
+});
+
+test('A one-line task notice before the person’s words goes, a quoted one stays', () => {
+  const queued = (prompt: string) => ({
+    ...user('q', 1, ''),
+    type: 'attachment',
+    message: undefined,
+    attachment: { type: 'queued_command', prompt, commandMode: 'prompt' },
+  });
+  const note = '<task-notification>done</task-notification>';
+  const quote = `${note} 이게 뭐야?`;
+  for (const read of [only, (t: string) => shape(parse([queued(t)]))]) {
+    assert.deepEqual(read(`${note}\ncontinue`), [['user', undefined, 'continue']]);
+    assert.deepEqual(read(`${note}\n${note}\ncontinue`), [['user', undefined, 'continue']]);
+    assert.deepEqual(read(quote), [['user', undefined, quote]]);
+    assert.deepEqual(read(note), []);
+  }
+  assert.deepEqual(shape(parse([codexRec(`${note}\ncontinue`)], 'codex')), [
+    ['user', undefined, 'continue'],
+  ]);
+  // A hand-back cut short is still no request.
+  assert.deepEqual(shape(parse([queued('<task-notification>\n<task-id>a</task-id>')])), []);
+});
+
+test('Two agents saying the same in one record are both kept past the window', () =>
+  withStore((open) => {
+    const store = open();
+    const both = `${team('끝', 'teammate_id="a"')}\n${team('끝', 'teammate_id="b"')}`;
+    const read = parse([user('u', 1, both)]).events;
+    const s = parse([reply('r', 3, '답')]);
+    // One on either side of the boundary.
+    store.upsert(
+      [{ ...s, events: [read[1], ...s.events] }],
+      'claude',
+      false,
+      new Map([[s.id, read.slice(0, 1)]]),
+    );
+    assert.deepEqual(
+      store.archive.history(s.id).map((e) => e.agent?.from),
+      ['a'],
+    );
+    assert.equal(conversationEvents(read).length, 2);
+  }));
+
+test('The same words with another state are another message', () => {
+  const idle = (id: string, state: string): OfficeEvent => ({
+    ...old(id, '멈춤'),
+    kind: 'agent',
+    agent: { from: 'w', lead: '멈춤', idle: state },
+  });
+  const events = [idle('a', 'interrupted'), idle('b', 'failed')];
+  assert.equal(conversationEvents(events).length, 2);
+  const target = events[1];
+  assert.deepEqual(
+    bookmarkContext(events, 1, target).progress.map((l) => l.eventId),
+    ['a'],
+  );
+});
+
+test('A record without an id keeps the one older versions gave it', () => {
+  const at = now - 59_000;
+  const bare = (content: string) => {
+    const { uuid: _uuid, ...r } = user('x', 1, content);
+    return parse([r]).events.map((e) => [e.id, e.kind]);
+  };
+  // The hash is of the words as they were read then: teammate tags and task notices taken out.
+  assert.deepEqual(bare(team('끝')), [[hash(`${at}:user:끝`), 'agent']]);
+  const mixed = hash(`${at}:user:끝\n내 말`);
+  assert.deepEqual(bare(`${team('끝')}\n내 말`), [
+    [`${mixed}:agent0`, 'agent'],
+    [mixed, 'user'],
+  ]);
+  assert.deepEqual(bare(`이건 뭐야\n${team('끝')}`), [[hash(`${at}:user:이건 뭐야\n끝`), 'user']]);
+  const quote = '로그에 <task-notification>x</task-notification>가 보여';
+  assert.deepEqual(bare(quote), [[hash(`${at}:user:로그에 가 보여`), 'user']]);
+  const [event] = parse([codexRec(quote, 'event')], 'codex').events;
+  assert.equal(event.id, hash(`${now}:user:로그에 가 보여`));
+});
+
+test('A bookmark read from a cut copy goes back to the person once the source is read', () =>
+  withStore((open) => {
+    let store = open();
+    const text = `${PRE}${team('긴 본문 '.repeat(2000))}\n\n${TRAILER}\n짧은 부탁`;
+    const s = parse([user('big', 1, text), reply('r', 3, '답')]);
+    const answer = s.events.at(-1)!;
+    const before = [old('big', text.slice(0, 6000)), answer];
+    store.upsert([{ ...s, revision: 'old', events: before }], 'claude');
+    const own = store.bookmark(s.id, 'big', '메모');
+    const after = store.bookmark(s.id, answer.id);
+    store.db.exec("DELETE FROM settings WHERE key='agent_messages_version'");
+    store = open();
+    assert.equal(store.bookmarkById(own.id)!.kind, 'agent');
+    assert.equal(store.bookmarkById(after.id)!.context.progress[0].eventId, 'big');
+    for (let i = 0; i < 2; i++) {
+      store.upsert([{ ...s, revision: `new${i}` }], 'claude');
+      const mine = store.bookmarkById(own.id)!;
+      assert.deepEqual(
+        [mine.kind, mine.text, mine.agent, mine.note],
+        ['user', '짧은 부탁', undefined, '메모'],
+      );
+      const { context } = store.bookmarkById(after.id)!;
+      assert.deepEqual([context.request?.text, context.progress], ['짧은 부탁', []]);
+    }
+  }));
+
+test('The upgrade loses no word a person wrote, and keeps every row it changes as it was', () =>
+  withStore((open) => {
+    let store = open();
+    const task = '<task-notification>done</task-notification>';
+    // Every shape an older version may have stored, `나N` standing for the person's own words.
+    let n = 0;
+    const me = () => `나${++n}번글`;
+    const shapes = (): string[] => [
+      me(),
+      RAW,
+      `${RAW}\n${me()}`,
+      `${PRE}${team('끝')}\n\n${TRAILER}${REPLY} ${me()}`,
+      `${team('하나', 'teammate_id="a"')}\n${team('둘', 'teammate_id="b"')}\n${me()}`,
+      `${PRE}${team(IDLE)}\n\n${TRAILER}\n${me()}`,
+      `<cross-session-message from="uds:/tmp/x">\n봐 줘\n</cross-session-message>\n${me()}`,
+      // Quoted, unfinished or unclear: the person's.
+      `${me()}\n${team('끝')}\n${me()}`,
+      `<teammate-message teammate_id="w">끝</teammate-message> ${me()}`,
+      `${PRE}${me()}`,
+      `Another Claude session sent a message: ${me()} ${'가'.repeat(6000)}`.slice(0, 6000),
+      `${task}\n${me()}`,
+      `${task} ${me()}`,
+      `${HEADER}\n${me()}`,
+      `[SYSTEM NOTIFICATION - NOT USER INPUT] ${me()} ${'나'.repeat(900)}`,
+      // The end of the person's words may be gone already; what is stored stays.
+      `${PRE}${team('긴 본문 '.repeat(100))}\n\n${TRAILER}\n${me()}`,
+    ];
+    const codexShapes = (): string[] => [
+      codexNote('ok'),
+      `${codexNote('ok')}\n${me()}`,
+      `${codexNote('ok')} ${me()}`,
+      `${codexNote('ok')}\n${me()} ${'가'.repeat(6000)}`.slice(0, 6000),
+      codexNote('가'.repeat(7000)).slice(0, 6000),
+      `<subagent_notification> ${me()}`,
+    ];
+    const put = {
+      archive: store.db.prepare('INSERT INTO archive_events VALUES(?,?,?,?)'),
+      notice: store.db.prepare('INSERT OR REPLACE INTO notices VALUES(?,?,?,?)'),
+    };
+    for (const [provider, make] of [
+      ['claude', shapes],
+      ['codex', codexShapes],
+    ] as const) {
+      const base = parse([reply('r', 5, '답')], provider);
+      const s = { ...base, id: `${provider}:old`, nativeId: 'old', provider } as Session;
+      // Each text once per table, with words of its own, so none can stand in for another.
+      const inRow = make().map((t, i) => old(`row${i}`, t, -200 + i * 4));
+      store.upsert([{ ...s, events: [...inRow, ...base.events] }], provider);
+      for (const e of inRow) store.bookmark(s.id, e.id);
+      make().forEach((t, i) => {
+        const e = old(`arch${i}`, t, -400 + i * 4);
+        put.archive.run(s.id, e.id, e.at, JSON.stringify(e));
+      });
+      store.db.prepare('DELETE FROM notices WHERE session_id=?').run(s.id);
+      make().forEach((t, i) => {
+        const x = oldNotice(old(`note${i}`, t, -600 + i * 4), s.id);
+        put.notice.run(x.id, x.sessionId, x.at, JSON.stringify(x));
+      });
+      // Notices of what the row and the archive hold too.
+      for (const e of inRow) {
+        const x = oldNotice(e, s.id);
+        put.notice.run(x.id, x.sessionId, x.at, JSON.stringify(x));
+      }
+    }
+    const tables = ['sessions', 'archive_events', 'notices', 'bookmarks'];
+    const keyOf = (t: string, r: any) =>
+      `${t}|${t === 'archive_events' ? `${r.session_id}::${r.event_id}` : r.id}`;
+    const dump = () =>
+      new Map(
+        tables.flatMap((t) =>
+          store.db
+            .prepare(`SELECT * FROM ${t}`)
+            .all()
+            .map((r) => [keyOf(t, r), JSON.stringify(r)] as const),
+        ),
+      );
+    const words = (rows: Map<string, string>) =>
+      new Set([...rows.values()].join('\n').match(/나\d+번글/g));
+    const before = dump();
+    const written = words(before);
+    assert.ok(written.size > 40);
+    store.db.exec(
+      "DELETE FROM settings WHERE key='agent_messages_version'; DELETE FROM agent_originals",
+    );
+    store = open();
+    const after = dump();
+    assert.deepEqual(
+      [...written].filter((w) => !words(after).has(w)),
+      [],
+    );
+    // And none of them became an agent's.
+    const texts = (rows: Map<string, string>) =>
+      [...rows].flatMap(([key, row]) => {
+        const data = JSON.parse(JSON.parse(row).data);
+        return key.startsWith('sessions') ? data.events : [data];
+      });
+    for (const e of texts(after))
+      if (e.kind === 'agent') assert.doesNotMatch(e.text, /나\d+번글/, e.id);
+    // What changed or went is there as it was; nothing else is copied.
+    const originals = store.db.prepare('SELECT * FROM agent_originals').all() as {
+      source: string;
+      id: string;
+      row: string;
+    }[];
+    const changed = [...before].filter(([key, row]) => after.get(key) !== row);
+    assert.ok(changed.length > 20);
+    assert.deepEqual(
+      new Map(originals.map((o) => [`${o.source}|${o.id}`, o.row])),
+      new Map(changed),
+    );
+    // Opening again changes nothing.
+    store = open();
+    assert.deepEqual(dump(), after);
   }));
 
 test('A token in the state field is hidden too', () => {

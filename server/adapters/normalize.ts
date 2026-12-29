@@ -165,11 +165,35 @@ function agentSplit(content: unknown): AgentSplit | undefined {
 }
 /** Claude Code's note that the person stopped the turn (Esc), recorded in the user role. */
 const INTERRUPTED = /^\s*\[Request interrupted by user[^\]\n]*\]\s*$/i;
-/** A background task's notice on lines of its own; on one line among other words it is a quote. */
+/**
+ * A background task's notice on lines of its own, or first in the record on a line of its own; on
+ * one line among other words it is a quote.
+ */
 const TASK_NOTICE =
-  /^[ \t]*<task-notification\b[^>]*>\n[\s\S]*?<\/task-notification>[ \t]*$|^\s*<task-notification\b[^>]*>(?:(?!<\/task-notification>)[\s\S])*<\/task-notification>\s*(?![\s\S])/gm;
-export function cleanPrompt(t: string): string {
-  return (
+  /(?<![\s\S])(?:\s*<task-notification\b[^>]*>(?:(?!<\/task-notification>)[^\n])*<\/task-notification>[ \t]*\n)+|^[ \t]*<task-notification\b[^>]*>\n[\s\S]*?<\/task-notification>[ \t]*$|^\s*<task-notification\b[^>]*>(?:(?!<\/task-notification>)[\s\S])*<\/task-notification>\s*(?![\s\S])/gm;
+/** A background task's notice without its end. */
+const CUT_TASK_NOTICE = /^<task-notification\b[^>]*>\s*<(?![\s\S]*<\/task-notification>)/;
+/** As versions before agent messages (#565) read a prompt: `identityWords`. */
+const OLD_TASK_NOTICE = /<task-notification\b[^>]*>[\s\S]*?<\/task-notification>/gi;
+const OLD_TEAMMATE_OPEN = String.raw`<teammate-message(?:\s+[\w-]+="[^"]*")*\s*>`;
+const OLD_TEAMMATE = new RegExp(
+  String.raw`${OLD_TEAMMATE_OPEN}([\s\S]*?)<\/teammate-message>`,
+  'gi',
+);
+const OLD_TEAMMATE_DANGLING = new RegExp(String.raw`^\s*${OLD_TEAMMATE_OPEN}\s*`, 'i');
+/**
+ * What a user record without a native id is known by. Never change how it reads: its notices,
+ * bookmarks and archived events are found by the hash of it.
+ */
+const identityWords = (t: string) => cleanPrompt(t, true);
+export function cleanPrompt(t: string, old = false): string {
+  const teammates = (s: string) =>
+    old
+      ? s
+          .replace(OLD_TEAMMATE, (_, words: string) => words.trim())
+          .replace(OLD_TEAMMATE_DANGLING, '')
+      : s;
+  return teammates(
     t
       .replace(
         /<(?:environment_context|permissions instructions|system-reminder|user_instructions|INSTRUCTIONS|available_skills|system)[^>]*>[\s\S]*?<\/(?:environment_context|permissions instructions|system-reminder|user_instructions|INSTRUCTIONS|available_skills|system)>/gi,
@@ -177,16 +201,16 @@ export function cleanPrompt(t: string): string {
       )
       .replace(/<in-app-browser-context\b[^>]*>[\s\S]*?<\/in-app-browser-context>/gi, '')
       // Harness notes recorded in the user role are not the person's words.
-      .replace(TASK_NOTICE, '')
-      .replace(INTERRUPTED, '')
-      .replace(
-        /<external_codex_apps_open_page\b[^>]*>[\s\S]*?<\/external_codex_apps_open_page>/gi,
-        '',
-      )
-      .replace(/^# AGENTS\.md instructions[\s\S]*/, '')
-      .replace(/^\s*## My request:\s*/i, '')
-      .trim()
-  );
+      .replace(old ? OLD_TASK_NOTICE : TASK_NOTICE, '')
+      .replace(INTERRUPTED, ''),
+  )
+    .replace(
+      /<external_codex_apps_open_page\b[^>]*>[\s\S]*?<\/external_codex_apps_open_page>/gi,
+      '',
+    )
+    .replace(/^# AGENTS\.md instructions[\s\S]*/, '')
+    .replace(/^\s*## My request:\s*/i, '')
+    .trim();
 }
 /**
  * Claude Code's records of what ran in the CLI itself, never sent to the model: a local slash
@@ -343,7 +367,8 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
     if (!text.trim()) return;
     // An ordinal is local to a transport page, not a native event ID. Using it
     // across continuation files silently overwrites different turns.
-    const fallback = hash(`${at}:${kind}:${identity}`);
+    // An agent's message is in a user-role record, and was that before it was told apart.
+    const fallback = hash(`${at}:${kind === 'agent' ? 'user' : kind}:${identity}`);
     const id = String(r.uuid ?? r.id ?? fallback) + suffix;
     const legacyId = String(r.uuid ?? r.id ?? r.ordinal ?? fallback) + suffix;
     const index = seen.get(id) ?? events.length;
@@ -379,10 +404,9 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
     at: number,
     split: AgentSplit | undefined,
     withPerson: boolean,
-    /** The record's words as an older version read them: a record without an id is known by them. */
+    /** The record's `identityWords`. */
     words: string,
   ) => {
-    const id = r.uuid ?? r.id ?? hash(`${at}:user:${words}`);
     // Redacted whole, then clipped: a clipped secret would no longer be recognized.
     const clip = (s: string | undefined, max: number) =>
       s ? redact(s, 100_000).slice(0, max) : undefined;
@@ -396,7 +420,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         ...(idle ? { idle } : {}),
       };
       const suffix = agentEventId('', i, withPerson);
-      const e = add({ ...r, uuid: id }, at, 'agent', part.text, undefined, suffix, { agent });
+      const e = add(r, at, 'agent', part.text, undefined, suffix, { agent }, words);
       if (!e) return;
       given ||= (agentMessage(e)?.body || e.text).slice(0, 140);
       set('think', t.reason.afterAgent);
@@ -559,15 +583,13 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         add(r, at, 'lifecycle', t.event.turnAborted, undefined, '', { lifecycle: 'aborted' });
       }
       if (type === 'user_message') {
-        const text = cleanPrompt(String(p.message ?? ''));
-        const notes =
-          opt.provider === 'codex' ? splitCodexNotes(String(p.message ?? '')) : undefined;
-        if (notes) {
-          agentNotes(r, at, notes, false, text);
-          continue;
-        }
+        const said = String(p.message ?? '');
+        const notes = opt.provider === 'codex' ? splitCodexNotes(said) : undefined;
+        const text = cleanPrompt(notes?.rest ?? said);
+        const words = identityWords(said);
+        agentNotes(r, at, notes, !!text, words);
         if (!title && text) title = text.slice(0, 140);
-        add(r, at, 'user', text);
+        add(r, at, 'user', text, undefined, '', {}, words);
         if (text) set('think', t.reason.afterUser);
       }
       if (type === 'agent_message' && !['analysis', 'reasoning'].includes(p.phase ?? p.channel)) {
@@ -582,29 +604,27 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
       if (p.type === 'message' && ['user', 'assistant'].includes(p.role)) {
         if (p.role === 'assistant' && ['analysis', 'reasoning'].includes(p.phase ?? p.channel))
           continue;
+        const said = contentText(p.content);
+        const own = { ...r, id: p.id ?? r.id };
         const notes =
-          p.role === 'user' && opt.provider === 'codex'
-            ? splitCodexNotes(contentText(p.content))
-            : undefined;
-        if (notes) {
-          agentNotes(
-            { ...r, id: p.id ?? r.id },
-            at,
-            notes,
-            false,
-            cleanPrompt(contentText(p.content)),
-          );
-          continue;
-        }
-        const text =
-          p.role === 'user' ? cleanPrompt(contentText(p.content)) : contentText(p.content);
+          p.role === 'user' && opt.provider === 'codex' ? splitCodexNotes(said) : undefined;
+        const text = p.role === 'user' ? cleanPrompt(notes?.rest ?? said) : said;
+        const words = p.role === 'user' ? identityWords(said) : text;
+        agentNotes(own, at, notes, !!text, words);
         // A skill file Codex expanded into the turn, like Claude Code's `isMeta` skill body:
         // the person's own words come as their own message.
         if (p.role === 'user' && CODEX_SKILL_FILE.test(text)) continue;
         if (p.role === 'user' && !title && text) title = text.slice(0, 140);
-        const e = add({ ...r, id: p.id ?? r.id }, at, p.role, text, undefined, '', {
-          phase: publicPhase(p.phase ?? p.channel),
-        });
+        const e = add(
+          own,
+          at,
+          p.role,
+          text,
+          undefined,
+          '',
+          { phase: publicPhase(p.phase ?? p.channel) },
+          words,
+        );
         if (p.role === 'assistant') outputs.say(text, at, cwd, e?.id);
         if (p.role === 'user' && text) set('think', t.reason.afterUser);
       }
@@ -659,10 +679,10 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
       // Another agent's message waits in the same queue.
       const split = opt.provider === 'claude' ? agentSplit(queued.prompt) : undefined;
       const text = human ? cleanPrompt(split ? split.rest : contentText(queued.prompt)) : '';
-      const words = split ? cleanPrompt(contentText(queued.prompt)) : text;
+      const words = identityWords(contentText(queued.prompt));
       agentNotes(r, at, split, !!text, words);
-      // Older records may leave out the origin; a hand-back still reads as one.
-      if (text && !text.startsWith('<task-notification')) {
+      // Older records may leave out the origin; a hand-back cut short still reads as one.
+      if (text && !CUT_TASK_NOTICE.test(text)) {
         if (!title) title = text.slice(0, 140);
         add(r, at, 'user', text, undefined, '', {}, words);
         set('think', t.reason.afterUser);
@@ -684,7 +704,7 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
         role === 'user'
           ? cleanPrompt(split ? split.rest : contentText(m.content))
           : contentText(m.content);
-      const words = split ? cleanPrompt(contentText(m.content)) : text;
+      const words = role === 'user' ? identityWords(contentText(m.content)) : text;
       agentNotes(r, at, split, !!text && !r.isMeta, words);
       const local = r.type === 'user' && role === 'user' ? localCommand(text) : undefined;
       if (local?.line && !r.isMeta) localLine(r, at, local.line);

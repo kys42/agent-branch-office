@@ -1,6 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { messageExcerpt } from '../src/shared/activity.js';
-import { agentEvents, recordId, withAgentMessages } from '../src/shared/agent-messages.js';
+import {
+  agentEventId,
+  agentEvents,
+  recordId,
+  withAgentMessages,
+} from '../src/shared/agent-messages.js';
 import { noticeContentVersion } from '../src/shared/notices.js';
 import type {
   Bookmark,
@@ -28,7 +33,8 @@ const marked = `(${MARKS.map((m) => `instr(data,'${m}')`).join(' OR ')})`;
  * become events of their own (`agentEvents`). A record that is collected again is rewritten from
  * its source anyway; this covers the ones whose source is gone or out of the collected window.
  * A request notice of such a message goes (its words stay in the conversation); one that also
- * holds the person's words keeps them, with its read and dismissed state.
+ * holds the person's words keeps them, with its read and dismissed state. Every row it changes is
+ * first copied as it was into `agent_originals`: some have no source left to read again.
  */
 export function migrateAgentRows(db: DatabaseSync) {
   const key = 'agent_messages_version';
@@ -50,7 +56,18 @@ export function migrateAgentRows(db: DatabaseSync) {
     throw e;
   }
 }
-const ids = (db: DatabaseSync, table: string) =>
+type Table = 'sessions' | 'archive_events' | 'notices' | 'bookmarks';
+/** Copies a row as it is, before its first change. */
+function keepOriginal(db: DatabaseSync, table: Table, row: number) {
+  const r = db.prepare(`SELECT * FROM ${table} WHERE rowid=?`).get(row)!;
+  const id = table === 'archive_events' ? `${r.session_id}::${r.event_id}` : String(r.id);
+  db.prepare('INSERT OR IGNORE INTO agent_originals VALUES(?,?,?)').run(
+    table,
+    id,
+    JSON.stringify(r),
+  );
+}
+const ids = (db: DatabaseSync, table: Table) =>
   db.prepare(`SELECT rowid AS row FROM ${table} WHERE ${marked}`).all() as { row: number }[];
 
 function sessions(db: DatabaseSync) {
@@ -59,7 +76,9 @@ function sessions(db: DatabaseSync) {
   for (const { row } of ids(db, 'sessions')) {
     const s = JSON.parse(String(read.get(row)!.data)) as Session;
     const next = withAgentMessages(s);
-    if (next !== s) write.run(JSON.stringify(next), row);
+    if (next === s) continue;
+    keepOriginal(db, 'sessions', row);
+    write.run(JSON.stringify(next), row);
   }
 }
 const providerOf = (sessionId: string) => sessionId.split(':')[0];
@@ -72,6 +91,7 @@ function archived(db: DatabaseSync) {
     const e = JSON.parse(String(r.data)) as OfficeEvent;
     const parts = agentEvents([e], providerOf(id));
     if (parts[0] === e) continue;
+    keepOriginal(db, 'archive_events', row);
     db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(row);
     db.prepare('DELETE FROM archive_events WHERE rowid=?').run(row);
     for (const part of parts) keepEvent(db, id, part);
@@ -111,6 +131,12 @@ function notices(db: DatabaseSync) {
       inRow.find((x) => x.id === n.eventId) ??
       (inArchive && (JSON.parse(String(inArchive.data)) as OfficeEvent));
     let mine: string | undefined;
+    // A record nothing was taken from: the person's, and so is its notice.
+    const split = (x: OfficeEvent) =>
+      x.kind === 'agent' ||
+      inRow.some((y) => y.id === agentEventId(x.id, 0, true)) ||
+      !!held.get(n.sessionId, agentEventId(x.id, 0, true));
+    if (whole && !split(whole)) continue;
     if (whole) mine = whole.kind === 'user' ? messageExcerpt(whole.text, 800) : undefined;
     else {
       const parts = agentEvents([e], providerOf(n.sessionId), true);
@@ -120,6 +146,9 @@ function notices(db: DatabaseSync) {
       for (const p of parts) if (p.kind === 'agent') keepEvent(db, n.sessionId, p);
     }
     if (mine === n.text) continue;
+    // Stored text may stop inside the message, before what the person wrote after it: a notice
+    // taken away comes back from here when the record is read again (`settleAgentNotices`).
+    keepOriginal(db, 'notices', row);
     if (mine)
       write.run(
         JSON.stringify({
@@ -129,15 +158,7 @@ function notices(db: DatabaseSync) {
         }),
         row,
       );
-    else {
-      // Stored text may stop inside the message, before what the person wrote after it. Kept aside,
-      // with what they read and dismissed, for when the record is read again (`settleAgentNotices`).
-      db.prepare('INSERT OR REPLACE INTO agent_notices_aside VALUES(?,?)').run(
-        n.id,
-        JSON.stringify(n),
-      );
-      db.prepare('DELETE FROM notices WHERE rowid=?').run(row);
-    }
+    else db.prepare('DELETE FROM notices WHERE rowid=?').run(row);
   }
 }
 
@@ -149,10 +170,15 @@ function relabel(b: Bookmark, read: (line: Line) => Partial<BookmarkLine> | unde
   const { request } = b.context;
   const found = request && read(request);
   const asked = found && { ...request, ...found };
-  next.context =
-    asked?.kind === 'agent'
-      ? { ...b.context, request: undefined, progress: [asked, ...b.context.progress] }
-      : { ...b.context, request: asked };
+  const progress = b.context.progress.map((l) => ({ ...l, ...read(l) }));
+  if (asked?.kind === 'agent') progress.unshift(asked);
+  let mine = asked?.kind === 'agent' ? undefined : asked;
+  // Taken for an agent's message while only its start was stored: the person's request after all.
+  if (!mine) {
+    const at = progress.findLastIndex((l) => l.kind === 'user');
+    if (at >= 0) [mine] = progress.splice(at, 1);
+  }
+  next.context = { ...b.context, request: mine, progress };
   return next;
 }
 function bookmarks(db: DatabaseSync) {
@@ -168,6 +194,8 @@ function bookmarks(db: DatabaseSync) {
       );
       return part && { kind: part.kind, text: part.text, agent: part.agent };
     });
+    if (JSON.stringify(next) === JSON.stringify(b)) continue;
+    keepOriginal(db, 'bookmarks', row);
     write.run(JSON.stringify(next), row);
   }
 }
@@ -183,9 +211,17 @@ export function settleAgentBookmarks(db: DatabaseSync, sessionId: string, events
   for (const r of db.prepare('SELECT id,data FROM bookmarks WHERE session_id=?').all(sessionId)) {
     const b = JSON.parse(String(r.data)) as Bookmark;
     const next = relabel(b, (l) => {
-      const e = l.kind === 'user' ? byId.get(l.eventId) : undefined;
-      if (!e || (e.kind === 'user' && e.text.startsWith(l.text))) return {};
-      return { kind: e.kind, text: e.text, agent: e.agent };
+      const e = byId.get(l.eventId);
+      // The source has the last word, also over what the upgrade read from a cut copy.
+      if (!e || !['user', 'agent'].includes(l.kind)) return {};
+      if (e.kind === l.kind && (e.kind === 'agent' || e.text.startsWith(l.text))) return {};
+      return {
+        kind: e.kind,
+        text: e.text,
+        agent: e.agent,
+        truncated: undefined,
+        excerpt: undefined,
+      };
     });
     const data = JSON.stringify(next);
     if (data === JSON.stringify(b)) continue;
@@ -195,8 +231,8 @@ export function settleAgentBookmarks(db: DatabaseSync, sessionId: string, events
   return changed;
 }
 
-/** A request notice `notices` took away, with its receipts. */
+/** A request notice as it was before the upgrade changed it or took it away, with its receipts. */
 export function noticeSetAside(db: DatabaseSync, id: string): OfficeNotice | undefined {
-  const row = db.prepare('SELECT data FROM agent_notices_aside WHERE id=?').get(id);
-  return row && (JSON.parse(String(row.data)) as OfficeNotice);
+  const row = db.prepare("SELECT row FROM agent_originals WHERE source='notices' AND id=?").get(id);
+  return row && (JSON.parse(JSON.parse(String(row.row)).data) as OfficeNotice);
 }
