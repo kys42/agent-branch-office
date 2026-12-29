@@ -53,7 +53,7 @@ import {
   conversationSaid,
   folderProject,
   psRss,
-  managerReads,
+  ManagerListed,
   officeListing,
   type TerminalLocator,
 } from './term-list.js';
@@ -64,7 +64,6 @@ import {
   parseBuiltinAction,
   termRowLine,
   type BuiltinSessionAgent,
-  type BuiltinSessionRow,
 } from '../src/shared/term-list.js';
 import { cardReadSettings } from '../src/shared/card-reads.js';
 import {
@@ -293,8 +292,8 @@ let shellWindows: ShellWindows;
 let termWindows: TermWindows;
 // The terminal manager (터미널 관리 창): one window over every built-in session.
 let termManager: TermManagerWindow;
-// The rows its last list had: what it may mark read is among them (`managerReads`).
-let managerListed: BuiltinSessionRow[] = [];
+// What its last list had: what it may mark read is among that (`managerReads`).
+const managerListed = new ManagerListed();
 let readerWindows: ReaderWindows;
 let notifier: Notifier;
 /** Replies typed in notifications (#575), set with the sends they go through. */
@@ -1562,13 +1561,16 @@ function setupBuiltinViews(
       return { hidden: m().shell.term.hidden, gone: m().shell.gone };
     },
   };
-  /** The terminal manager, showing `session` when one is named (refused while hidden). */
-  const showManager = async (session?: string, inactive = false) => {
+  /**
+   * The terminal manager, showing `session` when one is named (refused while hidden). `previous`:
+   * the session it replaces, when it is not the person who asked for it.
+   */
+  const showManager = async (session?: string, inactive = false, previous?: string) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
     const asked = asking(inactive);
     const target = session ? await managerSelect(managerDeps, session) : undefined;
     const { anchor, float, covered } = placement(asked);
-    termManager.show(anchor, target, { float, inactive, covered });
+    termManager.show(anchor, target, { float, inactive, covered }, previous);
     return m().desktop.terminal.builtinOpened;
   };
   openTermManager = () => showManager();
@@ -1836,7 +1838,12 @@ function setupBuiltinViews(
       }),
       handOver: (id, view, force, quietMs) => sleeper.handOver(id, view, force, quietMs),
       records: () => sleeper.asleep().filter((r) => r.handover),
-      wake: (id) => sleeper.wake(id),
+      wake: async (id) => {
+        const next = await sleeper.wake(id);
+        // The same conversation goes on there: in the manager's list it keeps its number (#572).
+        if (next) termManager.replaced(next, id);
+        return next;
+      },
       // In place of the old one: its window (now on an ended session) is replaced by the new
       // session's, and the manager switches to it; both when both showed it.
       reattach: async (id, view, previous) => {
@@ -1848,7 +1855,7 @@ function setupBuiltinViews(
           termWindows.close(previous);
           await showWindow(id, !had).catch(() => undefined);
         }
-        if (view.manager) await showManager(id, !termManager.focused());
+        if (view.manager) await showManager(id, !termManager.focused(), previous);
       },
     },
     prefs: () => delivery.latest?.preferences ?? null,
@@ -2455,11 +2462,8 @@ function setupBuiltinViews(
           await selectInManager?.(session, e.sender.id).catch(() => undefined);
           return session;
         }
-        case 'list': {
-          const list = await listing(termManager.selected?.session);
-          managerListed = list.sessions;
-          return list;
-        }
+        case 'list':
+          return managerListed.tell(() => listing(termManager.selected?.session));
         case 'selected':
           return termManager.selected?.session ?? null;
         // Sleeping on by default (#535), said here once when no notification could say it.
@@ -2803,7 +2807,11 @@ function setupIPC() {
         throw new Error(m().desktop.untrustedWindow);
       // Read only what it shows, whatever it asks for (#572).
       if (method === 'notices') {
-        const reads = managerReads(args[0], managerListed, termManager.selected?.session);
+        const reads = managerListed.reads(
+          args[0],
+          termManager.selected?.session,
+          delivery.latest?.preferences,
+        );
         if (!reads.length) return null;
         args = [reads, 'read'];
       }

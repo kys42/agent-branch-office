@@ -49,6 +49,37 @@ export function nextNumbers(
   return next;
 }
 
+/**
+ * The number a row shows and answers to. An asleep one has none, whatever is kept for it: a list
+ * that changes no numbers (it failed, or came before the office answered) can still hold one, and
+ * ⌘3 must never wake it.
+ */
+export const numberOf = (
+  numbers: TermNumbers,
+  row: Pick<BuiltinSessionRow, 'id' | 'asleep' | 'exit'>,
+) => (numberable(row) ? numbers.get(row.id) : undefined);
+
+/**
+ * The numbers with each session that goes on in place of another (`replaced`: it → the one
+ * before) holding that one's number, or none when it had none. `had`: the numbers let go of
+ * before, as the old session is listed asleep while its terminal moves.
+ */
+export function takeOver(
+  numbers: TermNumbers,
+  replaced: ReadonlyMap<string, string>,
+  had: TermNumbers = new Map(),
+): TermNumbers {
+  const next = new Map(numbers);
+  for (const [session, before] of replaced) {
+    const n = next.get(before) ?? had.get(before);
+    if (n === undefined || next.has(session)) continue;
+    next.delete(before);
+    // Given to another meanwhile: it stays there.
+    if (![...next.values()].includes(n)) next.set(session, n);
+  }
+  return next;
+}
+
 /** The numbers as stored (a JSON object, session id → number); anything else in it is dropped. */
 export function parseTermNumbers(raw: string | null | undefined): TermNumbers {
   const out = new Map<string, number>();

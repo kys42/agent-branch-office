@@ -9,6 +9,7 @@ import { demoSnapshot } from '../src/lib/demo.js';
 import {
   builtinListing,
   hideListing,
+  ManagerListed,
   managerReads,
   officeListing,
   withOfficeNews,
@@ -27,7 +28,7 @@ import {
   type TermNews,
 } from '../src/shared/term-list.js';
 import { officeZone } from '../src/shared/office.js';
-import { buildOfficeModel } from '../src/shared/office-model.js';
+import { buildOfficeModel, waitsForPerson } from '../src/shared/office-model.js';
 import type { OfficeNotice, Preferences, Session, Snapshot } from '../src/shared/types.js';
 
 /** What waits for the person in the terminal list (#572): the office's own rule, per row. */
@@ -239,14 +240,50 @@ test('the manager marks read only final replies of the session it shows', () => 
   const listed = withOfficeNews([row('1', ['a']), row('2', ['b'])], office, { now, selected: '1' });
   const receipt = (id: string) => ({ id, version: 'v1' });
   const all = ['ra', 'call', 'rb', 'unknown'].map(receipt);
-  assert.deepEqual(managerReads(all, listed, '1'), [receipt('ra')]);
+  assert.deepEqual(managerReads([receipt('ra')], listed, '1'), [receipt('ra')]);
+  // One that is no such reply refuses them all: the page would think that one read as well.
+  for (const other of all.slice(1))
+    assert.deepEqual(managerReads([receipt('ra'), other], listed, '1'), [], other.id);
+  // The reply went on since that list: another version is another reply.
+  assert.deepEqual(managerReads([{ id: 'ra', version: 'v2' }], listed, '1'), []);
   // It moved to another session meanwhile, or shows none.
-  assert.deepEqual(managerReads(all, listed, '2'), []);
-  assert.deepEqual(managerReads(all, listed, null), []);
+  assert.deepEqual(managerReads([receipt('ra')], listed, '2'), []);
+  assert.deepEqual(managerReads([receipt('ra')], listed, null), []);
   // Nothing but a receipt's own two fields goes on; what is none is dropped.
   assert.deepEqual(managerReads([{ ...receipt('ra'), more: 1 }], listed, '1'), [receipt('ra')]);
   for (const bad of [null, 'ra', {}, [null, 'ra', { id: 'ra' }, { id: 1, version: 'v1' }]])
     assert.deepEqual(managerReads(bad, listed, '1'), []);
+  // By the settings as they are now, not as the page last heard them.
+  const by = (patch: Partial<Preferences>) =>
+    managerReads([receipt('ra')], listed, '1', { ...demoSnapshot().preferences, ...patch }).length;
+  assert.deepEqual(
+    [by({}), by({ readOnOpen: true }), by({ readOnOpen: false }), by({ privacy: true })],
+    [1, 1, 0, 0],
+  );
+});
+
+test('lists answered out of order: what the manager may read is the newest one’s', async () => {
+  const receipt = { id: 'ra', version: 'v2' };
+  const listing = (version: string) =>
+    officeListing(
+      { supported: true, hidden: false, daemon: null, sessions: [row('1', ['a'])] },
+      officeOf([session('a')], [notice('a', 'ra', { version })]),
+      { now, selected: '1' },
+    );
+  const listed = new ManagerListed();
+  assert.deepEqual(listed.reads([receipt], '1'), []);
+  let late = (_: ReturnType<typeof listing>) => {};
+  const older = listed.tell(() => new Promise((done) => (late = done)));
+  await listed.tell(async () => listing('v2'));
+  assert.deepEqual(listed.reads([receipt], '1'), [receipt]);
+  // The older question's answer still goes to whoever asked, and changes nothing here.
+  late(listing('v1'));
+  assert.equal((await older).sessions[0].agents[0].replies?.[0].version, 'v1');
+  assert.deepEqual(listed.reads([receipt], '1'), [receipt]);
+  // One that failed says nothing; the next counts.
+  await assert.rejects(listed.tell(() => Promise.reject(new Error('busy'))));
+  await listed.tell(async () => listing('v3'));
+  assert.deepEqual(listed.reads([receipt], '1'), []);
 });
 
 /** One colleague per case, each with a terminal of its own (its helpers have none). */
@@ -332,11 +369,11 @@ const CASES: Record<string, { sessions: Session[]; notices?: OfficeNotice[] }> =
   },
 };
 
-/** What the office's own model says of a conversation, read off its fields. */
-const fields = (office: Snapshot, id: string): TermNews | null => {
+/** What the office's own model says of a conversation (`waitsForPerson`), and what it waits for. */
+const byModel = (office: Snapshot, id: string): TermNews | null => {
   const v = buildOfficeModel(office, now).view(id);
-  if (!v || v.veiled || v.zone === 'archive') return null;
-  return v.needsPerson ? 'calling' : v.group === 'results' ? 'result' : null;
+  if (!v || !waitsForPerson(v)) return null;
+  return v.group === 'results' && !v.needsPerson ? 'result' : 'calling';
 };
 /** The marks with a terminal per conversation, helpers' too. */
 const marks = (office: Snapshot) =>
@@ -351,7 +388,7 @@ test('the marks are the office model’s own, whatever the case', () => {
     const told = marks(office);
     assert.deepEqual(
       told,
-      office.sessions.map((s) => [s.id, fields(office, s.id)]),
+      office.sessions.map((s) => [s.id, byModel(office, s.id)]),
       name,
     );
     return told.filter(([, news]) => news).map(([id]) => id);

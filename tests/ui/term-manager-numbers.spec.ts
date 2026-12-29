@@ -143,6 +143,109 @@ test('a free number goes to a session made here; the rest fill in when the windo
     });
 });
 
+test('a list from before, answered late, takes no number and no selection from a new session', async ({
+  page,
+}) => {
+  test.skip(!isMac, 'badges are drawn on macOS only');
+  await setup(page);
+  await expect.poll(() => badges(page)).toMatchObject({ 'ao-5': '⌘1' });
+  await sleep(page, 'ao-5');
+  // Asked now, answered only when the spec says so.
+  await page.evaluate(() => {
+    const w = window as any;
+    const tm = w.office.termManager;
+    const list = tm.list;
+    tm.list = async () => {
+      tm.list = list;
+      const answer = await list();
+      await new Promise<void>((done) => (w.answerOld = done));
+      return answer;
+    };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() => (window as any).answerOld);
+  // Meanwhile a session is started here and shown.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.rows.unshift(w.row('ao-21', 'shop', '새 일', 0));
+    w.mainSelects('ao-21');
+  });
+  await expect(current(page)).toHaveAttribute('data-term-session', 'ao-21');
+  await expect.poll(() => badges(page)).toMatchObject({ 'ao-21': '⌘1' });
+  await page.evaluate(() => (window as any).answerOld());
+  // Its row never goes, and a later list finds everything as it was.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  await expect(item(page, 'ao-21')).toBeVisible();
+  await refreshed(page);
+  await expect(current(page)).toHaveAttribute('data-term-session', 'ao-21');
+  expect(await badges(page)).toMatchObject({ 'ao-21': '⌘1' });
+  expect(await selects(page)).toEqual(['ao-1', 'ao-21']);
+});
+
+test('the daemon is replaced: a session that goes on as another keeps its number, or its having none', async ({
+  page,
+}) => {
+  test.skip(!isMac, 'badges are drawn on macOS only');
+  await setup(page, { selected: 'ao-2' });
+  await expect
+    .poll(() => badges(page))
+    .toMatchObject({ 'ao-5': '⌘1', 'ao-3': '⌘2', 'ao-2': '⌘3', 'ao-4': '⌘6' });
+  // They are listed asleep as they move (one from elsewhere has no number); ⌘1 is free.
+  await change(page, (w) => {
+    w.rows.unshift(w.row('ao-20', 'shop', '밖에서 시작', 0));
+    for (const r of w.rows)
+      if (['ao-5', 'ao-2', 'ao-4', 'ao-20'].includes(r.id)) r.asleep = { at: 1 };
+  });
+  const moved = (from: string, to: string, shown: boolean) =>
+    page.evaluate(
+      ([from, to, shown]) => {
+        const w = window as any;
+        const old = w.rows.find((r: any) => r.id === from);
+        const { asleep: _asleep, ...rest } = old;
+        w.rows = w.rows.map((r: any) => (r === old ? { ...rest, id: to, pid: 5000 } : r));
+        // As main tells them: every one that moved, then the one to show in the old one's place.
+        w.mainReplaced(to, from);
+        if (shown) w.mainSelects(to, from);
+      },
+      [from, to, shown] as const,
+    );
+  await moved('ao-20', 'ao-40', false);
+  await moved('ao-2', 'ao-42', true);
+  await moved('ao-4', 'ao-44', false);
+  await expect(current(page)).toHaveAttribute('data-term-session', 'ao-42');
+  await refreshed(page);
+  expect(await badges(page)).toEqual({
+    'ao-3': '⌘2',
+    'ao-42': '⌘3',
+    'ao-1': '⌘4',
+    'ao-8': '⌘5',
+    'ao-44': '⌘6',
+  });
+  // One without a number, shown: nobody pressed anything, so it still has none.
+  await moved('ao-40', 'ao-50', true);
+  await expect(current(page)).toHaveAttribute('data-term-session', 'ao-50');
+  await refreshed(page);
+  expect(await badges(page)).not.toHaveProperty('ao-50');
+});
+
+for (const listed of [{ early: true }, { error: '데몬이 답하지 않아요' }])
+  test(`an asleep session never answers to a kept number (${Object.keys(listed)[0]} list)`, async ({
+    page,
+  }) => {
+    test.skip(!isMac, 'badges are drawn on macOS only');
+    // Such a list changes no numbers; it fell asleep since they were kept.
+    await page.addInitScript((listed) => {
+      localStorage.setItem('office:term-manager:numbers', '{"ao-1":1,"ao-6":3}');
+      (window as any).listed = listed;
+    }, listed);
+    await setup(page, { unfolded: true });
+    await expect(item(page, 'ao-6')).toHaveAttribute('data-state', 'asleep');
+    await expect.poll(() => badges(page)).toEqual({ 'ao-1': '⌘1' });
+    await press(page, 3);
+    await expect(page.getByRole('status')).toHaveText('⌘3 번호를 쓰는 세션이 없어요.');
+    expect(await page.evaluate(() => (window as any).acts)).toEqual([]);
+  });
+
 test('the keyboard stays on a session’s row as it moves to another project and back', async ({
   page,
 }) => {

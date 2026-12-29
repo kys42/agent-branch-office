@@ -134,6 +134,11 @@ export async function setup(page: Page, options: Options = {}) {
         notices: async (receipts: any[], action: string) => {
           w.receipts.push([receipts, action]);
           if (w.failReceipts) throw new Error('기록하지 못했어요');
+          // Main records nothing (its own list or settings moved on): it answers null.
+          if (w.dropReceipts) {
+            w.droppedAt = [...(w.droppedAt ?? []), w.lists];
+            return null;
+          }
           for (const r of w.rows)
             for (const a of r.agents)
               for (const n of a.replies ?? [])
@@ -156,6 +161,8 @@ export async function setup(page: Page, options: Options = {}) {
               reading: options.reading ?? { enabled: true, dwellMs: DWELL },
               daemon: { pid: 9, startedAt: now, rss: 72 * 1024 * 1024, live: 5, sessions: 7 },
               sessions: structuredClone(w.rows.map(masked)),
+              // How this list went (`early`, `error`), when the spec says so.
+              ...w.listed,
             };
           },
           selected: async () => options.selected ?? null,
@@ -184,6 +191,10 @@ export async function setup(page: Page, options: Options = {}) {
           },
           onSelect: (cb: (id: string) => void) => {
             w.mainSelects = cb;
+            return () => {};
+          },
+          onReplaced: (cb: (id: string, previous: string) => void) => {
+            w.mainReplaced = cb;
             return () => {};
           },
         },

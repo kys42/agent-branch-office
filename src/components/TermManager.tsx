@@ -28,6 +28,8 @@ import { usePageFocus } from '../lib/usePageFocus';
 import { useReadOnOpen } from '../lib/useReadOnOpen';
 import { keepProjectOrder, readProjectOrder } from '../lib/termOrder';
 import { ManagerNumbers } from '../lib/termNumbers';
+import { InOrder } from '../shared/in-order';
+import { numberOf } from '../shared/term-numbers';
 import { useListFocus } from '../lib/useListFocus';
 import type { ReceiptAction } from '../lib/useOffice';
 import type { NoticeReceipt } from '../shared/types';
@@ -169,10 +171,15 @@ export function TermManagerWindow() {
   const numbersRef = useRef(numbers);
   numbersRef.current = numbers;
 
+  /** Its lists can be answered out of order: an older one never takes a newer one's place. */
+  const [lists] = useState(() => new InOrder());
+
   const refresh = useCallback(async () => {
     if (!service) return;
+    const newest = lists.ask();
     try {
       const next = await service.list();
+      if (!newest()) return;
       const moved: Record<string, boolean> = {};
       for (const row of next.sessions)
         moved[row.id] = outputMoved(previous.current.get(row.id), row);
@@ -191,7 +198,7 @@ export function TermManagerWindow() {
     } catch (e) {
       setNote((e as Error).message);
     }
-  }, [service, book]);
+  }, [service, book, lists]);
 
   // Said once (#535): sleeping is on by default now, and where to turn it off (⚙). Its own line,
   // kept until the person closes it: the passing notes (a selection, a refusal) never clear it.
@@ -266,7 +273,9 @@ export function TermManagerWindow() {
   const markRead = useCallback(
     async (receipts: NoticeReceipt[], action: ReceiptAction) => {
       try {
-        await api.notices(receipts, action);
+        // Main answers null when it recorded nothing (its list or settings are newer than ours):
+        // asked again by a later list.
+        if ((await api.notices(receipts, action)) === null) return false;
       } catch (e) {
         setNote((e as Error).message);
         return false;
@@ -311,16 +320,24 @@ export function TermManagerWindow() {
         if (alive && id) void choose(id);
       })
       .catch(() => {});
-    // Main chooses one after the person opened, woke or reopened it: it gets a number too.
-    const off = service.onSelect((id) => {
-      book.add(id);
+    // Main chooses one after the person opened, woke or reopened it: it gets a number too. With
+    // `previous` nobody asked: the conversation shown moved there, and its number with it.
+    const off = service.onSelect((id, previous) => {
+      if (previous) book.replace(id, previous);
+      else book.add(id);
       void choose(id);
+    });
+    // The others that moved.
+    const offReplaced = service.onReplaced?.((id, previous) => {
+      book.replace(id, previous);
+      void refresh();
     });
     return () => {
       alive = false;
       off();
+      offReplaced?.();
     };
-  }, [service, choose, book]);
+  }, [service, choose, refresh, book]);
 
   // The session shown left the list (the daemon dropped it, or it was closed): the next one.
   useEffect(() => {
@@ -518,7 +535,7 @@ export function TermManagerWindow() {
   };
   /** ⌘1…9: the session with that number; a free number is said, never another session's. */
   const pickNumber = (n: number) => {
-    const row = rows.find((r) => numbersRef.current.get(r.id) === n);
+    const row = rows.find((r) => numberOf(numbersRef.current, r) === n);
     if (row) pick(row);
     else setNote(s.numberFree(n));
   };
@@ -580,7 +597,7 @@ export function TermManagerWindow() {
    * the fold keeps its focus. `twin`: its folder, when another row's line would read the same.
    */
   const drawRow = (row: BuiltinSessionRow, folded: boolean, twin?: string) => {
-    const number = numbers.get(row.id);
+    const number = numberOf(numbers, row);
     const title = termRowTitle(row, previews[row.id], hidden, shortPath);
     const program = hidden ? '' : row.program;
     const cwd = hidden ? '' : row.cwd;

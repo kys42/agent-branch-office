@@ -133,6 +133,21 @@ test('the session shown has its new result read after the delay, by the card’s
   expect(await receipts(page)).toHaveLength(1);
 });
 
+test('a read main did not record is asked again by a later list, until it is', async ({ page }) => {
+  await page.addInitScript(() => ((window as any).dropReceipts = true));
+  await setup(page, { selected: 'ao-3' });
+  await expect.poll(async () => (await receipts(page)).length).toBeGreaterThan(0);
+  // Not at once, and no more than once a list.
+  const dropped = () => page.evaluate(() => (window as any).droppedAt as number[]);
+  await expect.poll(async () => (await dropped()).length, { timeout: 8_000 }).toBe(2);
+  const [first, second] = await dropped();
+  expect(second).toBeGreaterThan(first);
+  await expect(item(page, 'ao-3').locator('.term-manager-news')).toHaveText('새 결과');
+  await page.evaluate(() => ((window as any).dropReceipts = false));
+  await expect(item(page, 'ao-3').locator('.term-manager-news')).toHaveCount(0, { timeout: 8_000 });
+  expect(await receipts(page)).toEqual(Array(3).fill([['reply-ao-3'], 'read']));
+});
+
 test('stepping past a session does not read it', async ({ page }) => {
   await setup(page, { reading: { enabled: true, dwellMs: 1500 } });
   await expect(item(page, 'ao-1')).toHaveAttribute('aria-current', 'true');

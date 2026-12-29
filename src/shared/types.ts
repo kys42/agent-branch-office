@@ -1487,8 +1487,13 @@ export interface OfficeAPI {
       session: string,
       action: import('./term-list').BuiltinSessionAction,
     ) => Promise<boolean | string>;
-    /** Main chose a session for it (a jump while it was open). */
-    onSelect: (cb: (session: string) => void) => () => void;
+    /**
+     * Main chose a session for it: the person opened, woke or jumped to it, or, with `previous`,
+     * the daemon was replaced and the session shown goes on as this one.
+     */
+    onSelect: (cb: (session: string, previous?: string) => void) => () => void;
+    /** The daemon was replaced: `previous` goes on as `session`, shown or not. */
+    onReplaced?: (cb: (session: string, previous: string) => void) => () => void;
     /** The "+" menu (#496): why a plain shell cannot open now, or the folders it may open in. */
     adds?: () => Promise<import('./term-add').TermAddOptions>;
     /** A plain login shell as a new built-in session in one of those folders: its id. */

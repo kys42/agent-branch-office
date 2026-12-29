@@ -14,12 +14,15 @@ import type {
   NoticeReceipt,
   OfficeEvent,
   OfficeNotice,
+  Preferences,
   Session,
   Snapshot,
   ZoneRule,
 } from '../src/shared/types.js';
 import { messageExcerpt } from '../src/shared/activity.js';
 import { branchName } from '../src/shared/branch.js';
+import { cardReadSettings } from '../src/shared/card-reads.js';
+import { InOrder } from '../src/shared/in-order.js';
 import { isFinalNotice, isInboxNotice, type ReadableNotice } from '../src/shared/notices.js';
 import { nativeProjectKey, projectKey } from '../src/shared/office.js';
 import { buildOfficeModel } from '../src/shared/office-model.js';
@@ -504,23 +507,46 @@ export function officeListing(
 }
 
 /**
- * Of the receipts the manager asks to mark read, those it may: final replies the last list it was
- * given (`listed`) carried for the session it shows now. Calls, other conversations and anything
- * that is no receipt are left out.
+ * The receipts the manager asks to mark read, when it may: each one a final reply, in the very
+ * version, that the last list it was given (`listed`) offered for the session it shows now, and
+ * reading by looking is on by the latest settings (the page's are a few seconds old). One that is
+ * not so refuses them all: what the page hears back is then true of every one it asked for, and
+ * it asks again by its next list.
  */
 export function managerReads(
   raw: unknown,
   listed: readonly BuiltinSessionRow[],
   selected: string | null | undefined,
+  preferences?: Preferences | null,
 ): NoticeReceipt[] {
+  if (!cardReadSettings(preferences).enabled || preferences?.privacy) return [];
   const row = selected ? listed.find((r) => r.id === selected) : undefined;
-  const offered = new Set(row?.agents.flatMap((a) => (a.replies ?? []).map((n) => n.id)));
-  if (!Array.isArray(raw) || !offered.size) return [];
-  return raw.flatMap((r: Partial<NoticeReceipt> | null) =>
-    typeof r?.id === 'string' && typeof r.version === 'string' && offered.has(r.id)
-      ? [{ id: r.id, version: r.version }]
-      : [],
-  );
+  const offered = row?.agents.flatMap((a) => a.replies ?? []) ?? [];
+  if (!Array.isArray(raw)) return [];
+  const reads = raw.flatMap((r: Partial<NoticeReceipt> | null) => {
+    const reply = offered.find((n) => n.id === r?.id && n.version === r?.version);
+    return reply ? [{ id: reply.id, version: reply.version }] : [];
+  });
+  return reads.length === raw.length ? reads : [];
+}
+
+/** What the manager was told last: its lists can be answered out of order. */
+export class ManagerListed {
+  private readonly order = new InOrder();
+  private rows: readonly BuiltinSessionRow[] = [];
+
+  /** Reads a list for the manager; its rows are kept unless a newer one was told meanwhile. */
+  async tell(read: () => Promise<BuiltinListing>): Promise<BuiltinListing> {
+    const newest = this.order.ask();
+    const list = await read();
+    if (newest()) this.rows = list.sessions;
+    return list;
+  }
+
+  /** `managerReads` by those rows. */
+  reads(raw: unknown, selected: string | null | undefined, preferences?: Preferences | null) {
+    return managerReads(raw, this.rows, selected, preferences);
+  }
 }
 
 /** `ps -o pid=,rss=` output (rss in KB) as bytes by pid. */

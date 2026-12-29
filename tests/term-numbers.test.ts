@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   nextNumbers,
+  numberOf,
   parseTermNumbers,
   storedTermNumbers,
+  takeOver,
   type TermNumbers,
 } from '../src/shared/term-numbers.js';
 import { managerRows, type BuiltinSessionRow } from '../src/shared/term-list.js';
@@ -120,6 +122,32 @@ test('stored numbers: read back the same; rubbish, doubles and other numbers are
     assert.equal(parseTermNumbers(raw).size, 0);
 });
 
+test('an asleep row has no number, whatever is kept for it', () => {
+  assert.equal(numberOf(first, row('b')), 2);
+  assert.equal(numberOf(first, row('b', asleep)), undefined);
+  // Ended while it was listed as asleep: chosen, it is only shown.
+  assert.equal(numberOf(first, row('b', { ...asleep, ...exit(1) })), 2);
+  assert.equal(numberOf(first, row('z')), undefined);
+});
+
+test('a session that goes on in place of another takes over its number, or its having none', () => {
+  const by = (...pairs: [string, string][]) => new Map(pairs);
+  assert.deepEqual(told(takeOver(first, by(['b2', 'b']))), { a: 1, b2: 2, c: 3 });
+  // Let go of meanwhile (listed asleep as it moved).
+  const slept = new Map([...first].filter(([id]) => id !== 'b'));
+  assert.deepEqual(told(takeOver(slept, by(['b2', 'b']), new Map([['b', 2]]))), {
+    a: 1,
+    b2: 2,
+    c: 3,
+  });
+  // The one before had none; or its number is another's by now, who keeps it.
+  assert.deepEqual(told(takeOver(first, by(['x2', 'x']))), told(first));
+  assert.deepEqual(told(takeOver(first, by(['x2', 'x']), new Map([['x', 3]]))), told(first));
+  // Told twice: the same.
+  const once = takeOver(first, by(['b2', 'b']));
+  assert.deepEqual(told(takeOver(once, by(['b2', 'b']), new Map([['b', 2]]))), told(once));
+});
+
 test('one window from list to list: closed and opened again, and lists that say nothing', () => {
   const store = new Map<string, string>();
   let writes = 0;
@@ -151,6 +179,20 @@ test('one window from list to list: closed and opened again, and lists that say 
     // Made here, but this list is from before: numbered once one has it.
     window1.add('d');
     assert.equal(window1.follow(listing, rows('b', 'c')).get('d'), undefined);
+    assert.deepEqual(told(window1.follow(listing, rows('e', 'b', 'c', 'd'))), { d: 1, b: 2, c: 3 });
+    // The daemon is replaced: they are listed asleep, then go on as others, one after another,
+    // the first list with one before main told of it. `e` had no number, nor has what follows it.
+    const moving = ['e', 'b', 'c', 'd'].map((id) => row(id, asleep));
+    assert.equal(window1.follow(listing, moving).size, 0);
+    window1.replace('d2', 'd');
+    assert.deepEqual(told(window1.follow(listing, rows('b2', 'd2'))), { d2: 1 });
+    for (const id of ['b', 'c', 'e']) window1.replace(`${id}2`, id);
+    assert.deepEqual(told(window1.follow(listing, rows('e2', 'b2', 'c2', 'd2'))), {
+      d2: 1,
+      b2: 2,
+      c2: 3,
+    });
+    for (const id of ['b', 'c', 'd', 'e']) window1.replace(id, `${id}2`);
     assert.deepEqual(told(window1.follow(listing, rows('e', 'b', 'c', 'd'))), { d: 1, b: 2, c: 3 });
     // Closed; meanwhile b ended and went, and f started.
     const window2 = new ManagerNumbers();
