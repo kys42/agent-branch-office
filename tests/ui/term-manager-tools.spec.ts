@@ -110,7 +110,12 @@ test('while its edge is held the terminal is told no size, whatever asks for a f
   await expect(page.locator('.xterm-rows')).toContainText('once more');
   await page.waitForTimeout(200);
   expect(await resizes()).toEqual([]);
+  // Drawn at the size it came in, not fitted to the room yet.
+  const drawnWidth = () => width(page.locator('.xterm-screen'));
+  const asItCame = await drawnWidth();
+  expect(asItCame).toBeLessThan((await width(page.locator('.mini-shell-term'))) - 40);
   await page.mouse.up();
+  await expect.poll(drawnWidth).toBeGreaterThan(asItCame + 20);
   await expect.poll(async () => (await resizes()).length).toBe(1);
   expect((await resizes())[0][1]).toBeGreaterThan(70);
 });
