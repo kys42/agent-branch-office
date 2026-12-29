@@ -452,6 +452,9 @@ body.shell-mode {
   background: #34c759;
   opacity: 1;
 }
+.term-manager-row[aria-disabled='true'] {
+  cursor: default;
+}
 li[data-state='ended'] .term-manager-row {
   color: var(--text-3);
 }
@@ -471,6 +474,57 @@ li[data-state='asleep'] .term-asleep-badge {
 }
 li[data-state='asleep'] .term-asleep-badge[data-restored='true'] {
   background: color-mix(in srgb, var(--accent) 18%, var(--bg-4));
+}
+/* Asleep sessions folded (#569): one 잠듦 N line at the bottom of a project, and the asleep rows
+   it opens drawn on one line each (name and when it fell asleep). */
+.term-manager-fold-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  margin-top: 2px;
+  padding: 3px 8px;
+  text-align: left;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--text-3);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.term-manager-fold-line:hover {
+  color: var(--text-2);
+  background: var(--bg-2);
+}
+.term-manager-fold-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.term-manager-fold-chevron {
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+.term-manager-fold-line[aria-expanded='true'] .term-manager-fold-chevron {
+  transform: rotate(90deg);
+}
+.term-manager-list li[data-folded='true'] .term-manager-row {
+  padding: 3px 8px 3px 20px;
+  font-size: 11.5px;
+}
+.term-manager-list li[data-folded='true'] .term-manager-actions {
+  top: 1px;
+}
+.term-manager-when {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-3);
+}
+.term-manager-name .term-manager-when + .term-manager-key {
+  margin-left: 0;
+}
+.term-manager-name b + .term-manager-when {
+  margin-left: auto;
 }
 .term-manager-program {
   flex-shrink: 0;

@@ -54,6 +54,7 @@ import {
 import {
   builtinSleepMinutes,
   builtinSleepOn,
+  builtinFoldAsleep,
   parseBuiltinAction,
   type BuiltinSessionAgent,
 } from '../src/shared/term-list.js';
@@ -2259,6 +2260,7 @@ function setupBuiltinViews(
         });
       },
       sleeping: () => sleepOffered(),
+      foldAsleep: () => builtinFoldAsleep(delivery.latest?.preferences),
       wakeable: () => delivery.latest?.preferences?.builtinTerminal === true,
     });
     // The daemon's state (banners, Settings' status line), and rows that ended right after they

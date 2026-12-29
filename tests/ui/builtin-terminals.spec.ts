@@ -233,6 +233,8 @@ test('숨기기 closes the window only, 열기 brings it back and 종료 goes th
 test('the list refreshes by itself while shown', async ({ page }) => {
   await setup(page);
   await expect(row(page, 'ao-1')).toBeVisible();
+  // It refreshes only while on screen (the options above it can push it below the fold).
+  await row(page, 'ao-1').scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => (window as any).lists);
   await page.evaluate(() => {
     (window as any).rows[0].windowOpen = false;
@@ -339,6 +341,7 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
     'builtin-terminal-open-in',
     'builtin-terminal-on-top',
     'builtin-terminal-preview',
+    'builtin-terminal-fold-asleep',
     'term-font-size',
     'term-theme',
     'builtin-terminal-sleep',

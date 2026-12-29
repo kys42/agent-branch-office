@@ -104,6 +104,11 @@ export interface BuiltinListing {
   preview?: TermPreviewMode;
   /** Sleeping idle sessions is on (rows offer 지금 재우기). */
   sleep?: boolean;
+  /**
+   * The manager folds asleep sessions into one 잠듦 N line per project (#569): main sends it from
+   * `builtinFoldAsleep`. Missing: not folded (the list as before).
+   */
+  foldAsleep?: boolean;
   /** Asleep sessions cannot be woken now: the built-in terminal setting is off. */
   wakeOff?: boolean;
   error?: string;
@@ -520,4 +525,86 @@ export function nextSelection(
 ): string | null | undefined {
   if (!selected || listed.some((r) => r.id === selected)) return undefined;
   return (rows.find(rowRunning) ?? rows.find((r) => !r.asleep))?.id ?? null;
+}
+
+// ─── Asleep sessions folded (#569) ─────────────────────────────────────────────────────────────
+// With sleeping on, asleep sessions pile up in the manager's list. Inside each project group
+// they fold into one 잠듦 N line at the bottom (closed by default), opened per project.
+
+/**
+ * Settings › 터미널 › 잠든 세션 접기 (#569): on unless the person turned it off (missing: on).
+ * Every reader of the option goes through here, so its default is one.
+ */
+export const builtinFoldAsleep = (prefs: { builtinTerminalFoldAsleep?: boolean } | undefined) =>
+  prefs?.builtinTerminalFoldAsleep !== false;
+
+/** A project group as the manager draws it: the rows shown, and the asleep ones folded away. */
+export interface TermFoldedGroup extends TermGroup {
+  /** Rows drawn as usual, in their order (all of them while folding is off). */
+  shown: BuiltinSessionRow[];
+  /** The asleep rows behind the 잠듦 N line (N is their count): drawn below it only while open. */
+  folded: BuiltinSessionRow[];
+  /** The 잠듦 N line is open (never while nothing is folded). */
+  open: boolean;
+}
+
+/** A row the fold may hide: asleep and not ended, and none of the ones kept in sight. */
+const foldable = (r: BuiltinSessionRow, keep: ReadonlySet<string>) =>
+  !!r.asleep && !r.exit && !keep.has(r.id);
+
+/**
+ * The groups with their asleep rows folded: in each, the rows that stay in sight keep their
+ * order and the foldable ones go behind its 잠듦 N line. Kept in sight (`keep`): the selected
+ * session and one being woken, so nothing the person is looking at disappears; an ended one is
+ * never folded. Folding off: every row shown, nothing folded (the list as before).
+ */
+export function foldGroups(
+  groups: TermGroup[],
+  options: {
+    fold: boolean;
+    /** Sessions never folded (the selected one, one being woken); empty entries are skipped. */
+    keep?: readonly (string | null | undefined)[];
+    /** Project keys whose 잠듦 N line is open. */
+    open?: ReadonlySet<string>;
+  },
+): TermFoldedGroup[] {
+  const keep = new Set(options.keep?.filter((id): id is string => !!id));
+  return groups.map((g) => {
+    if (!options.fold) return { ...g, shown: g.rows, folded: [], open: false };
+    const shown = g.rows.filter((r) => !foldable(r, keep));
+    const folded = g.rows.filter((r) => foldable(r, keep));
+    return { ...g, shown, folded, open: folded.length > 0 && !!options.open?.has(g.key) };
+  });
+}
+
+/**
+ * The rows on screen in the order drawn: each group's shown rows, then its folded ones while its
+ * line is open. What ⌘1…9, their badges and stepping count; a folded row takes no number.
+ */
+export const visibleOrder = (groups: TermFoldedGroup[]) =>
+  groups.flatMap((g) => (g.open ? [...g.shown, ...g.folded] : g.shown));
+
+/** The most project keys remembered open (the oldest are let go). */
+export const TERM_FOLD_OPEN_MAX = 100;
+
+/** The open 잠듦 N lines as stored (a JSON list of project keys); anything else: none open. */
+export function parseOpenFolds(raw: string | null | undefined): Set<string> {
+  try {
+    const keys: unknown = JSON.parse(raw ?? '[]');
+    return new Set(
+      Array.isArray(keys)
+        ? keys.filter((k): k is string => typeof k === 'string').slice(-TERM_FOLD_OPEN_MAX)
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+/** The open lines with one project's line flipped (opened last, so it is remembered longest). */
+export function toggleOpenFold(open: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(open);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return new Set([...next].slice(-TERM_FOLD_OPEN_MAX));
 }

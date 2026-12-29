@@ -265,6 +265,7 @@ const prefsSchema = z
     builtinTerminalWindow: z.boolean().optional(),
     builtinTerminalOpenIn: z.enum(BUILTIN_OPEN_IN).optional(),
     builtinTerminalPreview: z.enum(TERM_PREVIEW_MODES).optional(),
+    builtinTerminalFoldAsleep: z.boolean().optional(),
     builtinTerminalSleep: z.boolean().optional(),
     builtinTerminalSleepMinutes: z.literal(BUILTIN_SLEEP_MINUTES).optional(),
     builtinTerminalRestoreAfterRestart: z.boolean().optional(),

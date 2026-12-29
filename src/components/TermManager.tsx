@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppWindow,
+  ChevronRight,
   EyeOff,
   Moon,
   Plus,
@@ -15,7 +16,7 @@ import {
 import { api } from '../lib/api';
 import { useI18n, useSharedLocale } from '../lib/i18n';
 import { isMac } from '../lib/platform';
-import { shortPath } from '../lib/format';
+import { ago, shortPath } from '../lib/format';
 import { OnTopButton, usePopupOnTop } from './WindowPin';
 import { TermDaemonStatus } from './TermDaemonStatus';
 import { TermAddMenu } from './TermAddMenu';
@@ -24,18 +25,21 @@ import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
 import {
   BUILTIN_LIST_REFRESH_MS,
+  foldGroups,
   formatBytes,
-  groupedOrder,
   groupRows,
   managerKey,
   managerRows,
   outputMoved,
+  parseOpenFolds,
   previewTargets,
   rowPreview,
   stepSelection,
   nextSelection,
   TERM_MANAGER_PREVIEW_MS,
   termRowTitle,
+  toggleOpenFold,
+  visibleOrder,
   type BuiltinListing,
   type BuiltinSessionAction,
   type BuiltinSessionRow,
@@ -49,6 +53,16 @@ import type { TermTarget } from '../shared/term-view';
 const TermPanel = lazy(() => import('./TermPanel'));
 
 const visible = () => document.visibilityState !== 'hidden';
+
+/** The projects whose 잠듦 N line is open (#569), kept on this computer. */
+const OPEN_FOLDS_KEY = 'office:term-manager:open-folds';
+const readOpenFolds = () => {
+  try {
+    return parseOpenFolds(localStorage.getItem(OPEN_FOLDS_KEY));
+  } catch {
+    return new Set<string>();
+  }
+};
 
 /**
  * The terminal manager (`#terms`, desktop/term-manager.ts): every session of the built-in
@@ -86,12 +100,33 @@ export function TermManagerWindow() {
   const previewMode = listing?.preview ?? 'message';
   const sleepOn = !!listing?.sleep;
   const wakeOff = !!listing?.wakeOff;
-  // Under project headings; ⌘1…9 and stepping follow the order drawn.
+  const foldOn = !!listing?.foldAsleep;
+  /** Projects whose 잠듦 N line is open (#569): remembered per project, closed by default. */
+  const [openFolds, setOpenFolds] = useState(readOpenFolds);
+  const toggleFold = (key: string) =>
+    setOpenFolds((open) => {
+      const next = toggleOpenFold(open, key);
+      try {
+        localStorage.setItem(OPEN_FOLDS_KEY, JSON.stringify([...next]));
+      } catch {
+        /* kept for this window only */
+      }
+      return next;
+    });
+  /** The asleep session being woken: kept out of the fold while it wakes. */
+  const waking = acting.endsWith(':wake') ? acting.slice(0, -':wake'.length) : null;
+  // Under project headings, each one's asleep rows folded into 잠듦 N (#569); ⌘1…9 and
+  // stepping follow the rows drawn.
   const groups = useMemo(
-    () => groupRows(managerRows(listing, target?.session)),
-    [listing, target?.session],
+    () =>
+      foldGroups(groupRows(managerRows(listing, target?.session)), {
+        fold: foldOn,
+        keep: [target?.session, waking],
+        open: openFolds,
+      }),
+    [listing, target?.session, foldOn, waking, openFolds],
   );
-  const rows = useMemo(() => groupedOrder(groups), [groups]);
+  const rows = useMemo(() => visibleOrder(groups), [groups]);
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const selected = target?.session ?? null;
@@ -389,6 +424,194 @@ export function TermManagerWindow() {
   const reopenRef = useRef(reopenSelected);
   reopenRef.current = reopenSelected;
 
+  /**
+   * One session of the list. `folded`: an asleep row shown under its open 잠듦 N line, drawn on
+   * one line (name and when it fell asleep); the same button either way, so a row moving out of
+   * the fold keeps its focus.
+   */
+  const drawRow = (row: BuiltinSessionRow, folded: boolean) => {
+    const i = rows.indexOf(row);
+    const title = termRowTitle(row, previews[row.id], hidden, shortPath);
+    const program = hidden ? '' : row.program;
+    const cwd = hidden ? '' : row.cwd;
+    const ended = !!row.exit;
+    const asleep = !ended && !!row.asleep;
+    const state = ended ? 'ended' : asleep ? 'asleep' : row.windowOpen ? 'open' : 'background';
+    const preview =
+      folded || hidden || row.id === selected
+        ? null
+        : rowPreview(row, previews[row.id], previewMode);
+    const isBusy = !ended && !asleep && !!busy[row.id];
+    return (
+      <li
+        key={row.id}
+        data-term-session={row.id}
+        data-state={state}
+        data-folded={folded ? 'true' : undefined}
+        aria-current={row.id === selected ? 'true' : undefined}
+      >
+        <button
+          type="button"
+          className="term-manager-row"
+          onClick={() => pick(row)}
+          // Not `disabled`: a row being woken keeps its focus as it leaves the fold (#569); a
+          // press meanwhile does nothing (one action at a time).
+          aria-disabled={(asleep && !!acting) || undefined}
+          aria-busy={waking === row.id || undefined}
+          title={
+            asleep
+              ? row.asleep?.restored
+                ? t.shell.term.restoredTitle
+                : t.shell.term.asleepTitle
+              : cwd || undefined
+          }
+        >
+          <span className="term-manager-name">
+            <span
+              className="term-manager-dot"
+              data-busy={isBusy ? 'true' : 'false'}
+              aria-label={ended ? s.ended : asleep ? s.asleep : isBusy ? s.busy : s.idle}
+            />
+            <b data-title-source={title.source}>{title.text}</b>
+            {folded && row.asleep && (
+              <span className="term-manager-when">{ago(row.asleep.at)}</span>
+            )}
+            {isMac && i < 9 && <kbd className="term-manager-key">⌘{i + 1}</kbd>}
+          </span>
+          {!folded && (
+            <span className="term-manager-meta">
+              {program && <span className="term-manager-program">{program}</span>}
+              {cwd && title.source !== 'path' && (
+                <span className="term-manager-path">{shortPath(cwd)}</span>
+              )}
+              {asleep ? (
+                <span
+                  className="term-manager-state term-asleep-badge"
+                  data-restored={row.asleep?.restored ? 'true' : undefined}
+                >
+                  <Moon size={9} aria-hidden />
+                  {row.asleep?.restored ? `${s.asleep} · ${s.restored}` : s.asleep}
+                </span>
+              ) : (
+                <span className="term-manager-state">
+                  {ended ? s.ended : row.windowOpen ? s.windowOpen : s.background}
+                </span>
+              )}
+              {ended && row.failed && (
+                <span className="term-failed-badge" data-failed={row.failed}>
+                  {t.termDaemon.failure.badge}
+                </span>
+              )}
+              {ended && row.restart && !row.failed && (
+                <span className="term-restart-badge">{t.termDaemon.ended.restart}</span>
+              )}
+              {!asleep && row.rss !== undefined && <span>{formatBytes(row.rss)}</span>}
+            </span>
+          )}
+          {preview && (
+            <span className="term-manager-preview" data-preview={preview.kind} aria-hidden>
+              {preview.kind === 'message' ? preview.text : preview.lines.join('\n')}
+            </span>
+          )}
+        </button>
+        <span className="term-manager-actions">
+          {asleep ? (
+            <>
+              <button
+                type="button"
+                className="mini-shell-btn icon"
+                aria-label={s.wake}
+                title={wakeOff ? t.shell.term.wakeOff : t.shell.term.wakeTitle}
+                disabled={!!acting || wakeOff}
+                onClick={() => void act(row, 'wake')}
+              >
+                <Sunrise size={12} />
+              </button>
+              <button
+                type="button"
+                className="mini-shell-btn icon"
+                aria-label={s.forget}
+                title={t.shell.term.forget}
+                disabled={!!acting}
+                onClick={() => void act(row, 'kill')}
+              >
+                <Trash2 size={12} />
+              </button>
+            </>
+          ) : ended ? (
+            <>
+              <button
+                type="button"
+                className="mini-shell-btn icon"
+                aria-label={t.termDaemon.ended.reopen}
+                title={row.reopen ? t.termDaemon.ended.reopenTitle : t.termDaemon.ended.reopenOff}
+                disabled={!row.reopen || hidden || !!acting}
+                onClick={() => void act(row, 'reopen')}
+              >
+                <RotateCcw size={12} />
+              </button>
+              <button
+                type="button"
+                className="mini-shell-btn icon"
+                aria-label={t.termDaemon.ended.dismiss}
+                title={t.termDaemon.ended.dismissTitle}
+                disabled={!!acting}
+                onClick={() => void act(row, 'dismiss')}
+              >
+                <X size={12} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="mini-shell-btn icon"
+                aria-label={s.openWindow}
+                title={s.openWindowTitle}
+                disabled={ended || hidden || !!acting}
+                onClick={() => void act(row, 'open')}
+              >
+                <AppWindow size={12} />
+              </button>
+              <button
+                type="button"
+                className="mini-shell-btn icon"
+                aria-label={s.hide}
+                title={s.hideTitle}
+                disabled={!row.windowOpen || !!acting}
+                onClick={() => void act(row, 'hide')}
+              >
+                <EyeOff size={12} />
+              </button>
+              <button
+                type="button"
+                className="mini-shell-btn icon danger"
+                aria-label={s.kill}
+                title={t.shell.term.killTitle}
+                disabled={ended || !!acting}
+                onClick={() => void act(row, 'kill')}
+              >
+                <Power size={12} />
+              </button>
+              {sleepOn && !hidden && rowSleepable(row) && (
+                <button
+                  type="button"
+                  className="mini-shell-btn icon"
+                  aria-label={s.sleepNow}
+                  title={t.shell.term.sleepNowTitle}
+                  disabled={!!acting}
+                  onClick={() => void act(row, 'sleep')}
+                >
+                  <Moon size={12} />
+                </button>
+              )}
+            </>
+          )}
+        </span>
+      </li>
+    );
+  };
+
   if (!service || !term)
     return (
       <div className="shell-window">
@@ -496,201 +719,35 @@ export function TermManagerWindow() {
                   </div>
                 )}
                 <ul>
-                  {group.rows.map((row) => {
-                    const i = rows.indexOf(row);
-                    const title = termRowTitle(row, previews[row.id], hidden, shortPath);
-                    const program = hidden ? '' : row.program;
-                    const cwd = hidden ? '' : row.cwd;
-                    const ended = !!row.exit;
-                    const asleep = !ended && !!row.asleep;
-                    const state = ended
-                      ? 'ended'
-                      : asleep
-                        ? 'asleep'
-                        : row.windowOpen
-                          ? 'open'
-                          : 'background';
-                    const waking = acting === `${row.id}:wake`;
-                    const preview =
-                      hidden || row.id === selected
-                        ? null
-                        : rowPreview(row, previews[row.id], previewMode);
-                    const isBusy = !ended && !asleep && !!busy[row.id];
-                    return (
-                      <li
-                        key={row.id}
-                        data-term-session={row.id}
-                        data-state={state}
-                        aria-current={row.id === selected ? 'true' : undefined}
-                      >
+                  {/* One keyed list (rows, line, folded rows): a row moving out of the fold is
+                      moved, not drawn anew, so it keeps its focus. */}
+                  {[
+                    ...group.shown.map((row) => drawRow(row, false)),
+                    group.folded.length > 0 && (
+                      <li key="fold" className="term-manager-fold" data-term-fold={group.key}>
                         <button
                           type="button"
-                          className="term-manager-row"
-                          onClick={() => pick(row)}
-                          disabled={asleep && !!acting}
-                          aria-busy={waking || undefined}
+                          className="term-manager-fold-line"
+                          aria-expanded={group.open}
                           title={
-                            asleep
-                              ? row.asleep?.restored
-                                ? t.shell.term.restoredTitle
-                                : t.shell.term.asleepTitle
-                              : cwd || undefined
+                            group.open
+                              ? s.foldClose(group.folded.length)
+                              : s.foldOpen(group.folded.length)
                           }
+                          onClick={() => toggleFold(group.key)}
                         >
-                          <span className="term-manager-name">
-                            <span
-                              className="term-manager-dot"
-                              data-busy={isBusy ? 'true' : 'false'}
-                              aria-label={
-                                ended ? s.ended : asleep ? s.asleep : isBusy ? s.busy : s.idle
-                              }
-                            />
-                            <b data-title-source={title.source}>{title.text}</b>
-                            {isMac && i < 9 && <kbd className="term-manager-key">⌘{i + 1}</kbd>}
-                          </span>
-                          <span className="term-manager-meta">
-                            {program && <span className="term-manager-program">{program}</span>}
-                            {cwd && title.source !== 'path' && (
-                              <span className="term-manager-path">{shortPath(cwd)}</span>
-                            )}
-                            {asleep ? (
-                              <span
-                                className="term-manager-state term-asleep-badge"
-                                data-restored={row.asleep?.restored ? 'true' : undefined}
-                              >
-                                <Moon size={9} aria-hidden />
-                                {row.asleep?.restored ? `${s.asleep} · ${s.restored}` : s.asleep}
-                              </span>
-                            ) : (
-                              <span className="term-manager-state">
-                                {ended ? s.ended : row.windowOpen ? s.windowOpen : s.background}
-                              </span>
-                            )}
-                            {ended && row.failed && (
-                              <span className="term-failed-badge" data-failed={row.failed}>
-                                {t.termDaemon.failure.badge}
-                              </span>
-                            )}
-                            {ended && row.restart && !row.failed && (
-                              <span className="term-restart-badge">
-                                {t.termDaemon.ended.restart}
-                              </span>
-                            )}
-                            {!asleep && row.rss !== undefined && (
-                              <span>{formatBytes(row.rss)}</span>
-                            )}
-                          </span>
-                          {preview && (
-                            <span
-                              className="term-manager-preview"
-                              data-preview={preview.kind}
-                              aria-hidden
-                            >
-                              {preview.kind === 'message' ? preview.text : preview.lines.join('\n')}
-                            </span>
-                          )}
+                          <ChevronRight
+                            size={11}
+                            className="term-manager-fold-chevron"
+                            aria-hidden
+                          />
+                          <Moon size={10} aria-hidden />
+                          <span>{s.folded(group.folded.length)}</span>
                         </button>
-                        <span className="term-manager-actions">
-                          {asleep ? (
-                            <>
-                              <button
-                                type="button"
-                                className="mini-shell-btn icon"
-                                aria-label={s.wake}
-                                title={wakeOff ? t.shell.term.wakeOff : t.shell.term.wakeTitle}
-                                disabled={!!acting || wakeOff}
-                                onClick={() => void act(row, 'wake')}
-                              >
-                                <Sunrise size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="mini-shell-btn icon"
-                                aria-label={s.forget}
-                                title={t.shell.term.forget}
-                                disabled={!!acting}
-                                onClick={() => void act(row, 'kill')}
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            </>
-                          ) : ended ? (
-                            <>
-                              <button
-                                type="button"
-                                className="mini-shell-btn icon"
-                                aria-label={t.termDaemon.ended.reopen}
-                                title={
-                                  row.reopen
-                                    ? t.termDaemon.ended.reopenTitle
-                                    : t.termDaemon.ended.reopenOff
-                                }
-                                disabled={!row.reopen || hidden || !!acting}
-                                onClick={() => void act(row, 'reopen')}
-                              >
-                                <RotateCcw size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="mini-shell-btn icon"
-                                aria-label={t.termDaemon.ended.dismiss}
-                                title={t.termDaemon.ended.dismissTitle}
-                                disabled={!!acting}
-                                onClick={() => void act(row, 'dismiss')}
-                              >
-                                <X size={12} />
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="mini-shell-btn icon"
-                                aria-label={s.openWindow}
-                                title={s.openWindowTitle}
-                                disabled={ended || hidden || !!acting}
-                                onClick={() => void act(row, 'open')}
-                              >
-                                <AppWindow size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="mini-shell-btn icon"
-                                aria-label={s.hide}
-                                title={s.hideTitle}
-                                disabled={!row.windowOpen || !!acting}
-                                onClick={() => void act(row, 'hide')}
-                              >
-                                <EyeOff size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="mini-shell-btn icon danger"
-                                aria-label={s.kill}
-                                title={t.shell.term.killTitle}
-                                disabled={ended || !!acting}
-                                onClick={() => void act(row, 'kill')}
-                              >
-                                <Power size={12} />
-                              </button>
-                              {sleepOn && !hidden && rowSleepable(row) && (
-                                <button
-                                  type="button"
-                                  className="mini-shell-btn icon"
-                                  aria-label={s.sleepNow}
-                                  title={t.shell.term.sleepNowTitle}
-                                  disabled={!!acting}
-                                  onClick={() => void act(row, 'sleep')}
-                                >
-                                  <Moon size={12} />
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </span>
                       </li>
-                    );
-                  })}
+                    ),
+                    ...(group.open ? group.folded.map((row) => drawRow(row, true)) : []),
+                  ]}
                 </ul>
               </li>
             ))}
