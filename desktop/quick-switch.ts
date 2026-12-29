@@ -26,11 +26,12 @@ import { dropAppMenu } from './window-style.js';
 /**
  * The quick switch (#466): a small floating window with the big office's ⌘K palette, opened by a
  * global shortcut while the dock (pet, desk row, floor) is shown, or by ⌘K inside the dock or a
- * card, or by the next to-do shortcut when nobody waits (#574). It opens on the display under the pointer, in the middle, on the Space on screen (it is on
- * every Space, so showing it never moves the screen), and takes the keys at once: the app is
- * activated as a card panel is (`cardActivatesApp`), only when that cannot switch the Space to the
- * big office's — read from the window server when only an old guess holds it back, as a card
- * does. Losing the focus puts it away; it is kept hidden for the next time.
+ * card, or by the next to-do shortcut when nobody waits (#574). It opens on the display under the
+ * pointer, in the middle, on the Space on screen (it is on every Space, so showing it never moves
+ * the screen), and takes the keys at once: the app is activated as a card panel is
+ * (`cardActivatesApp`), only when that cannot switch the Space to the big office's — read from the
+ * window server when only an old guess holds it back, as a card does. Losing the focus puts it
+ * away; it is kept hidden for the next time.
  *
  * A choice hands the keys to the card before this window goes (`select`): the app stays active
  * all the way, so the first letters typed land in the card's message box, never in the app

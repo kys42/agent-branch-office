@@ -969,6 +969,8 @@ function showSettings(section: SettingsSection | null = null) {
   });
   window.on('closed', () => {
     if (settingsWindow === window) settingsWindow = null;
+    // Closed while recording a shortcut, its page never says it stopped.
+    recordingKeys(false);
   });
   void window.loadFile(index, { hash: section ? `settings=${section}` : 'settings' });
 }
@@ -1075,6 +1077,11 @@ const nextTodoKeys = new GlobalShortcut({
 });
 /** Settings is recording a shortcut's keys: none is held, so the page sees whatever is pressed. */
 let recordingShortcut = false;
+function recordingKeys(on: boolean) {
+  if (recordingShortcut === on) return;
+  recordingShortcut = on;
+  syncShortcutKeys();
+}
 /**
  * Holds the app's global shortcuts: the quick switch's while it is on and the dock shown (#466),
  * the next to-do's whenever it is on (#574), once the settings are known. A quiet run never takes
@@ -2733,14 +2740,7 @@ function setupIPC() {
   ipcMain.on('office:recording-shortcut', (e, on: unknown) => {
     if (e.sender !== main?.webContents && e.sender !== settingsWindow?.webContents) return;
     if (e.senderFrame !== e.sender.mainFrame) return;
-    const record = (now: boolean) => {
-      if (recordingShortcut === now) return;
-      recordingShortcut = now;
-      syncShortcutKeys();
-    };
-    record(on === true);
-    // The settings window closed while recording never says it stopped.
-    if (on === true) e.sender.once('destroyed', () => record(false));
+    recordingKeys(on === true);
   });
   ipcMain.on('office:walk', (e, view: unknown) => {
     if (!main || e.sender !== main.webContents || e.senderFrame !== e.sender.mainFrame) return;

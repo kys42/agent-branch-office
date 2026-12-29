@@ -51,10 +51,10 @@ const norm = paletteNorm;
  * Jump anywhere without leaving the office: colleagues, recorded text and app actions.
  * `switch`: the dock's quick switch window (#466) — colleagues by their last activity (before
  * typing, those waiting for an answer in a group above, and the main sessions only: helpers show
- * once a search matches them), the commands that
- * make sense from the dock once something is typed (the same list as here,
- * src/shared/palette-commands.ts), the records search below; no Memory drawer there. Its window
- * closes itself after acting on a choice: the chosen card takes the keys before it goes.
+ * once a search matches them), the commands that make sense from the dock once something is typed
+ * (the same list as here, src/shared/palette-commands.ts), the records search below; no Memory
+ * drawer there. Its window closes itself after acting on a choice: the chosen card takes the keys
+ * before it goes.
  */
 export function CommandPalette({
   sessions,
