@@ -1296,8 +1296,9 @@ export class CardWindows {
     const pin = cardPinOfAction(action);
     if (pin) return this.repin(e, pin);
     if (action === 'select' && target) {
+      // One card a colleague, as `open` has it: a pinned one, or one with unsaved words.
       const other = [...this.entries].find(
-        (w) => w !== e && w.pinned && w.target?.id === target.id,
+        (w) => w !== e && (w.pinned || w.unsaved) && w.target?.id === target.id,
       );
       if (other) {
         if (!e.pinned) this.hide(e);
@@ -1307,7 +1308,7 @@ export class CardWindows {
         } else this.focus(other);
         return;
       }
-      if (e.pinned && this.preview?.target?.id === target.id) this.putAway(this.preview);
+      if (e.pinned && this.preview?.target?.id === target.id) this.hide(this.preview);
       // The preview turned to another colleague is a card alone again, as when opened afresh.
       if (!e.pinned && e.brief && e.target?.id !== target.id) this.closeBrief(e);
       e.target = target;
@@ -1338,7 +1339,7 @@ export class CardWindows {
         (w) => w !== e && w.pinned && w.target?.id === e.target!.id,
       );
       if (other) {
-        this.hide(e);
+        this.putAway(e);
         this.focus(other);
         return;
       }

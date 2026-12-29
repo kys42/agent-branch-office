@@ -124,7 +124,9 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
                       .filter(Boolean),
                     projects: Object.fromEntries(entries),
                   }).then((saved) => {
-                    if (!saved) return;
+                    // What was typed since is still to be saved.
+                    const now = [...new FormData(form)];
+                    if (!saved || now.some(([name, value]) => data.get(name) !== value)) return;
                     // Saved as what it was before (a space more), the same form stays: it shows
                     // that again. Otherwise a new one has taken its place (its key).
                     form.reset();

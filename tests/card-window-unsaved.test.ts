@@ -200,10 +200,27 @@ test('nothing else that puts the preview away takes unsaved words with it', asyn
     type(written);
     it.putAwayFor(written as unknown as BrowserWindow);
     assert.equal(written.isVisible(), true);
-    // A pinned card turned to the same colleague.
+    // A pinned card going to the same colleague: that one comes forward, no second card of it.
+    kept.focus();
     void it.action(sender(kept), 'select', { id: 'b' });
+    assert.equal(written.isFocused(), true);
+    assert.deepEqual([showing(kept), showing(written)], ['a', 'b']);
+    // So pinning it meets no other card.
+    void it.action(sender(written), 'pin-on');
     assert.equal(written.isVisible(), true);
     assert.equal(showing(written), 'b');
+  });
+});
+
+test('pinning a card never takes its unsaved words away, whatever else shows its colleague', async () => {
+  await cards(({ it, sender, reveal, type, showing }) => {
+    const written = reveal('a');
+    type(written);
+    // On its way to a window of its own, which is that colleague's pinned card already.
+    void it.action(sender(written), 'pin-window');
+    void it.action(sender(written), 'pin-on');
+    assert.equal(written.isVisible(), true);
+    assert.equal(showing(written), 'a');
   });
 });
 

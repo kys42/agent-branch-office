@@ -212,6 +212,22 @@ test('A remote office form counts as unsaved only while it differs from what is 
   await form.getByRole('button', { name: '저장' }).click();
   await expect(unsaved).toHaveCount(0);
   await expect(tags).toHaveValue(before);
+  // What is typed while that save is under way stays, and is still to be saved.
+  await page.evaluate(() => {
+    const w = window as any;
+    const saves = w.office.federation;
+    w.office.federation = async (cmd: any) => {
+      await new Promise((done) => (w.saved = done));
+      return saves(cmd);
+    };
+  });
+  await tags.fill(`${before} , `);
+  await form.getByRole('button', { name: '저장' }).click();
+  await label.fill(`${name} 3`);
+  await page.evaluate(() => (window as any).saved());
+  await expect(form.getByRole('button', { name: '저장' })).toBeEnabled();
+  await expect(label).toHaveValue(`${name} 3`);
+  await expect(unsaved).toHaveCount(1);
   // Refused, it is still to be saved.
   await page.evaluate(() => {
     (window as any).office.federation = async () => {
