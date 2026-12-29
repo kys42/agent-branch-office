@@ -558,6 +558,12 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
       }
       if (type === 'user_message') {
         const text = cleanPrompt(String(p.message ?? ''));
+        const notes =
+          opt.provider === 'codex' ? splitCodexNotes(String(p.message ?? '')) : undefined;
+        if (notes) {
+          agentNotes(r, at, notes, false, text);
+          continue;
+        }
         if (!title && text) title = text.slice(0, 140);
         add(r, at, 'user', text);
         if (text) set('think', t.reason.afterUser);

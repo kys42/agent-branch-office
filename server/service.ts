@@ -1086,7 +1086,7 @@ export class OfficeService extends EventEmitter {
             if (routing.archived.has(s.id)) dbCache.delete(key);
           }
         let incomplete = false;
-        const stamp = (f: SourceFile) => 'v15:' + f.size + ':' + f.mtime;
+        const stamp = (f: SourceFile) => 'v16:' + f.size + ':' + f.mtime;
         const all =
           provider === 'antigravity' || !scan
             ? []

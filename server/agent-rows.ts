@@ -1,8 +1,14 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { messageExcerpt } from '../src/shared/activity.js';
-import { agentEvents, withAgentMessages } from '../src/shared/agent-messages.js';
+import { agentEvents, recordId, withAgentMessages } from '../src/shared/agent-messages.js';
 import { noticeContentVersion } from '../src/shared/notices.js';
-import type { Bookmark, OfficeEvent, OfficeNotice, Session } from '../src/shared/types.js';
+import type {
+  Bookmark,
+  BookmarkLine,
+  OfficeEvent,
+  OfficeNotice,
+  Session,
+} from '../src/shared/types.js';
 
 const VERSION = '1';
 const MARKS = [
@@ -25,6 +31,7 @@ const marked = `(${MARKS.map((m) => `instr(data,'${m}')`).join(' OR ')})`;
  * holds the person's words keeps them, with its read and dismissed state.
  */
 export function migrateAgentRows(db: DatabaseSync) {
+  db.exec('CREATE TABLE IF NOT EXISTS agent_notices_aside(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
   const key = 'agent_messages_version';
   const done = () =>
     db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value === VERSION;
@@ -123,33 +130,73 @@ function notices(db: DatabaseSync) {
         }),
         row,
       );
-    else db.prepare('DELETE FROM notices WHERE rowid=?').run(row);
+    else {
+      // Cut inside the message: the person may have written after it. Kept aside, with what they
+      // read and dismissed, for when the whole record is read again (`settleAgentNotices`).
+      if (!whole && n.text.endsWith('…'))
+        db.prepare('INSERT OR REPLACE INTO agent_notices_aside VALUES(?,?)').run(
+          n.id,
+          JSON.stringify(n),
+        );
+      db.prepare('DELETE FROM notices WHERE rowid=?').run(row);
+    }
   }
 }
 
+type Line = Bookmark | BookmarkLine;
+/** `b` with its own message and its request read again; `read` gives undefined for no message. */
+function relabel(b: Bookmark, read: (line: Line) => Partial<BookmarkLine> | undefined): Bookmark {
+  // What the person saved stays, whatever it was; its own id is not its event's.
+  const next: Bookmark = { ...b, ...read(b) };
+  const { request } = b.context;
+  const found = request && read(request);
+  const asked = found && { ...request, ...found };
+  next.context =
+    asked?.kind === 'agent'
+      ? { ...b.context, request: undefined, progress: [asked, ...b.context.progress] }
+      : { ...b.context, request: asked };
+  return next;
+}
 function bookmarks(db: DatabaseSync) {
   const read = db.prepare('SELECT data FROM bookmarks WHERE rowid=?');
   const write = db.prepare('UPDATE bookmarks SET data=? WHERE rowid=?');
   for (const { row } of ids(db, 'bookmarks')) {
     const b = JSON.parse(String(read.get(row)!.data)) as Bookmark;
-    const provider = b.source.provider;
     // A mixed record's bookmark is the person's words; its message is in the conversation. An
-    // automated notice leaves nothing: undefined.
-    const line = <T extends Bookmark | Bookmark['context']['progress'][number]>(
-      l: T,
-    ): T | undefined => {
-      const part = agentEvents([{ ...l, id: l.eventId }], provider).at(-1);
-      if (!part) return undefined;
-      const { id: _id, ...own } = part;
-      return own as unknown as T;
-    };
-    // What the person saved stays, whatever it was; Bookmark's own id is not its event's.
-    const next: Bookmark = { ...(line(b) ?? b), id: b.id };
-    const asked = b.context.request && line(b.context.request);
-    next.context =
-      asked?.kind === 'agent'
-        ? { ...b.context, request: undefined, progress: [asked, ...b.context.progress] }
-        : { ...b.context, request: asked };
+    // automated notice leaves nothing.
+    const next = relabel(b, (l) => {
+      const part = agentEvents([{ ...l, id: l.eventId }], b.source.provider).at(-1);
+      return part && { kind: part.kind, text: part.text, agent: part.agent };
+    });
     write.run(JSON.stringify(next), row);
   }
+}
+/**
+ * A session's bookmarks after its source was read again: an older version left nothing in some
+ * of them that tells another agent's message from the person's. True when any changed.
+ */
+export function settleAgentBookmarks(db: DatabaseSync, sessionId: string, events: OfficeEvent[]) {
+  const split = new Set(events.filter((e) => e.kind === 'agent').map((e) => recordId(e.id)));
+  if (!split.size) return false;
+  const byId = new Map(events.filter((e) => split.has(recordId(e.id))).map((e) => [e.id, e]));
+  let changed = false;
+  for (const r of db.prepare('SELECT id,data FROM bookmarks WHERE session_id=?').all(sessionId)) {
+    const b = JSON.parse(String(r.data)) as Bookmark;
+    const next = relabel(b, (l) => {
+      const e = l.kind === 'user' ? byId.get(l.eventId) : undefined;
+      if (!e || (e.kind === 'user' && e.text.startsWith(l.text))) return {};
+      return { kind: e.kind, text: e.text, agent: e.agent };
+    });
+    const data = JSON.stringify(next);
+    if (data === JSON.stringify(b)) continue;
+    db.prepare('UPDATE bookmarks SET data=? WHERE id=?').run(data, String(r.id));
+    changed = true;
+  }
+  return changed;
+}
+
+/** A request notice `notices` took away on a cut excerpt, with its receipts. */
+export function noticeSetAside(db: DatabaseSync, id: string): OfficeNotice | undefined {
+  const row = db.prepare('SELECT data FROM agent_notices_aside WHERE id=?').get(id);
+  return row && (JSON.parse(String(row.data)) as OfficeNotice);
 }

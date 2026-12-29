@@ -524,6 +524,99 @@ test('Codex notices without an id stay apart, and folded excerpts of them are re
   }
 });
 
+test('A Codex notice reads the same from its event form, and cut where stored text stops', () => {
+  const text = (words: string) =>
+    `<subagent_notification>\n${JSON.stringify({ agent_path: '/root/scout', status: { completed: words } })}\n</subagent_notification>`;
+  const timestamp = new Date(now).toISOString();
+  const s = parse(
+    [
+      {
+        type: 'response_item',
+        timestamp,
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: text('ok') }],
+        },
+      },
+      { type: 'event_msg', timestamp, payload: { type: 'user_message', message: text('ok') } },
+    ],
+    'codex',
+  );
+  assert.deepEqual(shape(s), [['agent', 'scout', 'ok']]);
+  assert.ok(!s.title.includes('subagent'));
+  const long = text('가나다\n'.repeat(3000));
+  for (const e of [
+    old('n', long.slice(0, 6000)),
+    { ...old('n', long.slice(0, 2000)), excerpt: true },
+  ]) {
+    const [read] = agentEvents([e], 'codex');
+    assert.deepEqual([read.kind, read.agent?.from], ['agent', 'scout']);
+    assert.ok(read.text.startsWith('가나다\n가나다'));
+  }
+});
+
+test('A request whose excerpt stopped inside the message comes back whole, receipts and all', () =>
+  withStore((open) => {
+    let store = open();
+    const s = parse([user('u', 1, '요청'), reply('r', 3, '답')]);
+    store.upsert([s], 'claude');
+    const n = oldNotice(old('long', LONG, -9), s.id);
+    store.db
+      .prepare('INSERT INTO notices VALUES(?,?,?,?)')
+      .run(n.id, n.sessionId, n.at, JSON.stringify(n));
+    store.db
+      .prepare('INSERT INTO notice_observed VALUES(?,?,?)')
+      .run(n.sessionId, n.eventId, n.version);
+    store.db.exec("DELETE FROM settings WHERE key='agent_messages_version'");
+    store = open();
+    const long = () => notices(store).filter((x) => x.eventId === 'long');
+    assert.deepEqual(long(), []);
+    const read = parse([user('long', -9, LONG)]).events;
+    for (let i = 0; i < 2; i++) {
+      store.upsert([s], 'claude', false, new Map([[s.id, read]]));
+      assert.deepEqual(
+        long().map((x) => [x.text, x.seenAt, x.dismissedAt]),
+        [['짧은 부탁', now - 1000, now - 500]],
+      );
+      assert.deepEqual(
+        store.archive.history(s.id).map((e) => [e.id, e.kind, !!e.excerpt]),
+        [
+          ['long:agent0', 'agent', false],
+          ['long', 'user', false],
+        ],
+      );
+      assert.equal(store.search('짧은 부탁').length, 1);
+    }
+  }));
+
+test('Bookmarks an older version left unmarked are told apart once their source is read', () =>
+  withStore((open) => {
+    const store = open();
+    const s = parse([
+      user('t', 1, team('끝', 'teammate_id="w"')),
+      user('m', 2, `${team('끝')}\n내 말`),
+      reply('r', 3, '답'),
+    ]);
+    const answer = s.events.at(-1)!;
+    const before = [old('t', '끝'), answer];
+    store.upsert([{ ...s, revision: 'old', events: before }], 'claude');
+    const own = store.bookmark(s.id, 't', '내 메모');
+    const after = store.bookmark(s.id, answer.id);
+    assert.equal(after.context.request?.eventId, 't');
+    const stamp = store.bookmarkStamp();
+    store.upsert([s], 'claude');
+    const mine = store.bookmarkById(own.id)!;
+    assert.deepEqual(
+      [mine.id, mine.kind, mine.agent?.from, mine.note],
+      [own.id, 'agent', 'w', '내 메모'],
+    );
+    const next = store.bookmarkById(after.id)!;
+    assert.equal(next.context.request, undefined);
+    assert.equal(next.context.progress[0].kind, 'agent');
+    assert.notEqual(store.bookmarkStamp(), stamp);
+  }));
+
 test('A token in the state field is hidden too', () => {
   const secret = 'sk-' + 'b'.repeat(60);
   const body = JSON.stringify({ type: 'idle_notification', from: 'w', idleReason: secret });

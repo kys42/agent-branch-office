@@ -263,7 +263,8 @@ hot overlay에는 현재 입력 window에서 확인하는 관측 버전과 실�
 - **Codex**: `<subagent_notification>` JSON만으로 된 user 레코드를 `splitCodexNotes`가 같은 이벤트로 읽는다.
 - **이전 기록**: DB를 처음 열 때 한 번(`server/agent-rows.ts`, 설정 `agent_messages_version`) 세션·보관 이벤트·알림·북마크를 바꾼다. 메시지만 있던 요청 알림은 지우고(발췌만 남은 글은 보관 이벤트로 옮긴다), 사람의 글이 섞인 알림은 읽음·닫음을 유지한다. 다시 수집할 때도 같다.
 - **피어**: 읽는 쪽이 `X-Agent-Office-Agents: 1`을 보내면 `kind: 'agent'`를 보낸다. 이전 버전에는 `lifecycle` 기록으로 바꿔 보낸다. 이전 버전이 보낸 요청은 가져올 때 같은 함수로 읽는다.
-- **파서 의미 변경**: 파싱 캐시 stamp `office-v15` → `office-v16`. 에이전트 메시지가 있는 세션만 revision이 달라진다.
+- **잘린 발췌**: 메시지 안에서 끊긴 알림은 뒤에 사람의 글이 있었는지 알 수 없어 `agent_notices_aside`에 따로 두고, 원본을 다시 읽을 때 사람의 글이 있으면 읽음·닫음을 되살린다.
+- **파서 의미 변경**: 파싱 캐시 stamp `office-v15` → `office-v16`, 파일 발견 stamp `v15` → `v16`(보관·대기 기록도 차례로 다시 읽는다). 에이전트 메시지가 있는 세션만 revision이 달라진다.
 
 검증은 `tests/agent-messages.test.ts`, `tests/teammates.test.ts`, `tests/ui/agent-messages.spec.ts`다.
 

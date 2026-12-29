@@ -5,7 +5,7 @@ import {
 } from '../src/shared/archive-query.js';
 import { Archive } from './archive.js';
 import { mergeBriefSettings } from '../src/shared/brief.js';
-import { migrateAgentRows } from './agent-rows.js';
+import { migrateAgentRows, noticeSetAside, settleAgentBookmarks } from './agent-rows.js';
 import { recordId } from '../src/shared/agent-messages.js';
 import { messageExcerpt } from '../src/shared/activity.js';
 import { NoticeIndex, prepareNoticeIndex, type NoticeLatestCache } from './notice-index.js';
@@ -350,8 +350,14 @@ export class OfficeStore {
         if (overflow?.length) {
           this.archive.retain({ ...s, events: overflow }, s);
           if (overflow.some((e) => e.kind === 'agent'))
-            this.settleAgentNotices(s.id, overflow, this.noticesOnDisk(s.id, s));
+            this.settleAgentNotices(
+              s.id,
+              overflow,
+              this.noticesOnDisk(s.id, { ...s, events: overflow }),
+            );
         }
+        if (settleAgentBookmarks(this.db, s.id, [...(overflow ?? []), ...s.events]))
+          this.touchBookmarks();
         const prior = get.get(s.id) as { data: string } | undefined;
         const previous: Session | undefined = prior ? JSON.parse(prior.data) : undefined;
         // Only a new conversation turn can undo an explicit archive. Metadata and
@@ -858,7 +864,10 @@ export class OfficeStore {
       const text = messageExcerpt(e.text, 800);
       const version = noticeContentVersion('request', text, e.at);
       const seen = io.versions().get(e.id);
-      const old = io.get(`${sessionId}::${e.id}`);
+      // One the upgrade had to take away on an excerpt that stopped before the person's words.
+      const old =
+        io.get(`${sessionId}::${e.id}`) ??
+        (seen === version ? undefined : noticeSetAside(this.db, `${sessionId}::${e.id}`));
       if (!old && seen === undefined) continue; // Never told of: it can still be news.
       if (old && old.version !== version) io.put({ ...old, text, version });
       if (seen !== version) io.setVersion(e.id, version);

@@ -141,7 +141,7 @@ function BookmarkCard({
             aria-label={t.memory.copy}
             title={t.memory.copy}
             onClick={() =>
-              void writeClipboard(b.text)
+              void writeClipboard(eventText(b))
                 .then(() => notify(t.memory.copied))
                 .catch(() => notify(t.memory.copyFailed))
             }

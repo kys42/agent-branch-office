@@ -105,6 +105,16 @@ export function agentPart(
   };
 }
 
+/** A string field of JSON that stops short; `name` is a pattern. */
+function cutField(json: string, name: string): string | undefined {
+  const raw = new RegExp(String.raw`"${name}"\s*:\s*"((?:[^"\\]|\\.)*)`).exec(json)?.[1];
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw;
+  }
+}
 /** `{"type":"idle_notification",…}`: an agent telling that it stopped. */
 function idleNote(body: string, from: string | undefined, o: ReadOptions): AgentPart | undefined {
   if (!/^\{\s*"type"\s*:\s*"idle_?notification"/.test(body)) return undefined;
@@ -115,14 +125,7 @@ function idleNote(body: string, from: string | undefined, o: ReadOptions): Agent
   } catch {
     if (!o.excerpt && !o.cut) return undefined;
     // Cut short: what its fields still say.
-    field = (name) => {
-      const raw = new RegExp(String.raw`"${name}"\s*:\s*"((?:[^"\\]|\\.)*)`).exec(body)?.[1] ?? '';
-      try {
-        return JSON.parse(`"${raw}"`) as string;
-      } catch {
-        return raw;
-      }
-    };
+    field = (name) => cutField(body, name) ?? '';
   }
   return agentPart(field('result'), {
     from: from ?? senderName(field('from')),
@@ -244,11 +247,10 @@ export function splitAgentMessages(text: string, o: ReadOptions = {}): AgentSpli
 export function splitCodexNotes(text: string, o: ReadOptions = {}): AgentSplit | undefined {
   const json = CODEX_SUBAGENT_NOTE.exec(text)?.[1];
   if (!json) {
-    // An excerpt that stops inside it: who, and how it ended.
-    const head = o.excerpt && o.cut && CODEX_SUBAGENT_CUT.exec(text)?.[1];
+    // Stored text that stops inside it: who, and how it ended.
+    const head = o.cut && CODEX_SUBAGENT_CUT.exec(text)?.[1];
     if (!head) return undefined;
-    const field = (name: string) =>
-      new RegExp(String.raw`"${name}"\s*:\s*"((?:[^"\\]|\\.)*)`).exec(head)?.[1];
+    const field = (name: string) => cutField(head, name);
     const errored = field('errored');
     const status = errored !== undefined ? { errored } : { completed: field('completed') ?? head };
     return codexNote({ agent_path: field('agent_?path'), status });

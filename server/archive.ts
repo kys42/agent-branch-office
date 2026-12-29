@@ -171,10 +171,11 @@ export class Archive {
     const put = this.db.prepare('INSERT OR IGNORE INTO archive_events VALUES(?,?,?,?)');
     const fts = this.db.prepare('INSERT INTO archive_fts(rowid,body) VALUES(?,?)');
     const stale = this.db.prepare(
-      "SELECT rowid AS row FROM archive_events WHERE session_id=? AND event_id=? AND json_extract(data,'$.kind')='user'",
+      "SELECT rowid AS row FROM archive_events WHERE session_id=? AND event_id=? AND (json_extract(data,'$.kind')='user' OR json_extract(data,'$.sourceRef') LIKE 'notice:%')",
     );
     // A record that holds another agent's message (`kind: 'agent'`): an older build kept all of
-    // it as the person's request, so what it kept is replaced, not left as it was.
+    // it as the person's request, or only a notice's excerpt of it is left (`migrateAgentRows`):
+    // the record itself replaces both.
     const split = new Set(
       previous.events.filter((e) => e.kind === 'agent').map((e) => recordId(e.id)),
     );
