@@ -504,7 +504,8 @@
   }
 }
 @container bar (max-width: 440px) {
-  .toolbar-title,
+  /* Elsewhere the title is the page's only heading, and nothing competes for its room. */
+  .view-office .toolbar-title,
   .live-badge:not(.demo, .paused) {
     display: none;
   }

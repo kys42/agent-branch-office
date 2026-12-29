@@ -330,6 +330,18 @@ test('a paused office keeps saying so in the narrowest toolbar', async ({ page }
   await expect(page.locator('.live-badge')).toBeVisible();
 });
 
+test('a page without zone tabs keeps its title in the narrowest toolbar', async ({ page }) => {
+  await page.setViewportSize({ width: 1101, height: 800 });
+  await open(page, { folded: true, widths: { dock: 760 } });
+  await openCard(page);
+  await expect(page.locator('.toolbar-title')).toBeHidden();
+  await page.evaluate(() => {
+    const main = document.querySelector('.main-content')!;
+    main.classList.replace('view-office', 'view-memory');
+  });
+  await expect(page.locator('.toolbar-title')).toBeVisible();
+});
+
 test('the narrowest toolbar still switches zones, and usage sits beside the office', async ({
   page,
 }) => {
