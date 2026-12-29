@@ -85,7 +85,7 @@ import { Modal } from './components/Modal';
 import { awayDigest, triage, unreadInbox } from './shared/triage';
 import { burstOrder, readSort, WALK_BURST_MS, walkQueue } from './shared/todo-walk';
 import { useI18n } from './lib/i18n';
-import { onceFinished, unfinished } from './lib/unfinished';
+import { unfinished } from './lib/unfinished';
 import { useDockLook } from './lib/useDockLook';
 import { dockLookName } from './shared/dock-look';
 import { cardReadSettings } from './shared/card-reads';
@@ -109,6 +109,12 @@ function savedSort(source: 'demo' | 'live') {
     return readSort(null);
   }
 }
+/** A colleague asked for from outside the page, at a bookmarked message from a reader window. */
+interface Asked {
+  id: string;
+  bookmark?: { eventId: string; at: number };
+}
+
 export default function App() {
   const { locale, t } = useI18n();
   // The dock button names the look the dock goes back to (pet, desk row, floor, tiny).
@@ -276,16 +282,12 @@ export default function App() {
   const [bookmarkFocus, setBookmarkFocus] = useState<BookmarkFocus | null>(null);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
-  // A colleague asked for from outside this page: a notification, the quick switch, the next
-  // to-do shortcut, a reader window. Its card opens in plain sight, or not yet: opened behind a
-  // dialog it would be read unseen, and it never takes the place of something typed and not saved.
-  const [asked, setAsked] = useState<{
-    id: string;
-    bookmark?: { eventId: string; at: number };
-  } | null>(null);
-  useEffect(() => api.onSelect?.((id, bookmark) => setAsked({ id, bookmark })), []);
-  const openAsked = useRef<(ask: NonNullable<typeof asked>) => void>(() => {});
-  openAsked.current = ({ id, bookmark }) => {
+  // A colleague asked for from outside this page (a notification, the quick switch, the next
+  // to-do shortcut, a reader window) while something here is unfinished: its card is not opened,
+  // a notice offers it. Nothing opens by itself later.
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const openAsked = ({ id, bookmark }: Asked) => {
+    setAsked(null);
     // The colleague works in the live office: the sample one has no card for it.
     if (demo) {
       askedAway.current = true;
@@ -311,18 +313,14 @@ export default function App() {
         key: Date.now(),
       });
   };
-  // Its card is the one open already: nothing is covered or lost by going to it.
-  const askedHere = !!asked && !demo && view === 'office' && asked.id === selected;
-  useEffect(() => {
-    if (!asked) return;
-    const open = () => {
-      setAsked(null);
-      openAsked.current(asked);
-    };
-    if (askedHere || !unfinished()) return open();
-    notify(t.app.toast.askedLater);
-    return onceFinished(open);
-  }, [asked]);
+  const onAsked = useRef<(ask: Asked) => void>(() => {});
+  onAsked.current = (ask) => {
+    // Its card is the one open already: nothing is covered or lost by going to it.
+    const here = !demo && view === 'office' && ask.id === selected;
+    if (here || !unfinished()) openAsked(ask);
+    else setAsked(ask);
+  };
+  useEffect(() => api.onSelect?.((id, bookmark) => onAsked.current({ id, bookmark })), []);
   const [memoryQuery, setMemoryQuery] = useState('');
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; at: number }>();
   const clearSettingsFocus = useCallback(() => setSettingsFocus(undefined), []);
@@ -427,6 +425,11 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [away, digestEmpty]);
   const ownerOf = (id: string | null) => (id ? model.ownerOf(id) : undefined);
+  const askedSession = asked && snapshot?.sessions.find((s) => s.id === asked.id);
+  const askedName =
+    askedSession && !prefs?.privacy
+      ? sessionName(askedSession).replace(/^(.{24}).+$/u, '$1…')
+      : null;
   // Same in-group order as the roster: pinned first, then the saved sort preference.
   const [rosterSorts, setRosterSorts] = useState(() => ({
     demo: savedSort('demo'),
@@ -474,6 +477,8 @@ export default function App() {
     name: string;
     at: number;
   } | null>(null);
+  // Gone elsewhere since (`choose` too): what was asked for is no longer offered.
+  useEffect(() => setAsked(null), [view, zoneRequest, projectRequest, officePanel, activeRoom]);
   // Desktop-only Send to terminal setting and the quick-reply send, shared with the dock card.
   const {
     enabled: terminalSend,
@@ -492,7 +497,6 @@ export default function App() {
     if (await onPrefs({ zoneRules })) notify(t.app.toast.zonesSaved);
   };
   const choose = (id: string) => {
-    // The person's own choice since: the one asked for from outside no longer waits.
     setAsked(null);
     setEngaged(true);
     setBookmarkFocus(null);
@@ -1354,6 +1358,22 @@ export default function App() {
         </Modal>
       )}
       <MiniShellDemoRelease demo={demo} />
+      {asked && (
+        <div className="toast asked-notice" role="status">
+          <span className="live-dot" />
+          <span>{t.app.toast.asked(askedName)}</span>
+          <button className="button subtle" onClick={() => openAsked(asked)}>
+            {t.app.toast.askedOpen}
+          </button>
+          <button
+            className="icon-btn"
+            aria-label={t.app.toast.dismiss}
+            onClick={() => setAsked(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {toast && (
         <div className="toast" role="status">
           <span className="live-dot" />

@@ -678,6 +678,26 @@ body.is-mac .sidebar-top .brand {
   transform: translateX(-50%);
   animation: toast-in 0.32s var(--ease-out);
 }
+/* Stays until answered, over a dialog too: to be read there, and pressed once that is closed. */
+.asked-notice {
+  width: max-content;
+  max-width: min(520px, calc(100vw - 32px));
+  word-break: keep-all;
+}
+@media (min-width: 861px) {
+  .app:has(.office-return-button) .asked-notice {
+    bottom: 112px;
+  }
+}
+.asked-notice .button {
+  flex-shrink: 0;
+}
+body:has([aria-modal='true']) .asked-notice .button {
+  display: none;
+}
+.app:has(.asked-notice) .toast:not(.asked-notice) {
+  margin-bottom: 60px;
+}
 @keyframes toast-in {
   from {
     opacity: 0;
