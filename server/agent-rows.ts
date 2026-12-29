@@ -1,6 +1,14 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { keepTogether } from './archive.js';
+import type { StoredOutput } from './outputs.js';
 import { messageExcerpt } from '../src/shared/activity.js';
-import { agentEvents, recordId, withAgentMessages } from '../src/shared/agent-messages.js';
+import { canonical } from '../src/shared/canonical.js';
+import {
+  agentTitle,
+  agentEvents,
+  recordId,
+  withAgentMessages,
+} from '../src/shared/agent-messages.js';
 import { noticeContentVersion } from '../src/shared/notices.js';
 import type {
   Bookmark,
@@ -45,6 +53,7 @@ export function migrateAgentRows(db: DatabaseSync) {
       archived(db, read);
       notices(db, read);
       bookmarks(db);
+      outputs(db);
       db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(key, VERSION);
     }
     db.exec('COMMIT');
@@ -53,7 +62,7 @@ export function migrateAgentRows(db: DatabaseSync) {
     throw e;
   }
 }
-type Table = 'sessions' | 'archive_events' | 'notices' | 'bookmarks';
+type Table = 'sessions' | 'archive_events' | 'notices' | 'bookmarks' | 'session_outputs';
 /** Copies a row as it is, before its first change. */
 function keepOriginal(db: DatabaseSync, table: Table, row: number) {
   const r = db.prepare(`SELECT * FROM ${table} WHERE rowid=?`).get(row)!;
@@ -84,6 +93,7 @@ const providerOf = (sessionId: string) => sessionId.split(':')[0];
 
 function archived(db: DatabaseSync, changed: Set<string>) {
   const read = db.prepare('SELECT session_id,data FROM archive_events WHERE rowid=?');
+  const moments = new Map<string, [string, number]>();
   for (const { row } of ids(db, 'archive_events')) {
     const r = read.get(row)!;
     const id = String(r.session_id);
@@ -94,9 +104,12 @@ function archived(db: DatabaseSync, changed: Set<string>) {
     changed.add(`${id}::${e.id}`);
     db.prepare('DELETE FROM archive_fts WHERE rowid=?').run(row);
     db.prepare('DELETE FROM archive_events WHERE rowid=?').run(row);
-    // The first takes its place: events of one moment keep their order.
+    // The first takes its place, the others join it: events of one moment keep their order.
     parts.forEach((part, i) => keepEvent(db, id, part, i ? null : row));
+    if (parts.length > 1) moments.set(`${id}\n${e.at}`, [id, e.at]);
   }
+  // Only now: it moves rows, and those above are gone through by their rowid.
+  for (const [id, at] of moments.values()) keepTogether(db, id, at);
 }
 /** Adds an event to the archive with its search text, unless it is there. */
 export function keepEvent(
@@ -185,6 +198,30 @@ function relabel(b: Bookmark, read: (line: Line) => Partial<BookmarkLine> | unde
   next.context = { ...b.context, request: mine, progress };
   return next;
 }
+/** A title kept from a session when it was an agent's message: the one the session has now. */
+function keptTitle<T extends Pick<Bookmark['source'], 'title' | 'provider' | 'project'>>(
+  db: DatabaseSync,
+  sessionId: string,
+  source: T,
+): T {
+  if (!agentTitle(source.title, source.provider)) return source;
+  const s = db.prepare('SELECT data FROM sessions WHERE id=?').get(sessionId);
+  const title =
+    (s && (JSON.parse(String(s.data)) as Session).title) ||
+    canonical().server.session.untitled(source.project);
+  return { ...source, title };
+}
+function outputs(db: DatabaseSync) {
+  const read = db.prepare('SELECT data FROM session_outputs WHERE rowid=?');
+  const write = db.prepare('UPDATE session_outputs SET data=? WHERE rowid=?');
+  for (const { row } of ids(db, 'session_outputs')) {
+    const o = JSON.parse(String(read.get(row)!.data)) as StoredOutput;
+    const source = keptTitle(db, o.sessionId, o.source);
+    if (source === o.source) continue;
+    keepOriginal(db, 'session_outputs', row);
+    write.run(JSON.stringify({ ...o, source }), row);
+  }
+}
 function bookmarks(db: DatabaseSync) {
   const read = db.prepare('SELECT data FROM bookmarks WHERE rowid=?');
   const write = db.prepare('UPDATE bookmarks SET data=? WHERE rowid=?');
@@ -198,6 +235,7 @@ function bookmarks(db: DatabaseSync) {
       );
       return part && { kind: part.kind, text: part.text, agent: part.agent };
     });
+    next.source = keptTitle(db, b.sessionId, b.source);
     if (JSON.stringify(next) === JSON.stringify(b)) continue;
     keepOriginal(db, 'bookmarks', row);
     write.run(JSON.stringify(next), row);

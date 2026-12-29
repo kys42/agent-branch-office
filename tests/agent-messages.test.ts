@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cleanTitle, hash, parseRecords } from '../server/adapters/normalize.js';
+import { cleanTitle, hash, parseRecords, redact } from '../server/adapters/normalize.js';
+import { importSession } from '../server/federation/peers.js';
 import { OfficeStore } from '../server/store.js';
 import { exportSession, sessionSchema, withoutAgentEvents } from '../server/federation/protocol.js';
 import {
@@ -1233,6 +1234,8 @@ test('Random mixes: a person’s line is always theirs, and reading twice change
       Array.from({ length: min + Math.floor(random() * (max - min + 1)) }, make);
     let count = 0;
     const mine = () => `사람${++count}번`;
+    // Obviously fake, and long enough to be told from words.
+    const token = () => pick(['sk-', 'ghp_', 'github_pat_', 'xoxb-']) + 'FAKE0'.repeat(8);
     const tags = ['teammate-message', 'agent-message', 'cross-session-message'] as const;
     const opening = (tag: string) =>
       tag === 'teammate-message' ? `<${tag} teammate_id="w" summary="요약">` : `<${tag} from="w">`;
@@ -1252,10 +1255,20 @@ test('Random mixes: a person’s line is always theirs, and reading twice change
         () => quoted(),
         () => '<task-notification>x</task-notification>',
         () => '{"a": 1}',
+        () => `열쇠 ${token()}`,
+        () => JSON.stringify({ [`k\n${token()}`]: [`값\n${token()}`] }),
       ])();
+    const idle = () =>
+      JSON.stringify({
+        type: 'idle_notification',
+        from: `w ${random() < 0.2 ? token() : ''}`,
+        idleReason: pick(['available', 'failed', `x\n${token()}`]),
+        failureReason: pick(['', `이유\n${token()}`]),
+        result: pick(['끝', `결과\n${token()}\t${token()}`]),
+      });
     const message = () => {
       const tag = pick(tags);
-      const body = random() < 0.2 ? IDLE : some(4, () => said(tag), 1).join('\n');
+      const body = random() < 0.2 ? idle() : some(4, () => said(tag), 1).join('\n');
       const words = `${opening(tag)}\n${body}\n</${tag}>`;
       return pick([
         () => words,
@@ -1273,7 +1286,7 @@ test('Random mixes: a person’s line is always theirs, and reading twice change
         () => HEADER,
       ])();
     const subagent = () =>
-      codexNote(pick(['끝', '여러\n줄', 'a </subagent_notification> b', '}{"', '\\']));
+      codexNote(pick(['끝', `여러\n${token()}`, 'a </subagent_notification> b', '}{"', '\\']));
     // What a person may write, tags and all; their first line is never a whole envelope.
     const human = () => {
       const tag = pick(tags);
@@ -1306,6 +1319,7 @@ test('Random mixes: a person’s line is always theirs, and reading twice change
     const check = (events: Pick<OfficeEvent, 'kind' | 'text' | 'agent'>[], text: string) => {
       const user = events.filter((e) => e.kind === 'user').map((e) => e.text);
       const rest = JSON.stringify(events.filter((e) => e.kind !== 'user'));
+      assert.ok(!rest.includes('FAKE0FAKE0FAKE0FAKE0'), `token shown:\n${text}\n${rest}`);
       for (const w of own(text)) {
         assert.ok(
           user.some((t) => t.includes(w)),
@@ -1360,13 +1374,16 @@ test('Random mixes: a person’s line is always theirs, and reading twice change
         check(parse([codexRec(codex, form)], 'codex').events, codex);
       stored(codex, 'codex');
       if (i % 10 === 0) {
-        records.claude.push(user(`u${i}`, i / 100, text));
+        records.claude.push(user(`u${i}`, Math.floor(i / 100), text));
         records.codex.push({
           ...codexRec(codex),
-          timestamp: new Date(now - 60_000 + i * 10).toISOString(),
+          timestamp: new Date(now - 60_000 + Math.floor(i / 100) * 1000).toISOString(),
         });
       }
     }
+    const same = (a: OfficeEvent, b: OfficeEvent) =>
+      JSON.stringify([a.at, a.kind, a.text, a.agent]) ===
+      JSON.stringify([b.at, b.kind, b.text, b.agent]);
     // The mixes do hold both, often.
     assert.ok(split > 1000, String(split));
 
@@ -1394,9 +1411,260 @@ test('Random mixes: a person’s line is always theirs, and reading twice change
       take();
       assert.deepEqual(dump(), once);
       const kept = [...store.archive.history(all.id), ...store.get(all.id).events];
-      assert.equal(new Set(kept.map((e) => e.id)).size, kept.length);
+      assert.deepEqual(
+        kept.map((e) => e.id),
+        // The same words at the same moment on both sides of the kept window are kept once.
+        all.events
+          .filter((e, i) => i >= 100 || !all.events.slice(100).some((n) => same(e, n)))
+          .map((e) => e.id),
+      );
     }
+
+    // As an older version archived them, ten at a time in one moment: the upgrade, and then
+    // reading them again, keeps every record whole and in its place, a page at a time too.
+    const texts = Array.from({ length: 300 }, () => record(message));
+    const id = 'claude:moments';
+    const when = (i: number) => now - 60_000 + Math.floor(i / 10) * 1000;
+    const put = store.db.prepare('INSERT INTO archive_events VALUES(?,?,?,?)');
+    texts.forEach((t, i) => {
+      const e = { ...old(`t${i}`, redact(t)), at: when(i) };
+      put.run(id, e.id, e.at, JSON.stringify(e));
+    });
+    store.db.exec(
+      "DELETE FROM archive_fts; DELETE FROM settings WHERE key='agent_messages_version'",
+    );
+    store.archive.rebuild();
+    const next = open();
+    const inOrder = () => {
+      const all = next.archive.history(id);
+      const place = (e: OfficeEvent): [number, number] => [
+        Number(/^t(\d+)/.exec(e.id)![1]),
+        Number(/:agent(\d+)$/.exec(e.id)?.[1] ?? (e.kind === 'agent' ? -1 : 1000)),
+      ];
+      const sorted = [...all].sort((a, b) => {
+        const [x, y] = [place(a), place(b)];
+        return x[0] - y[0] || x[1] - y[1];
+      });
+      assert.deepEqual(
+        all.map((e) => e.id),
+        sorted.map((e) => e.id),
+      );
+      const paged: string[] = [];
+      for (let cursor: string | undefined; ;) {
+        const page = next.archive.history(id, 8, undefined, cursor).map((e) => e.id);
+        const fresh = page.filter((x) => x !== cursor);
+        if (!fresh.length) break;
+        paged.unshift(...fresh);
+        cursor = fresh[0];
+      }
+      assert.deepEqual(
+        paged,
+        all.map((e) => e.id),
+      );
+      const fts = next.db
+        .prepare(
+          'SELECT count(*) AS n FROM archive_fts f JOIN archive_events e ON e.rowid=f.rowid WHERE f.body<>json_extract(e.data,?)',
+        )
+        .get('$.text');
+      assert.equal(Number(fts!.n), 0);
+    };
+    inOrder();
+    assert.deepEqual(
+      next.archive.history(id),
+      texts.flatMap((t, i) => agentEvents([{ ...old(`t${i}`, redact(t)), at: when(i) }], 'claude')),
+    );
+    const again = parse(
+      texts.map((t, i) => ({
+        ...user(`t${i}`, 1, t),
+        timestamp: new Date(when(i)).toISOString(),
+      })),
+    ).events;
+    const s = { ...parse([reply('r', 90, '답')]), id };
+    next.upsert([s], 'claude', false, new Map([[id, again]]));
+    inOrder();
+    // The reader keeps a session's newest events; those are now as it reads them.
+    assert.ok(again.length > 100);
+    const told = (e: OfficeEvent) => [e.id, e.kind, e.kind === 'agent' ? e.text : ''];
+    assert.deepEqual(next.archive.history(id).slice(-again.length).map(told), again.map(told));
   }));
+
+const FAKE = 'sk-FAKEFAKEFAKEFAKEFAKE';
+const HIDDEN = [
+  team(
+    JSON.stringify({
+      type: 'idle_notification',
+      from: `w\n${FAKE}`,
+      idleReason: `x\n${FAKE}`,
+      failureReason: `이유\n${FAKE}`,
+      result: `상어\n${FAKE}`,
+    }),
+    'teammate_id=""',
+  ),
+  team(
+    JSON.stringify({ [`키\n${FAKE}`]: [`상어\n${FAKE}`] }),
+    `teammate_id="w" summary="요약 ${FAKE}"`,
+  ),
+  // Written in a sentence, so never decoded.
+  team(`상어 "\\n${FAKE}" "\\u000a${FAKE}"`),
+  `${PRE}${team(`상어 ${FAKE}`, `teammate_id="${FAKE}"`)}\n\n${TRAILER}`,
+];
+const HIDDEN_CODEX = ['completed', 'errored'].map(
+  (state) =>
+    `<subagent_notification>\n${JSON.stringify({ agent_path: `/root/w\n${FAKE}`, status: { [state]: `상어\n${FAKE}` } })}\n</subagent_notification>`,
+);
+const noToken = (value: unknown) =>
+  assert.ok(!JSON.stringify(value).includes('FAKEFAKE'), JSON.stringify(value));
+
+test('Tokens that only decoding brings out are hidden: just collected', () => {
+  for (const [texts, provider] of [
+    [HIDDEN, 'claude'],
+    [HIDDEN_CODEX, 'codex'],
+  ] as const)
+    for (const text of texts) {
+      const s = parse([provider === 'claude' ? user('u', 1, text) : codexRec(text)], provider);
+      assert.equal(s.events[0].kind, 'agent');
+      noToken(s);
+    }
+});
+
+test('Tokens that only decoding brings out are hidden: stored by an older version', () =>
+  withStore((open) => {
+    let store = open();
+    for (const [texts, provider] of [
+      [HIDDEN, 'claude'],
+      [HIDDEN_CODEX, 'codex'],
+    ] as const) {
+      const base = parse([reply('r', 9, '답')], provider);
+      const s = { ...base, id: `${provider}:old`, nativeId: 'old', provider } as Session;
+      // What the older version's `redact` left of them, in every table.
+      const rows = (name: string, at: number) =>
+        texts.map((t, i) => old(`${name}${i}`, redact(t), at + i));
+      const inRow = rows('row', -20);
+      store.upsert(
+        [{ ...s, title: inRow[0].text.slice(0, 140), events: [...inRow, ...s.events] }],
+        provider,
+      );
+      for (const e of [...inRow, s.events[0]]) store.bookmark(s.id, e.id);
+      for (const e of rows('arch', -40))
+        store.db
+          .prepare('INSERT INTO archive_events VALUES(?,?,?,?)')
+          .run(s.id, e.id, e.at, JSON.stringify(e));
+      for (const e of rows('note', -50)) putNotice(store, oldNotice(e, s.id));
+    }
+    store.db.exec(
+      "DELETE FROM archive_fts; DELETE FROM settings WHERE key='agent_messages_version'",
+    );
+    store.archive.rebuild();
+    store.db.prepare('INSERT INTO session_outputs VALUES(?,?,?,?,?)').run(
+      'o',
+      'claude:gone',
+      '/tmp/a.md',
+      1,
+      JSON.stringify({
+        id: 'o',
+        sessionId: 'claude:gone',
+        key: '/tmp/a.md',
+        source: { provider: 'claude', project: 'p', title: redact(HIDDEN[0]), alias: '' },
+      }),
+    );
+    store = open();
+    for (const t of [
+      'sessions',
+      'archive_events',
+      'archive_fts',
+      'notices',
+      'bookmarks',
+      'session_outputs',
+    ])
+      noToken(store.db.prepare(`SELECT * FROM ${t}`).all());
+    // The copies keep what was stored, and stay where they are.
+    assert.ok(
+      JSON.stringify(store.db.prepare('SELECT * FROM agent_originals').all()).includes('FAKEFAKE'),
+    );
+    assert.deepEqual(store.search('FAKEFAKE'), []);
+    assert.equal(store.search('상어').length, 2);
+    for (const id of ['claude:old', 'codex:old']) {
+      noToken(store.detail(id, { limit: 200 }));
+      noToken(exportSession(store.get(id), [], true));
+    }
+    noToken(store.noticeList());
+    noToken(store.bookmarks());
+  }));
+
+test('Tokens that only decoding brings out are hidden: sent by an older office', () => {
+  const peer = { officeId: 'office', name: '다른 오피스', projects: {} } as any;
+  for (const [texts, provider] of [
+    [HIDDEN, 'claude'],
+    [HIDDEN_CODEX, 'codex'],
+  ] as const) {
+    const s = parse([reply('r', 9, '답')], provider);
+    const events = texts.map((t, i) => old(`u${i}`, redact(t), i));
+    const wire = sessionSchema.parse(exportSession({ ...s, events } as Session, [], true));
+    const got = importSession(wire, peer, now, false);
+    assert.deepEqual(new Set(got.events.map((e) => e.kind)), new Set(['agent']));
+    noToken(got);
+  }
+});
+
+test('Reading a part again looks only at its own archived records', () =>
+  withStore((open) => {
+    const store = open();
+    const s = parse([reply('r', 9, '답')]);
+    const put = store.db.prepare('INSERT INTO archive_events VALUES(?,?,?,?)');
+    // JSON functions fail on it: nothing may read the rest of the archive.
+    put.run(s.id, 'elsewhere', now - 90_000, 'not JSON');
+    const read = parse([user('m', 1, `${team('끝')}\n내 말`), user('b', 2, '말')]).events;
+    store.upsert([s], 'claude', false, new Map([[s.id, read]]));
+    const rows = store.db.prepare('SELECT event_id AS id FROM archive_events ORDER BY rowid').all();
+    assert.deepEqual(
+      rows.map((r) => r.id),
+      ['elsewhere', 'm:agent0', 'm', 'b'],
+    );
+  }));
+
+test('A split record stays together among events of the same moment', () =>
+  withStore((open) => {
+    let store = open();
+    const s = parse([reply('r', 9, '답')]);
+    store.upsert([s], 'claude');
+    const at = now - 50_000;
+    const put = store.db.prepare('INSERT INTO archive_events VALUES(?,?,?,?)');
+    const two = `${team('하나')}\n${team('둘')}\n내 말`;
+    const answer = { ...old('a', '답장'), kind: 'assistant' as const };
+    for (const e of [old('m', two), answer]) put.run(s.id, e.id, at, JSON.stringify({ ...e, at }));
+    store.db.exec(
+      "DELETE FROM archive_fts; DELETE FROM settings WHERE key='agent_messages_version'",
+    );
+    store.archive.rebuild();
+    store = open();
+    const order = () => store.archive.history(s.id).map((e) => e.id);
+    const want = ['m:agent0', 'm:agent1', 'm', 'a'];
+    assert.deepEqual(order(), want);
+    assert.deepEqual(
+      store.archive.history(s.id, 2, undefined, 'm').map((e) => e.id),
+      ['m:agent1', 'm'],
+    );
+    // Stored whole again, then read again.
+    store.db.exec("DELETE FROM archive_events WHERE event_id LIKE 'm:%'");
+    const read = parse([{ ...user('m', 1, two), timestamp: new Date(at).toISOString() }]).events;
+    store.upsert([s], 'claude', false, new Map([[s.id, read]]));
+    assert.deepEqual(order(), want);
+    assert.equal(store.search('답장').length, 1);
+  }));
+
+test('A Codex title cut in or before the closing tag is no title', () => {
+  const whole = codexNote('끝');
+  const json = whole.indexOf('</');
+  for (let end = json - 1; end <= whole.length; end++) {
+    assert.equal(cleanTitle(whole.slice(0, end)), '', String(end));
+    const cut = { ...old('n', `${whole.slice(0, end)}…`), excerpt: true };
+    if (end < whole.length) assert.equal(agentEvents([cut], 'codex')[0].kind, 'agent', String(end));
+  }
+  // Whole records are read strictly, and other words are no cut tag.
+  const open = whole.slice(0, json + 5);
+  assert.deepEqual(shape(parse([codexRec(open)], 'codex')), [['user', undefined, open]]);
+  assert.notEqual(cleanTitle(`${whole.slice(0, json)}이게 뭐야`), '');
+});
 
 test('A token in the state field is hidden too', () => {
   const secret = 'sk-' + 'b'.repeat(60);

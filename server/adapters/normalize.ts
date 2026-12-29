@@ -1,3 +1,4 @@
+import { redact } from '../../src/shared/redact.js';
 import { scanEnvelopes } from '../../src/shared/envelopes.js';
 import { admissible, editLocation, toolLocation, wrappedLocations } from './working-location.js';
 import { OutputTracker } from './outputs.js';
@@ -50,29 +51,7 @@ const publicPhase = (value: unknown): OfficeEvent['phase'] =>
       : undefined;
 export const hash = (value: string) =>
   createHash('sha256').update(value).digest('hex').slice(0, 20);
-/**
- * Removes secrets. Collected records use the canonical placeholders (localized on read);
- * text written straight for a reader (notes, handoff) passes that reader's language.
- */
-export function redact(value: unknown, limit = 6000, locale: Locale = CANONICAL): string {
-  const t = messagesFor(locale).shared.redaction;
-  return String(value ?? '')
-    .replace(/\x1b\[[0-9;]*m/g, '')
-    .replace(
-      /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?-----END [\w ]*PRIVATE KEY-----/g,
-      t.privateKey,
-    )
-    .replace(
-      /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]+)\b/g,
-      t.token,
-    )
-    .replace(
-      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret|authorization)\s*["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',;}&]+/gi,
-      (_, prefix: string) => prefix + t.hidden,
-    )
-    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+/gi, () => `Bearer ${t.hidden}`)
-    .slice(0, limit);
-}
+export { redact };
 /** A secret value: never one that already is a placeholder (`[`…) or a variable (`$`…). */
 const VALUE = String.raw`(?![\[$])[^\s"',;}&]+`;
 /**
@@ -410,20 +389,9 @@ export function parseRecords(raw: Obj[], opt: ParseOptions): Session {
     /** The record's `identityWords`. */
     words: string,
   ) => {
-    // Redacted whole, then clipped: a clipped secret would no longer be recognized.
-    const clip = (s: string | undefined, max: number) =>
-      s ? redact(s, 100_000).slice(0, max) : undefined;
-    split?.agents.forEach((part, i) => {
-      const from = clip(part.agent.from, 120);
-      const lead = clip(part.agent.lead, 1000);
-      const idle = clip(part.agent.idle, 80);
-      const agent = {
-        ...(from ? { from } : {}),
-        ...(lead ? { lead } : {}),
-        ...(idle ? { idle } : {}),
-      };
+    split?.agents.forEach(({ text, agent }, i) => {
       const suffix = agentEventId('', i, withPerson);
-      const e = add(r, at, 'agent', part.text, undefined, suffix, { agent }, words);
+      const e = add(r, at, 'agent', text, undefined, suffix, { agent }, words);
       if (!e) return;
       given ||= (agentMessage(e)?.body || e.text).slice(0, 140);
       set('think', t.reason.afterAgent);

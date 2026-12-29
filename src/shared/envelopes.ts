@@ -244,7 +244,16 @@ function subagent(text: string, o: ScanOptions): Read {
     };
   }
   const close = /^\s*<\/subagent_?notification>/.exec(at.slice(json));
-  if (!close) return undefined;
+  if (!close) {
+    // Cut within the closing tag, or before it.
+    const tail = at.slice(json).trim().replace(/…$/, '').trimEnd();
+    const partial = ['</subagent_notification>', '</subagentnotification>'];
+    if (!(o.cut || o.title) || !partial.some((t) => t.startsWith(tail))) return undefined;
+    return {
+      envelope: { kind: 'subagent', body: at.slice(0, json), cut: false },
+      end: text.length,
+    };
+  }
   const end = json + close[0].length;
   // More on the same line is someone quoting it; folded, nobody can tell.
   if (!(o.title ? /^\s|^$/ : /^[ \t]*(?:\r?\n|$)/).test(at.slice(end))) return undefined;
