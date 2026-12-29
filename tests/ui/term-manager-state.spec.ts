@@ -17,6 +17,8 @@ interface Options {
   /** The session main already chose. */
   selected?: string;
   lang?: 'ko' | 'en';
+  /** What a session's attach does from the start (see `command`). */
+  attach?: 'hold' | 'fail';
 }
 
 const DWELL = 400;
@@ -31,6 +33,7 @@ async function setup(page: Page, options: Options = {}) {
       w.saved = [];
       w.receipts = [];
       w.lists = 0;
+      w.attach = options.attach;
       w.focused = !options.unfocused;
       document.hasFocus = () => w.focused;
       w.setFocused = (on: boolean) => {
@@ -182,18 +185,25 @@ async function setup(page: Page, options: Options = {}) {
         },
         term: {
           command: async (c: any) => {
-            if (c.type === 'attach')
+            if (c.type === 'attach') {
+              // `attach`: 'hold' answers once `releaseAttach` is called, 'fail' never attaches.
+              if (w.attach === 'fail') throw new Error('붙지 못했어요');
+              if (w.attach === 'hold') await new Promise((done) => (w.releaseAttach = done));
               return {
                 viewId: `view-${c.session}`,
                 restore: `restored-${c.session}`,
                 cols: 80,
                 rows: 20,
               };
+            }
           },
           input: () => {},
           onData: () => () => {},
           onResync: () => () => {},
-          onLost: () => () => {},
+          onLost: (cb: (id: string) => void) => {
+            w.lose = cb;
+            return () => {};
+          },
           onExit: () => () => {},
           window: async () => {},
         },
@@ -346,6 +356,80 @@ test('without the keyboard, or hidden, the window reads nothing until it has the
   expect(await receipts(page)).toEqual([]);
   await page.evaluate(() => (window as any).setHidden(false));
   await expect.poll(() => receipts(page)).toEqual([[['reply-ao-3'], 'read']]);
+});
+
+test('a session whose screen is not drawn yet, or never, is not read', async ({ page }) => {
+  await setup(page, { selected: 'ao-3', attach: 'hold' });
+  await expect(item(page, 'ao-3')).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'connecting');
+  await page.waitForTimeout(DWELL * 3);
+  expect(await receipts(page)).toEqual([]);
+  // Drawn: the delay starts now.
+  await page.evaluate(() => (window as any).releaseAttach());
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+  await expect.poll(() => receipts(page)).toEqual([[['reply-ao-3'], 'read']]);
+});
+
+test('a failed attach or a lost connection reads nothing until the screen is back', async ({
+  page,
+}) => {
+  await setup(page, { selected: 'ao-3', attach: 'fail' });
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'error');
+  await page.waitForTimeout(DWELL * 3);
+  expect(await receipts(page)).toEqual([]);
+  // Attached again (the window hidden and shown), then lost within the delay.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.attach = undefined;
+    w.setHidden(true);
+    w.setHidden(false);
+  });
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.attach = 'fail';
+    w.lose('view-ao-3');
+  });
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'error');
+  await page.waitForTimeout(DWELL * 3);
+  expect(await receipts(page)).toEqual([]);
+});
+
+test('behind the ⚙ panel or the "+" menu nothing is read; the delay starts anew once closed', async ({
+  page,
+}) => {
+  await setup(page, { selected: 'ao-1' });
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+  const reply = (version: string) =>
+    page.evaluate((version) => {
+      const agent = (window as any).rows.find((r: any) => r.id === 'ao-1').agents[0];
+      agent.news = 'result';
+      agent.replies = [
+        { id: 'new', sessionId: agent.id, version, kind: 'reply', phase: 'final', seenAt: null },
+      ];
+    }, version);
+  // It arrives while the panel is open over the session.
+  await page.getByRole('button', { name: '터미널 설정' }).click();
+  await expect(page.getByRole('dialog', { name: '터미널 설정' })).toBeVisible();
+  await reply('v1');
+  await expect(item(page, 'ao-1').locator('.term-manager-news')).toHaveText('새 결과', {
+    timeout: 8_000,
+  });
+  await page.waitForTimeout(DWELL * 3);
+  expect(await receipts(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => receipts(page)).toEqual([[['new'], 'read']]);
+  // The "+" menu the same.
+  await nav(page).getByRole('button', { name: '새 세션', exact: true }).click();
+  await expect(page.getByRole('menu', { name: '세션 추가' })).toBeVisible();
+  await reply('v2');
+  await expect(item(page, 'ao-1').locator('.term-manager-news')).toHaveText('새 결과', {
+    timeout: 8_000,
+  });
+  await page.waitForTimeout(DWELL * 3);
+  expect(await receipts(page)).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => receipts(page)).toHaveLength(2);
 });
 
 test('reading by looking turned off (Settings): nothing is read here either', async ({ page }) => {

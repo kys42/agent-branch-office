@@ -198,10 +198,31 @@ export function TermManagerWindow() {
     [service],
   );
 
+  // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
+  // new session is chosen here.
+  const add = useTermAdd({
+    hidden,
+    groups,
+    notify: setNote,
+    created: (id) => {
+      void refresh();
+      void choose(id);
+    },
+  });
+  /** The "+" menu, the launch sheet or ⚙ is up: the window's own keys wait (they act behind it). */
+  const overlay = add.overlay || settingsOpen;
+  const overlayRef = useRef(overlay);
+  overlayRef.current = overlay;
+
   // The session shown is being looked at (#572): its unread results are read as a work card reads
-  // them (the same hook, delay and receipt), only while this window is seen and has the
-  // keyboard. Never its calls, and nothing while screen content is hidden (no row names any).
+  // them (the same hook, delay and receipt), only while its screen is drawn with nothing of this
+  // window over it, and the window is seen and has the keyboard; the delay starts anew when that
+  // is so again. Never its calls, and nothing while screen content is hidden (no row names any).
   const focused = usePageFocus();
+  /** The session whose own screen the view shows now (TermPanel `onDrawn`). */
+  const [drawn, setDrawn] = useState<string | null>(null);
+  const drew = (session: string, on: boolean) =>
+    setDrawn((now) => (on ? session : now === session ? null : now));
   const shownRow = useMemo(
     () =>
       hidden ? undefined : listing?.sessions.find((r) => r.id === target?.session && !r.asleep),
@@ -233,25 +254,9 @@ export function TermManagerWindow() {
     looking.replies,
     looking.members,
     markRead,
-    focused && !!shownRow && !!listing?.reading?.enabled,
+    focused && !overlay && !!shownRow && drawn === selected && !!listing?.reading?.enabled,
     listing?.reading?.dwellMs,
   );
-
-  // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
-  // new session is chosen here.
-  const add = useTermAdd({
-    hidden,
-    groups,
-    notify: setNote,
-    created: (id) => {
-      void refresh();
-      void choose(id);
-    },
-  });
-  /** The "+" menu, the launch sheet or ⚙ is up: the window's own keys wait (they act behind it). */
-  const overlay = add.overlay || settingsOpen;
-  const overlayRef = useRef(overlay);
-  overlayRef.current = overlay;
 
   // The list, now and every few seconds while the window is seen.
   useEffect(() => {
@@ -931,6 +936,7 @@ export function TermManagerWindow() {
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
                 holdFocus={overlay}
+                onDrawn={(on) => drew(target.session, on)}
                 ended={(() => {
                   const row = rows.find((r) => r.id === target.session);
                   return row?.exit

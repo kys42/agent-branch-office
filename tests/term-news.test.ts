@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoSnapshot } from '../src/lib/demo.js';
-import { builtinListing, withOfficeNews, TERM_REPLIES_MAX } from '../desktop/term-list.js';
+import {
+  builtinListing,
+  hideListing,
+  withOfficeNews,
+  TERM_REPLIES_MAX,
+} from '../desktop/term-list.js';
 import type { ListResult } from '../desktop/term-host/protocol.js';
 import {
   foldGroups,
@@ -166,6 +171,98 @@ test('replies to read come without their text; what was told before is not kept'
   );
   assert.equal(bounded.agents[0].replies?.length, TERM_REPLIES_MAX);
   assert.equal(bounded.agents[0].replies?.[0].id, 'unread');
+});
+
+test('an ended row reads only what its own screen can show', () => {
+  const office = {
+    sessions: [session('a')],
+    notices: [
+      notice('a', 'before', { at: 1_000 }),
+      // Said later, where the conversation was resumed.
+      notice('a', 'after', { at: 3_000 }),
+    ],
+  };
+  const read = (r: BuiltinSessionRow, ranAt?: number) =>
+    withOfficeNews([r], office, now, () => ranAt)[0].agents[0].replies?.map((x) => x.id);
+  const exit = { code: 0, signal: null, at: 2_000 };
+  assert.deepEqual(read(row('1', ['a'], { agent: true })), ['after', 'before']);
+  assert.deepEqual(read(row('1', ['a'], { agent: true, exit })), ['before']);
+  // Its news stays: the office still has an unread result.
+  const [ended] = withOfficeNews([row('1', ['a'], { agent: true, exit })], office, now);
+  assert.equal(rowNews(ended), 'result');
+  // An agent started by hand in a shell can leave long before the shell ends: until it was last
+  // seen there, and nothing when that is not known.
+  const shell = row('1', ['a'], { program: 'zsh', exit: { ...exit, at: 9_000 } });
+  assert.deepEqual(read(shell, 2_000), ['before']);
+  assert.equal(read(shell), undefined);
+  assert.deepEqual(read({ ...shell, exit }, 8_000), ['before'], 'never past the exit');
+  // Asleep: it has no screen.
+  assert.equal(read(row('1', ['a'], { agent: true, asleep: { at: 5_000 } })), undefined);
+});
+
+test('a conversation resumed in another session waits once, where it runs now', () => {
+  const office = {
+    sessions: [session('a', { status: 'call', branch: 'feat/x' })],
+    notices: [notice('a', 'r', { at: 1 })],
+  };
+  const exit = { code: 0, signal: null, at: 5 };
+  // As main lists them: running, asleep, ended (the latest first).
+  for (const at of [{}, { asleep: { at: 1 } }, { exit: { ...exit, at: 9 } }]) {
+    const [now1, old] = withOfficeNews(
+      [row('new', ['a'], at), row('old', ['a'], { agent: true, exit })],
+      office,
+      now,
+    );
+    assert.equal(rowNews(now1), 'calling');
+    assert.equal(rowNews(old), null);
+    assert.equal(old.agents[0].replies, undefined);
+    // It still names the conversation and its branch.
+    assert.equal(old.agents[0].branch, 'feat/x');
+    assert.deepEqual(newsCounts([now1, old]), { calling: 1, result: 0 });
+  }
+});
+
+test('hidden screen content: only the named fields of a row leave, whatever it gains later', () => {
+  const secret = '비밀';
+  const full = {
+    ...row('1', ['a'], {
+      agent: true,
+      program: secret,
+      cwd: `/work/${secret}`,
+      project: { key: secret, name: secret },
+      rss: 5,
+      output: 7,
+      reopen: true,
+      restart: true,
+      failed: 'generic',
+      exit: { code: 0, signal: null, at: 1 },
+      asleep: { at: 1, restored: true },
+    }),
+    later: secret,
+  };
+  full.agents[0].name = secret;
+  const [masked] = hideListing({
+    supported: true,
+    hidden: false,
+    daemon: null,
+    sessions: [full],
+  }).sessions;
+  assert.deepEqual(masked, {
+    id: '1',
+    program: '',
+    cwd: '',
+    agents: [],
+    startedAt: 1,
+    pid: undefined,
+    rss: 5,
+    output: 7,
+    windowOpen: false,
+    attached: 0,
+    failed: 'generic',
+    exit: { code: 0, signal: null, at: 1 },
+    asleep: { at: 1, restored: true },
+  });
+  assert.equal(JSON.stringify(masked).includes(secret), false);
 });
 
 test('another office’s session of the same id tells nothing here', () => {

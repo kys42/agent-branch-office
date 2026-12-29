@@ -119,6 +119,51 @@ test('a project that splits: the new part stands right below the one it left', (
   );
 });
 
+test('a renamed project takes the place its sessions had, not one their folder names', () => {
+  const order = ['/work', 'other', 'area:old'];
+  const was = projectsOf([row('1', 'area:old'), row('2', '/work'), row('3', 'other')]);
+  const now = groupRows([
+    row('1', 'area:new', { cwd: '/work' }),
+    row('2', '/work', { cwd: '/work' }),
+    row('3', 'other'),
+  ]);
+  assert.deepEqual(placeProjects(order, now, was), ['/work', 'other', 'area:new']);
+  // Nothing known of before (the window was closed): a folder still listed is another project,
+  // so this one is new and goes last; it moves nobody.
+  assert.deepEqual(placeProjects(['/work', 'other'], now), ['/work', 'other', 'area:new']);
+  // Sessions from two projects: the place left empty, not one below a project that stays.
+  const joined = groupRows([row('1', 'c'), row('2', 'c'), row('3', 'a'), row('4', 'x')]);
+  assert.deepEqual(
+    placeProjects(
+      ['a', 'x', 'b'],
+      joined,
+      new Map([
+        ['1', 'a'],
+        ['2', 'b'],
+        ['3', 'a'],
+        ['4', 'x'],
+      ]),
+    ),
+    ['a', 'x', 'c'],
+  );
+});
+
+test('more projects listed than remembered: the order still holds from one read to the next', () => {
+  const listed = groupRows(
+    Array.from({ length: TERM_ORDER_MAX + 20 }, (_, i) => row(`s${i}`, `p${i}`)),
+  );
+  const stored = (order: string[]) => parseProjectOrder(JSON.stringify(order));
+  const first = placeProjects([], listed);
+  assert.equal(first.length, TERM_ORDER_MAX + 20);
+  let order = first;
+  for (let i = 0; i < 3; i++) order = placeProjects(stored(order), listed);
+  assert.deepEqual(order, first);
+  // Fewer listed later: only then are the others let go, down to the bound.
+  const later = placeProjects(stored(order), listed.slice(0, 5));
+  assert.equal(later.length, TERM_ORDER_MAX);
+  for (const g of listed.slice(0, 5)) assert.ok(later.includes(g.key));
+});
+
 test('the remembered order is bounded, never at the cost of a project listed now', () => {
   const old = Array.from({ length: TERM_ORDER_MAX }, (_, i) => `p${i}`);
   const next = placeProjects(old, groupRows([row('a', 'p0'), row('n', 'new')]));

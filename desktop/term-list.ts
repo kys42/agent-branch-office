@@ -70,9 +70,39 @@ export interface TermListDeps {
   wakeable?(): boolean;
 }
 
-/** An asleep row as the list shows it: nothing but its id while screen content is hidden. */
-const maskAsleep = (row: BuiltinSessionRow, hidden: boolean): BuiltinSessionRow =>
-  hidden ? { ...row, program: '', cwd: '', agents: [], project: undefined } : row;
+/**
+ * A row while screen content is hidden: the one place that says what still leaves, field by
+ * field (that it runs, sleeps or ended, its memory and its window). A field added to rows stays
+ * hidden until it is named here.
+ */
+export function hiddenRow(row: BuiltinSessionRow): BuiltinSessionRow {
+  const { id, startedAt, pid, rss, exit, windowOpen, attached, output, asleep, failed } = row;
+  return {
+    id,
+    program: '',
+    cwd: '',
+    agents: [],
+    startedAt,
+    pid,
+    ...(rss !== undefined && { rss }),
+    ...(exit && { exit }),
+    windowOpen,
+    attached,
+    ...(output !== undefined && { output }),
+    ...(asleep && { asleep }),
+    ...(failed && { failed }),
+  };
+}
+
+/** The list once hiding was turned on after its rows were read. */
+export const hideListing = (listing: BuiltinListing): BuiltinListing => ({
+  ...listing,
+  hidden: true,
+  sessions: listing.sessions.map(hiddenRow),
+});
+
+const rowsShown = (rows: BuiltinSessionRow[], hidden: boolean) =>
+  hidden ? rows.map(hiddenRow) : rows;
 
 /** The rank of a row in the list: running, then asleep, then ended. */
 const rank = (r: BuiltinSessionRow) => (r.exit ? 2 : r.asleep ? 1 : 0);
@@ -123,14 +153,14 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     return {
       ...empty,
       hidden,
-      sessions: asleepRows.map((r) => maskAsleep(r, hidden)),
+      sessions: rowsShown(asleepRows, hidden),
       error: (error as Error).message,
     };
   }
   // No daemon runs (every session asleep or none started): the asleep ones are still listed.
   if (!list) {
     const hidden = hiddenAtStart || deps.hidden();
-    return { ...empty, hidden, sessions: asleepRows.map((r) => maskAsleep(r, hidden)) };
+    return { ...empty, hidden, sessions: rowsShown(asleepRows, hidden) };
   }
   // An asleep session's record wins over what the daemon still has of it: its agent ending
   // (the grace before the kill) or its exit kept for a few minutes. Its row offers to wake it.
@@ -152,10 +182,11 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
       const found = agents.get(s.id) ?? [];
       return {
         id: s.id,
-        program: hidden ? '' : path.basename(s.argv[0] ?? ''),
-        ...(!hidden && anyAgentCli(s.argv[0] ?? '') && { agent: true }),
-        cwd: hidden ? '' : s.cwd,
-        agents: hidden ? [] : found,
+        program: path.basename(s.argv[0] ?? ''),
+        ...(anyAgentCli(s.argv[0] ?? '') && { agent: true }),
+        cwd: s.cwd,
+        agents: found,
+        // Not looked up while hidden (it would not leave anyway).
         ...(!hidden && { project: rowProject(s.cwd, found, deps) }),
         startedAt: s.createdAt,
         pid: s.pid,
@@ -166,7 +197,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
         ...(typeof s.bytesIn === 'number' && { output: s.bytesIn }),
       };
     })
-    .concat(asleepRows.map((r) => maskAsleep(r, hidden)))
+    .concat(asleepRows)
     // Running first, newest first; asleep ones next, most recently asleep first; ended ones
     // last, most recently ended first.
     .sort(
@@ -189,7 +220,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
       live: live.length,
       sessions: own.length,
     },
-    sessions,
+    sessions: rowsShown(sessions, hidden),
   };
 }
 
@@ -395,14 +426,19 @@ export const TERM_REPLIES_MAX = 100;
  * The rows with what the office knows now of the conversations in them (#572): whether each
  * waits for the person or has an unread result, by the office's own rule (`triageGroup` over the
  * snapshot's sessions and notices), its branch, its latest message, and the final replies that
- * looking at its terminal reads. The same for running, asleep and ended rows: an ended one keeps
- * its conversation from when it ran, not its state from then. Rows whose conversations are left
- * out (screen content hidden) get nothing.
+ * looking at its terminal reads (`screenUntil`: only what that screen can show). The same for
+ * running, asleep and ended rows: an ended one keeps its conversation from when it ran, not its
+ * state from then. A conversation in several rows (ended here, resumed in another) tells its
+ * state in the first one listed, the one it runs or sleeps in: it waits once, not twice. Rows
+ * whose conversations are left out (screen content hidden) get nothing.
+ *
+ * `ranAt`: when a session was last seen running its conversations (an ended one's are kept).
  */
 export function withOfficeNews(
   rows: BuiltinSessionRow[],
   office: { sessions: Session[]; notices: OfficeNotice[] },
   now = Date.now(),
+  ranAt: (session: string) => number | undefined = () => undefined,
 ): BuiltinSessionRow[] {
   const ids = new Set(rows.flatMap((r) => r.agents.map((a) => a.id)));
   const sessions = new Map(
@@ -415,31 +451,53 @@ export function withOfficeNews(
     if (own) own.push(n);
     else notices.set(n.sessionId, [n]);
   }
-  const told = (agent: BuiltinSessionAgent): BuiltinSessionAgent => {
+  const said = new Set<string>();
+  const told = (agent: BuiltinSessionAgent, until: number): BuiltinSessionAgent => {
     // What was told in an earlier list (kept for an ended row) is not told again.
     const { news: _news, branch: _branch, replies: _replies, ...known } = agent;
     const s = sessions.get(agent.id);
     if (!s) return known;
+    const branch = branchName(s);
+    if (said.has(s.id)) return { ...known, ...(branch && { branch }) };
+    said.add(s.id);
     const own = notices.get(s.id) ?? [];
     const group = triageGroup(s, own, now);
-    const branch = branchName(s);
-    const said = conversationSaid(s);
+    const latest = conversationSaid(s);
     const replies = own
-      .filter((n) => isFinalNotice(n) && isInboxNotice(n))
+      .filter((n) => isFinalNotice(n) && isInboxNotice(n) && n.at <= until)
       .sort((a, b) => Number(!!a.seenAt) - Number(!!b.seenAt) || b.at - a.at)
       .slice(0, TERM_REPLIES_MAX)
       .map(readable);
     return {
       ...known,
-      ...(said && { said }),
+      ...(latest && { said: latest }),
       ...(branch && { branch }),
       ...(group === 'attention' && { news: 'calling' as const }),
       ...(group === 'results' && { news: 'result' as const }),
       ...(replies.length && { replies }),
     };
   };
-  return rows.map((r) => (r.agents.length ? { ...r, agents: r.agents.map(told) } : r));
+  return rows.map((r) => {
+    if (!r.agents.length) return r;
+    const until = screenUntil(r, ranAt(r.id));
+    return { ...r, agents: r.agents.map((a) => told(a, until)) };
+  });
 }
+
+/**
+ * Until when a row's screen shows what its conversations said. Asleep: there is no screen. Ended:
+ * until its exit when the agent was its own program; an agent started by hand in a shell may have
+ * left long before the shell did, so only until it was last seen there. What the conversation
+ * said later, resumed elsewhere, is not on that screen.
+ */
+const screenUntil = (row: BuiltinSessionRow, ranAt = 0) =>
+  row.asleep
+    ? -Infinity
+    : !row.exit
+      ? Infinity
+      : row.agent
+        ? row.exit.at
+        : Math.min(row.exit.at, ranAt);
 
 /** `ps -o pid=,rss=` output (rss in KB) as bytes by pid. */
 export function parseRss(table: string): Map<number, number> {

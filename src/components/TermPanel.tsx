@@ -35,7 +35,8 @@ type Status = 'connecting' | 'live' | 'away' | 'ended' | 'error';
  * as it changes, for the manager's row name. `heading`: the name shown in the bar instead of
  * the session's own title (the manager's row name: nickname, session title, …). `holdFocus`:
  * something of the manager is over it (its "+" menu, the launch sheet): attaching does not take
- * the keyboard then.
+ * the keyboard then. `onDrawn`: whether the session's own screen is drawn here now: not while it
+ * attaches, after it failed or its connection was lost, or while it is detached.
  */
 export default function TermPanel({
   target,
@@ -44,6 +45,7 @@ export default function TermPanel({
   heading,
   ended: endedFromList,
   holdFocus = false,
+  onDrawn,
 }: {
   target: TermTarget;
   embedded?: boolean;
@@ -55,6 +57,7 @@ export default function TermPanel({
    */
   ended?: { reopen: boolean; restart: boolean; onReopen: () => void; onDismiss: () => void };
   holdFocus?: boolean;
+  onDrawn?: (drawn: boolean) => void;
 }) {
   const holdFocusRef = useRef(holdFocus);
   holdFocusRef.current = holdFocus;
@@ -67,6 +70,14 @@ export default function TermPanel({
   const [status, setStatus] = useState<Status>('connecting');
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  // Both are set only after the daemon's screen was parsed into the view; an ended one keeps it.
+  const drawn = status === 'live' || status === 'ended';
+  const drawnRef = useRef(onDrawn);
+  drawnRef.current = onDrawn;
+  useEffect(() => {
+    drawnRef.current?.(drawn);
+    return () => drawnRef.current?.(false);
+  }, [drawn]);
   const chrome = useTermChrome();
   const onTop = usePopupOnTop(embedded ? undefined : term.window);
 

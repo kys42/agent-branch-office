@@ -4,17 +4,19 @@
 // order is a plain list of project keys: moving a project is one more function over that list.
 import type { BuiltinSessionRow, TermGroup } from './term-list';
 
-/** The most projects remembered (the first remembered of those not listed now are let go). */
+/**
+ * How many projects are remembered. Only `placeProjects` applies it, and only to projects not
+ * listed now: with more than this listed the order is as long as the list, so none of them loses
+ * its place.
+ */
 export const TERM_ORDER_MAX = 100;
 
-/** The order as stored (a JSON list of project keys); anything else: none yet. */
+/** The order as stored (a JSON list of project keys), whole; anything else: none yet. */
 export function parseProjectOrder(raw: string | null | undefined): string[] {
   try {
     const keys: unknown = JSON.parse(raw ?? '[]');
     return Array.isArray(keys)
-      ? [...new Set(keys.filter((k): k is string => typeof k === 'string' && !!k))].slice(
-          -TERM_ORDER_MAX,
-        )
+      ? [...new Set(keys.filter((k): k is string => typeof k === 'string' && !!k))]
       : [];
   } catch {
     return [];
@@ -32,9 +34,10 @@ export const projectsOf = (rows: readonly Pick<BuiltinSessionRow, 'id' | 'projec
  *
  * A project's key can change under the same sessions: a folder becomes the office's project once
  * a conversation is linked there, a custom zone is added. So a new key first looks for the place
- * its own sessions had: the project they were listed under before (`was`), else the one keyed by
- * their folder (all that is known after the window was closed meanwhile). It takes that place
- * when nothing is left there, and stands right below it when other sessions still are.
+ * its own sessions had, by the project they were listed under before (`was`): it takes that place
+ * when nothing is left there, and stands right below it when other sessions still are. Only when
+ * no such project is known (the window was closed meanwhile) does the one keyed by their folder
+ * say it, and only if nothing is left there: a folder still listed is another project.
  */
 export function placeProjects(
   order: readonly string[],
@@ -48,19 +51,18 @@ export function placeProjects(
   for (const { key, rows } of groups) {
     // '' is the unnamed group (screen content hidden, no folder known): it has no place.
     if (!key || next.includes(key)) continue;
-    const former = new Set(
-      rows
-        .flatMap((r) => [was.get(r.id), r.cwd])
-        .filter((k): k is string => !!k)
-        .map((k) => heir.get(k) ?? k),
-    );
-    const at = next.findIndex((k) => former.has(k));
-    if (at < 0) next.push(key);
-    else if (listed.has(next[at])) next.splice(at + 1, 0, key);
-    else {
-      heir.set(next[at], key);
-      next[at] = key;
-    }
+    const had = new Set(rows.map((r) => was.get(r.id)).map((k) => (k && heir.get(k)) ?? k));
+    const folders = new Set(rows.map((r) => r.cwd));
+    const left = (keys: ReadonlySet<string | undefined>) =>
+      next.findIndex((k) => keys.has(k) && !listed.has(k));
+    const known = next.some((k) => had.has(k));
+    const empty = known ? left(had) : left(folders);
+    const beside = next.findIndex((k) => had.has(k));
+    if (empty >= 0) {
+      heir.set(next[empty], key);
+      next[empty] = key;
+    } else if (beside >= 0) next.splice(beside + 1, 0, key);
+    else next.push(key);
   }
   // Bounded: never a project listed now, else its place would be lost at once.
   for (let i = 0; next.length > TERM_ORDER_MAX && i < next.length;)

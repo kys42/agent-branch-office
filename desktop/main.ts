@@ -53,6 +53,7 @@ import {
   conversationSaid,
   folderProject,
   psRss,
+  hideListing,
   withOfficeNews,
   type TerminalLocator,
 } from './term-list.js';
@@ -2245,7 +2246,7 @@ function setupBuiltinViews(
     // An asleep record whose session still runs long after (the app stopped mid-sleep) is awake.
     const daemon = await builtin.listing(false).catch(() => null);
     if (daemon) sleeper.reconcile(daemon.sessions.filter((s) => !s.exit).map((s) => s.id));
-    const result = await builtinListing({
+    let result = await builtinListing({
       supported: builtinSupported(),
       listing: (fresh) => builtin.listing(fresh),
       hidden: () => !!delivery.latest?.preferences?.privacy,
@@ -2311,15 +2312,7 @@ function setupBuiltinViews(
       if (daemonRow && (await askedRestart(row.id, daemonRow.argv[0] ?? ''))) row.restart = true;
     }
     // Hiding turned on during any of these lookups: nothing of the screen leaves.
-    if (!result.hidden && delivery.latest?.preferences?.privacy) {
-      result.hidden = true;
-      result.sessions = result.sessions.map((r) => {
-        const { reopen: _r, restart: _s, ...rest } = r;
-        void _r;
-        void _s;
-        return { ...rest, program: '', cwd: '', agents: [], project: undefined };
-      });
-    }
+    if (!result.hidden && delivery.latest?.preferences?.privacy) result = hideListing(result);
     // An asleep conversation running again in a live session (resumed some other way) is
     // forgotten: its row would only offer to start it twice.
     if (!result.hidden)
@@ -2335,10 +2328,15 @@ function setupBuiltinViews(
     // Last, so an ended row's conversation (`ranIn`) is told anew too.
     if (!delivery.latest) result.early = true;
     if (!result.hidden)
-      result.sessions = withOfficeNews(result.sessions, {
-        sessions: delivery.latest?.sessions ?? [],
-        notices: delivery.latest?.notices ?? [],
-      });
+      result.sessions = withOfficeNews(
+        result.sessions,
+        {
+          sessions: delivery.latest?.sessions ?? [],
+          notices: delivery.latest?.notices ?? [],
+        },
+        Date.now(),
+        (id) => ranInAt.get(id),
+      );
     return result;
   };
   ipcMain.handle(
