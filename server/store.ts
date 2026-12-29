@@ -1615,9 +1615,11 @@ export class OfficeStore {
    * Where the collector last had a session, also one left out of the office; null: not known.
    * Asked often: from the catalog, without the stored conversation.
    */
-  placeOf(
-    id: string,
-  ): Pick<Session, 'provider' | 'project' | 'cwd' | 'workingLocation' | 'updatedAt'> | null {
+  placeOf(id: string):
+    | (Pick<Session, 'provider' | 'project' | 'cwd' | 'workingLocation' | 'updatedAt'> & {
+        records: string[];
+      })
+    | null {
     const staged = this.staged.get(id)?.row;
     const [table, column] = this.hasArchive ? ['session_catalog', 'summary'] : ['sessions', 'data'];
     const row = staged
@@ -1627,7 +1629,8 @@ export class OfficeStore {
     const s = staged ?? (row && (JSON.parse(row.data) as Session));
     if (!s) return null;
     const { provider, project, cwd, workingLocation, updatedAt } = s;
-    return { provider, project, cwd, workingLocation, updatedAt };
+    const records = s.sourcePaths ?? [s.sourcePath];
+    return { provider, project, cwd, workingLocation, updatedAt, records };
   }
   get(id: string, locale: Locale = getLocale()): Session {
     const prefs = this.preferences();

@@ -151,8 +151,10 @@ export class LiveReplies {
    */
   begin(sessionId: string, cwd: string, argv: readonly string[]): string {
     const target = this.target(sessionId);
+    // Not listening: the list of what runs tells of it if that changes.
+    if (!this.listening) return target;
     this.starting.set(sessionId, { session: { id: sessionId, cwd, argv }, at: this.now() });
-    if (this.listening) this.gate();
+    this.gate();
     return target;
   }
 
@@ -220,6 +222,7 @@ export class LiveReplies {
         id: m.id,
         text: shown(m.raw),
         state: m.dropped ? 'dropped' : m.last !== null ? 'done' : 'writing',
+        ...(m.last !== null && { finished: true }),
         ...(partial && { partial }),
         startedAt: m.startedAt,
         updatedAt: m.updatedAt,

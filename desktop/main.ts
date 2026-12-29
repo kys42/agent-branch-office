@@ -3036,11 +3036,11 @@ function setupIPC() {
     dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
     adapters: LIVE_REPLY_ADAPTERS,
     allowed: (who) =>
-      (who.provider !== 'claude' || !who.record || inReadClaudeDir(who.record)) &&
       mayTell(
         who,
         livePlaces.of,
         (officeProject) => excludedFromOffice({ provider: who.provider, officeProject }) === false,
+        (record) => who.provider !== 'claude' || inReadClaudeDir(record),
       ),
   });
   app.on('will-quit', () => liveReplies.stop());

@@ -1716,7 +1716,7 @@ export class OfficeService extends EventEmitter {
   /**
    * The projects of folders and of conversations, as the collector names them: a folder resolved
    * as a session's is; where a conversation works, with the folder and time of its last record
-   * (none: not collected). For what is told before the record has it (desktop only: it also
+   * and the files that hold it (none: not collected). For what is told before the record has it (desktop only: it also
    * answers for what is left out of the office).
    */
   async projectsAt(places: LivePlace[]): Promise<LiveLocation[]> {
@@ -1737,6 +1737,7 @@ export class OfficeService extends EventEmitter {
         projects: [...new Set([resolved[i].project, at.project])],
         ...(at.cwd && { cwd: at.cwd }),
         at: at.updatedAt,
+        records: at.records,
       };
     });
   }

@@ -17,6 +17,8 @@ export interface LiveReply {
    * message of the record, so a later one does not.
    */
   state: 'writing' | 'done' | 'dropped';
+  /** Its end was told, also once it is `dropped`. */
+  finished?: boolean;
   /** Part of it was lost: `text` is only its beginning. */
   partial?: boolean;
   /** When its first and its last part came (ms, this computer's clock, as the record's times). */
@@ -53,11 +55,12 @@ export interface LivePlace {
   cwd?: string;
   nativeId?: string;
 }
-/** Its projects; a collected conversation's last folder and when that was recorded. */
+/** Its projects; a collected conversation's last folder, when that was recorded, and its files. */
 export interface LiveLocation {
   projects: string[];
   cwd?: string;
   at?: number;
+  records?: string[];
 }
 
 /** Without white space: how lines were joined or trimmed is no difference. */
@@ -116,9 +119,10 @@ export function reconcileLive(
     // one's also a little after, as the two clocks are not one (in order, so it takes its own
     // before the next one looks). And after the request it answers.
     const next = live[i + 1];
+    const finished = reply.state === 'done' || !!reply.finished;
     const until = Math.min(
       stop ?? Infinity,
-      next ? next.startedAt + (reply.state === 'done' ? OVERLAP_MS : 0) : Infinity,
+      next ? next.startedAt + (finished ? OVERLAP_MS : 0) : Infinity,
     );
     const from = recent.reduce(
       (at, e) =>
@@ -128,14 +132,12 @@ export function reconcileLive(
       reply.startedAt - EARLY_MS,
     );
     let rest = reply.text;
-    // Recorded once the next one began, in words that may be that one's: this one's only when
-    // they are exactly its own.
-    const nexts = (e: OfficeEvent) =>
-      !!next &&
-      e.at > next.startedAt &&
+    // In words, and of a time, that may be a later one's: this one's only when they are exactly
+    // its own.
+    const later = (e: OfficeEvent) =>
       squash(e.text) !== squash(rest) &&
-      alike(next.text, e.text);
-    const mayBe = (e: OfficeEvent) => !keys.has(e.id) && e.at >= from && e.at <= until && !nexts(e);
+      live.slice(i + 1).some((r) => e.at >= r.startedAt - EARLY_MS && alike(r.text, e.text));
+    const mayBe = (e: OfficeEvent) => !keys.has(e.id) && e.at >= from && e.at <= until && !later(e);
     let part = 0;
     const key = () => `live:${reply.id}${part ? `:${part}` : ''}`;
     const take = (e: OfficeEvent) => {
@@ -155,7 +157,7 @@ export function reconcileLive(
       }
       if (
         // Not all of it was read yet (or ever): the record is ahead.
-        ((reply.state !== 'done' || reply.partial) && theirs.startsWith(mine)) ||
+        ((!finished || reply.partial) && theirs.startsWith(mine)) ||
         sameCut(mine, theirs, e.text.length >= LIVE_TEXT_MAX - 200)
       ) {
         take(e);

@@ -520,6 +520,10 @@ test('Left out by the project the collector names: a subfolder, a worktree, work
     "UPDATE session_catalog SET summary=json_set(summary,'$.project','from-catalog') WHERE id='claude:moved'",
   );
   assert.equal(service.store.placeOf('claude:moved')?.project, 'from-catalog');
+  assert.deepEqual(
+    (await service.projectsAt([{ provider: 'claude', nativeId: 'moved' }]))[0].records,
+    moved.sourcePaths ?? [moved.sourcePath],
+  );
   service.store.stage([{ ...moved, project: 'staged', revision: 'next' }], 'claude');
   assert.equal(service.store.placeOf('claude:moved')?.project, 'staged');
 });
@@ -558,6 +562,27 @@ test('May tell: only while every known location is resolved and open', () => {
     // Only by its own record: a fork's original going on says nothing of the fork.
     assert.equal(may({ nativeIds: ['fresh', 'talk'], reported: { cwd, at: 50 } }), false);
   }
+});
+
+test('A conversation whose Claude folder is no longer read is closed before it says anything', () => {
+  const known: Record<string, LiveLocation> = {
+    '/open': { projects: ['open'] },
+    here: { projects: ['open'], cwd: '/open', at: 1, records: ['/home/.claude/a.jsonl'] },
+    gone: { projects: ['open'], cwd: '/open', at: 1, records: ['/other/b.jsonl'] },
+    fork: { projects: [] },
+  };
+  const may = (nativeIds: string[], record?: string) =>
+    mayTell(
+      { provider: 'claude', launch: '/open', nativeIds, record },
+      (p) => known[p.cwd ?? p.nativeId!] ?? null,
+      () => true,
+      (file) => file.startsWith('/home/.claude/'),
+    );
+  assert.equal(may(['here']), true);
+  assert.equal(may(['gone']), false);
+  assert.equal(may(['fork', 'here']), true);
+  assert.equal(may(['fork', 'gone']), false);
+  assert.equal(may(['here'], '/other/b.jsonl'), false);
 });
 
 test('Allowed, left out, allowed again; not known yet is as left out', async (t) => {
@@ -745,6 +770,16 @@ test('After a lost part nothing piles up: the beginning stays, the end is still 
   assert.deepEqual([reply.state, reply.partial, reply.text], ['done', true, 'a\n']);
 });
 
+test('Nothing of a launch is kept while not listening', (t) => {
+  const o = office(t);
+  o.live.listen(false);
+  o.live.begin('ao-2', '/x', session('ao-2').argv);
+  o.live.listen(true);
+  assert.deepEqual(readdirSync(o.dir), []);
+  o.live.alive([session('ao-2')]);
+  assert.deepEqual(readdirSync(o.dir), ['ao-2.on']);
+});
+
 test('A link in the folder’s place is never followed, on or off', (t) => {
   const dir = temp(t);
   const other = path.join(path.dirname(dir), 'other');
@@ -921,6 +956,19 @@ test('Clocks apart: the first one’s record may come after the next one began',
   const c = live('m1', 'OK, checking', 1000, { state: 'done', updatedAt: T + 1100 });
   const d = live('m2', 'OK', 1200, { state: 'done', updatedAt: T + 1250 });
   assert.deepEqual([...reconcileLive([c, d], [said('e', 'OK', 1300)]).keys], [['e', 'live:m2']]);
+  // Nor by its time alone, when the words are the next one's.
+  const near = reconcileLive([a, b], [said('e', '둘째 답변입니다.', 1390)]);
+  assert.deepEqual([...near.keys], [['e', 'live:m2']]);
+  // Kept past its time while the next one grows: its record stays its own.
+  const ok = live('m1', 'OK', 1000, { state: 'done', updatedAt: T + 1300 });
+  const long = live('m2', 'OK\nnext\n', 1400, { updatedAt: T + 20_000 });
+  for (const kept of [ok, { ...ok, state: 'dropped' as const, finished: true }]) {
+    const r = reconcileLive([kept, long], [said('e', 'OK', 1450)]);
+    assert.deepEqual(
+      [r.bubbles.map((x) => [x.key, x.text]), [...r.keys]],
+      [[['live:m2', 'OK\nnext\n']], [['e', 'live:m1']]],
+    );
+  }
   // One that was stopped has none to wait for.
   assert.equal(
     reconcileLive([{ ...x, state: 'dropped' }, y], same.slice(1)).keys.get('e2'),
