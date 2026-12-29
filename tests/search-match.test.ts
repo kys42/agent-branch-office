@@ -18,6 +18,7 @@ import {
   searchNorm,
   titledFirst,
 } from '../src/shared/search-match.js';
+import { redactionPlaceholders } from '../src/shared/canonical.js';
 import type { SearchHit, Session } from '../src/shared/types.js';
 
 const base = demoSnapshot().sessions[0];
@@ -220,6 +221,31 @@ test('the index query keeps what a word always holds and every stored form of it
   // 가 + ᆨ is 각, not 가.
   assert.equal(marked('가\u11a8나다', '가'), '가\u11a8나다');
   assert.equal(marked('가\u11a8나다', '각나다'), '[가\u11a8나다]');
+});
+
+test('only the app’s own placeholders are left out of the index query, whole or in part', () => {
+  assert.equal(indexQuery('[error]'), '("[error]")');
+  assert.equal(indexQuery('[todo]'), '("[todo]")');
+  assert.equal(indexQuery('list[index]'), '("list[index]")');
+  for (const placeholder of redactionPlaceholders())
+    for (const word of searchNorm(placeholder).split(' ')) {
+      if (word.startsWith('[')) {
+        assert.equal(indexQuery(word), null, word);
+        assert.equal(indexQuery(`api_key=${word}`), '("api_key=")', word);
+        assert.equal(indexQuery(`api_key=${word.slice(0, 3)}`), '("api_key=")', word);
+      }
+      if (word.endsWith(']')) assert.equal(indexQuery(word.slice(-3)), null, word);
+    }
+});
+
+test('a character changed by the mark after it is not marked, nor centred on', () => {
+  const other = 'Tê\u0323p';
+  assert.equal(marked(other, 'Tê'), other);
+  assert.equal(marked(`${other} rồi Tê`, 'Tê'), `${other} rồi [Tê]`);
+  assert.match(searchExcerpt(`${other} ${'x '.repeat(60)}Tê đây`, 'Tê', 40), /Tê đây$/);
+  // Marks typed in the query, or that leave the letter as it is, still count.
+  assert.equal(marked('أَهْلًا', 'أَهْلًا'), '[أَهْلًا]');
+  assert.equal(marked('أَهْلًا', 'أ'), '[أ]َهْلًا');
 });
 
 test('a long match is kept whole when it fits the excerpt', () => {
