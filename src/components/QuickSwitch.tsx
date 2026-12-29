@@ -6,6 +6,7 @@ import {
   EyeOff,
   Footprints,
   LayoutGrid,
+  ListTodo,
   Minimize2,
   PanelsLeftBottom,
   Rows3,
@@ -18,11 +19,13 @@ import { useOffice } from '../lib/useOffice';
 import { residentsByActivity } from '../shared/palette';
 import { paletteCommands, type SwitchCommand } from '../shared/palette-commands';
 import { quickSwitchHelpers } from '../shared/quick-switch';
+import { todoQueue } from '../shared/todo-walk';
 import type { QuickSwitchContext } from '../shared/types';
 import { CommandPalette, type PaletteAction } from './CommandPalette';
 import { PetAppearanceContext } from './PetAppearanceContext';
 
 const ICONS: Record<SwitchCommand, (privacy: boolean) => ReactNode> = {
+  'next-todo': () => <ListTodo size={15} />,
   main: () => <Building2 size={15} />,
   'dock-pet': () => <Footprints size={15} />,
   'dock-row': () => <Rows3 size={15} />,
@@ -38,6 +41,8 @@ const ICONS: Record<SwitchCommand, (privacy: boolean) => ReactNode> = {
  * The quick switch window (`#switch`, #466): the big office's ⌘K palette on its own, opened by a
  * global shortcut while the dock is shown. It lists the colleagues by their last activity; the one
  * chosen opens as the dock would open it (its card, or the card already open brought forward).
+ * Those waiting for an answer come first, in the order the next to-do shortcut goes through them
+ * (#574); opened by that shortcut with nobody waiting, it says so.
  * Typed words also find the commands that make sense from the dock (the big office's ⌘K list,
  * src/shared/palette-commands.ts), which the main process runs.
  * The window is kept and reused: each open starts again with an empty search.
@@ -92,9 +97,10 @@ export function QuickSwitch() {
           ...command,
           icon: ICONS[command.id as SwitchCommand](privacy),
           run: () =>
-            void api.quickSwitch
-              ?.command(command.id, command.value)
-              .catch((e: Error) => notify(e.message)),
+            api.quickSwitch?.command(command.id, command.value).catch((e: Error) => {
+              notify(e.message);
+              throw e;
+            }),
         })),
     [t, privacy, known, snapshot?.preferences.reducedMotion, context, notify],
   );
@@ -106,12 +112,19 @@ export function QuickSwitch() {
     () => quickSwitchHelpers(sessions, snapshot?.sessions ?? []),
     [sessions, snapshot?.sessions],
   );
+  const waiting = useMemo(() => todoQueue(model, context?.sort), [model, context?.sort]);
+  const calling = useMemo(
+    () => waiting.filter((w) => w.group === 'attention').map((w) => w.session.id),
+    [waiting],
+  );
   return (
     <PetAppearanceContext.Provider value={snapshot?.preferences.petAppearance}>
       <CommandPalette
         key={round}
         variant="switch"
         helpers={helpers}
+        calling={calling}
+        nobody={!!context?.nobody && known && !waiting.length}
         sessions={sessions}
         notices={snapshot?.notices ?? []}
         actions={actions}

@@ -22,6 +22,7 @@ import {
   type CardPinAction,
 } from '../shared/card-windows';
 import { sessionName } from '../shared/office';
+import { watchUnsaved } from '../lib/unfinished';
 import { veilFacts } from '../shared/session-actions';
 import { isPaletteKey } from '../shared/quick-switch';
 import { isMac } from '../lib/platform';
@@ -127,6 +128,8 @@ export function DockCard() {
     void api.card?.('select', next).catch((e) => notify(e.message));
   };
   useEffect(() => api.onCard?.(acceptTarget), [acceptTarget]);
+  // Typed and not saved: this window stays as it is until then (desktop/card-windows.ts `unsaved`).
+  useEffect(() => watchUnsaved((on) => api.cardUnsaved?.(on)), []);
   useEffect(() => {
     document.body.classList.add('card-mode');
     // On a Mac the window is vibrant glass (desktop/main.ts): the page lets it show through.
@@ -315,6 +318,8 @@ export function DockCard() {
             notify={notify}
             demo={false}
             privacy={prefs?.privacy ?? false}
+            // Left behind with unsaved words, it reads again once the person is back in it.
+            readOnOpen={!windowState.away}
             reading={cardReadSettings(prefs)}
             zoneRules={prefs?.zoneRules ?? []}
             onZoneRules={async (zoneRules: ZoneRule[]) => {

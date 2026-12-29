@@ -1,5 +1,5 @@
-import { app, BrowserWindow, globalShortcut, screen, type WebContents } from 'electron';
-import type { QuickSwitchContext, QuickSwitchStatus } from '../src/shared/types.js';
+import { app, BrowserWindow, screen, type WebContents } from 'electron';
+import type { QuickSwitchContext } from '../src/shared/types.js';
 import {
   cardActivatesApp,
   cardAwayKinds,
@@ -8,7 +8,7 @@ import {
 import { cardFocusLine, cardReadOutcome } from '../src/shared/card-focus.js';
 import type { SwitchCommand } from '../src/shared/palette-commands.js';
 import { floatLayer } from '../src/shared/popup-window.js';
-import { quickSwitchBounds, quickSwitchWanted } from '../src/shared/quick-switch.js';
+import { quickSwitchBounds } from '../src/shared/quick-switch.js';
 import { otherWindows, type KeyboardAsk } from './card-windows.js';
 import { writeCardFocusLog } from './card-focus-log.js';
 import {
@@ -26,24 +26,25 @@ import { dropAppMenu } from './window-style.js';
 /**
  * The quick switch (#466): a small floating window with the big office's ⌘K palette, opened by a
  * global shortcut while the dock (pet, desk row, floor) is shown, or by ⌘K inside the dock or a
- * card. It opens on the display under the pointer, in the middle, on the Space on screen (it is on
- * every Space, so showing it never moves the screen), and takes the keys at once: the app is
- * activated as a card panel is (`cardActivatesApp`), only when that cannot switch the Space to the
- * big office's — read from the window server when only an old guess holds it back, as a card
- * does. Losing the focus puts it away; it is kept hidden for the next time.
+ * card, or by the next to-do shortcut when nobody waits (#574). It opens on the display under the
+ * pointer, in the middle, on the Space on screen (it is on every Space, so showing it never moves
+ * the screen), and takes the keys at once: the app is activated as a card panel is
+ * (`cardActivatesApp`), only when that cannot switch the Space to the big office's — read from the
+ * window server when only an old guess holds it back, as a card does. Losing the focus puts it
+ * away; it is kept hidden for the next time.
  *
  * A choice hands the keys to the card before this window goes (`select`): the app stays active
  * all the way, so the first letters typed land in the card's message box, never in the app
- * behind.
+ * behind. The next to-do shortcut opens its colleague through `select` as well, whether this
+ * window is up or not.
  */
 export class QuickSwitchWindow {
   private window: BrowserWindow | null = null;
-  private registered: string | null = null;
-  private failed: string | null = null;
-  private setting = { enabled: true, keys: '' };
   private hideTimer?: ReturnType<typeof setTimeout>;
   private ready = false;
   private showWhenReady = false;
+  /** Opened by the next to-do shortcut with nobody waiting (#574): the window says so. */
+  private nobody = false;
   /** Times the window lost the focus: a reading that comes back after one is moot. */
   private blurs = 0;
   /** When the shortcut last asked for the window: whether the person left before it showed. */
@@ -63,6 +64,8 @@ export class QuickSwitchWindow {
       preload: string;
       secure: (window: BrowserWindow) => void;
       watch: (window: BrowserWindow) => void;
+      /** Sends the window the latest office, though it is hidden still. */
+      handOffice: (window: BrowserWindow) => void;
       /**
        * The person chose a session: open it as the dock would, telling `ask.handoff` once its card
        * is the key window (at once when nothing is left to wait for).
@@ -73,11 +76,9 @@ export class QuickSwitchWindow {
        * rejects when it failed.
        */
       command: (id: SwitchCommand, value?: boolean) => Promise<void>;
-      /** What the switch window's commands depend on, sent with each open. */
+      /** What the switch window depends on, sent with each open. */
       context: () => QuickSwitchContext;
       dismissed: () => void;
-      /** Whether the shortcut is held changed (Settings shows a refused binding). */
-      changed?: (status: QuickSwitchStatus) => void;
     },
   ) {}
 
@@ -101,57 +102,6 @@ export class QuickSwitchWindow {
     return this.window && !this.window.isDestroyed() ? [this.window] : [];
   }
 
-  /**
-   * Holds the global shortcut only while it is wanted (`quickSwitchWanted`: the setting on and the
-   * dock shown); registered again when the keys change, let go otherwise.
-   */
-  sync(setting: { enabled: boolean; keys: string }, dockShown: boolean) {
-    const before = JSON.stringify(this.status());
-    this.apply(setting, dockShown);
-    const after = this.status();
-    if (JSON.stringify(after) !== before) this.options.changed?.(after);
-  }
-  private apply(setting: { enabled: boolean; keys: string }, dockShown: boolean) {
-    if (setting.keys !== this.setting.keys) this.failed = null;
-    this.setting = setting;
-    // A quiet run (tests) never takes a key from the person's other apps.
-    const want = !quiet && quickSwitchWanted(setting, dockShown);
-    if (this.registered && (!want || this.registered !== setting.keys)) this.unregister();
-    // Not wanted now: the next time it is (the dock back, the setting on again) tries again, the
-    // other app may have let the keys go meanwhile. Wanted, it is tried once, not each snapshot.
-    if (!want) {
-      this.failed = null;
-      return;
-    }
-    if (this.registered || this.failed === setting.keys) return;
-    let ok = false;
-    try {
-      ok = globalShortcut.register(setting.keys, () => this.toggle());
-    } catch (error) {
-      console.error('Quick switch shortcut:', error);
-    }
-    if (ok) this.registered = setting.keys;
-    else this.failed = setting.keys;
-  }
-  private unregister() {
-    if (!this.registered) return;
-    try {
-      globalShortcut.unregister(this.registered);
-    } catch {
-      /* gone with the app already */
-    }
-    this.registered = null;
-  }
-
-  status(): QuickSwitchStatus {
-    return {
-      enabled: this.setting.enabled,
-      keys: this.setting.keys,
-      registered: !!this.registered,
-      failed: this.failed === this.setting.keys,
-    };
-  }
-
   /** The shortcut again while it is open and focused closes it, as ⌘K does the palette. */
   toggle() {
     const w = this.window;
@@ -160,8 +110,9 @@ export class QuickSwitchWindow {
     else this.open();
   }
 
-  open() {
+  open({ nobody = false }: { nobody?: boolean } = {}) {
     if (quiet) return;
+    this.nobody = nobody;
     this.selection++;
     this.opened = { space: spaceGeneration(), foreground: foregroundChanges() };
     clearTimeout(this.handoffTimer);
@@ -265,7 +216,10 @@ export class QuickSwitchWindow {
         else this.activateOnceRead(w);
       }
     }
-    w.webContents.send('office:quick-switch', this.options.context());
+    // The office first: the page keeps the row it highlights as it opens, so that has to be the
+    // latest session now, not when the window was last on screen.
+    this.options.handOffice(w);
+    w.webContents.send('office:quick-switch', this.context());
     // A panel: `show()` and `focus()` make it key without activating the app (Electron skips
     // `activateIgnoringOtherApps` for panels), so neither moves the screen before the anchor.
     w.show();
@@ -301,8 +255,8 @@ export class QuickSwitchWindow {
       if (activated) w.webContents.focus();
     });
   }
-  context() {
-    return this.options.context();
+  context(): QuickSwitchContext {
+    return { ...this.options.context(), nobody: this.nobody };
   }
   /** macOS: as a card does (`CardWindows.activateOnceRead`), for the switch window. */
   private activateOnceRead(w: BrowserWindow) {
@@ -392,7 +346,6 @@ export class QuickSwitchWindow {
   }
 
   dispose() {
-    this.unregister();
     clearTimeout(this.handoffTimer);
     clearTimeout(this.hideTimer);
     if (this.window && !this.window.isDestroyed()) this.window.destroy();

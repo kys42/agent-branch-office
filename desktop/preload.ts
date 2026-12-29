@@ -170,10 +170,15 @@ const api: OfficeAPI = {
             action('office:term-manager', 'act', session, what),
           adds: () => action('office:term-manager', 'adds'),
           shell: (cwd: string) => action('office:term-manager', 'shell', cwd),
-          onSelect: (cb: (session: string) => void) => {
-            const f = (_: unknown, session: string) => cb(session);
+          onSelect: (cb: (session: string, previous?: string) => void) => {
+            const f = (_: unknown, session: string, previous?: string) => cb(session, previous);
             ipcRenderer.on('office:term-manager-select', f);
             return () => ipcRenderer.removeListener('office:term-manager-select', f);
+          },
+          onReplaced: (cb: (session: string, previous: string) => void) => {
+            const f = (_: unknown, session: string, previous: string) => cb(session, previous);
+            ipcRenderer.on('office:term-manager-replaced', f);
+            return () => ipcRenderer.removeListener('office:term-manager-replaced', f);
           },
         } as OfficeAPI['termManager'],
         // The built-in terminal's daemon (#458): its state, updating it, a launch failure's card.
@@ -236,6 +241,7 @@ const api: OfficeAPI = {
   },
   card: (what, target, anchor) => ipcRenderer.invoke('office:card', what, target, anchor),
   cardWarm: () => ipcRenderer.invoke('office:card-warm'),
+  cardUnsaved: (on) => ipcRenderer.send('office:card-unsaved', on),
   cardBrief: (request) => ipcRenderer.invoke('office:card-brief', request),
   onCard: (cb) => {
     const f = (_: unknown, target: CardTarget | null) => cb(target);
@@ -256,6 +262,7 @@ const api: OfficeAPI = {
     return () => ipcRenderer.removeListener('office:select', f);
   },
   selected: (id) => ipcRenderer.send('office:selected', id),
+  walk: (sort) => ipcRenderer.send('office:walk', sort),
   settings: {
     open: (section) => ipcRenderer.invoke('office:settings', section ?? null),
     onOpen: (cb) => {
@@ -279,10 +286,18 @@ const api: OfficeAPI = {
       return () => ipcRenderer.removeListener('office:quick-switch', f);
     },
     onStatus: (cb) => {
-      const f = (_: unknown, status: import('../src/shared/types.js').QuickSwitchStatus) =>
-        cb(status);
+      const f = (_: unknown, status: import('../src/shared/types.js').ShortcutStatus) => cb(status);
       ipcRenderer.on('office:quick-switch-status', f);
       return () => ipcRenderer.removeListener('office:quick-switch-status', f);
+    },
+  },
+  recordingShortcut: (on) => ipcRenderer.send('office:recording-shortcut', on),
+  nextTodo: {
+    status: () => action('office:next-todo', 'status'),
+    onStatus: (cb) => {
+      const f = (_: unknown, status: import('../src/shared/types.js').ShortcutStatus) => cb(status);
+      ipcRenderer.on('office:next-todo-status', f);
+      return () => ipcRenderer.removeListener('office:next-todo-status', f);
     },
   },
   dock: (action) => ipcRenderer.invoke('office:dock', action),

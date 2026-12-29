@@ -6,7 +6,12 @@ import {
   builtinOptionRows,
   builtinOptionsPatch,
 } from '../src/shared/builtin-options.js';
-import { builtinFoldAsleep, builtinSleepChosen, builtinSleepOn } from '../src/shared/term-list.js';
+import {
+  builtinFoldAsleep,
+  builtinSleepChosen,
+  builtinSleepOn,
+  termRowLine,
+} from '../src/shared/term-list.js';
 
 // #535: sleeping idle built-in sessions is on by default; Settings › 내장 터미널 and the terminal
 // manager's ⚙ panel draw one list of options from the same preferences.
@@ -75,4 +80,21 @@ test('folding asleep sessions (#569): missing is on, an explicit false stays off
   );
   // The manager window may save it (its ⚙ panel), as the other options.
   assert.equal(builtinOptionsPatch({ builtinTerminalFoldAsleep: false }), true);
+});
+
+test('the row line (#572): missing or unknown is simple, next to the preview, saved from ⚙', () => {
+  assert.equal(termRowLine(undefined), 'simple');
+  assert.equal(termRowLine('everything'), 'simple');
+  assert.equal(termRowLine('simple'), 'simple');
+  assert.equal(termRowLine('detail'), 'detail');
+  const rows = builtinOptionRows({ builtinTerminal: true });
+  assert.equal(
+    rows.indexOf('builtin-terminal-row-line'),
+    rows.indexOf('builtin-terminal-preview') - 1,
+  );
+  assert.equal(
+    builtinOptionRows({ builtinTerminal: false }).includes('builtin-terminal-row-line'),
+    false,
+  );
+  assert.equal(builtinOptionsPatch({ builtinTerminalRowLine: 'detail' }), true);
 });

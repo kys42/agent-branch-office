@@ -185,7 +185,7 @@ test('Settings lists the built-in terminals running in the background, with thei
     await list(page)
       .locator('[data-term-session]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session'))),
-  ).toEqual(['ao-1', 'ao-4', 'ao-2', 'ao-3']);
+  ).toEqual(['ao-4', 'ao-1', 'ao-2', 'ao-3']);
   await expect(row(page, 'ao-4').locator('b')).toContainText('테스트 정리');
   const butter = row(page, 'ao-1');
   await expect(butter).toContainText('버터');
@@ -246,6 +246,40 @@ test('the list refreshes by itself while shown', async ({ page }) => {
   });
   await expect(row(page, 'ao-1')).toContainText('뒤에서 실행 중', { timeout: 8000 });
   expect(await page.evaluate(() => (window as any).lists)).toBeGreaterThan(before);
+});
+
+test('the projects keep their order here too, whatever is active, asleep or new (#572)', async ({
+  page,
+}) => {
+  await setup(page);
+  const drawn = () =>
+    list(page)
+      .locator('[data-term-session]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session')));
+  // The oldest session of a project first; projects as they were active when first seen.
+  await expect.poll(drawn).toEqual(['ao-4', 'ao-1', 'ao-2', 'ao-3']);
+  await list(page).scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    const w = window as any;
+    const now = Date.now();
+    const of = (id: string) => w.rows.find((r: any) => r.id === id);
+    // b works on, app falls silent, and a new project starts.
+    of('ao-2').agents = [{ id: 's2', name: '둘', provider: 'codex', updatedAt: now }];
+    of('ao-1').startedAt = now - 9 * 60_000;
+    w.rows.unshift({
+      ...of('ao-2'),
+      id: 'ao-9',
+      agents: [],
+      project: { key: 'repo:new', name: 'new' },
+      startedAt: now,
+    });
+  });
+  await expect(row(page, 'ao-9')).toBeVisible({ timeout: 8_000 });
+  expect(await drawn()).toEqual(['ao-4', 'ao-1', 'ao-2', 'ao-3', 'ao-9']);
+  // The manager's order is this one: it is kept for both.
+  expect(await page.evaluate(() => localStorage.getItem('office:term-manager:project-order'))).toBe(
+    '["repo:app","/Users/me/work/b","/Users/me/work/c","repo:new"]',
+  );
 });
 
 test('a new session opens its window by default; off, it starts hidden', async ({ page }) => {
@@ -344,6 +378,7 @@ test('Settings › 내장 터미널 holds the built-in terminal; sleeping idle s
     'builtin-terminal-window',
     'builtin-terminal-open-in',
     'builtin-terminal-on-top',
+    'builtin-terminal-row-line',
     'builtin-terminal-preview',
     'builtin-terminal-fold-asleep',
     'term-font-size',

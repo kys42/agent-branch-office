@@ -114,8 +114,8 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     quick: {
       label: '빠른 전환',
-      hint: '어디서든 단축키로 세션을 찾아 바로 열어요',
-      keywords: '단축키 핫키 옵션 커맨드 검색 창',
+      hint: '어디서든 단축키로 세션을 찾거나 기다리는 동료를 열어요',
+      keywords: '단축키 핫키 옵션 커맨드 검색 창 다음 할 일',
     },
     phone: {
       label: '휴대폰 연결',
@@ -281,10 +281,16 @@ export const settingsMenu: Messages['settingsMenu'] = {
       more: '켜면 관리 창·개별 창을 연 창이 다른 창 위에 떠 있을 때 터미널 창도 그 창처럼 다른 창 위에, 모든 데스크탑에 떠요. 끄면 보통 창으로 열려 다른 창에 가려질 수 있고 지금 데스크탑에만 있어요. 그래서 전체 화면 앱 위에서 열면 macOS가 다른 데스크탑으로 넘어갈 수 있어요. 창 머리줄의 ‘맨 위에 두기’는 그대로 쓸 수 있어요.',
       keywords: '항상 위 고정 맨 위',
     },
+    'builtin-terminal-row-line': {
+      label: '관리 창 줄 정보',
+      hint: '관리 창 목록에서 세션 이름 아래에 보여 줄 정보예요.',
+      more: '간단히는 프로그램과 브랜치(없으면 폴더 이름)만 보여 주고, 경로와 메모리는 줄에 마우스를 올리면 나와요. 자세히는 브랜치에 더해 경로·뒤에서 실행 중인지·메모리까지 모두 보여 줘요.',
+      keywords: '간단히 자세히 브랜치 경로 폴더 메모리 행',
+    },
     'builtin-terminal-preview': {
       label: '관리 창 미리보기',
       hint: '관리 창 목록에서 세션 아래에 보여 줄 내용이에요.',
-      more: '마지막 메시지는 대화가 연결된 세션의 최근 답을, 연결된 대화가 없으면 화면 몇 줄을 보여 줘요.',
+      more: '보고 있지 않은 세션에만 보여요. 마지막 메시지는 에이전트의 최근 답을 보여 주고, 에이전트가 없는 터미널은 화면 몇 줄을 보여 줘요.',
       keywords: '마지막 메시지 화면',
     },
     'builtin-terminal-fold-asleep': {
@@ -328,6 +334,17 @@ export const settingsMenu: Messages['settingsMenu'] = {
     'quick-switch-keys': {
       label: '빠른 전환 단축키',
       hint: '세션 전환 창을 여는 키예요.',
+      keywords: '키 조합 핫키 옵션 커맨드 키보드',
+    },
+    'next-todo': {
+      label: '다음 할 일 사용',
+      hint: '어느 앱에서든 단축키로 기다리는 동료의 카드를 바로 열어요.',
+      more: '응답 필요, 새 결과 순이고 이어서 누르면 다음 동료로 넘어가요.',
+      keywords: '기다리는 동료 응답 필요 새 결과 순서',
+    },
+    'next-todo-keys': {
+      label: '다음 할 일 단축키',
+      hint: '기다리는 동료의 카드를 여는 키예요.',
       keywords: '키 조합 핫키 옵션 커맨드 키보드',
     },
     mobile: {
@@ -392,13 +409,13 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'read-on-open': {
       label: '카드를 열면 읽음 처리',
-      hint: '열어 둔 카드의 최종 응답을 읽음으로 바꿔요.',
+      hint: '열어 둔 카드나 터미널 관리 창에서 보고 있는 세션의 최종 응답을 읽음으로 바꿔요.',
       more: '끄면 직접 읽음 처리하거나 말을 걸거나 터미널로 갈 때까지 안 읽음으로 남아요.',
       keywords: '안 읽음 자동',
     },
     'read-dwell': {
       label: '읽음까지 머무는 시간',
-      hint: '카드를 이만큼 열어 두면 읽음으로 바꿔요.',
+      hint: '카드나 관리 창의 세션을 이만큼 보고 있으면 읽음으로 바꿔요.',
       keywords: '초 바로',
     },
     'live-reply': {

@@ -8,6 +8,7 @@ export const palette = {
     actions: 'Navigate & settings',
     records: 'Search records',
     recent: 'Recent sessions',
+    calling: 'Needs your reply',
   },
   hidden: 'Hidden',
   deep: (query: string) => `Search Memory for ‘${query}’`,
@@ -23,7 +24,6 @@ export const palette = {
     dialog: 'Quick switch',
     search: 'Search sessions to switch to',
     placeholder: 'Teammate, project, a word you remember, settings…',
-    settingTitle: 'Quick switch shortcut',
     /** Under the shortcut in Settings. */
     keysHint: (inside: string) =>
       `The keys that open the session switcher. Inside the dock or a card, ${inside} opens it too.`,
@@ -34,8 +34,15 @@ export const palette = {
     keysLabel: (keys: string) => `Shortcut: ${keys}`,
     taken: (keys: string) =>
       `${keys} could not be registered: another app may use it. Record another one.`,
+    nobody: 'No one is waiting for you now.',
+    away: 'Only teammates you hid or archived are waiting.',
   },
+  shortcutUsed: (keys: string, other: string) =>
+    `${keys} is already used for “${other}”. The two shortcuts need different keys.`,
   actions: {
+    nextTodo: 'Next up',
+    nextTodoHint: 'Opens waiting teammates, then new results',
+    nextTodoKeywords: 'next todo to-do waiting needs reply new result teammate',
     office: 'Go to Office',
     lounge: 'Go to Lounge',
     loungeKeywords: 'waiting idle resting off duty',

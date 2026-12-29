@@ -8,6 +8,7 @@ import {
   Palette,
   RefreshCcw,
   RotateCw,
+  Rows3,
   SquareTerminal,
   Timer,
   type LucideIcon,
@@ -22,6 +23,7 @@ import {
   RESTORE_RESUME_MODES,
   restoreResumeMode,
   TERM_PREVIEW_MODES,
+  termRowLine,
 } from '../shared/term-list';
 import { daemonUpdateMode } from '../shared/term-daemon';
 import { builtinOptionRows, type BuiltinOptionRow } from '../shared/builtin-options';
@@ -52,6 +54,7 @@ const ROW_ICONS: Record<BuiltinOptionRow, LucideIcon> = {
   'builtin-terminal-window': AppWindow,
   'builtin-terminal-open-in': SquareTerminal,
   'builtin-terminal-on-top': Layers,
+  'builtin-terminal-row-line': Rows3,
   'builtin-terminal-preview': SquareTerminal,
   'builtin-terminal-fold-asleep': ListCollapse,
   'builtin-terminal-sleep': Moon,
@@ -113,6 +116,17 @@ export function useBuiltinOptionControls(
               onPrefs((p) => ({ builtinTerminalOnTop: p?.builtinTerminalOnTop !== true }))
             }
           />
+        );
+      case 'builtin-terminal-row-line':
+        return (
+          <select
+            aria-label={label}
+            value={termRowLine(prefs?.builtinTerminalRowLine)}
+            onChange={(e) => onPrefs({ builtinTerminalRowLine: termRowLine(e.target.value) })}
+          >
+            <option value="simple">{s.builtinRowLineSimple}</option>
+            <option value="detail">{s.builtinRowLineDetail}</option>
+          </select>
         );
       case 'builtin-terminal-preview':
         return (

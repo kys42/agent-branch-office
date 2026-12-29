@@ -139,3 +139,22 @@ test('A browser with the sample office is offered only what it can do', () => {
   assert.ok(pageOffered('terminal', env({ builtin: false, builtinList: false })));
   assert.deepEqual(advancedSettings({ page: 'terminal' }, env({ builtin: false }), {}), []);
 });
+
+test('Next to-do has its own switch, whatever the quick switch says', () => {
+  assert.equal(settingBlockedBy('next-todo-keys', { quickSwitch: false }), null);
+  assert.equal(settingBlockedBy('next-todo-keys', { nextTodoShortcut: false }), 'next-todo');
+  assert.equal(settingBlockedBy('quick-switch-keys', { nextTodoShortcut: false }), null);
+  for (const id of ['next-todo', 'next-todo-keys'] as const) {
+    assert.ok(settingShown(id, env(), undefined), id);
+    assert.equal(settingShown(id, env({ desktop: false }), undefined), false, id);
+  }
+});
+
+test('The row details are under Advanced, beside the preview, while the terminal is on', () => {
+  const page = { page: 'terminal' } as const;
+  const fine = advancedSettings(page, env(), { builtinTerminal: true });
+  const at = fine.indexOf('builtin-terminal-row-line');
+  assert.ok(at >= 0);
+  assert.equal(fine[at + 1], 'builtin-terminal-preview');
+  assert.ok(!advancedSettings(page, env(), {}).includes('builtin-terminal-row-line'));
+});

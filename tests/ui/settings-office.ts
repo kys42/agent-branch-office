@@ -109,6 +109,10 @@ export async function settingsOffice(page: Page, options: SettingsOffice = {}) {
           status: async () => ({ keys: '', registered: true, failed: false }),
           onStatus: () => () => {},
         },
+        nextTodo: {
+          status: async () => ({ keys: '', registered: true, failed: false }),
+          onStatus: () => () => {},
+        },
         copyText: async (text: string) => void (w.copied = text),
         openLink: async (url: string) => void w.opened.push(url),
         briefUsage: async () => ({

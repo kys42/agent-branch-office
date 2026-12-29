@@ -169,6 +169,8 @@ export const settings = {
   builtinPreviewMessage: 'Latest message',
   builtinPreviewScreen: 'Terminal screen',
   builtinPreviewOff: 'Off',
+  builtinRowLineSimple: 'Simple',
+  builtinRowLineDetail: 'Detailed',
   termThemes: {
     system: 'Match system',
     dark: 'Dark (default)',

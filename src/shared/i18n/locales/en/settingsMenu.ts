@@ -30,8 +30,8 @@ const pages: Record<SettingsPage, { label: string; hint: string; keywords: strin
   },
   quick: {
     label: 'Quick switch',
-    hint: 'Find and open a session from anywhere with a shortcut',
-    keywords: 'hotkey keyboard option command search window',
+    hint: 'Find a session or open who is waiting, from anywhere, with a shortcut',
+    keywords: 'hotkey keyboard option command search window next up to-do',
   },
   phone: {
     label: 'Phone',
@@ -198,10 +198,16 @@ const items: Record<SettingId, SettingText> = {
     more: "On, the terminal manager and a session's own window float above other windows and on every desktop when the window they were opened from floats. Off, they open as ordinary windows other windows can cover, on the current desktop only, so opening one over a full-screen app may switch desktops. The window's own Keep on top toggle still works.",
     keywords: 'always on top float pin',
   },
+  'builtin-terminal-row-line': {
+    label: 'Terminal manager row details',
+    hint: 'What the terminal manager shows under each session’s name.',
+    more: 'Simple shows the program and its branch (or folder name); hover a row for its path and memory. Detailed shows the branch, path, background state and memory.',
+    keywords: 'simple detailed branch path folder memory line',
+  },
   'builtin-terminal-preview': {
     label: 'Terminal manager preview',
     hint: 'What the terminal manager shows under each session in its list.',
-    more: 'The latest message shows the latest reply of the conversation there, or a few rows of its screen when none is linked.',
+    more: 'Only sessions you are not looking at show one. The latest message shows the agent’s latest reply, or a few rows of the screen for a terminal with no agent.',
     keywords: 'latest message screen',
   },
   'builtin-terminal-fold-asleep': {
@@ -245,6 +251,17 @@ const items: Record<SettingId, SettingText> = {
   'quick-switch-keys': {
     label: 'Quick switch shortcut',
     hint: 'The keys that open the session switcher.',
+    keywords: 'keys hotkey option command keyboard',
+  },
+  'next-todo': {
+    label: 'Use next up',
+    hint: 'A shortcut opens the card of a teammate who is waiting, from any app.',
+    more: 'Those needing an answer come first, then new results; press again for the next teammate.',
+    keywords: 'next to-do waiting needs answer new result',
+  },
+  'next-todo-keys': {
+    label: 'Next up shortcut',
+    hint: 'The keys that open the card of a teammate who is waiting.',
     keywords: 'keys hotkey option command keyboard',
   },
   mobile: {
@@ -309,7 +326,7 @@ const items: Record<SettingId, SettingText> = {
   },
   'read-on-open': {
     label: 'Opening a card marks replies read',
-    hint: 'A card you keep open marks its final replies read.',
+    hint: 'Marks final replies read while their card, or the terminal manager, shows them.',
     more: 'Off, they stay unread until you mark them, message the teammate or jump to its terminal.',
     keywords: 'unread automatic',
   },

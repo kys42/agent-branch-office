@@ -53,6 +53,8 @@ import {
   conversationSaid,
   folderProject,
   psRss,
+  ManagerListed,
+  officeListing,
   type TerminalLocator,
 } from './term-list.js';
 import {
@@ -60,8 +62,10 @@ import {
   builtinSleepOn,
   builtinFoldAsleep,
   parseBuiltinAction,
+  termRowLine,
   type BuiltinSessionAgent,
 } from '../src/shared/term-list.js';
+import { cardReadSettings } from '../src/shared/card-reads.js';
 import {
   asleepRow,
   sleepFile,
@@ -151,10 +155,13 @@ import {
   Notification,
   powerMonitor,
   webContents,
+  globalShortcut,
 } from 'electron';
 import { dropAppMenu, windowStyle } from './window-style.js';
 import { QuickSwitchWindow } from './quick-switch.js';
-import { quickSwitchSetting } from '../src/shared/quick-switch.js';
+import { AppShortcuts } from './app-shortcuts.js';
+import { NextTodo } from './next-todo.js';
+import { readSort, type WalkSort } from '../src/shared/todo-walk.js';
 import { isSwitchCommand, type SwitchCommand } from '../src/shared/palette-commands.js';
 import { glassLevel } from '../src/shared/glass.js';
 import os from 'node:os';
@@ -184,6 +191,7 @@ import type {
   DraftSubmitResult,
   Session,
   SessionIdentity,
+  ShortcutStatus,
   Snapshot,
   DuplicateCheck,
   OrcaRevealResult,
@@ -288,6 +296,8 @@ let shellWindows: ShellWindows;
 let termWindows: TermWindows;
 // The terminal manager (터미널 관리 창): one window over every built-in session.
 let termManager: TermManagerWindow;
+// What its last list had: what it may mark read is among that (`managerReads`).
+const managerListed = new ManagerListed();
 let readerWindows: ReaderWindows;
 let notifier: Notifier;
 /** Replies typed in notifications (#575), set with the sends they go through. */
@@ -361,6 +371,7 @@ else {
       preload: path.join(__dirname, 'preload.cjs'),
       secure,
       watch,
+      handOffice: (w) => delivery.hand(viewer(w)),
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
       choose: (id, ask) => {
         if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), ask);
@@ -370,14 +381,17 @@ else {
         }
       },
       command: runSwitchCommand,
-      context: () => ({ ...dockLook(), shown: dockShown(), termManager: termTrayOn() }),
-      // Settings (the page or its window) shows a binding another app holds.
-      changed: (status) => {
-        for (const w of [main, settingsWindow])
-          if (w && !w.isDestroyed()) w.webContents.send('office:quick-switch-status', status);
-      },
+      context: () => ({
+        ...dockLook(),
+        shown: dockShown(),
+        termManager: termTrayOn(),
+        sort: walkSort,
+      }),
     });
-    app.on('will-quit', () => quickSwitch?.dispose());
+    app.on('will-quit', () => {
+      shortcuts.release();
+      quickSwitch?.dispose();
+    });
     shellWindows = new ShellWindows({
       index,
       preload: path.join(__dirname, 'preload.cjs'),
@@ -520,7 +534,7 @@ else {
       if (Date.now() > restoreUntil) cards.giveUp();
     };
     const publish = (s: Snapshot) => {
-      syncQuickSwitch(s.preferences);
+      shortcuts.sync(s.preferences);
       followLanguage(s);
       hidePopups(s);
       followGlass(s);
@@ -536,7 +550,7 @@ else {
     bridge.on('snapshot', publish);
     bridge.on('patch', (patch: SnapshotPatch) => {
       if (delivery.update(patch, windows())) {
-        syncQuickSwitch(delivery.latest!.preferences);
+        shortcuts.sync(delivery.latest!.preferences);
         followLanguage(delivery.latest!);
         hidePopups(delivery.latest!);
         followGlass(delivery.latest!);
@@ -1064,10 +1078,45 @@ function roomyBounds(mode: DockMode): Rect {
  * itself, not the room its window may hold around it.
  */
 const dockShown = () => !!dock && !dock.isDestroyed() && dock.isVisible();
-/** Holds the quick switch's global shortcut while it is on and the dock shown (#466). */
-function syncQuickSwitch(prefs = delivery.latest?.preferences) {
-  quickSwitch?.sync(quickSwitchSetting(prefs), dockShown());
-}
+/** Settings (the page or its window) shows a binding another app holds. */
+const tellShortcut = (channel: string) => (status: ShortcutStatus) => {
+  for (const w of [main, settingsWindow])
+    if (w && !w.isDestroyed()) w.webContents.send(channel, status);
+};
+const shortcuts = new AppShortcuts({
+  app,
+  // Electron's own, looked up on each use: only there once the app is ready.
+  keys: {
+    register: (keys, press) => globalShortcut.register(keys, press),
+    unregister: (keys) => globalShortcut.unregister(keys),
+  },
+  mac: process.platform === 'darwin',
+  quiet,
+  testRun: recordNotifications,
+  now: () => ({ prefs: delivery.latest?.preferences, dockShown: dockShown() }),
+  quickSwitch: {
+    press: () => quickSwitch?.toggle(),
+    changed: tellShortcut('office:quick-switch-status'),
+  },
+  nextTodo: { press: () => nextTodo.press(), changed: tellShortcut('office:next-todo-status') },
+});
+/** The big office list's sort, as its page reports it: the next to-do goes by it too. */
+let walkSort: WalkSort = 'recent';
+/**
+ * The next to-do (#574). A colleague opens as one chosen in the quick switch does
+ * (`QuickSwitchWindow.select`: its card, or the big office with no dock). Nobody waiting: the quick
+ * switch opens and says so, whether its own shortcut is on or not.
+ */
+const nextTodo = new NextTodo({
+  office: () => delivery.latest,
+  sort: () => walkSort,
+  here: () => {
+    const inOffice = !!main && !main.isDestroyed() && main.isFocused();
+    return cards.focused() ?? (inOffice ? mainSelected : null);
+  },
+  open: (id) => quickSwitch?.select(id),
+  nobody: (known) => quickSwitch?.open({ nobody: known }),
+});
 /**
  * A command chosen in the quick switch (src/shared/palette-commands.ts): what the dock's view
  * menu, the tray and the big office's ⌘K do for it.
@@ -1075,8 +1124,9 @@ function syncQuickSwitch(prefs = delivery.latest?.preferences) {
 async function runSwitchCommand(id: SwitchCommand, value?: boolean) {
   const prefs = delivery.latest?.preferences;
   const docked = dockShown();
+  if (id === 'next-todo') nextTodo.press();
   // As the dock's own button does: the big office on the dock's display.
-  if (id === 'main') showMain(undefined, { from: docked ? placeOf(dock!) : undefined });
+  else if (id === 'main') showMain(undefined, { from: docked ? placeOf(dock!) : undefined });
   else if (id === 'dock-pet' || id === 'dock-row' || id === 'dock-floor') {
     const mode = id.slice('dock-'.length) as DockMode;
     // As the dock's view menu does: only the look changes, a big office shown beside it stays.
@@ -1173,11 +1223,11 @@ function showDock(mode: DockMode = 'pet') {
       stopDrag(false);
       dockRoom = false;
       dock = null;
-      syncQuickSwitch();
+      shortcuts.sync();
     });
     // The quick switch's shortcut is held only while the dock is on screen (#466).
-    dock.on('show', () => syncQuickSwitch());
-    dock.on('hide', () => syncQuickSwitch());
+    dock.on('show', () => shortcuts.sync());
+    dock.on('hide', () => shortcuts.sync());
     // The renderer follows the main process; tell it the mode it may have missed while loading.
     // A reloaded page has no dialog open: drop any room an earlier one asked for.
     dock.webContents.on('did-finish-load', () => {
@@ -1555,13 +1605,16 @@ function setupBuiltinViews(
       return { hidden: m().shell.term.hidden, gone: m().shell.gone };
     },
   };
-  /** The terminal manager, showing `session` when one is named (refused while hidden). */
-  const showManager = async (session?: string, inactive = false) => {
+  /**
+   * The terminal manager, showing `session` when one is named (refused while hidden). `previous`:
+   * the session it replaces, when it is not the person who asked for it.
+   */
+  const showManager = async (session?: string, inactive = false, previous?: string) => {
     if (delivery.latest?.preferences?.privacy) throw new TerminalFocusError(m().shell.term.hidden);
     const asked = asking(inactive);
     const target = session ? await managerSelect(managerDeps, session) : undefined;
     const { anchor, float, covered } = placement(asked);
-    termManager.show(anchor, target, { float, inactive, covered });
+    termManager.show(anchor, target, { float, inactive, covered }, previous);
     return m().desktop.terminal.builtinOpened;
   };
   openTermManager = () => showManager();
@@ -1829,7 +1882,12 @@ function setupBuiltinViews(
       }),
       handOver: (id, view, force, quietMs) => sleeper.handOver(id, view, force, quietMs),
       records: () => sleeper.asleep().filter((r) => r.handover),
-      wake: (id) => sleeper.wake(id),
+      wake: async (id) => {
+        const next = await sleeper.wake(id);
+        // The same conversation goes on there: in the manager's list it keeps its number (#572).
+        if (next) termManager.replaced(next, id);
+        return next;
+      },
       // In place of the old one: its window (now on an ended session) is replaced by the new
       // session's, and the manager switches to it; both when both showed it.
       reattach: async (id, view, previous) => {
@@ -1841,7 +1899,7 @@ function setupBuiltinViews(
           termWindows.close(previous);
           await showWindow(id, !had).catch(() => undefined);
         }
-        if (view.manager) await showManager(id, !termManager.focused());
+        if (view.manager) await showManager(id, !termManager.focused(), previous);
       },
     },
     prefs: () => delivery.latest?.preferences ?? null,
@@ -2273,7 +2331,8 @@ function setupBuiltinViews(
     close: (id) => termWindows.close(id),
     has: (id) => termWindows.has(id),
   };
-  const listing = async () => {
+  /** `selected`: the session the manager shows, when the list is for it (its replies to read). */
+  const listing = async (selected?: string | null) => {
     // An asleep record whose session still runs long after (the app stopped mid-sleep) is awake.
     const daemon = await builtin.listing(false).catch(() => null);
     if (daemon) sleeper.reconcile(daemon.sessions.filter((s) => !s.exit).map((s) => s.id));
@@ -2291,6 +2350,8 @@ function setupBuiltinViews(
           delivery.latest?.preferences?.zoneRules ?? [],
         ),
       preview: () => delivery.latest?.preferences?.builtinTerminalPreview,
+      rowLine: () => termRowLine(delivery.latest?.preferences?.builtinTerminalRowLine),
+      reading: () => cardReadSettings(delivery.latest?.preferences),
       asleep: () => {
         const office = new Map((delivery.latest?.sessions ?? []).map((c) => [c.id, c]));
         // A restored one whose conversation is excluded from the office now could never wake:
@@ -2340,28 +2401,21 @@ function setupBuiltinViews(
       );
       if (daemonRow && (await askedRestart(row.id, daemonRow.argv[0] ?? ''))) row.restart = true;
     }
-    // Hiding turned on during any of these lookups: nothing of the screen leaves.
-    if (!result.hidden && delivery.latest?.preferences?.privacy) {
-      result.hidden = true;
-      result.sessions = result.sessions.map((r) => {
-        const { reopen: _r, restart: _s, ...rest } = r;
-        void _r;
-        void _s;
-        return { ...rest, program: '', cwd: '', agents: [], project: undefined };
-      });
-    }
+    // The office's say on it, last: hiding turned on during any of these lookups, who waits for
+    // the person and whose result is unread (#572), an ended row's conversation (`ranIn`) too.
+    const told = officeListing(result, delivery.latest, { selected });
+    if (told.hidden) return told;
     // An asleep conversation running again in a live session (resumed some other way) is
     // forgotten: its row would only offer to start it twice.
-    if (!result.hidden)
-      sleeper.prune(
-        result.sessions
-          .filter((r) => !r.exit && !r.asleep)
-          .flatMap((r) => r.agents.map((a) => ({ session: r.id, conversation: a.id }))),
-      );
+    sleeper.prune(
+      told.sessions
+        .filter((r) => !r.exit && !r.asleep)
+        .flatMap((r) => r.agents.map((a) => ({ session: r.id, conversation: a.id }))),
+    );
     // What this list found running in each session reaches the restore's snapshot now (#494);
     // the latest list seen is used, so a newer one is never overwritten by this one.
-    if (!result.hidden) restorer.refresh();
-    return result;
+    restorer.refresh();
+    return told;
   };
   ipcMain.handle(
     'office:builtin-terminals',
@@ -2453,7 +2507,7 @@ function setupBuiltinViews(
           return session;
         }
         case 'list':
-          return listing();
+          return managerListed.tell(() => listing(termManager.selected?.session));
         case 'selected':
           return termManager.selected?.session ?? null;
         // Sleeping on by default (#535), said here once when no notification could say it.
@@ -2674,6 +2728,15 @@ function setupIPC() {
     if (!main || e.sender !== main.webContents || e.senderFrame !== e.sender.mainFrame) return;
     mainSelected = typeof id === 'string' && id.length <= 400 ? id : null;
   });
+  ipcMain.on('office:recording-shortcut', (e, on: unknown) => {
+    if (e.sender !== main?.webContents && e.sender !== settingsWindow?.webContents) return;
+    if (e.senderFrame !== e.sender.mainFrame) return;
+    shortcuts.recording.set(e.sender, on === true);
+  });
+  ipcMain.on('office:walk', (e, sort: unknown) => {
+    if (!main || e.sender !== main.webContents || e.senderFrame !== e.sender.mainFrame) return;
+    walkSort = readSort(sort);
+  });
   ipcMain.handle('office:open-artifact', async (e, url) => {
     trustedReader(e);
     const artifact = typeof url === 'string' ? parseArtifact(url) : null;
@@ -2795,6 +2858,16 @@ function setupIPC() {
     } else if (termManager?.owns(e.sender)) {
       if (!fromManager(e) || !managerMayCall(method, args))
         throw new Error(m().desktop.untrustedWindow);
+      // Read only what it shows, whatever it asks for (#572).
+      if (method === 'notices') {
+        const reads = managerListed.reads(
+          args[0],
+          termManager.selected?.session,
+          delivery.latest?.preferences,
+        );
+        if (!reads.length) return null;
+        args = [reads, 'read'];
+      }
     } else trustedReader(e);
     if (
       typeof method !== 'string' ||
@@ -2867,7 +2940,11 @@ function setupIPC() {
     // Only the switch window closes itself or picks a session; nothing else of the app's.
     if (!fromSwitch(e)) {
       trusted(e);
-      if (action === 'status') return quickSwitch.status();
+      // Settings shows its row.
+      if (action === 'status') {
+        shortcuts.retry();
+        return shortcuts.quickSwitch.status();
+      }
       // ⌘K inside the dock or a card window.
       if (action === 'open') return void quickSwitch.open();
       throw new Error(m().desktop.untrustedWindow);
@@ -2884,6 +2961,12 @@ function setupIPC() {
     if (action === 'context') return quickSwitch.context();
     throw new Error(m().desktop.badRequest);
   });
+  ipcMain.handle('office:next-todo', (e, action: unknown) => {
+    trusted(e);
+    if (action !== 'status') throw new Error(m().desktop.badRequest);
+    shortcuts.retry();
+    return shortcuts.nextTodo.status();
+  });
   ipcMain.handle('office:card-state', (e) => {
     trusted(e);
     return cards.state(e.sender);
@@ -2891,6 +2974,11 @@ function setupIPC() {
   ipcMain.handle('office:card-warm', (e) => {
     trusted(e);
     cards.warm(e.sender);
+  });
+  // The card's own page: something typed in it is not saved, or no longer.
+  ipcMain.on('office:card-unsaved', (e, on: unknown) => {
+    if (e.senderFrame === e.sender.mainFrame && cards.owns(e.sender))
+      cards.unsaved(e.sender, on === true);
   });
   ipcMain.handle('office:card-brief', (e, request) => {
     trusted(e);

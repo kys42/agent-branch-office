@@ -1073,6 +1073,21 @@ body.switch-mode .palette {
   max-height: none;
   animation: none;
 }
+/* Opened to go to whoever waits, and nobody does (#574). */
+.palette-note {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: calc(12.5px * var(--read-scale));
+  color: var(--text-2);
+}
+.palette-note svg {
+  flex-shrink: 0;
+  color: var(--st-done);
+}
 .quick-switch-keys {
   display: flex;
   align-items: center;
@@ -1086,6 +1101,6 @@ body.switch-mode .palette {
 .quick-switch-hint {
   margin-top: 6px;
 }
-.quick-switch-warn {
+.setting-item .quick-switch-warn {
   margin-top: 6px;
 }

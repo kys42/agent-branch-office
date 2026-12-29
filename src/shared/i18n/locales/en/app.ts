@@ -33,6 +33,10 @@ export const app = {
     shown: 'Back in view',
     unpinned: 'Unpinned',
     pinned: "Pinned · they'll stay in the office no matter how long it's been",
+    /** `name` null: hidden with the screen content, or not known here. */
+    asked: (name: string | null) =>
+      `You have something unfinished here, so ${name ? `${name}’s` : 'another teammate’s'} card isn’t open yet`,
+    askedOpen: 'Open',
     dismiss: 'Dismiss notification',
   },
   header: {

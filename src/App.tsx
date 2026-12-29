@@ -87,7 +87,9 @@ import { CommandPalette, type PaletteAction } from './components/CommandPalette'
 import { paletteCommands, type PaletteCommandId } from './shared/palette-commands';
 import { Modal } from './components/Modal';
 import { awayDigest, triage, unreadInbox } from './shared/triage';
+import { burstOrder, readSort, WALK_BURST_MS, walkQueue } from './shared/todo-walk';
 import { useI18n } from './lib/i18n';
+import { unfinished } from './lib/unfinished';
 import { useDockLook } from './lib/useDockLook';
 import { dockLookName } from './shared/dock-look';
 import { cardReadSettings } from './shared/card-reads';
@@ -103,6 +105,20 @@ const tabs = [
   { id: 'settings', icon: Settings2 },
 ] as const;
 const publicDemo = import.meta.env.VITE_PUBLIC_OFFICE_DEMO === '1';
+/** The list's sort as `OfficeWorkspace` saved it, for each data source. */
+function savedSort(source: 'demo' | 'live') {
+  try {
+    return readSort(JSON.parse(localStorage.getItem(`office:view:${source}`) || '{}').sort);
+  } catch {
+    return readSort(null);
+  }
+}
+/** A colleague asked for from outside the page, at a bookmarked message from a reader window. */
+interface Asked {
+  id: string;
+  bookmark?: { eventId: string; at: number };
+}
+
 export default function App() {
   const { locale, t } = useI18n();
   // The dock button names the look the dock goes back to (pet, desk row, floor, tiny).
@@ -118,7 +134,13 @@ export default function App() {
     rememberOnboarding(demo);
     setGuide(null);
   }, [demo]);
+  // Left the sample office for a colleague: the live office's first tour waits for the next start.
+  const askedAway = useRef(false);
   useEffect(() => {
+    if (askedAway.current) {
+      askedAway.current = false;
+      return;
+    }
     // A sample-office visit never consumes the first tour of the live office.
     if (!demo && !hasSeenOnboarding(false)) setGuide('tour');
   }, [demo]);
@@ -262,26 +284,47 @@ export default function App() {
   }, [chosenRoom, roomsEnabled, room]);
   // A bookmark being opened: its colleague's card, at its message.
   const [bookmarkFocus, setBookmarkFocus] = useState<BookmarkFocus | null>(null);
-  useEffect(
-    () =>
-      api.onSelect?.((id, bookmark) => {
-        setOfficePanel(null);
-        setView('office');
-        setEngaged(true);
-        setSelected(id);
-        // From a reader window: the conversation at the bookmarked message.
-        if (bookmark)
-          setBookmarkFocus({
-            sessionId: id,
-            eventId: bookmark.eventId,
-            at: bookmark.at,
-            key: Date.now(),
-          });
-      }),
-    [],
-  );
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
+  // A colleague asked for from outside this page (a notification, the quick switch, the next
+  // to-do shortcut, a reader window) while something here is unfinished: its card is not opened,
+  // a notice offers it. Nothing opens by itself later.
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const openAsked = ({ id, bookmark }: Asked) => {
+    setAsked(null);
+    // The colleague works in the live office: the sample one has no card for it.
+    if (demo) {
+      askedAway.current = true;
+      setDemo(false);
+      history.replaceState(null, '', location.pathname);
+    }
+    // A settings field saves as it is left; the page going away would not count as that.
+    if (view !== 'office') (document.activeElement as HTMLElement | null)?.blur?.();
+    setPalette(false);
+    setHelp(false);
+    // Not remembered as seen: a tour cut short comes again at the next start.
+    setGuide(null);
+    setOfficePanel(null);
+    setView('office');
+    setEngaged(true);
+    setSelected(id);
+    // From a reader window: the conversation at the bookmarked message.
+    if (bookmark)
+      setBookmarkFocus({
+        sessionId: id,
+        eventId: bookmark.eventId,
+        at: bookmark.at,
+        key: Date.now(),
+      });
+  };
+  const onAsked = useRef<(ask: Asked) => void>(() => {});
+  onAsked.current = (ask) => {
+    // Its card is the one open already: nothing is covered or lost by going to it.
+    const here = !demo && view === 'office' && ask.id === selected;
+    if (here || !unfinished()) openAsked(ask);
+    else setAsked(ask);
+  };
+  useEffect(() => api.onSelect?.((id, bookmark) => onAsked.current({ id, bookmark })), []);
   const [memoryQuery, setMemoryQuery] = useState('');
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; at: number }>();
   const clearSettingsFocus = useCallback(() => setSettingsFocus(undefined), []);
@@ -352,7 +395,8 @@ export default function App() {
   // The desktop skips notifications about the colleague whose card is open here (#229).
   const currentId = current?.id ?? null;
   useEffect(() => {
-    if (!demo) api.selected?.(currentId);
+    // The sample office shows no one's card.
+    api.selected?.(demo ? null : currentId);
   }, [demo, currentId]);
   const prefs = snapshot?.preferences;
   const rankingEnabled = !!prefs && !prefs.privacy && prefs.sessionUsageRanking !== false;
@@ -385,23 +429,22 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [away, digestEmpty]);
   const ownerOf = (id: string | null) => (id ? model.ownerOf(id) : undefined);
+  const askedSession = asked && snapshot?.sessions.find((s) => s.id === asked.id);
+  const askedName =
+    askedSession && !prefs?.privacy
+      ? sessionName(askedSession).replace(/^(.{24}).+$/u, '$1…')
+      : null;
   // Same in-group order as the roster: pinned first, then the saved sort preference.
-  const rosterSort = (() => {
-    try {
-      return JSON.parse(localStorage.getItem(`office:view:${demo ? 'demo' : 'live'}`) || '{}').sort;
-    } catch {
-      return 'recent';
-    }
-  })();
-  const queue = triage(
-    [...ordered].sort(
-      (a, b) =>
-        Number(b.pinned) - Number(a.pinned) ||
-        (rosterSort === 'frequent' ? (b.openCount || 0) - (a.openCount || 0) : 0) ||
-        b.updatedAt - a.updatedAt,
-    ),
-    notices,
-  ).flatMap((g) => g.sessions);
+  const [rosterSorts, setRosterSorts] = useState(() => ({
+    demo: savedSort('demo'),
+    live: savedSort('live'),
+  }));
+  const rosterSort = rosterSorts[demo ? 'demo' : 'live'];
+  const queue = walkQueue(ordered, notices, rosterSort).map((w) => w.session);
+  // The global next to-do shortcut (desktop/next-todo.ts) orders its own, wider walk alike.
+  useEffect(() => {
+    if (!demo) api.walk?.(rosterSort);
+  }, [demo, rosterSort]);
   const todo = triage(ordered, notices).filter(
     (g): g is typeof g & { group: 'attention' | 'results' | 'working' } =>
       g.group === 'attention' || g.group === 'results' || g.group === 'working',
@@ -438,6 +481,8 @@ export default function App() {
     name: string;
     at: number;
   } | null>(null);
+  // Gone elsewhere since (`choose` too): what was asked for is no longer offered.
+  useEffect(() => setAsked(null), [view, zoneRequest, projectRequest, officePanel, activeRoom]);
   // Desktop-only Send to terminal setting and the quick-reply send, shared with the dock card.
   const {
     enabled: terminalSend,
@@ -456,6 +501,7 @@ export default function App() {
     if (await onPrefs({ zoneRules })) notify(t.app.toast.zonesSaved);
   };
   const choose = (id: string) => {
+    setAsked(null);
     setEngaged(true);
     setBookmarkFocus(null);
     setOfficePanel(null);
@@ -478,14 +524,11 @@ export default function App() {
   const navOrder = useRef<{ ids: string[]; at: number }>({ ids: [], at: 0 });
   const step = (delta: number) => {
     if (!queue.length) return;
-    const fresh = Date.now() - navOrder.current.at < 90_000;
-    const live = new Set(queue.map((s) => s.id));
-    const ids = fresh
-      ? [
-          ...navOrder.current.ids.filter((id) => live.has(id)),
-          ...queue.map((s) => s.id).filter((id) => !navOrder.current.ids.includes(id)),
-        ]
-      : queue.map((s) => s.id);
+    const fresh = Date.now() - navOrder.current.at < WALK_BURST_MS;
+    const ids = burstOrder(
+      fresh ? navOrder.current.ids : [],
+      queue.map((s) => s.id),
+    );
     const owner = ids.findIndex(
       (id) =>
         id === selected ||
@@ -1089,6 +1132,9 @@ export default function App() {
               zoneRequest={zoneRequest}
               onZoneHandled={() => setZoneRequest(null)}
               onZoneChange={setOfficeZoneNow}
+              onSortChange={(sort) =>
+                setRosterSorts((was) => ({ ...was, [demo ? 'demo' : 'live']: readSort(sort) }))
+              }
               projectRequest={projectRequest}
               onProjectHandled={() => setProjectRequest(null)}
               onReply={sendReply}
@@ -1298,7 +1344,7 @@ export default function App() {
         />
       )}
       {help && (
-        <Modal title={t.app.help.title} onClose={closeHelp}>
+        <Modal title={t.app.help.title} onClose={closeHelp} passing>
           <div className="shortcut-grid">
             {(
               [
@@ -1332,6 +1378,22 @@ export default function App() {
         </Modal>
       )}
       <MiniShellDemoRelease demo={demo} />
+      {asked && (
+        <div className="toast asked-notice" role="status">
+          <span className="live-dot" />
+          <span>{t.app.toast.asked(askedName)}</span>
+          <button className="button subtle" onClick={() => openAsked(asked)}>
+            {t.app.toast.askedOpen}
+          </button>
+          <button
+            className="icon-btn"
+            aria-label={t.app.toast.dismiss}
+            onClick={() => setAsked(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {toast && (
         <div className="toast" role="status">
           <span className="live-dot" />

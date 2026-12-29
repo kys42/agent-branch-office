@@ -162,6 +162,8 @@ export const settings: Messages['settings'] = {
   builtinPreviewMessage: '마지막 메시지',
   builtinPreviewScreen: '터미널 화면',
   builtinPreviewOff: '끄기',
+  builtinRowLineSimple: '간단히',
+  builtinRowLineDetail: '자세히',
   termThemes: {
     system: '시스템 따라가기',
     dark: '어두운(기본)',

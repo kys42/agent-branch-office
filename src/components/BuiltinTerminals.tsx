@@ -19,12 +19,15 @@ import {
   BUILTIN_LIST_REFRESH_MS,
   formatBytes,
   groupRows,
+  listOrder,
   rowSleepable,
   termRowTitle,
   type BuiltinListing,
   type BuiltinSessionAction,
   type BuiltinSessionRow,
 } from '../shared/term-list';
+import { arrangeGroups, projectsOf } from '../shared/term-order';
+import { keepProjectOrder, readProjectOrder } from '../lib/termOrder';
 
 /**
  * Settings › 내장 터미널: the sessions the built-in terminal keeps running in the background,
@@ -53,11 +56,17 @@ export function BuiltinTerminals({
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  /** The projects in the terminal manager's own fixed order (#572), one order for both lists. */
+  const [order, setOrder] = useState(readProjectOrder);
+  const projects = useRef<ReadonlyMap<string, string>>(new Map());
 
   const refresh = useCallback(async () => {
     if (!service) return;
     try {
-      setListing(await service.list());
+      const next = await service.list();
+      setOrder(keepProjectOrder(next, projects.current));
+      projects.current = projectsOf(next.sessions);
+      setListing(next);
     } catch (e) {
       setNote((e as Error).message);
     }
@@ -162,10 +171,15 @@ export function BuiltinTerminals({
             {listing!.sessions.length === 0 ? (
               <p className="builtin-terms-empty">{s.empty}</p>
             ) : (
-              groupRows(
-                hidden
-                  ? listing!.sessions.map((r) => ({ ...r, project: undefined }))
-                  : listing!.sessions,
+              arrangeGroups(
+                groupRows(
+                  listOrder(
+                    hidden
+                      ? listing!.sessions.map((r) => ({ ...r, project: undefined }))
+                      : listing!.sessions,
+                  ),
+                ),
+                order,
               ).map((group) => (
                 <div
                   key={group.key || '-'}

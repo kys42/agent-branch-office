@@ -260,3 +260,16 @@ test('No state names a project, even without privacy mode', () => {
   for (const page of SETTINGS_PAGES)
     assert.ok(!settingsState(page, ko, now({ prefs: p }))?.includes('secret-project'), page);
 });
+
+test('The settings that came with next to-do and the row details are found, in either language', () => {
+  const on = prefs({ builtinTerminal: true });
+  const first = (q: string, l: 'ko' | 'en', p = prefs()) => find(q, l, p).settings[0]?.id;
+  assert.equal(first('다음 할 일 단축키', 'ko'), 'next-todo-keys');
+  assert.equal(first('next up', 'en'), 'next-todo-keys');
+  assert.equal(first('다음 할 일 사용', 'en'), 'next-todo');
+  assert.equal(first('관리 창 줄 정보', 'ko', on), 'builtin-terminal-row-line');
+  assert.equal(first('row details', 'en', on), 'builtin-terminal-row-line');
+  // Under a switch that is off, a hit goes to the switch.
+  const off = find('다음 할 일 단축키', 'ko', prefs({ nextTodoShortcut: false })).settings[0];
+  assert.equal(off.target.setting, 'next-todo');
+});

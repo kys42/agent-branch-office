@@ -4,6 +4,7 @@ import { useI18n } from '../lib/i18n';
 import { shortPath } from '../lib/format';
 import { CLAUDE_EXTRA_DIRS_MAX, normalizeDir, sameOrInside } from '../shared/claude-dirs';
 import type { Preferences } from '../shared/types';
+import { unsaved } from '../lib/unfinished';
 
 const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 
@@ -57,6 +58,7 @@ export function ClaudeDirs({
         </ul>
       )}
       <form
+        {...unsaved(!!draft.trim())}
         onSubmit={(e) => {
           e.preventDefault();
           void add();

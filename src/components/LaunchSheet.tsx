@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -17,6 +17,7 @@ import { Modal } from './Modal';
 import { ago } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { useLaunch, type LaunchEntry } from '../lib/useLaunch';
+import { unsaved } from '../lib/unfinished';
 import {
   LAUNCH_KINDS,
   NEW_AGENTS,
@@ -57,6 +58,11 @@ export function LaunchSheet({
   const id = useId();
   const l = useLaunch(entry, { notify, close: onClose, onReturn });
   const { draft, busy } = l;
+  // On the sheet, not on its fields: the draft stays while another kind hides them.
+  const [start] = useState(draft);
+  const typed = (['message', 'name', 'forkName'] as const).some(
+    (k) => draft[k].trim() !== start[k].trim(),
+  );
   const body = useRef<HTMLDivElement>(null);
   // A button that went away (a start finished, a result replaced the form) leaves focus on
   // the page: give it back to the sheet so Escape and Tab keep working.
@@ -154,7 +160,7 @@ export function LaunchSheet({
     l.phase === 'result' && l.result && !l.result.close ? l.result.actions : null;
   return createPortal(
     <Modal title={s.title} onClose={onClose}>
-      <div className="tmux-resume launch-sheet" ref={body} data-solid>
+      <div className="tmux-resume launch-sheet" ref={body} data-solid {...unsaved(typed)}>
         <section className="launch-step" aria-labelledby={`${id}-what`}>
           <h3 id={`${id}-what`}>
             <span className="launch-step-number" aria-hidden="true">

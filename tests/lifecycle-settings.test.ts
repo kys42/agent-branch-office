@@ -55,6 +55,22 @@ test('Schedule preferences validate together through the service and persist wit
     await rm(dir, { recursive: true, force: true });
   }
 });
+test('The next to-do shortcut and its keys are kept; keys that would steal typing are refused', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'office-shortcut-'));
+  const service = new OfficeService(dir, dir);
+  try {
+    const s = (await service.call('preferences', [
+      { nextTodoShortcut: false, nextTodoKeys: 'Alt+CommandOrControl+J' },
+    ])) as Snapshot;
+    assert.equal(s.preferences.nextTodoShortcut, false);
+    assert.equal(s.preferences.nextTodoKeys, 'Alt+CommandOrControl+J');
+    await assert.rejects(service.call('preferences', [{ nextTodoKeys: 'Shift+K' }]));
+    assert.equal(service.store.preferences().nextTodoKeys, 'Alt+CommandOrControl+J');
+  } finally {
+    service.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test('Task boundary survives long tool tails, transport merge, compact snapshots and source re-reads', async () => {
   const rows = [
     {

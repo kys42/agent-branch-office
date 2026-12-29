@@ -35,6 +35,10 @@ export const app: Messages['app'] = {
     shown: '다시 보이게 했어요',
     unpinned: '고정을 풀었어요',
     pinned: '고정했어요 · 오래 지나도 사무실에 남아요',
+    /** `name` null: hidden with the screen content, or not known here. */
+    asked: (name: string | null) =>
+      `여기서 하던 일이 있어서 ${name ? `〈${name}〉` : '다른 동료의'} 카드는 아직 열지 않았어요`,
+    askedOpen: '열기',
     dismiss: '알림 닫기',
   },
   header: {

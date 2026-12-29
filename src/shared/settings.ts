@@ -1,6 +1,6 @@
 import { briefSettings } from './brief';
 import { cardReadSettings } from './card-reads';
-import { quickSwitchSetting } from './quick-switch';
+import { nextTodoSetting, quickSwitchSetting } from './quick-switch';
 import { builtinSleepChosen } from './term-list';
 import type { Preferences, ViewMode } from './types';
 
@@ -104,6 +104,12 @@ export const SETTING_ITEMS = {
     parent: 'builtin-terminal',
     needs: 'builtin',
   },
+  'builtin-terminal-row-line': {
+    page: 'terminal',
+    advanced: true,
+    parent: 'builtin-terminal',
+    needs: 'builtin',
+  },
   'builtin-terminal-preview': {
     page: 'terminal',
     advanced: true,
@@ -129,6 +135,8 @@ export const SETTING_ITEMS = {
 
   'quick-switch': { page: 'quick', needs: 'desktop' },
   'quick-switch-keys': { page: 'quick', parent: 'quick-switch', needs: 'desktop' },
+  'next-todo': { page: 'quick', needs: 'desktop' },
+  'next-todo-keys': { page: 'quick', parent: 'next-todo', needs: 'desktop' },
 
   mobile: { page: 'phone', needs: 'phone' },
   'mobile-address': { page: 'phone', within: 'mobile', needs: 'phone' },
@@ -233,6 +241,7 @@ const SWITCHES: Partial<Record<SettingId, (p: Prefs) => boolean>> = {
   'builtin-terminal-sleep': (p) => builtinSleepChosen(p),
   'builtin-terminal-restore': (p) => p?.builtinTerminalRestoreAfterRestart !== false,
   'quick-switch': (p) => quickSwitchSetting(p).enabled,
+  'next-todo': (p) => nextTodoSetting(p).enabled,
   'read-on-open': (p) => cardReadSettings(p).enabled,
   'auto-archive': (p) => p?.autoArchive !== false,
   'helper-desks': (p) => p?.helperDesks !== false,

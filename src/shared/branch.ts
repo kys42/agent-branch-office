@@ -14,6 +14,7 @@ export function branchInfo(s: Session) {
     if (current?.branch)
       return {
         label: t.working(current.branch),
+        name: current.branch,
         detail: t.workingDetail,
         key: `current:${current.branch}`,
         kind: 'current',
@@ -35,6 +36,7 @@ export function branchInfo(s: Session) {
   if (s.branch)
     return {
       label: s.branch,
+      name: s.branch,
       detail: t.recordDetail,
       key: `record:${s.branch}`,
       kind: 'record',
@@ -50,6 +52,7 @@ export function branchInfo(s: Session) {
   if (git?.branch)
     return {
       label: t.current(git.branch),
+      name: git.branch,
       detail: t.currentDetail,
       key: `current:${git.branch}`,
       kind: 'current',
@@ -67,4 +70,13 @@ export function branchInfo(s: Session) {
     key: null,
     kind: 'unknown',
   };
+}
+
+/**
+ * The plain name of the branch a conversation works on, for a line too tight for the label; ''
+ * when none is known (`HEAD` is how a detached checkout is recorded, not a branch).
+ */
+export function branchName(s: Session): string {
+  const name = branchInfo(s).name ?? '';
+  return name === 'HEAD' ? '' : name;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { OfficeNotice } from '../shared/types';
+import type { ReadableNotice } from '../shared/notices';
 import { CARD_READ_DWELL_MS, CardReads } from '../shared/card-reads';
 import { isPageShown, onPageVisibility } from './visibility';
 import type { ReceiptAction } from './useOffice';
@@ -13,10 +13,13 @@ type Receipts = (receipts: { id: string; version: string }[], action: ReceiptAct
  * person chose otherwise; 0 reads at once) — J/K stepping past does not read —, and then each new one as it arrives. Every window then drops the same blue marks
  * from the snapshot it receives. Calls and errors are not read here. `enabled` is false while
  * the card shows no conversation (privacy) or before the person touched a restored card.
+ *
+ * The terminal manager reads the session it shows the same way (#572): there the colleague is
+ * the terminal session, and `memberIds` the conversations running in it.
  */
 export function useReadOnOpen(
   colleague: string,
-  notices: OfficeNotice[],
+  notices: readonly ReadableNotice[],
   memberIds: string[],
   onReceipt: Receipts,
   enabled = true,
