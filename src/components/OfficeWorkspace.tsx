@@ -197,6 +197,7 @@ export function OfficeWorkspace({
     filter,
     sort,
     query,
+    prefs.privacy,
     snapshot.archiveStamp,
     snapshot.epoch,
     snapshot.locale,
@@ -209,6 +210,8 @@ export function OfficeWorkspace({
   }, [filter, query, criteria, sort, zone]);
   useEffect(() => {
     if (prefs.privacy) setCriteria(archiveFilter);
+    // A page found under the other setting (hidden: by provider only) no longer answers.
+    setResult(undefined);
   }, [prefs.privacy]);
   const [historyLimit, setHistoryLimit] = useState(20);
   // List hover spotlights a desk; desk hover only highlights its list row (no room dimming).

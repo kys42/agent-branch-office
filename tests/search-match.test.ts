@@ -8,6 +8,7 @@ import {
   MATCH,
   matchReveals,
   matchTier,
+  NAME_COLUMNS,
   rankGroups,
   rankSessions,
   recordLine,
@@ -128,6 +129,9 @@ test('a title only the record search knows joins the colleagues, above weaker ma
   const listed = [place, same, body];
   const titled = paletteTitled(hits, listed, Q);
   assert.deepEqual(ids(titled), ['old']);
+  // Another computer's office is open: this one's records stay records.
+  assert.deepEqual(paletteTitled(hits, listed, Q, 'other-office'), []);
+  assert.deepEqual(ids(paletteTitled(hits, listed, Q, 'local')), ['old']);
   const people = paletteSessions(listed, [], Q, false, 'office', undefined, titled);
   // An equal match that arrives later does not push away what was already first.
   assert.deepEqual(ids(people), ['same', 'old', 'place']);
@@ -165,6 +169,13 @@ test('a row adds the matching field it does not show', () => {
     ['운영'],
   );
   assert.deepEqual(matchReveals(mk('x'), 'claude'), ['Claude Code']);
+  const wide = mk('x', { title: `${'W'.repeat(46)}Fix` });
+  assert.equal(matchReveals(wide, 'fix').length, 1);
+  assert.equal(matchReveals(mk('x', { title: `${'a'.repeat(30)} fix` }), 'fix').length, 0);
+  assert.equal(
+    matchReveals(mk('x', { title: `${'a'.repeat(30)} fix` }), 'fix', NAME_COLUMNS.list).length,
+    1,
+  );
   // Past what a row shows of a long name: the part that matched.
   const long = mk('x', { title: `${'아주 긴 제목 '.repeat(12)}${Q}` });
   assert.match(matchReveals(long, Q)[0], /^….*운영 모니터링$/);
@@ -181,6 +192,11 @@ test('snippets are cut around the match, never through a character', () => {
     /[\ud800-\udfff](?<!\p{Extended_Pictographic})/u,
   );
   assert.equal(recordLine(`## 제목\n**${Q}** 확인`, Q), `제목 ${Q} 확인`);
+  assert.match(
+    recordLine('deploy instructions:\n```\ndeploy production\n```', 'deploy production'),
+    /deploy production/,
+  );
+  assert.equal(recordLine('## 제목\n본문', ''), '제목 본문');
   // Only the code block holds it: show the source rather than a line without the match.
   assert.match(recordLine('설명\n```\nconst monitor = 1\n```', 'monitor'), /const monitor/);
 });

@@ -1677,8 +1677,10 @@ export class OfficeStore {
     const terms = searchWords(searchNorm(q));
     const hits: SearchHit[] = [];
     const long = terms.filter((t) => [...t].length >= 3);
-    // Stored text may hold Korean decomposed (NFD), as macOS file names do: either form counts.
-    const indexed = [...new Set(long.flatMap((t) => [t, t.normalize('NFD')]))]
+    const typed = q.split(/\s+/).filter((t) => [...t].length >= 3);
+    // Stored text may hold Korean decomposed (NFD), as macOS file names do: either form counts,
+    // and the text as typed (a pasted path may mix them).
+    const indexed = [...new Set([...long.flatMap((t) => [t, t.normalize('NFD')]), ...typed])]
       .map((t) => '"' + t.replaceAll('"', '""') + '"')
       .join(' OR ');
     const candidates =
@@ -1738,9 +1740,10 @@ export class OfficeStore {
         continue;
       }
       // The message that says it as typed, else one with every word, else one with any of them.
+      const every = (e: string) => terms.every((t) => e.includes(t));
       const said = [
-        (e: string) => e.includes(terms.join(' ')),
-        (e: string) => terms.every((t) => e.includes(t)),
+        (e: string) => every(e) && searchNorm(e).includes(terms.join(' ')),
+        every,
         (e: string) => terms.some((t) => e.includes(t)),
       ];
       let index = -1;

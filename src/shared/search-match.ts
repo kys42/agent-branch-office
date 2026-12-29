@@ -201,18 +201,27 @@ export function searchExcerpt(text: string, query: string, size = 120, lead = 16
  * source (a code block, a link's address) holds what was searched.
  */
 export function recordLine(text: string, query: string, size = 120, lead = 16) {
+  const q = searchNorm(query);
+  const words = searchWords(q);
   const plain = messageExcerpt(text, Infinity);
-  return searchExcerpt(matchRanges(plain, query).length ? plain : text, query, size, lead);
+  const held = (x: string) => {
+    const norm = searchNorm(x);
+    return norm.includes(q) ? words.length + 1 : words.filter((w) => norm.includes(w)).length;
+  };
+  return searchExcerpt(held(plain) >= held(text) ? plain : text, q, size, lead);
 }
 
-/** How much of a name a list row surely shows, in columns (a Korean character takes two). */
-const NAME_COLUMNS = 56;
-function shownHead(name: string) {
+/**
+ * How much of a name a row surely shows, in columns: a Korean character or a capital takes two.
+ * The palette's rows are wide; the office's side list, the dock's and a memory card are not.
+ */
+export const NAME_COLUMNS = { palette: 50, list: 24 } as const;
+function shownHead(name: string, limit: number) {
   let columns = 0;
   let at = 0;
   for (const c of name) {
-    columns += c.codePointAt(0)! >= 0x1100 ? 2 : 1;
-    if (columns > NAME_COLUMNS) break;
+    columns += c.codePointAt(0)! >= 0x1100 || /\p{Lu}/u.test(c) ? 2 : 1;
+    if (columns > limit) break;
     at += c.length;
   }
   return name.slice(0, at);
@@ -226,11 +235,12 @@ function shownHead(name: string) {
 export function matchReveals(
   s: Session,
   query: string,
+  columns: number = NAME_COLUMNS.palette,
   shown: readonly string[] = [sessionName(s), zoneLabel(s)],
 ): string[] {
   const q = searchNorm(query);
   if (!q) return [];
-  const visible = shown.map((x) => searchNorm(shownHead(x)));
+  const visible = shown.map((x) => searchNorm(shownHead(x, columns)));
   const out: string[] = [];
   const add = (field: string) => {
     out.push(searchExcerpt(field, q, 80));

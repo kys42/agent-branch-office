@@ -17,6 +17,7 @@ import { Sprite } from './Sprite';
 import { ago } from '../lib/format';
 import {
   matchReveals,
+  NAME_COLUMNS,
   recordLine,
   searchNorm,
   searchWords,
@@ -29,7 +30,7 @@ import { Bookmarks } from './Bookmarks';
 function memoryLine(s: Session, snippet: string, query: string) {
   const line = recordLine(snippet || s.action, query, 240, 40);
   const held = searchNorm(line);
-  const fields = matchReveals(s, query, [s.alias || s.title, s.project]);
+  const fields = matchReveals(s, query, NAME_COLUMNS.list, [s.alias || s.title, s.project]);
   return [...fields.filter((f) => !held.includes(searchNorm(f))), line].join(' · ');
 }
 export function Memory({

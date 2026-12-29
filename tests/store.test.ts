@@ -81,6 +81,17 @@ test('Search puts a matching title before any number of newer mentions, and show
     assert.equal(next.length, 11);
     assert.ok(!next.some((h) => h.session.id === titled.id));
     assert.equal(s.search('모니터링 운영')[0].session.id, titled.id);
+    const mixed = `/작업/${'문서함'.normalize('NFD')}`;
+    const both = said('both', now - 7e6, '', '경로');
+    both.events = ['beta then alpha', 'alpha\nbeta', mixed].map((text, i) => ({
+      ...both.events[0],
+      id: `both-${i}`,
+      text,
+    }));
+    s.upsert([both], 'codex');
+    for (let i = 0; i < 6; i++) s.archive.indexBatch();
+    assert.equal(s.search('alpha beta')[0].eventId, 'both-1');
+    assert.equal(s.search(mixed)[0]?.eventId, 'both-2');
     assert.deepEqual(
       s.search('배포점검표').map((h) => h.session.id),
       [pieces.id],

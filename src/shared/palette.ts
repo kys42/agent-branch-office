@@ -1,6 +1,7 @@
 import type { OfficeNotice, SearchHit, Session } from './types';
 import { triageGroup, TRIAGE_ORDER } from './triage';
 import { quickSwitchLists } from './quick-switch';
+import { ALL_ROOMS, sessionRoom } from './rooms';
 import { matchTier, searchNorm, titleTier } from './search-match';
 
 /**
@@ -67,12 +68,18 @@ export function paletteTitled(
   hits: readonly SearchHit[],
   sessions: readonly Session[],
   query: string,
+  /** The office shown (./rooms): the record search reads this computer's, whichever is open. */
+  room = ALL_ROOMS,
 ): Session[] {
   const q = searchNorm(query);
   if (!q) return [];
   const known = new Set(sessions.map((s) => s.id));
   return hits.flatMap(({ session }) =>
-    !known.has(session.id) && titleTier(session, q) !== null ? [session] : [],
+    !known.has(session.id) &&
+    (room === ALL_ROOMS || sessionRoom(session) === room) &&
+    titleTier(session, q) !== null
+      ? [session]
+      : [],
   );
 }
 

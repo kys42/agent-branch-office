@@ -56,6 +56,7 @@ export function CommandPalette({
   onDeepSearch,
   variant = 'office',
   helpers,
+  room,
 }: {
   sessions: Session[];
   notices: OfficeNotice[];
@@ -69,6 +70,8 @@ export function CommandPalette({
   variant?: 'office' | 'switch';
   /** `switch`: the colleagues left out before typing (`quickSwitchHelpers`). */
   helpers?: ReadonlySet<string>;
+  /** The office `sessions` are of, when one of several is chosen (src/shared/rooms.ts). */
+  room?: string;
 }) {
   const switching = variant === 'switch';
   const { t } = useI18n();
@@ -127,7 +130,7 @@ export function CommandPalette({
       privacy,
       switching ? 'recent' : 'office',
       helpers,
-      privacy ? [] : paletteTitled(hits, sessions, q),
+      privacy ? [] : paletteTitled(hits, sessions, q, room),
     );
     const out: { title: string; items: Item[] }[] = [];
     if (people.length)
@@ -161,7 +164,20 @@ export function CommandPalette({
         ],
       });
     return out;
-  }, [sessions, notices, hits, actions, q, privacy, query, t, switching, onDeepSearch, helpers]);
+  }, [
+    sessions,
+    notices,
+    hits,
+    actions,
+    q,
+    privacy,
+    query,
+    t,
+    switching,
+    onDeepSearch,
+    helpers,
+    room,
+  ]);
   const flat = sections.flatMap((s) => s.items);
   useEffect(() => setActive(0), [q, hits.length]);
   useEffect(() => {
@@ -290,7 +306,7 @@ export function CommandPalette({
                               t.palette.hidden
                             ) : (
                               <>
-                                <SearchReveal session={item.session} query={q} />
+                                <SearchReveal session={item.session} query={q} width="palette" />
                                 <Highlight text={zoneLabel(item.session)} query={q} />
                               </>
                             )}{' '}
