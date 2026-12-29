@@ -88,6 +88,19 @@ terminal_title = ["session-id", "thread-name", "project"]
 - **팝업 모드:** 펫·한 줄 사무실·바닥 책상에서 말풍선을 누르면 그 자리에서 펼쳐지고, 보낼 수 있으면 같은 답장 버튼·칸이 붙는다. 책상 도구의 "터미널로 이동"은 이동할 수 있는 세션에만 보인다. 책상이나 "팝업으로 보기"는 업무 카드(오른쪽 패널과 같은 Inspector)를 띄운다([기능 정책서](../golden/FEATURE-POLICY.md)).
 - **비용:** Claude 세션 기록 폴더 읽기 1초, 전체 프로세스 표 1초, Orca 터미널 목록(CLI 1회) 5초, PID 시작 시각 확인 30초, 호스트 확인 15초씩 재사용한다. 보내기·이동은 모두 새로 확인한다. 실패한 프로세스 조사는 기억하지 않는다.
 
+## OS 알림에서 답장 (#575)
+
+제품 규칙은 [기능 정책](../golden/FEATURE-POLICY.md#os-알림에서-답장-575). 새 전송 경로는 없다. 알림은 `sendMessage`(카드·모바일과 같은 함수)를 부를 뿐이고, 에이전트마다 다른 점은 그 안의 어댑터에 있다.
+
+- **순수 규칙** `src/shared/notify-reply.ts`: `mayReply`(칸을 붙여도 되는 알림인지), `replyStop`(잠금 → 설정 → 화면 숨기기 → 열린 대화상자 순으로 막는 이유), `replyCard`(글이 들어갈 카드).
+- **알림** `desktop/notify.ts`: `mayReply`인 것만 `takes`를 최대 `NOTIFY_REPLY_LOOK_MS`(0.8초) 기다린다. 그동안 읽었거나 숨겨졌으면 `revalidateNotifications`로 거른다. Electron `Notification`은 `system`으로 주입받아 테스트가 Electron 없이 돈다. 기록 모드(`record`)는 `hasReply`와 `reply(text)`를 남긴다.
+- **흐름** `desktop/notify-reply.ts`의 `NotifyReplies.answer`: 글을 먼저 디스크에 적고 → 막는 이유·길이 확인 → `sendMessage(id, text, undefined, authorized)`. `authorized`가 `replyStop`을 다시 보므로, 글자를 치기 직전과 Enter 직전에 한 번씩 더 확인한다. 이 값이 있으면 잠든 세션도 화면에 묻지 않고 깨운다(다른 기기의 보내기와 같다).
+- **갔는지 모르는 실패**는 `UnconfirmedSendError`(`maybeSent`)로 구분한다. 터미널·Codex 대기열·Codex Desktop이 던진다. 그 밖의 실패는 "보내지 않았어요"다. 어느 쪽도 다시 시도하지 않는다.
+- **글 보관** `desktop/reply-shelf.ts`: `<userData>/notification-replies.json`(0600). 보내면 지우고, 못 보냈거나 보내는 중에 앱이 꺼졌으면 남는다. 큰 사무실이나 카드 창이 `keptReplies.list()`로 받아 그 카드의 입력칸 초안(`office:reply-draft:v1:live:<id>`) 아래에 붙이고 `done(key)`를 부르면 지운다. 한 창에 준 것은 10초 동안 다른 창에 주지 않아 두 번 붙지 않는다.
+- **잠금**은 `powerMonitor`의 `lock-screen`/`unlock-screen`과 `getSystemIdleState`로 본다.
+- **Electron 44.10.0 사실**(타입 정의·문서·소스 확인): `hasReply`·`replyPlaceholder`는 macOS·Windows, `reply` 이벤트는 `details.reply`(두 번째 인자는 폐기 예정). macOS 알림은 서명된 앱에서만 뜨고 서명이 없으면 `failed`가 온다. 답장 동작에는 잠금 해제 조건이 없다. 답장은 `Notification` 객체가 살아 있을 때만 오므로, 앱을 끌 때 칸이 있는 알림을 닫고 비정상 종료로 남은 것은 다음 시작에 지운다. 남은 알림에 답장해 앱이 켜지면(`ready`의 `launchInfo`) 보내지 않고 카드에 둔다.
+- **확인하지 못한 것:** 실제 macOS 알림의 답장 칸 모양·잠금 화면 동작·이벤트 순서는 서명된 앱에서 직접 봐야 한다([QA](QA.md)).
+
 ## 이동
 
 업무 카드의 재개 버튼이 대상이 있으면 "Orca로 이동"/"tmux로 이동"이 된다(`office:jump`).

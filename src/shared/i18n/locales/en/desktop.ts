@@ -30,6 +30,16 @@ export const desktop = {
         : finals
           ? `${n} new updates · ${finals} final ${finals === 1 ? 'reply' : 'replies'}`
           : `${n} updates need your attention`,
+    /** Replying from a notification (#575). */
+    replyPlaceholder: 'Write a follow-up',
+    replyNotSent: "Your reply wasn't sent. It's in the card's message box.",
+    replyMaybeSent: "Couldn't confirm your reply was sent. It's in the card's message box.",
+    replyStop: {
+      locked: 'The screen was locked.',
+      off: '‘Reply from notifications’ is off in Settings.',
+      privacy: "Replies aren't sent from notifications while screen content is hidden.",
+      closed: 'It was written while the app was closed.',
+    },
   },
   untrustedWindow: 'This window is not allowed.',
   unsupportedLink: 'Unsupported result link.',

@@ -1,0 +1,60 @@
+import type { Preferences, Session, Snapshot } from './types';
+import { takesReplies } from './bubble-share';
+import { notifyPreferences, type NotifyItem } from './notify-plan';
+import { buildOfficeModel } from './office-model';
+import { openRequest } from './requests';
+
+/**
+ * Replying from an OS notification (#575): which notifications get a reply field, and what stops
+ * a reply once typed. Pure; desktop/notify-reply.ts looks at the terminal and sends.
+ */
+
+/**
+ * Where a notification's reply field works with what the app already sets up. macOS only:
+ * Windows also needs a Start menu shortcut carrying the app's toast activator for replies to come
+ * back, which the portable build does not register; Linux has no such field.
+ */
+export const notifyReplySupported = (platform: string) => platform === 'darwin';
+
+/** How long a notification waits to learn whether it gets a reply field; then it shows without. */
+export const NOTIFY_REPLY_LOOK_MS = 800;
+
+/**
+ * Why nothing goes out for a reply now, whatever its terminal says. `locked`: anyone at the
+ * Mac's lock screen can type in a notification. `asking`: a dialog waits on the colleague, and a
+ * typed message is never its answer.
+ */
+export type ReplyStop = 'locked' | 'off' | 'privacy' | 'asking';
+export function replyStop(
+  session: Pick<Session, 'events' | 'openCall' | 'status'> | undefined,
+  prefs: Pick<Preferences, 'notifications' | 'privacy'> | undefined,
+  locked: boolean,
+): ReplyStop | null {
+  if (locked) return 'locked';
+  if (!notifyPreferences(prefs).reply) return 'off';
+  if (prefs?.privacy) return 'privacy';
+  if (session && (session.status === 'call' || openRequest(session))) return 'asking';
+  return null;
+}
+
+/** Whose card a click on this conversation's notification opens: its chat box keeps the words. */
+export const replyCard = (snapshot: Snapshot | null, sessionId: string, now = Date.now()) =>
+  buildOfficeModel(snapshot, now).view(sessionId)?.session.id ?? sessionId;
+
+/**
+ * Whether this notification may have a reply field at all; its terminal is looked at after this
+ * (the card's own check). Final replies only: every call the office raises is a dialog in the
+ * agent's own screen (a permission, a plan, a question), which a typed message never answers.
+ * And only the conversation its colleague's card shows: that is where the card sends too.
+ */
+export function mayReply(item: NotifyItem, snapshot: Snapshot, now = Date.now()): boolean {
+  if (item.kind !== 'final' || !item.sessionId) return false;
+  const s = buildOfficeModel(snapshot, now).view(item.sessionId)?.session;
+  return (
+    !!s &&
+    s.id === item.sessionId &&
+    !s.remote &&
+    takesReplies(s, false) &&
+    replyStop(s, snapshot.preferences, false) === null
+  );
+}

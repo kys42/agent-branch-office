@@ -633,6 +633,10 @@ export async function ownsTerminal(pid: number, deps: TerminalDeps): Promise<boo
 export const MAX_SEND_LENGTH = 4000;
 /** A refusal the person can act on, shown as is. Other failures are reported generically. */
 export class TerminalInputError extends Error {}
+/** It may have gone out all the same: never sent again unasked, and said so (`maybeSent`). */
+export class UnconfirmedSendError extends TerminalInputError {
+  readonly maybeSent = true;
+}
 
 /** Read-only recovery after a send error: no key, paste, clipboard write or Enter. */
 export async function inspectTerminalDraft(
@@ -1572,9 +1576,9 @@ async function deliver(
     const backupNotice = state.whole ? t.clipboardKept : t.partialClipboardKept;
     // Once something went to the clipboard, every failure says so (a failed copy says its own).
     if (!saved) throw error;
-    const reason =
-      error instanceof TerminalInputError ? error.message : t.unconfirmed(hostName(host));
-    throw new TerminalInputError(
+    const known = error instanceof TerminalInputError;
+    const reason = known ? error.message : t.unconfirmed(hostName(host));
+    throw new (known ? TerminalInputError : UnconfirmedSendError)(
       reason === t.backupFailed || reason === t.backupFailedLater || reason.includes(backupNotice)
         ? reason
         : `${reason} ${backupNotice}`,

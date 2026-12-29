@@ -361,8 +361,8 @@ test('notifications are a desktop setting in General: calls on, finals and sound
   await sound.click();
   await expect(sound).toHaveAttribute('aria-checked', 'true');
   expect(await page.evaluate(() => (window as any).saved)).toEqual([
-    { notifications: { finals: true, calls: true, sound: false } },
-    { notifications: { finals: true, calls: true, sound: true } },
+    { notifications: { finals: true, calls: true, sound: false, reply: true } },
+    { notifications: { finals: true, calls: true, sound: true, reply: true } },
   ]);
   await section.screenshot({ path: '.local/settings-notifications.png' });
 });

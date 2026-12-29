@@ -148,6 +148,8 @@ import {
   dialog,
   clipboard,
   nativeTheme,
+  Notification,
+  powerMonitor,
   webContents,
 } from 'electron';
 import { dropAppMenu, windowStyle } from './window-style.js';
@@ -237,6 +239,7 @@ import {
   submitTerminalDraft,
   terminalTarget,
   TerminalInputError,
+  UnconfirmedSendError,
   type LiveTerminal,
   type TerminalHost,
   type TerminalLookup,
@@ -267,6 +270,9 @@ import { tagWindow } from './window-kinds.js';
 import { releaseChecker } from './release-update.js';
 import type { ReleaseCheck } from '../src/shared/release-check.js';
 import { Notifier } from './notify.js';
+import { isReplyNotification, NotifyReplies, replyAtLaunch } from './notify-reply.js';
+import { ReplyShelf } from './reply-shelf.js';
+import { notifyReplySupported, replyCard } from '../src/shared/notify-reply.js';
 /** Test runs read notifications instead of showing them, even when not quiet (CI). */
 const recordNotifications = process.env.AGENT_OFFICE_RECORD_NOTIFICATIONS === '1';
 let main: BrowserWindow | null = null,
@@ -283,6 +289,8 @@ let termWindows: TermWindows;
 let termManager: TermManagerWindow;
 let readerWindows: ReaderWindows;
 let notifier: Notifier;
+/** Replies typed in notifications (#575), set with the sends they go through. */
+let notifyReplies: NotifyReplies | undefined;
 // The colleague card open in the big office, as its page reports it (notifications skip it).
 let mainSelected: string | null = null;
 let mobile: MobileServer | undefined;
@@ -305,6 +313,12 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => showMain());
+  // A reply typed in a notification a crashed run left opened the app (#575): kept for the card
+  // once everything is set up (the `whenReady` below runs before this one).
+  app.on('ready', (_e, info) => {
+    const left = replyAtLaunch(info);
+    if (left) void app.whenReady().then(() => notifyReplies?.missed(left.sessionId, left.text));
+  });
   app.whenReady().then(() => {
     quietStart();
     if (process.platform === 'win32') app.setAppUserModelId('dev.kys.agentoffice');
@@ -403,6 +417,16 @@ else {
     notifier = new Notifier({
       // Quiet runs, and test runs that take the real focus (CI), record instead of showing.
       record: quiet || recordNotifications,
+      system: {
+        isSupported: () => Notification.isSupported(),
+        create: (options) => new Notification(options),
+      },
+      ...(notifyReplySupported(process.platform) && {
+        replies: {
+          takes: async (id) => (await notifyReplies?.takes(id)) === true,
+          answer: async (id, text) => notifyReplies?.answer(id, text),
+        },
+      }),
       focus: () => ({
         mainFocused: !!main && onScreen(main) && main.isFocused(),
         selected: mainSelected,
@@ -422,6 +446,14 @@ else {
     if (quiet || recordNotifications)
       (globalThis as { __agentOfficeNotifications?: unknown }).__agentOfficeNotifications =
         notifier.recorded;
+    else if (notifyReplySupported(process.platform))
+      // Reply fields a crashed run left: nothing hears what is typed in them now.
+      void Notification.getHistory()
+        .then((left) => {
+          const ids = left.map((n) => n.id).filter(isReplyNotification);
+          if (ids.length) Notification.remove(ids);
+        })
+        .catch(() => undefined);
     const windows = () =>
       [
         main,
@@ -3881,6 +3913,7 @@ function setupIPC() {
       exactDraft?: boolean;
       images?: unknown;
     },
+    /** Another device's authority, or what stops a notification's reply (#575): asked again last. */
     authorized?: () => Promise<void>,
     /** The other device's request ended (#535): a wake under way sends nothing after it. */
     signal?: AbortSignal,
@@ -4002,7 +4035,7 @@ function setupIPC() {
           if (error instanceof TerminalInputError) throw error;
           if ((error as NodeJS.ErrnoException).code === 'ENOENT')
             throw new Error(m().desktop.terminal.codexMissing);
-          throw new Error(m().desktop.terminal.codexUnconfirmed);
+          throw new UnconfirmedSendError(m().desktop.terminal.codexUnconfirmed);
         }
       const found = terminal!;
       try {
@@ -4020,7 +4053,7 @@ function setupIPC() {
       } catch (error) {
         if (error instanceof TerminalInputError) throw error;
         // The text may already be in the terminal; never invite a blind resend.
-        throw new Error(m().desktop.terminal.unconfirmed(hostName(found.host)));
+        throw new UnconfirmedSendError(m().desktop.terminal.unconfirmed(hostName(found.host)));
       } finally {
         forgetTerminal(found.process.sessionId);
       }
@@ -4109,6 +4142,59 @@ function setupIPC() {
     trusted(e);
     return sendMessage(id, text, options);
   });
+  // Replying from a notification (#575): the very send above, with the screen lock, the settings
+  // and an open dialog looked at again right before anything is typed.
+  const replyShelf = new ReplyShelf(
+    sleepFile(
+      process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'),
+      'notification-replies.json',
+    ),
+  );
+  const repliesKept = () => {
+    for (const w of [main, ...cards.windows()])
+      if (w && !w.isDestroyed()) w.webContents.send('office:kept-replies');
+  };
+  let screenLocked = false;
+  powerMonitor.on('lock-screen', () => (screenLocked = true));
+  powerMonitor.on('unlock-screen', () => (screenLocked = false));
+  notifyReplies = new NotifyReplies({
+    snapshot: () => delivery.latest,
+    // The idle state too: the app may have started behind the lock screen.
+    locked: () => screenLocked || powerMonitor.getSystemIdleState(60) === 'locked',
+    sendEnabled: terminalSendEnabled,
+    target: async (id) => (await sendTargets([id], false))[id] ?? null,
+    send: (id, text, authorized) => sendMessage(id, text, undefined, authorized),
+    read: (id) => bridge.call('readReplies', [id, Date.now()]),
+    shelf: replyShelf,
+    kept: repliesKept,
+    say: (item) => notifier.say(item),
+  });
+  // Test runs type in a notification of a colleague no terminal runs, which gets no field.
+  if (quiet || recordNotifications)
+    (globalThis as { __agentOfficeNotifyReply?: unknown }).__agentOfficeNotifyReply = (
+      id: string,
+      text: string,
+    ) => notifyReplies!.answer(id, text);
+  // Whose card each goes in is read from the office: none handed out before it is there.
+  ipcMain.handle('office:kept-replies', (e) => {
+    trusted(e);
+    if (!delivery.latest) return [];
+    return replyShelf.hand().map(({ key, sessionId, text }) => ({
+      key,
+      id: replyCard(delivery.latest, sessionId),
+      text,
+    }));
+  });
+  ipcMain.handle('office:kept-reply-done', (e, key) => {
+    trusted(e);
+    if (typeof key === 'string') replyShelf.drop(key);
+  });
+  // The office just came, or a window that took one never kept it: told again.
+  const stillKept = () => {
+    if (replyShelf.waiting) repliesKept();
+  };
+  bridge.on('snapshot', stillKept);
+  bridge.on('patch', stillKept);
   // Renames the agent's own session (#384): its rename command, typed as one line into its live
   // terminal by the same send as a follow-up. Local sessions only; the agent's adapter decides
   // the command and whether it is taken mid-turn (src/shared/session-rename.ts).

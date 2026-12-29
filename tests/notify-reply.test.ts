@@ -1,0 +1,565 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { NotificationConstructorOptions } from 'electron';
+import { Notifier, type NotificationReplies } from '../desktop/notify.js';
+import {
+  isReplyNotification,
+  NotifyReplies,
+  replyAtLaunch,
+  replyNotificationId,
+} from '../desktop/notify-reply.js';
+import { ReplyShelf, SHELF_LEASE_MS } from '../desktop/reply-shelf.js';
+import { sleepFile } from '../desktop/term-sleep.js';
+import { TerminalInputError, UnconfirmedSendError } from '../desktop/terminals.js';
+import { OfficeService } from '../server/service.js';
+import { demoSnapshot } from '../src/lib/demo.js';
+import { REPLY_MAX } from '../src/shared/bubble-share.js';
+import { m, setLocale } from '../src/shared/i18n/index.js';
+import { notifyPreferences, type NotifyItem } from '../src/shared/notify-plan.js';
+import {
+  mayReply,
+  NOTIFY_REPLY_LOOK_MS,
+  notifyReplySupported,
+  replyStop,
+} from '../src/shared/notify-reply.js';
+import type {
+  OfficeNotice,
+  Preferences,
+  SendResult,
+  Session,
+  Snapshot,
+  TerminalTarget,
+} from '../src/shared/types.js';
+
+setLocale('ko');
+const ID = 'demo:0';
+const finals = { finals: true, calls: true, sound: false };
+
+function office(
+  prefs: Partial<Preferences> = {},
+  session: Partial<Session> = {},
+  notices: OfficeNotice[] = [],
+): Snapshot {
+  const base = demoSnapshot();
+  return {
+    ...base,
+    // A collection pass that ended after the app started: news from here on.
+    lastSync: Date.now() + 60_000,
+    notices,
+    preferences: { ...base.preferences, notifications: finals, ...prefs },
+    sessions: base.sessions.map((s) => (s.id === ID ? { ...s, ...session } : s)),
+  };
+}
+const item = (patch: Partial<NotifyItem> = {}): NotifyItem => ({
+  key: 'final:e',
+  kind: 'final',
+  title: '동료',
+  body: '끝났어요',
+  sessionId: ID,
+  silent: true,
+  count: 1,
+  finals: 1,
+  ...patch,
+});
+const news = (id: string, patch: Partial<OfficeNotice> = {}): OfficeNotice => ({
+  id,
+  sessionId: ID,
+  eventId: id,
+  kind: 'reply',
+  phase: 'final',
+  text: '정리를 마쳤어요.',
+  at: Date.now(),
+  receivedAt: Date.now(),
+  version: 'v1',
+  seenAt: null,
+  viewedAt: null,
+  dismissedAt: null,
+  resolvedAt: null,
+  bootstrap: false,
+  ...patch,
+});
+/** The colleague's agent waits on a dialog of its own. */
+const asking: Partial<Session> = { status: 'call' };
+const tick = () => new Promise((done) => setImmediate(done));
+
+test('Only macOS notifications get a reply field for now', () => {
+  assert.equal(notifyReplySupported('darwin'), true);
+  assert.equal(notifyReplySupported('win32'), false);
+  assert.equal(notifyReplySupported('linux'), false);
+});
+
+test('A reply field is only for a final of a colleague here whose card has a chat box', () => {
+  assert.equal(mayReply(item(), office()), true);
+  // Saved before the setting existed: on.
+  assert.equal(mayReply(item(), office({ notifications: finals })), true);
+  // Calls are dialogs in the agent's screen; errors, summaries and the app's notices never.
+  for (const kind of ['call', 'error', 'summary'] as const)
+    assert.equal(mayReply(item({ kind }), office()), false, kind);
+  assert.equal(mayReply(item({ sessionId: undefined }), office()), false);
+  assert.equal(mayReply(item({ sessionId: 'demo:nobody' }), office()), false);
+  // A dialog came up after the final.
+  assert.equal(mayReply(item(), office({}, asking)), false);
+  assert.equal(mayReply(item(), office({ privacy: true })), false);
+  assert.equal(mayReply(item(), office({ notifications: { ...finals, reply: false } })), false);
+  // A remote office's colleague, even one its card can send to.
+  const remote = { id: 'x', name: 'x', send: true } as unknown as Session['remote'];
+  assert.equal(mayReply(item(), office({}, { remote })), false);
+});
+
+test('What stops a reply once typed: the lock first, then the setting, privacy, a dialog', () => {
+  const s = office().sessions.find((x) => x.id === ID)!;
+  assert.equal(replyStop(s, { notifications: finals, privacy: false }, false), null);
+  assert.equal(
+    replyStop({ ...s, ...asking }, { notifications: finals, privacy: false }, false),
+    'asking',
+  );
+  assert.equal(replyStop(s, { notifications: finals, privacy: true }, false), 'privacy');
+  const off = { notifications: { ...finals, reply: false }, privacy: true };
+  assert.equal(replyStop(s, off, false), 'off');
+  assert.equal(replyStop(s, off, true), 'locked');
+});
+
+test('The choice is saved with the other notification settings; older ones still save', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'office-notify-reply-'));
+  const service = new OfficeService(path.join(dir, 'data'), dir);
+  try {
+    const save = async (notifications: object) =>
+      ((await service.call('preferences', [{ notifications }])) as Snapshot).preferences;
+    assert.equal((await save({ ...finals, reply: false })).notifications?.reply, false);
+    assert.equal(notifyPreferences(await save(finals)).reply, true);
+    await assert.rejects(save({ ...finals, reply: 'yes' }));
+  } finally {
+    service.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// --- The notifier ---------------------------------------------------------------------------
+
+/** A stand-in for Electron's Notification: what it was made with, and its events. */
+class FakeNotification {
+  shown = false;
+  closed = false;
+  private handlers = new Map<string, ((...args: any[]) => void)[]>();
+  constructor(readonly options: NotificationConstructorOptions) {}
+  on(event: string, handler: (...args: any[]) => void) {
+    this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler]);
+    return this;
+  }
+  once(event: string, handler: (...args: any[]) => void) {
+    return this.on(event, handler);
+  }
+  emit(event: string, ...args: unknown[]) {
+    for (const handler of this.handlers.get(event) ?? []) handler(...args);
+  }
+  show() {
+    this.shown = true;
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+function notifier(options: { record: boolean; replies?: Partial<NotificationReplies> }) {
+  const made: FakeNotification[] = [];
+  const opened: (string | undefined)[] = [];
+  const answers: [string, string][] = [];
+  const n = new Notifier({
+    record: options.record,
+    focus: () => ({ mainFocused: false, selected: null, cards: [] }),
+    open: (id) => opened.push(id),
+    system: {
+      isSupported: () => true,
+      create: (o) => {
+        const fake = new FakeNotification(o);
+        made.push(fake);
+        return fake as any;
+      },
+    },
+    ...(options.replies && {
+      replies: {
+        takes: async () => true,
+        answer: async (id, text) => void answers.push([id, text]),
+        ...options.replies,
+      },
+    }),
+  });
+  n.observe(office());
+  return { n, made, opened, answers };
+}
+
+test('A final its colleague can take a follow-up to shows with a reply field, typed in once', async () => {
+  const { n, made, answers, opened } = notifier({ record: false, replies: {} });
+  n.observe(office({}, {}, [news('f')]));
+  await tick();
+  assert.equal(made.length, 1);
+  const [shown] = made;
+  assert.ok(shown.shown);
+  assert.equal(shown.options.hasReply, true);
+  assert.equal(shown.options.replyPlaceholder, m().desktop.notify.replyPlaceholder);
+  assert.ok(isReplyNotification(shown.options.id!));
+  // The event's own `reply` field (its second argument is deprecated).
+  shown.emit('reply', { reply: '이어서 해 주세요' }, 'deprecated');
+  shown.emit('reply', { reply: '이어서 해 주세요' });
+  assert.deepEqual(answers, [[ID, '이어서 해 주세요']]);
+  assert.deepEqual(opened, [], 'a reply does not bring the office up');
+});
+
+test('No field where it cannot be delivered, on another system, or for anything but a final', async () => {
+  // The card's send button is off for it now.
+  const cannot = notifier({ record: false, replies: { takes: async () => false } });
+  cannot.n.observe(office({}, {}, [news('f')]));
+  await tick();
+  assert.equal(cannot.made.length, 1);
+  assert.equal(cannot.made[0].options.hasReply, undefined);
+  assert.equal(cannot.made[0].options.id, undefined);
+  // A look that failed.
+  const failed = notifier({
+    record: false,
+    replies: { takes: async () => Promise.reject(new Error('lsof')) },
+  });
+  failed.n.observe(office({}, {}, [news('f')]));
+  await tick();
+  assert.equal(failed.made[0].options.hasReply, undefined);
+  // Not macOS: shown at once, exactly as before.
+  const elsewhere = notifier({ record: false });
+  elsewhere.n.observe(office({}, {}, [news('f')]));
+  assert.deepEqual(
+    elsewhere.made.map((x) => Object.keys(x.options)),
+    [['title', 'body', 'silent']],
+  );
+  // Calls, errors, app notices and words of the app's own never ask the terminal at all.
+  let looks = 0;
+  const others = notifier({
+    record: true,
+    replies: { takes: async () => (looks++, true) },
+  });
+  others.n.observe(
+    office({}, {}, [
+      news('c', { kind: 'attention', phase: undefined, text: '확인이 필요해요' }),
+      news('e', { kind: 'error', phase: undefined, text: 'boom' }),
+    ]),
+  );
+  others.n.app({ key: 'k', title: 't', body: 'b' });
+  others.n.say(item({ kind: 'error' }));
+  assert.equal(others.n.recorded.length, 4, 'shown at once, not after a look');
+  assert.ok(others.n.recorded.every((r) => !r.hasReply && !r.reply));
+  assert.equal(looks, 0);
+});
+
+test('A slow look never holds the notification: it shows without a field', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { n } = notifier({ record: true, replies: { takes: () => new Promise(() => {}) } });
+  n.observe(office({}, {}, [news('f')]));
+  await tick();
+  t.mock.timers.tick(NOTIFY_REPLY_LOOK_MS - 1);
+  await tick();
+  assert.equal(n.recorded.length, 0);
+  t.mock.timers.tick(1);
+  await tick();
+  assert.deepEqual(
+    n.recorded.map((r) => [r.kind, r.hasReply]),
+    [['final', false]],
+  );
+  assert.ok(NOTIFY_REPLY_LOOK_MS <= 1000);
+});
+
+test('What changed during the look counts: read, a dialog, hidden screen content, quitting', async () => {
+  const during = async (change: (n: Notifier) => void) => {
+    let answer = (_: boolean) => {};
+    const { n } = notifier({
+      record: true,
+      replies: { takes: () => new Promise((done) => (answer = done)) },
+    });
+    n.observe(office({}, {}, [news('f')]));
+    change(n);
+    answer(true);
+    await tick();
+    return n.recorded;
+  };
+  assert.deepEqual(
+    (await during(() => {})).map((r) => r.hasReply),
+    [true],
+  );
+  // Read meanwhile: nothing to show any more.
+  assert.deepEqual(
+    await during((n) => n.observe(office({}, {}, [news('f', { seenAt: Date.now() })]))),
+    [],
+  );
+  const dialog = await during((n) => n.observe(office({}, asking, [news('f')])));
+  assert.deepEqual(
+    dialog.map((r) => r.hasReply),
+    [false],
+  );
+  const hidden = await during((n) => n.observe(office({ privacy: true }, {}, [news('f')])));
+  assert.deepEqual(
+    hidden.map((r) => [r.hasReply, r.title, r.body]),
+    [[false, 'Claude', '최종 응답을 보냈어요']],
+  );
+  assert.deepEqual(await during((n) => n.dispose()), []);
+});
+
+test('Quitting takes down the notifications with a field, which nothing would hear any more', async () => {
+  const { n, made } = notifier({ record: false, replies: {} });
+  n.observe(office({}, {}, [news('f')]));
+  await tick();
+  n.say(item({ kind: 'error' }));
+  n.dispose();
+  assert.deepEqual(
+    made.map((x) => x.closed),
+    [true, false],
+  );
+});
+
+test('A reply that starts the app names its colleague; other launches do not', () => {
+  const identifier = replyNotificationId('claude:abc-1');
+  assert.deepEqual(replyAtLaunch({ identifier, userText: '계속' }), {
+    sessionId: 'claude:abc-1',
+    text: '계속',
+  });
+  // A click on it, someone else's notification, an ordinary start.
+  assert.equal(replyAtLaunch({ identifier }), null);
+  assert.equal(replyAtLaunch({ identifier: 'other', userText: 'x' }), null);
+  assert.equal(replyAtLaunch({}), null);
+  assert.equal(replyAtLaunch(undefined), null);
+});
+
+// --- Sending what was typed -----------------------------------------------------------------
+
+/** A file of the app's folder, in memory. */
+const memoryFile = (text: string | null = null) => {
+  const file = { text, read: () => file.text, write: (next: string) => void (file.text = next) };
+  return file;
+};
+
+function replies(options: {
+  snapshot?: () => Snapshot;
+  locked?: () => boolean;
+  sendEnabled?: boolean;
+  target?: Partial<TerminalTarget> | null;
+  /** What the card's send does once `authorized` was asked. */
+  send?: (text: string) => Promise<SendResult>;
+}) {
+  const file = memoryFile();
+  const shelf = new ReplyShelf(file);
+  const sends: string[] = [];
+  const read: string[] = [];
+  const said: NotifyItem[] = [];
+  let kept = 0;
+  /** What was already written down when the send began. */
+  let onDisk = '';
+  const flow = new NotifyReplies({
+    snapshot: options.snapshot ?? (() => office()),
+    locked: options.locked ?? (() => false),
+    sendEnabled: async () => options.sendEnabled ?? true,
+    target: async () => (options.target === undefined ? { canSend: true } : options.target) as any,
+    send: async (_id, text, authorized) => {
+      onDisk = file.text ?? '';
+      await authorized();
+      sends.push(text);
+      return options.send ? options.send(text) : { status: 'sent', message: '보냈어요' };
+    },
+    read: async (id) => read.push(id),
+    shelf,
+    kept: () => kept++,
+    say: (it) => said.push(it),
+  });
+  return { flow, shelf, file, sends, read, said, kept: () => kept, onDisk: () => onDisk };
+}
+const waiting = (shelf: ReplyShelf) => shelf.hand().map((r) => [r.sessionId, r.text]);
+
+test('The field asks what the card goes by: sending on, and a target that takes input', async () => {
+  assert.equal(await replies({}).flow.takes(ID), true);
+  assert.equal(await replies({ sendEnabled: false }).flow.takes(ID), false);
+  assert.equal(await replies({ target: { canSend: false } }).flow.takes(ID), false);
+  assert.equal(await replies({ target: null }).flow.takes(ID), false);
+});
+
+test('A sent reply is quiet, marks the results read, and leaves nothing behind', async () => {
+  const r = replies({});
+  await r.flow.answer(ID, '이어서 해 주세요');
+  assert.deepEqual(r.sends, ['이어서 해 주세요']);
+  assert.deepEqual(r.read, [ID]);
+  assert.deepEqual(r.said, []);
+  assert.equal(r.kept(), 0);
+  // Written down before it was tried, gone once sent.
+  assert.match(r.onDisk(), /이어서 해 주세요/);
+  assert.deepEqual(waiting(r.shelf), []);
+  assert.equal(r.file.text, '[]');
+});
+
+test('An empty reply does nothing', async () => {
+  const r = replies({});
+  for (const text of ['', '  \n\t ']) await r.flow.answer(ID, text);
+  assert.deepEqual([r.sends, r.said, r.file.text], [[], [], null]);
+});
+
+test('Not sent: says why in the card’s words, opens the card, and keeps the words, once', async () => {
+  const t = m().desktop;
+  const cases: [string, Parameters<typeof replies>[0], string, number][] = [
+    ['locked', { locked: () => true }, t.notify.replyStop.locked, 0],
+    [
+      'off',
+      { snapshot: () => office({ notifications: { ...finals, reply: false } }) },
+      t.notify.replyStop.off,
+      0,
+    ],
+    ['dialog', { snapshot: () => office({}, asking) }, t.terminal.notReady, 0],
+    [
+      'refused by the send',
+      { send: async () => Promise.reject(new TerminalInputError(t.terminal.notOwner)) },
+      t.terminal.notOwner,
+      1,
+    ],
+    [
+      'text in the agent’s box',
+      { send: async () => ({ status: 'needs-confirm', draft: '쓰던 글', agent: 'Claude' }) as any },
+      t.terminal.draft,
+      1,
+    ],
+  ];
+  for (const [name, options, reason, tried] of cases) {
+    const r = replies(options);
+    await r.flow.answer(ID, '이어서 해 주세요');
+    assert.equal(r.sends.length, tried, name);
+    assert.deepEqual(r.read, [], name);
+    assert.equal(r.said.length, 1, name);
+    assert.equal(r.said[0].body, `${t.notify.replyNotSent}\n${reason}`, name);
+    assert.equal(r.said[0].sessionId, ID, name);
+    assert.equal(r.kept(), 1, name);
+    assert.deepEqual(waiting(r.shelf), [[ID, '이어서 해 주세요']], name);
+  }
+});
+
+test('Too long a reply is kept whole, under the card’s limit and words', async () => {
+  const r = replies({});
+  const long = '가'.repeat(REPLY_MAX + 1);
+  await r.flow.answer(ID, long);
+  assert.deepEqual(r.sends, []);
+  assert.match(r.said[0].body, /4,000자 이하로 보내 주세요/);
+  assert.deepEqual(waiting(r.shelf), [[ID, long]]);
+  // At the limit it goes.
+  await r.flow.answer(ID, '가'.repeat(REPLY_MAX));
+  assert.equal(r.sends.length, 1);
+});
+
+test('An uncertain send says so, is not tried again, and keeps the words', async () => {
+  const reason = m().desktop.terminal.unconfirmed('tmux');
+  const r = replies({ send: async () => Promise.reject(new UnconfirmedSendError(reason)) });
+  await r.flow.answer(ID, '이어서');
+  assert.equal(r.sends.length, 1);
+  assert.equal(r.said[0].body, `${m().desktop.notify.replyMaybeSent}\n${reason}`);
+  assert.deepEqual(r.read, []);
+  assert.deepEqual(waiting(r.shelf), [[ID, '이어서']]);
+});
+
+test('Looked at again right before typing: a lock or a dialog meanwhile stops it', async () => {
+  for (const change of ['lock', 'dialog'] as const) {
+    let looks = 0;
+    // The first look passes; the send's own last word sees the change.
+    const later = () => ++looks > 1;
+    const r = replies(
+      change === 'lock'
+        ? { locked: later }
+        : { snapshot: () => (looks++ ? office({}, asking) : office()) },
+    );
+    await r.flow.answer(ID, '이어서');
+    assert.deepEqual(r.sends, [], change);
+    assert.ok(r.said[0].body.startsWith(m().desktop.notify.replyNotSent), change);
+    assert.equal(waiting(r.shelf).length, 1, change);
+  }
+});
+
+test('With screen content hidden the outcome names no colleague and quotes no terminal', async () => {
+  let hidden = false;
+  const r = replies({
+    snapshot: () => office({ privacy: hidden }),
+    // Turned on while it was being sent.
+    send: async () => {
+      hidden = true;
+      throw new TerminalInputError('백그라운드 세션 ‘비밀 작업’');
+    },
+  });
+  await r.flow.answer(ID, '이어서');
+  assert.equal(r.said[0].title, 'Claude');
+  assert.equal(r.said[0].body, m().desktop.notify.replyNotSent);
+  // Typed while hidden: not sent, and that is why.
+  const typed = replies({ snapshot: () => office({ privacy: true }) });
+  await typed.flow.answer(ID, '이어서');
+  assert.deepEqual(typed.sends, []);
+  assert.match(typed.said[0].body, new RegExp(m().desktop.notify.replyStop.privacy));
+});
+
+test('A reply typed while the app was closed waits in the card and is never sent late', () => {
+  const r = replies({});
+  r.flow.missed(ID, '이어서');
+  r.flow.missed(ID, '  ');
+  assert.deepEqual(r.sends, []);
+  assert.deepEqual(
+    r.said.map((s) => s.body),
+    [`${m().desktop.notify.replyNotSent}\n${m().desktop.notify.replyStop.closed}`],
+  );
+  assert.deepEqual(waiting(r.shelf), [[ID, '이어서']]);
+});
+
+// --- The shelf ------------------------------------------------------------------------------
+
+test('A kept reply goes to one window at a time, until that window has it', () => {
+  const shelf = new ReplyShelf(memoryFile());
+  const key = shelf.hold(ID, '하나');
+  assert.equal(shelf.waiting, false, 'still being sent');
+  assert.deepEqual(shelf.hand(0), []);
+  shelf.keep(key);
+  assert.equal(shelf.waiting, true);
+  assert.equal(shelf.hand(1000).length, 1);
+  assert.equal(shelf.hand(1000 + SHELF_LEASE_MS - 1).length, 0, 'another window took it');
+  // That window never said it kept it.
+  assert.equal(shelf.hand(1000 + SHELF_LEASE_MS).length, 1);
+  shelf.drop(key);
+  assert.equal(shelf.waiting, false);
+  assert.deepEqual(shelf.hand(Infinity), []);
+});
+
+test('A quit or a crash in the middle of a send leaves the words for the next run', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'office-shelf-'));
+  try {
+    const name = 'notification-replies.json';
+    const before = new ReplyShelf(sleepFile(dir, name));
+    before.hold(ID, '보내던 글');
+    const sent = before.hold(ID, '보낸 글');
+    before.drop(sent);
+    assert.deepEqual(readdirSync(dir), [name]);
+    // Only this user reads what was typed.
+    if (process.platform !== 'win32')
+      assert.equal(statSync(path.join(dir, name)).mode & 0o777, 0o600);
+    assert.deepEqual(waiting(new ReplyShelf(sleepFile(dir, name))), [[ID, '보내던 글']]);
+    // A damaged file starts empty, and other shapes are left out.
+    writeFileSync(path.join(dir, name), '{"half":');
+    assert.deepEqual(waiting(new ReplyShelf(sleepFile(dir, name))), []);
+    writeFileSync(path.join(dir, name), '[null,{"key":1},{"key":"k","sessionId":"s","text":"t"}]');
+    assert.deepEqual(waiting(new ReplyShelf(sleepFile(dir, name))), [['s', 't']]);
+    assert.match(readFileSync(path.join(dir, name), 'utf8'), /"k"/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('A shelf that cannot be written still holds the words for the card', () => {
+  const error = console.error;
+  console.error = () => {};
+  try {
+    const shelf = new ReplyShelf({
+      read: () => null,
+      write: () => {
+        throw new Error('ENOSPC');
+      },
+    });
+    shelf.keep(shelf.hold(ID, '하나'));
+    assert.deepEqual(waiting(shelf), [[ID, '하나']]);
+  } finally {
+    console.error = error;
+  }
+});

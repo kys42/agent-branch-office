@@ -7,7 +7,12 @@ import {
   readCodexOrigin,
 } from './codex-queue.js';
 import { desktopOwnsThread, sendToCodexDesktop } from './codex-desktop.js';
-import { defaultTerminalDeps, TerminalInputError, type TerminalDeps } from './terminals.js';
+import {
+  defaultTerminalDeps,
+  TerminalInputError,
+  UnconfirmedSendError,
+  type TerminalDeps,
+} from './terminals.js';
 import type { TerminalHost } from './terminal-host.js';
 import type { TerminalTarget } from '../src/shared/types.js';
 import { m } from '../src/shared/i18n/index.js';
@@ -111,10 +116,8 @@ export async function sendToCodex(
     return await queueToCodex(destination, text, deps, images, within(QUEUE_MS));
   } catch (error) {
     if (error instanceof TerminalInputError) throw error;
-    throw new TerminalInputError(
-      (error as NodeJS.ErrnoException).code === 'ENOENT'
-        ? m().desktop.terminal.codexMissing
-        : m().desktop.terminal.codexUnconfirmed,
-    );
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      throw new TerminalInputError(m().desktop.terminal.codexMissing);
+    throw new UnconfirmedSendError(m().desktop.terminal.codexUnconfirmed);
   }
 }

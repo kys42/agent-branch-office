@@ -44,6 +44,25 @@ export function addToComposerDraft(draftKey: string, text: string) {
   return true;
 }
 
+/**
+ * Puts words the person already sent off (a notification's reply that did not go out, #575)
+ * after what the colleague's chat box holds, whatever the length: nothing typed is cut or
+ * turned away, and a send of too much says so. False, and nothing changes, when it could not be
+ * saved: the app then keeps them.
+ */
+export function keepInComposerDraft(draftKey: string, text: string) {
+  const key = storageKey(draftKey);
+  const next = addToDraft(read(key), text, Infinity)!;
+  try {
+    localStorage.setItem(key, next);
+  } catch {
+    return false;
+  }
+  unsaved.delete(key);
+  for (const listener of listeners) listener();
+  return true;
+}
+
 /** Write on each edit: a native popup can disappear without an unmount/blur callback. */
 export function useComposerDraft(draftKey?: string) {
   const key = draftKey ? storageKey(draftKey) : null;
