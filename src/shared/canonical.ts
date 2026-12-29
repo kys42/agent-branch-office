@@ -23,6 +23,10 @@ function placeholders(locale: Locale): string[] {
   return [composite(r.privateKey), composite(r.token), r.privateKey, r.token, r.hidden];
 }
 
+/** Every redaction placeholder a reader may see, in any language. */
+export const redactionPlaceholders = (): string[] =>
+  (Object.keys(LOCALES) as Locale[]).flatMap(placeholders);
+
 type Phrase = (text: string) => string | undefined;
 /** Fixed canonical phrases → target wording; numeric phrases (`4시간 …`) keep their number. */
 function phrase(
@@ -185,7 +189,10 @@ function activityText(text: string, kind: string | undefined, locale: Locale) {
     localizeText(text, locale)
   );
 }
-function localizeTitle(s: Session, locale: Locale) {
+export function localizeTitle(
+  s: Pick<Session, 'title' | 'nativeTitle' | 'cwd' | 'project'>,
+  locale: Locale,
+) {
   if (!s.nativeTitle) {
     const from = canonical().server.session;
     // The fallback title names the project seen at parse time; workspace detection may rename it.

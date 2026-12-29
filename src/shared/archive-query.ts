@@ -1,6 +1,6 @@
 import type { Session, Provider } from './types';
 import { isHelper, isBackground } from './residents';
-import { sessionName } from './office';
+import { matchTier, searchNorm } from './search-match';
 export const archiveDate = (at: number) => {
   const d = new Date(at);
   return new Date(at - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -40,13 +40,10 @@ export interface ArchivePage {
   count: number;
   parents: Record<string, string>;
 }
-export function archiveMatches(s: Session, f: ArchiveQuery) {
+export function archiveMatches(s: Session, f: ArchiveQuery, privacy = false) {
   return (
     matchesArchive(s, f) &&
     (f.provider === 'all' || s.provider === f.provider) &&
-    [sessionName(s), s.project, s.area?.name ?? '']
-      .join(' ')
-      .toLowerCase()
-      .includes(f.query.toLowerCase())
+    matchTier(s, searchNorm(f.query), privacy) !== null
   );
 }

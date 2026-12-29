@@ -1,35 +1,22 @@
-import type { OfficeNotice, Session } from './types';
-import { PROVIDERS } from './types';
-import { sessionName } from './office';
+import type { OfficeNotice, SearchHit, Session } from './types';
 import { triageGroup, TRIAGE_ORDER } from './triage';
 import { quickSwitchLists } from './quick-switch';
+import { ALL_ROOMS, sessionRoom } from './rooms';
+import { matchTier, searchNorm, titleTier } from './search-match';
 
 /**
  * The colleague search shared by the big office's ⌘K palette and the dock's quick switch
- * (#466): one matcher, two orders.
+ * (#466): one matcher (./search-match), two orders.
  */
-export const paletteNorm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-
-/**
- * Whether a colleague matches an already normalized query: name, project, area, title, alias
- * and the remote office's label and tags, or the provider's name. While the screen content is
- * hidden only the provider's name is searched.
- */
-export function paletteMatches(s: Session, q: string, privacy: boolean) {
-  if (!q) return true;
-  if (norm(PROVIDERS[s.provider].name).includes(q)) return true;
-  if (privacy) return false;
-  return norm(
-    `${sessionName(s)} ${s.project} ${s.area?.name ?? ''} ${s.title} ${s.alias} ${s.remote?.label ?? ''} ${s.remote?.tags.join(' ') ?? ''}`,
-  ).includes(q);
-}
-const norm = paletteNorm;
+export const paletteNorm = searchNorm;
 
 /**
  * `office` (⌘K in the big office): who needs the person first (triage), then the latest; before
  * typing only those worth checking, six at most. `recent` (the quick switch): by their last
  * activity, newest first, so the session just left is one ↓ away — before typing without the
  * helpers (subagents, child runs: `quickSwitchLists`), which a search still finds.
+ * While something is typed the better match comes first in both (#562); these orders decide
+ * between equal matches only.
  */
 export type PaletteOrder = 'office' | 'recent';
 
@@ -43,20 +30,98 @@ export function paletteSessions(
   order: PaletteOrder = 'office',
   /** `recent`: the ids left out before typing (`quickSwitchHelpers`). */
   helpers?: ReadonlySet<string>,
+  /**
+   * Sessions only the record search knows whose name or title matches (`paletteTitled`). They come
+   * later than the rest, so they go above a session already listed only when they match better.
+   */
+  recorded: readonly Session[] = [],
 ) {
-  const q = norm(query);
-  const found = sessions.filter((s) => paletteMatches(s, q, privacy));
+  const q = searchNorm(query);
+  const tiers = new Map<Session, number>();
+  for (const s of [...sessions, ...(q ? recorded : [])]) {
+    const tier = matchTier(s, q, privacy);
+    if (tier !== null) tiers.set(s, tier);
+  }
+  const late = new Set(recorded);
+  // A run found by its title stands for its colleague here: one row each.
+  const runs = new Set(recorded.map((s) => s.id));
+  const actors = new Set(recorded.flatMap((s) => (s.actor ? [s.actor.id] : [])));
+  for (const s of sessions)
+    if (
+      q &&
+      ((s.actor && actors.has(s.actor.id)) ||
+        s.resident?.sessionIds.some((id) => id !== s.id && runs.has(id)))
+    )
+      tiers.delete(s);
+  const found = [...tiers.keys()];
+  const better = (a: Session, b: Session) =>
+    tiers.get(a)! - tiers.get(b)! || Number(late.has(a)) - Number(late.has(b));
   if (order === 'recent')
     return found
       .filter((s) => quickSwitchLists(s, q, helpers))
-      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+      .sort((a, b) => better(a, b) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
       .slice(0, SWITCH_LIMIT);
   const rank = (s: Session) => TRIAGE_ORDER.indexOf(triageGroup(s, notices as OfficeNotice[]));
   return found
-    .slice()
-    .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+    .sort((a, b) => better(a, b) || rank(a) - rank(b) || b.updatedAt - a.updatedAt)
     .filter((s) => q || rank(s) < 3)
     .slice(0, q ? 8 : 6);
+}
+
+export const RECORD_LIMIT = 5;
+
+/**
+ * Sessions of the record search that the office does not list (old or archived ones) whose name
+ * or title matches: they belong with the colleagues, not among the records.
+ */
+export function paletteTitled(
+  hits: readonly SearchHit[],
+  sessions: readonly Session[],
+  query: string,
+  /** The office shown (./rooms): the record search reads this computer's, whichever is open. */
+  room = ALL_ROOMS,
+): Session[] {
+  const q = searchNorm(query);
+  if (!q) return [];
+  // A colleague stands for all its runs: another run's title brings the colleague once, and only
+  // when its own name or title does not already.
+  const owners = new Map(
+    sessions.flatMap((s) => (s.resident?.sessionIds ?? [s.id]).map((id) => [id, s] as const)),
+  );
+  const listed = new Set(sessions.map((s) => s.id));
+  const brought = new Set<string>();
+  return hits.flatMap(({ session }) => {
+    if (room !== ALL_ROOMS && sessionRoom(session) !== room) return [];
+    if (listed.has(session.id) || titleTier(session, q) === null) return [];
+    // Archived runs are not among the colleague's `sessionIds`: the actor tells whose they are.
+    const actor = session.actor?.id;
+    const owner = owners.get(session.id) ?? (actor && sessions.find((s) => s.actor?.id === actor));
+    if (owner && titleTier(owner, q) !== null) return [];
+    const whose = owner ? owner.id : actor;
+    if (whose) {
+      if (brought.has(whose)) return [];
+      brought.add(whose);
+    }
+    return [session];
+  });
+}
+
+/**
+ * The record rows below the colleagues: what was said first, then other stored text. A hit that
+ * would only repeat the name or title of a colleague shown above is left out.
+ */
+export function paletteRecords(hits: readonly SearchHit[], shown: readonly Session[]) {
+  const above = new Set(shown.map((s) => s.id));
+  const said = hits.filter((h) => h.eventId !== null);
+  const other = hits.filter(
+    (h) =>
+      h.eventId === null &&
+      !(
+        above.has(h.session.id) &&
+        (!h.snippet || searchNorm(h.session.title).includes(searchNorm(h.snippet)))
+      ),
+  );
+  return [...said, ...other].slice(0, RECORD_LIMIT);
 }
 
 /** ↑/↓ in a list of `length`: stops at either end (as the palette always has). */
