@@ -127,40 +127,76 @@ export function rankGroups<G extends { sessions: Session[] }>(
 }
 
 /**
- * What to ask a trigram index for so that no text the matcher accepts is left out. Stored text
- * may hold any Korean syllable composed or in pieces (a typed folder, then a file name from
- * macOS), so such a word is looked up by its first characters in every mix of the two. Null: some
- * word is too short for the index.
+ * Every way one typed character may be stored: composed, in pieces, or partly composed (가 + ᆨ).
+ * The first is the character itself; most have no other.
  */
-export function indexForms(q: string): string[] | null {
-  const forms = new Set<string>();
+function storedForms(c: string): string[] {
+  const pieces = [...c.normalize('NFD')];
+  return [
+    ...new Set([
+      c,
+      ...pieces.map(
+        (_, i) =>
+          pieces
+            .slice(0, i + 1)
+            .join('')
+            .normalize('NFC') + pieces.slice(i + 1).join(''),
+      ),
+    ]),
+  ];
+}
+
+/**
+ * The full-text query (SQLite FTS5, trigram) for the rows that may hold any word of a normalized
+ * query: it never leaves out text the matcher accepts. A word is asked for by its parts that are
+ * always stored alike (`/users/team/`) and by three characters around its Korean in every stored
+ * form (27 at most), all in one row. Null: some word is too short for the index.
+ */
+export function indexQuery(q: string): string | null {
+  const quote = (x: string) => `"${x.replaceAll('"', '""')}"`;
+  const words: string[] = [];
   for (const word of searchWords(q)) {
-    const chars = [...word];
+    const chars = [...word].map(storedForms);
     if (chars.length < 3) return null;
-    if (word.normalize('NFD') === word) forms.add(word);
-    else
-      chars
-        .slice(0, 4)
-        .reduce(
-          (starts, c) =>
-            [...new Set([c, c.normalize('NFD')])].flatMap((x) => starts.map((y) => y + x)),
-          [''],
-        )
-        .forEach((x) => forms.add(x));
+    const parts: string[] = [];
+    let run = '';
+    for (const forms of [...chars, null]) {
+      if (forms?.length === 1) run += forms[0];
+      else {
+        if ([...run].length >= 3) parts.push(quote(run));
+        run = '';
+      }
+    }
+    // The most Korean three characters say the most; among those, the fewest forms to ask for.
+    const windows = chars
+      .slice(2)
+      .map((_, i) => chars.slice(i, i + 3))
+      .map((three) => ({
+        three,
+        varied: three.filter((f) => f.length > 1).length,
+        count: three.reduce((n, f) => n * f.length, 1),
+      }))
+      .sort((a, b) => b.varied - a.varied || a.count - b.count);
+    if (windows[0].varied) {
+      const forms = windows[0].three.reduce(
+        (starts, next) => starts.flatMap((x) => next.map((y) => x + y)),
+        [''],
+      );
+      parts.push(`(${forms.map(quote).join(' OR ')})`);
+    }
+    words.push(`(${parts.join(' AND ')})`);
   }
-  return [...forms];
+  return words.length ? words.join(' OR ') : null;
 }
 
 // ── Highlights ──
 
 export type Range = readonly [start: number, end: number];
 
-/** One typed character as it may be stored: composed, or decomposed (never half a syllable). */
+/** One typed character as it may be stored, never half a syllable. */
 function charPattern(c: string) {
-  const literal = c.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
-  const apart = c.normalize('NFD');
-  if (apart === c) return literal;
-  return `(?:${literal}|${apart}(?![\\u11a8-\\u11ff\\p{M}]))`;
+  const forms = storedForms(c).map((x) => x.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
+  return forms.length === 1 ? forms[0] : `(?:${forms.join('|')})(?![\\u11a8-\\u11ff\\p{M}])`;
 }
 
 interface Patterns {
@@ -209,10 +245,14 @@ export function highlightParts(text: string, query: string): { text: string; hit
 const inside = (text: string, at: number) =>
   at > 0 && at < text.length && /[\udc00-\udfff\p{M}\u1160-\u11ff]/u.test(text.charAt(at));
 
-/** The piece of `text` of about `size` characters that shows its first match, `lead` before it. */
+/**
+ * The piece of `text` of about `size` characters that shows its first match, with up to `lead`
+ * before it: less when the match needs the room, so one that fits is never cut.
+ */
 export function matchWindow(text: string, query: string, size: number, lead: number): Range {
   const first = matchRanges(text, query)[0];
-  let start = first ? Math.max(0, first[0] - lead) : 0;
+  const before = first ? Math.max(0, Math.min(lead, size - (first[1] - first[0]))) : 0;
+  let start = first ? Math.max(0, first[0] - before) : 0;
   let end = Math.min(text.length, start + size);
   while (inside(text, start)) start--;
   while (inside(text, end)) end--;

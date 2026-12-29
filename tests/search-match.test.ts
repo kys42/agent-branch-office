@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { demoSnapshot } from '../src/lib/demo.js';
 import { paletteRecords, paletteSessions, paletteTitled } from '../src/shared/palette.js';
 import { awayList } from '../src/shared/dock-plus.js';
 import {
   highlightParts,
-  indexForms,
+  indexQuery,
   MATCH,
   matchReveals,
   matchTier,
@@ -174,16 +175,50 @@ test('archived runs of one actor are one row, with or without the colleague in t
   assert.deepEqual(ids(paletteSessions([live], [], Q, false, 'office', undefined, titled)), ['a1']);
 });
 
-test('the index is asked for every form a word may be stored in, or not at all', () => {
-  assert.deepEqual(indexForms('monitor-1'), ['monitor-1']);
-  const forms = indexForms('배포점검표')!;
-  for (const stored of [
-    '배포점검표',
-    '배포점검표'.normalize('NFD'),
-    '배포' + '점검표'.normalize('NFD'),
-  ])
-    assert.ok(forms.some((f) => stored.includes(f)));
-  assert.equal(indexForms('운영 모니터링'), null);
+test('the index query keeps what a word always holds and every stored form of its Korean', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE VIRTUAL TABLE f USING fts5(body,tokenize='trigram')");
+  const put = db.prepare('INSERT INTO f(rowid,body) VALUES(?,?)');
+  const nfd = (s: string) => s.normalize('NFD');
+  const partly = '문서함'.replace('함', '하\u11b7');
+  [
+    '/Users/team/문서함',
+    `/Users/team/${nfd('문서함')}`,
+    `/Users/team/${nfd('문')}서함`,
+    `/Users/team/${partly}/x`,
+    '/Users/team/other', // the shared folder alone is not enough
+    '문서함', // nor the name alone
+    '100% "문서함" OR *',
+  ].forEach((body, i) => put.run(i + 1, body));
+  const rows = (q: string) =>
+    db
+      .prepare('SELECT rowid AS id FROM f WHERE f MATCH ? ORDER BY rowid')
+      .all(indexQuery(searchNorm(q))!)
+      .map((r) => r.id);
+  assert.deepEqual(rows('/Users/team/문서함'), [1, 2, 3, 4]);
+  // Two quotes are too short to look up: the index may offer more, never less.
+  assert.deepEqual(rows('"문서함"'), [1, 2, 3, 4, 6, 7]);
+  assert.deepEqual(rows('/other 문서함'), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(indexQuery('monitor-1'), '("monitor-1")');
+  assert.equal(indexQuery('운영 모니터링'), null);
+  // However long the word, a bounded question.
+  assert.ok(indexQuery('각'.repeat(200))!.split(' OR ').length <= 27);
+  db.close();
+  assert.equal(marked(`${partly} 정리`, '문서함'), `[${partly}] 정리`);
+  // 가 + ᆨ is 각, not 가.
+  assert.equal(marked('가\u11a8나다', '가'), '가\u11a8나다');
+  assert.equal(marked('가\u11a8나다', '각나다'), '[가\u11a8나다]');
+});
+
+test('a long match is kept whole when it fits the excerpt', () => {
+  const token = 'x'.repeat(70);
+  const line = searchExcerpt(`${'앞말 '.repeat(20)}${token} 뒷말 이어짐`, token, 80);
+  assert.ok(line.includes(token));
+  assert.ok(highlightParts(line, token).some((p) => p.hit));
+  assert.match(
+    matchReveals(mk('x', { title: `${'앞말 '.repeat(20)}${token}` }), token)[0],
+    /x{70}/,
+  );
 });
 
 test('groups keep their rows together, the best match first', () => {

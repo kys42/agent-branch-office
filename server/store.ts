@@ -4,7 +4,7 @@ import {
   type ArchiveQuery,
 } from '../src/shared/archive-query.js';
 import {
-  indexForms,
+  indexQuery,
   matchWindow,
   namesTier,
   rankSessions,
@@ -1709,10 +1709,9 @@ export class OfficeStore {
     // Trigrams prune cold rows. Short words and punctuation still use literal matching.
     const terms = searchWords(searchNorm(q));
     const hits: SearchHit[] = [];
-    const forms = indexForms(searchNorm(q));
-    const indexed = forms?.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR ') ?? '';
+    const indexed = indexQuery(searchNorm(q));
     const candidates =
-      this.hasArchive && forms
+      this.hasArchive && indexed
         ? new Set(
             this.db
               .prepare(
