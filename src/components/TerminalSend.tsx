@@ -127,6 +127,7 @@ export function TerminalSend({
       onJump={target?.canFocus ? onJump : undefined}
     />
   );
+  const hint = `${target ? targetPlaceholder(target, { answersHere }) : t.terminal.placeholder.unknown} · ${chat ? t.terminal.replyKeys : platformKeys(t.terminal.sendShortcut)}`;
   return (
     <>
       {preview}
@@ -159,7 +160,7 @@ export function TerminalSend({
           rows={chat ? 1 : 2}
           maxLength={4000}
           value={text}
-          placeholder={`${target ? targetPlaceholder(target, { answersHere }) : t.terminal.placeholder.unknown} · ${chat ? t.terminal.replyKeys : platformKeys(t.terminal.sendShortcut)}`}
+          placeholder={hint}
           onChange={(e) => reply.setText(e.target.value)}
           onKeyDown={(e) => {
             const sends = chat ? !e.shiftKey : e.metaKey || e.ctrlKey;
@@ -170,6 +171,12 @@ export function TerminalSend({
             }
           }}
         />
+        {/* A textarea cuts its own placeholder mid-letter: the chat box draws it with an ellipsis. */}
+        {chat && (
+          <span className="terminal-send-placeholder" aria-hidden="true">
+            {hint}
+          </span>
+        )}
         <ImageStrip attached={attached} privacy={privacy} block={block} asPaths={asPaths} />
         <div className="terminal-send-bar">
           <small>

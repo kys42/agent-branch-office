@@ -384,6 +384,8 @@ body.is-mac .sidebar-top .brand {
   font-size: 15px;
   font-weight: 700;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .toolbar-title small {
   font-size: 11px;
@@ -393,7 +395,9 @@ body.is-mac .sidebar-top .brand {
 .toolbar-slot {
   display: flex;
   align-items: center;
-  min-width: 0;
+  /* Never squeezed under its own buttons (they would spill over the next ones): the title gives
+     way first, then the tabs become icons (native.css, by the toolbar's own width). */
+  flex: none;
 }
 .toolbar-slot:empty {
   display: none;

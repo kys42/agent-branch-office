@@ -16,7 +16,7 @@ import {
   titleProblemMessage,
 } from '../shared/session-rename';
 import { branchInfo } from '../shared/branch';
-import { useMemo, useEffect, useState, useCallback, useRef } from 'react';
+import { useMemo, useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import {
   X,
   Pin,
@@ -92,6 +92,7 @@ import { SessionActionsMenu } from './SessionActionsMenu';
 import {
   cardAction,
   cardMenuActions,
+  foldHead,
   cardTabs,
   remoteWakes,
   resumeKind,
@@ -293,6 +294,23 @@ export function Inspector({
       if (scroller) scroller.scrollTop = 0;
     }
   }, [tab, session.id]);
+  const headRef = useRef<HTMLDivElement>(null);
+  const [headWidth, setHeadWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = headRef.current;
+    if (!el) return;
+    const measure = () => {
+      const css = getComputedStyle(el);
+      setHeadWidth(
+        Math.floor(el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)),
+      );
+    };
+    measure();
+    // Its content box: the room left for macOS's window buttons coming or going counts too.
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [alias, setAlias] = useState(session.alias);
   const [editing, setEditing] = useState(false);
   // The request card beside the chat box answers the open request (its buttons are there).
@@ -1095,7 +1113,7 @@ export function Inspector({
     remoteLaunch: !!api.remoteLaunch,
     target: live,
   });
-  const actions = sessionActions(t, {
+  const listed = sessionActions(t, {
     session: s,
     privacy,
     demo,
@@ -1129,6 +1147,8 @@ export function Inspector({
       handoffBusy: busy,
     },
   });
+  // A narrow card keeps its name readable: header buttons fold into the menu.
+  const actions = foldHead(listed, headWidth, !!onBack);
   const resumeOff = actions.find((x) => x.id === 'resume')?.off;
   /** What the card draws by itself, as the shared list has it (its menu lists the rest). */
   const drawn = (id: SessionActionId) => cardAction(actions, id);
@@ -1263,6 +1283,7 @@ export function Inspector({
         tabIndex={-1}
       >
         <div
+          ref={headRef}
           className="card-head"
           // In the card window, pressing the header's empty space moves it (the desktop follows
           // the cursor). In the big office the header is the window's own drag region (CSS).
