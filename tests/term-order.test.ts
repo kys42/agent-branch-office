@@ -12,13 +12,12 @@ import {
 } from '../src/shared/term-list.js';
 import {
   arrangeGroups,
+  joinOrders,
   parseProjectOrder,
   placeProjects,
   projectsOf,
   TERM_ORDER_MAX,
 } from '../src/shared/term-order.js';
-
-import { keepProjectOrder } from '../src/lib/termOrder.js';
 
 /** The terminal list stands still (#572): the projects' fixed order, and the rows' inside one. */
 
@@ -77,11 +76,12 @@ test('a folder that becomes the office’s project keeps the place it had', () =
   const linked = [row('1', 'repo', { cwd: '/work/a' }), before[1]];
   assert.deepEqual(placeProjects(order, groupRows(linked), projectsOf(before)), [
     'repo',
+    '/work/a',
     '/work/b',
     'z',
   ]);
   // The same after the window was closed meanwhile: its folder says where it was.
-  assert.deepEqual(placeProjects(order, groupRows(linked)), ['repo', '/work/b', 'z']);
+  assert.deepEqual(placeProjects(order, groupRows(linked)), ['repo', '/work/a', '/work/b', 'z']);
   // A project already known keeps its own place, whoever joins it.
   assert.deepEqual(
     placeProjects(
@@ -104,7 +104,7 @@ test('a project that splits: the new part stands right below the one it left', (
     ),
     ['repo', 'repo:web', 'z'],
   );
-  // None stays: the first new part takes the place, the next stands below it, not at the bottom.
+  // None stays: the new parts stand where it was, in their order, not at the bottom.
   assert.deepEqual(
     placeProjects(
       ['repo', 'z'],
@@ -115,8 +115,39 @@ test('a project that splits: the new part stands right below the one it left', (
       ]),
       was,
     ),
-    ['web', 'api', 'z'],
+    ['web', 'api', 'repo', 'z'],
   );
+});
+
+test('a project whose only session moved to a new zone keeps its own place too', () => {
+  const was = projectsOf([row('1', 'repo'), row('4', 'z')]);
+  const order = placeProjects(
+    ['a', 'repo', 'z'],
+    groupRows([row('1', 'area:new'), row('4', 'z')]),
+    was,
+  );
+  assert.deepEqual(order, ['a', 'area:new', 'repo', 'z']);
+  // Its next session is found where the project was, not at the bottom.
+  const back = [row('1', 'area:new'), row('5', 'repo'), row('4', 'z'), row('6', 'a')];
+  assert.deepEqual(placeProjects(order, groupRows(back)), order);
+  assert.deepEqual(drawn(back, order), ['a', 'area:new', 'repo', 'z']);
+});
+
+test('a project that got a zone while the window was closed is found by its original key', () => {
+  const order = ['repo:a', 'repo:b', 'z'];
+  const zoned = (id: string, origin: string) =>
+    row(id, 'area:new', { cwd: `/else/${id}`, project: { key: 'area:new', name: 'new', origin } });
+  assert.deepEqual(placeProjects(order, groupRows([zoned('1', 'repo:b'), row('2', 'repo:a')])), [
+    'repo:a',
+    'area:new',
+    'repo:b',
+    'z',
+  ]);
+  // Sessions of it still listed under the old key: this zone is a new project, below.
+  assert.deepEqual(placeProjects(order, groupRows([zoned('1', 'repo:b'), row('2', 'repo:b')])), [
+    ...order,
+    'area:new',
+  ]);
 });
 
 test('a renamed project takes the place its sessions had, not one their folder names', () => {
@@ -127,7 +158,7 @@ test('a renamed project takes the place its sessions had, not one their folder n
     row('2', '/work', { cwd: '/work' }),
     row('3', 'other'),
   ]);
-  assert.deepEqual(placeProjects(order, now, was), ['/work', 'other', 'area:new']);
+  assert.deepEqual(placeProjects(order, now, was), ['/work', 'other', 'area:new', 'area:old']);
   // Nothing known of before (the window was closed): a folder still listed is another project,
   // so this one is new and goes last; it moves nobody.
   assert.deepEqual(placeProjects(['/work', 'other'], now), ['/work', 'other', 'area:new']);
@@ -144,7 +175,7 @@ test('a renamed project takes the place its sessions had, not one their folder n
         ['4', 'x'],
       ]),
     ),
-    ['a', 'x', 'c'],
+    ['a', 'x', 'c', 'b'],
   );
 });
 
@@ -211,32 +242,122 @@ test('inside a project the oldest running session is first, then asleep, then en
   assert.equal(nextSelection(managerRows(listing), 'gone'), 'new');
 });
 
-test('the order is remembered from a whole list only: not hidden, early or without the daemon', () => {
-  const store = new Map<string, string>();
+test('an order that missed the other window’s projects gets them where they stood', () => {
+  assert.deepEqual(joinOrders(['a', 'n', 'b'], ['a', 'm', 'b', 'c']), ['a', 'm', 'n', 'b', 'c']);
+  assert.deepEqual(joinOrders(['b'], ['a', 'b']), ['a', 'b']);
+  assert.deepEqual(joinOrders([], ['a', 'b']), ['a', 'b']);
+  // What both know stands as stored.
+  assert.deepEqual(joinOrders(['b', 'a'], ['a', 'b']), ['b', 'a']);
+});
+
+/** Pages over one storage: each has its own copy of src/lib/termOrder.ts, as two windows do. */
+const pageOf = (name: string) =>
+  import(`../src/lib/termOrder.ts?page=${name}`) as Promise<
+    typeof import('../src/lib/termOrder.js')
+  >;
+async function withStorage(
+  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  run: () => Promise<void> | void,
+) {
   const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-    },
-  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
   try {
-    const listing = { supported: true, hidden: false, daemon: null, sessions: [row('a', 'alpha')] };
-    const none = new Map<string, string>();
-    assert.deepEqual(keepProjectOrder({ ...listing, hidden: true }, none), []);
-    // Drawn in order, kept for no one.
-    assert.deepEqual(keepProjectOrder({ ...listing, early: true }, none), ['alpha']);
-    assert.deepEqual(keepProjectOrder({ ...listing, error: 'busy' }, none), ['alpha']);
-    assert.equal(store.size, 0);
-    assert.deepEqual(keepProjectOrder(listing, none), ['alpha']);
-    assert.deepEqual([...store.values()], ['["alpha"]']);
-    // The other window (Settings) reads and extends the same one.
-    const more = { ...listing, sessions: [row('b', 'beta'), row('a', 'alpha')] };
-    assert.deepEqual(keepProjectOrder(more, none), ['alpha', 'beta']);
-    assert.deepEqual([...store.values()], ['["alpha","beta"]']);
+    await run();
   } finally {
     if (before) Object.defineProperty(globalThis, 'localStorage', before);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
+}
+const listingOf = (...sessions: BuiltinSessionRow[]) => ({
+  supported: true,
+  hidden: false,
+  daemon: null,
+  sessions,
+});
+const none = new Map<string, string>();
+
+test('the order is remembered from a whole list only: not hidden, early or without the daemon', async () => {
+  const store = new Map<string, string>();
+  const [manager, settings] = [await pageOf('whole-1'), await pageOf('whole-2')];
+  await withStorage(
+    { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+    () => {
+      const listing = listingOf(row('a', 'alpha'));
+      assert.deepEqual(manager.keepProjectOrder({ ...listing, hidden: true }, none), []);
+      // Drawn in order, kept for no one.
+      assert.deepEqual(manager.keepProjectOrder({ ...listing, early: true }, none), ['alpha']);
+      assert.deepEqual(manager.keepProjectOrder({ ...listing, error: 'busy' }, none), ['alpha']);
+      assert.equal(store.size, 0);
+      assert.deepEqual(manager.readProjectOrder(), []);
+      assert.deepEqual(manager.keepProjectOrder(listing, none), ['alpha']);
+      assert.deepEqual([...store.values()], ['["alpha"]']);
+      // The other window (Settings) reads and extends the same one.
+      const more = listingOf(row('b', 'beta'), row('a', 'alpha'));
+      assert.deepEqual(settings.keepProjectOrder(more, none), ['alpha', 'beta']);
+      assert.deepEqual([...store.values()], ['["alpha","beta"]']);
+    },
+  );
+});
+
+test('a full storage: the window keeps its own order, whatever is active now', async () => {
+  const page = await pageOf('full');
+  await withStorage(
+    {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    },
+    () => {
+      const at = (alpha: number, beta: number) =>
+        listingOf(row('a', 'alpha', active(alpha)), row('b', 'beta', active(beta)));
+      assert.deepEqual(page.keepProjectOrder(at(9, 1), none), ['alpha', 'beta']);
+      assert.deepEqual(page.keepProjectOrder(at(1, 9), none), ['alpha', 'beta']);
+      assert.deepEqual(page.readProjectOrder(), ['alpha', 'beta']);
+    },
+  );
+});
+
+test('the manager and Settings writing at the same moment lose no project, and settle', async () => {
+  // Each window's process reads its own copy, which hears of the other's write a moment later.
+  let disk: string | null = null;
+  const copies = new Map<string, string | null>();
+  let reading = '';
+  const storage = {
+    getItem: () => copies.get(reading) ?? null,
+    setItem: (_: string, v: string) => {
+      disk = v;
+      copies.set(reading, v);
+    },
+  };
+  const pages = { manager: await pageOf('race-1'), settings: await pageOf('race-2') };
+  const keep = (page: keyof typeof pages, ...rows: BuiltinSessionRow[]) => {
+    reading = page;
+    return pages[page].keepProjectOrder(listingOf(...rows), none);
+  };
+  const heard = () => (['manager', 'settings'] as const).forEach((p) => copies.set(p, disk));
+  await withStorage(storage, () => {
+    const [a, b, z] = [row('a', 'alpha'), row('b', 'beta'), row('z', 'zeta')];
+    keep('manager', a, z);
+    heard();
+    keep('settings', a, z);
+    // Lists read at different moments: one has a zone split off alpha, the other a new project.
+    const split = row('s', 'area:s');
+    reading = 'manager';
+    const mine = pages.manager.keepProjectOrder(
+      listingOf(a, z, split),
+      projectsOf([a, z, row('s', 'alpha')]),
+    );
+    assert.deepEqual(mine, ['alpha', 'area:s', 'zeta']);
+    assert.deepEqual(keep('settings', a, z, b), ['alpha', 'zeta', 'beta']);
+    heard();
+    // The later write did not have the split: the manager still draws it where it was.
+    const all = [a, b, split, z];
+    const settled = ['alpha', 'area:s', 'zeta', 'beta'];
+    assert.deepEqual(keep('manager', ...all), settled);
+    heard();
+    assert.deepEqual(keep('settings', ...all), settled);
+    assert.deepEqual(keep('manager', ...all), settled);
+    assert.deepEqual(JSON.parse(disk!), settled);
+  });
 });

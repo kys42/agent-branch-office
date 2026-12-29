@@ -97,6 +97,7 @@ export const shell: Messages['shell'] = {
     callingCount: (count) => `응답 필요 ${count}`,
     resultCount: (count) => `새 결과 ${count}`,
     callingNext: '응답이 필요한 다음 세션으로 가기',
+    numberFree: (n) => `⌘${n} 번호를 쓰는 세션이 없어요.`,
     branchTip: (branch) => `브랜치 ${branch}`,
     memoryTip: (size) => `메모리 ${size}`,
     folded: (count) => `잠듦 ${count}`,

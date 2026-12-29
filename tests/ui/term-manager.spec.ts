@@ -360,7 +360,7 @@ test('⌘1 / ⌘2 and ⌘⇧] select rows; ⌘W closes the window only', async (
   await setup(page);
   await expect.poll(() => screenText(page)).toContain('restored-ao-1');
   await page.locator('.xterm').click();
-  // The numbers follow the grouped order: app (ao-4, ao-1), then b (ao-2).
+  // First given in the grouped order: app (ao-4, ao-1), then b (ao-2).
   await page.keyboard.press('Meta+3');
   await expect(list(page).locator('li[data-term-session="ao-2"]')).toHaveAttribute(
     'aria-current',

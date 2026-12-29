@@ -660,8 +660,8 @@ test('the manager keys: ⌘1…⌘9, ⌘⇧[ ], ⌃Tab, ⌘W; everything else is
       shiftKey: false,
       ...over,
     });
-  assert.deepEqual(key({ metaKey: true, key: '1', code: 'Digit1' }), { select: 0 });
-  assert.deepEqual(key({ metaKey: true, key: '9', code: 'Digit9' }), { select: 8 });
+  assert.deepEqual(key({ metaKey: true, key: '1', code: 'Digit1' }), { number: 1 });
+  assert.deepEqual(key({ metaKey: true, key: '9', code: 'Digit9' }), { number: 9 });
   assert.equal(key({ metaKey: true, key: '0', code: 'Digit0' }), null, '⌘0 is the font reset');
   assert.deepEqual(key({ metaKey: true, shiftKey: true, key: '{', code: 'BracketLeft' }), {
     step: -1,

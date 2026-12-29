@@ -11,21 +11,25 @@ import type {
 } from '../src/shared/term-list.js';
 import type {
   Activity,
+  NoticeReceipt,
   OfficeEvent,
   OfficeNotice,
   Session,
+  Snapshot,
   ZoneRule,
 } from '../src/shared/types.js';
 import { messageExcerpt } from '../src/shared/activity.js';
 import { branchName } from '../src/shared/branch.js';
 import { isFinalNotice, isInboxNotice, type ReadableNotice } from '../src/shared/notices.js';
-import { projectKey } from '../src/shared/office.js';
-import { triageGroup } from '../src/shared/triage.js';
+import { nativeProjectKey, projectKey } from '../src/shared/office.js';
+import { buildOfficeModel } from '../src/shared/office-model.js';
+import { officeNews } from '../src/shared/office-news.js';
 import { applyZone, zoneLabel } from '../src/shared/zones.js';
 import {
   parseManagerSession,
   parsePreviewRequest,
   previewLines,
+  rowRunning,
   TERM_MANAGER_MESSAGE_CHARS,
   TERM_MANAGER_PREVIEW_COLS,
 } from '../src/shared/term-list.js';
@@ -292,13 +296,19 @@ export const officeNickname = (c: OfficeConversation) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/** The project a session would be under without the person's custom zones, when another. */
+const originOf = (session: Session, key: string): Pick<TermProject, 'origin'> => {
+  const origin = nativeProjectKey(session);
+  return origin === key ? {} : { origin };
+};
+
 /** A conversation's project as the office groups it: its zone key and the zone's name. */
 export function conversationProject(c: OfficeConversation): TermProject {
   // The office's own grouping (custom areas, then the repository, then the folder).
   const session = { ...c, cwd: c.cwd ?? null, project: c.project ?? '' } as unknown as Session;
   const key = projectKey(session);
   const name = zoneLabel(session) || c.workspace?.name || path.basename(c.cwd ?? '') || key;
-  return { key, name };
+  return { key, name, ...originOf(session, key) };
 }
 
 /**
@@ -349,7 +359,7 @@ export function folderProject(
         }),
   } as unknown as Session;
   const area = applyZone(own, rules).area;
-  if (area) return { key: area.key, name: area.name };
+  if (area) return { key: area.key, name: area.name, ...originOf(own, area.key) };
   // No area of its own: the conversation's project (its folder's, or its repository's).
   return conversationProject(
     sameTree ? { ...c, area: undefined } : (own as unknown as OfficeConversation),
@@ -424,35 +434,36 @@ export const TERM_REPLIES_MAX = 100;
 
 /**
  * The rows with what the office knows now of the conversations in them (#572): whether each
- * waits for the person or has an unread result, by the office's own rule (`triageGroup` over the
- * snapshot's sessions and notices), its branch, its latest message, and the final replies that
- * looking at its terminal reads (`screenUntil`: only what that screen can show). The same for
- * running, asleep and ended rows: an ended one keeps its conversation from when it ran, not its
- * state from then. A conversation in several rows (ended here, resumed in another) tells its
- * state in the first one listed, the one it runs or sleeps in: it waits once, not twice. Rows
- * whose conversations are left out (screen content hidden) get nothing.
+ * waits for the person or has an unread result, as the office itself counts it (`officeNews`),
+ * its branch, and its latest message. The same for running, asleep and ended rows: an ended one
+ * keeps its conversation from when it ran, not its state from then. A conversation in several
+ * rows (ended here, resumed in another) tells its state in the first one listed, the one it runs
+ * or sleeps in: it waits once, not twice. Rows whose conversations are left out (screen content
+ * hidden) get nothing.
  *
- * `ranAt`: when a session was last seen running its conversations (an ended one's are kept).
+ * `selected`: the session the manager shows. Only it carries its final replies, for looking at
+ * it to read, and only while it runs: an ended or asleep one has no screen that says them.
  */
 export function withOfficeNews(
   rows: BuiltinSessionRow[],
-  office: { sessions: Session[]; notices: OfficeNotice[] },
-  now = Date.now(),
-  ranAt: (session: string) => number | undefined = () => undefined,
+  snapshot: Snapshot,
+  { selected = null, now = Date.now() }: { selected?: string | null; now?: number } = {},
 ): BuiltinSessionRow[] {
   const ids = new Set(rows.flatMap((r) => r.agents.map((a) => a.id)));
+  if (!ids.size) return rows;
   const sessions = new Map(
-    office.sessions.filter((s) => ids.has(s.id) && !s.remote).map((s) => [s.id, s]),
+    snapshot.sessions.filter((s) => ids.has(s.id) && !s.remote).map((s) => [s.id, s]),
   );
-  const notices = new Map<string, OfficeNotice[]>();
-  for (const n of office.notices) {
-    if (!sessions.has(n.sessionId)) continue;
-    const own = notices.get(n.sessionId);
-    if (own) own.push(n);
-    else notices.set(n.sessionId, [n]);
-  }
+  const listed = new Set(sessions.keys());
+  const news = officeNews(buildOfficeModel(snapshot, now), snapshot.sessions, listed);
+  const repliesOf = (id: string) =>
+    (snapshot.notices ?? [])
+      .filter((n) => n.sessionId === id && isFinalNotice(n) && isInboxNotice(n))
+      .sort((a, b) => Number(!!a.seenAt) - Number(!!b.seenAt) || b.at - a.at)
+      .slice(0, TERM_REPLIES_MAX)
+      .map(readable);
   const said = new Set<string>();
-  const told = (agent: BuiltinSessionAgent, until: number): BuiltinSessionAgent => {
+  const told = (agent: BuiltinSessionAgent, looked: boolean): BuiltinSessionAgent => {
     // What was told in an earlier list (kept for an ended row) is not told again.
     const { news: _news, branch: _branch, replies: _replies, ...known } = agent;
     const s = sessions.get(agent.id);
@@ -460,44 +471,58 @@ export function withOfficeNews(
     const branch = branchName(s);
     if (said.has(s.id)) return { ...known, ...(branch && { branch }) };
     said.add(s.id);
-    const own = notices.get(s.id) ?? [];
-    const group = triageGroup(s, own, now);
     const latest = conversationSaid(s);
-    const replies = own
-      .filter((n) => isFinalNotice(n) && isInboxNotice(n) && n.at <= until)
-      .sort((a, b) => Number(!!a.seenAt) - Number(!!b.seenAt) || b.at - a.at)
-      .slice(0, TERM_REPLIES_MAX)
-      .map(readable);
+    const replies = looked ? repliesOf(s.id) : [];
+    const own = news.get(s.id);
     return {
       ...known,
       ...(latest && { said: latest }),
       ...(branch && { branch }),
-      ...(group === 'attention' && { news: 'calling' as const }),
-      ...(group === 'results' && { news: 'result' as const }),
+      ...(own && { news: own }),
       ...(replies.length && { replies }),
     };
   };
-  return rows.map((r) => {
-    if (!r.agents.length) return r;
-    const until = screenUntil(r, ranAt(r.id));
-    return { ...r, agents: r.agents.map((a) => told(a, until)) };
-  });
+  return rows.map((r) =>
+    r.agents.length
+      ? { ...r, agents: r.agents.map((a) => told(a, r.id === selected && rowRunning(r))) }
+      : r,
+  );
 }
 
 /**
- * Until when a row's screen shows what its conversations said. Asleep: there is no screen. Ended:
- * until its exit when the agent was its own program; an agent started by hand in a shell may have
- * left long before the shell did, so only until it was last seen there. What the conversation
- * said later, resumed elsewhere, is not on that screen.
+ * The finished list as it leaves main, by the office's latest snapshot: hidden once hiding was
+ * turned on during any of its lookups, marked `early` before the office first answered, and
+ * otherwise with what the office knows of its conversations (`withOfficeNews`).
  */
-const screenUntil = (row: BuiltinSessionRow, ranAt = 0) =>
-  row.asleep
-    ? -Infinity
-    : !row.exit
-      ? Infinity
-      : row.agent
-        ? row.exit.at
-        : Math.min(row.exit.at, ranAt);
+export function officeListing(
+  listing: BuiltinListing,
+  snapshot: Snapshot | null | undefined,
+  options: { selected?: string | null; now?: number } = {},
+): BuiltinListing {
+  if (listing.hidden || snapshot?.preferences?.privacy) return hideListing(listing);
+  if (!snapshot) return { ...listing, early: true };
+  return { ...listing, sessions: withOfficeNews(listing.sessions, snapshot, options) };
+}
+
+/**
+ * Of the receipts the manager asks to mark read, those it may: final replies the last list it was
+ * given (`listed`) carried for the session it shows now. Calls, other conversations and anything
+ * that is no receipt are left out.
+ */
+export function managerReads(
+  raw: unknown,
+  listed: readonly BuiltinSessionRow[],
+  selected: string | null | undefined,
+): NoticeReceipt[] {
+  const row = selected ? listed.find((r) => r.id === selected) : undefined;
+  const offered = new Set(row?.agents.flatMap((a) => (a.replies ?? []).map((n) => n.id)));
+  if (!Array.isArray(raw) || !offered.size) return [];
+  return raw.flatMap((r: Partial<NoticeReceipt> | null) =>
+    typeof r?.id === 'string' && typeof r.version === 'string' && offered.has(r.id)
+      ? [{ id: r.id, version: r.version }]
+      : [],
+  );
+}
 
 /** `ps -o pid=,rss=` output (rss in KB) as bytes by pid. */
 export function parseRss(table: string): Map<number, number> {

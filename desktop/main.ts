@@ -53,8 +53,8 @@ import {
   conversationSaid,
   folderProject,
   psRss,
-  hideListing,
-  withOfficeNews,
+  managerReads,
+  officeListing,
   type TerminalLocator,
 } from './term-list.js';
 import {
@@ -64,6 +64,7 @@ import {
   parseBuiltinAction,
   termRowLine,
   type BuiltinSessionAgent,
+  type BuiltinSessionRow,
 } from '../src/shared/term-list.js';
 import { cardReadSettings } from '../src/shared/card-reads.js';
 import {
@@ -285,6 +286,8 @@ let shellWindows: ShellWindows;
 let termWindows: TermWindows;
 // The terminal manager (터미널 관리 창): one window over every built-in session.
 let termManager: TermManagerWindow;
+// The rows its last list had: what it may mark read is among them (`managerReads`).
+let managerListed: BuiltinSessionRow[] = [];
 let readerWindows: ReaderWindows;
 let notifier: Notifier;
 // The colleague card open in the big office, as its page reports it (notifications skip it).
@@ -2242,11 +2245,12 @@ function setupBuiltinViews(
     close: (id) => termWindows.close(id),
     has: (id) => termWindows.has(id),
   };
-  const listing = async () => {
+  /** `selected`: the session the manager shows, when the list is for it (its replies to read). */
+  const listing = async (selected?: string | null) => {
     // An asleep record whose session still runs long after (the app stopped mid-sleep) is awake.
     const daemon = await builtin.listing(false).catch(() => null);
     if (daemon) sleeper.reconcile(daemon.sessions.filter((s) => !s.exit).map((s) => s.id));
-    let result = await builtinListing({
+    const result = await builtinListing({
       supported: builtinSupported(),
       listing: (fresh) => builtin.listing(fresh),
       hidden: () => !!delivery.latest?.preferences?.privacy,
@@ -2311,33 +2315,21 @@ function setupBuiltinViews(
       );
       if (daemonRow && (await askedRestart(row.id, daemonRow.argv[0] ?? ''))) row.restart = true;
     }
-    // Hiding turned on during any of these lookups: nothing of the screen leaves.
-    if (!result.hidden && delivery.latest?.preferences?.privacy) result = hideListing(result);
+    // The office's say on it, last: hiding turned on during any of these lookups, who waits for
+    // the person and whose result is unread (#572), an ended row's conversation (`ranIn`) too.
+    const told = officeListing(result, delivery.latest, { selected });
+    if (told.hidden) return told;
     // An asleep conversation running again in a live session (resumed some other way) is
     // forgotten: its row would only offer to start it twice.
-    if (!result.hidden)
-      sleeper.prune(
-        result.sessions
-          .filter((r) => !r.exit && !r.asleep)
-          .flatMap((r) => r.agents.map((a) => ({ session: r.id, conversation: a.id }))),
-      );
+    sleeper.prune(
+      told.sessions
+        .filter((r) => !r.exit && !r.asleep)
+        .flatMap((r) => r.agents.map((a) => ({ session: r.id, conversation: a.id }))),
+    );
     // What this list found running in each session reaches the restore's snapshot now (#494);
     // the latest list seen is used, so a newer one is never overwritten by this one.
-    if (!result.hidden) restorer.refresh();
-    // Who waits for the person and whose result is unread (#572), as the office says it now.
-    // Last, so an ended row's conversation (`ranIn`) is told anew too.
-    if (!delivery.latest) result.early = true;
-    if (!result.hidden)
-      result.sessions = withOfficeNews(
-        result.sessions,
-        {
-          sessions: delivery.latest?.sessions ?? [],
-          notices: delivery.latest?.notices ?? [],
-        },
-        Date.now(),
-        (id) => ranInAt.get(id),
-      );
-    return result;
+    restorer.refresh();
+    return told;
   };
   ipcMain.handle(
     'office:builtin-terminals',
@@ -2428,8 +2420,11 @@ function setupBuiltinViews(
           await selectInManager?.(session, e.sender.id).catch(() => undefined);
           return session;
         }
-        case 'list':
-          return listing();
+        case 'list': {
+          const list = await listing(termManager.selected?.session);
+          managerListed = list.sessions;
+          return list;
+        }
         case 'selected':
           return termManager.selected?.session ?? null;
         // Sleeping on by default (#535), said here once when no notification could say it.
@@ -2771,6 +2766,12 @@ function setupIPC() {
     } else if (termManager?.owns(e.sender)) {
       if (!fromManager(e) || !managerMayCall(method, args))
         throw new Error(m().desktop.untrustedWindow);
+      // Read only what it shows, whatever it asks for (#572).
+      if (method === 'notices') {
+        const reads = managerReads(args[0], managerListed, termManager.selected?.session);
+        if (!reads.length) return null;
+        args = [reads, 'read'];
+      }
     } else trustedReader(e);
     if (
       typeof method !== 'string' ||

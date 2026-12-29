@@ -4,6 +4,8 @@ import { demoSnapshot } from '../src/lib/demo.js';
 import {
   builtinListing,
   hideListing,
+  managerReads,
+  officeListing,
   withOfficeNews,
   TERM_REPLIES_MAX,
 } from '../desktop/term-list.js';
@@ -15,10 +17,13 @@ import {
   nextCalling,
   rowNews,
   rowPlace,
+  twinFolders,
   type BuiltinSessionRow,
   type TermNews,
 } from '../src/shared/term-list.js';
-import type { OfficeNotice, Session } from '../src/shared/types.js';
+import { officeZone } from '../src/shared/office.js';
+import { buildOfficeModel } from '../src/shared/office-model.js';
+import type { OfficeNotice, Preferences, Session, Snapshot } from '../src/shared/types.js';
 
 /** What waits for the person in the terminal list (#572): the office's own rule, per row. */
 
@@ -37,8 +42,33 @@ const session = (id: string, patch: Partial<Session> = {}): Session => ({
   archived: false,
   branch: null,
   workspace: undefined,
+  zone: undefined,
+  pinned: false,
+  hiddenAt: undefined,
+  returnedAt: undefined,
+  relation: undefined,
+  parentId: null,
+  origin: undefined,
+  runtime: undefined,
+  observedStatus: undefined,
   ...patch,
 });
+/** The office as it stands: what main reads from its latest snapshot. */
+const officeOf = (
+  sessions: Session[],
+  notices: OfficeNotice[] = [],
+  preferences: Partial<Preferences> = {},
+): Snapshot => {
+  const prefs = { ...demoSnapshot().preferences, ...preferences };
+  return {
+    ...demoSnapshot(),
+    noticeStats: undefined,
+    // Zones as the store gives them: by the person's own hours.
+    sessions: sessions.map((s) => ({ ...s, zone: officeZone(s, prefs, now) })),
+    notices,
+    preferences: prefs,
+  };
+};
 const notice = (
   sessionId: string,
   id: string,
@@ -79,26 +109,26 @@ const withNews = (id: string, news: TermNews | null, over: Partial<BuiltinSessio
   });
 
 test('a conversation carries the office’s own state: calling, a new result, or neither', () => {
-  const office = {
-    sessions: [
+  const office = officeOf(
+    [
       session('calls', { status: 'call' }),
       session('fails'),
       session('done'),
       session('seen'),
       session('works', { status: 'work', updatedAt: now - 1_000 }),
     ],
-    notices: [
+    [
       notice('fails', 'f', { kind: 'error', phase: undefined }),
       notice('done', 'd'),
       notice('seen', 's', { seenAt: now }),
       // Interim words are no result.
       notice('works', 'w', { phase: 'commentary' }),
     ],
-  };
+  );
   const rows = withOfficeNews(
     ['calls', 'fails', 'done', 'seen', 'works', 'gone'].map((id) => row(id, [id])),
     office,
-    now,
+    { now },
   );
   assert.deepEqual(
     rows.map((r) => [r.id, rowNews(r)]),
@@ -118,17 +148,17 @@ test('a conversation carries the office’s own state: calling, a new result, or
       row('2', ['calls'], { exit: { code: 0, signal: null, at: 1 } }),
     ],
     office,
-    now,
+    { now },
   );
   assert.deepEqual([rowNews(sleeps), rowNews(ended)], ['result', 'calling']);
 });
 
 test('a row takes the strongest of its conversations', () => {
-  const office = {
-    sessions: [session('done'), session('calls', { status: 'call' })],
-    notices: [notice('done', 'd')],
-  };
-  const [both] = withOfficeNews([row('1', ['done', 'calls'])], office, now);
+  const office = officeOf(
+    [session('done'), session('calls', { status: 'call' })],
+    [notice('done', 'd')],
+  );
+  const [both] = withOfficeNews([row('1', ['done', 'calls'])], office, { now });
   assert.equal(rowNews(both), 'calling');
   assert.equal(rowNews({ agents: [] }), null);
 });
@@ -136,15 +166,15 @@ test('a row takes the strongest of its conversations', () => {
 test('replies to read come without their text; what was told before is not kept', () => {
   const [told] = withOfficeNews(
     [row('1', ['a'])],
-    {
-      sessions: [session('a', { branch: 'feat/x' })],
-      notices: [
+    officeOf(
+      [session('a', { branch: 'feat/x' })],
+      [
         notice('a', 'old', { seenAt: now, at: now - 5 }),
         notice('a', 'new'),
         notice('a', 'call', { kind: 'attention', phase: undefined }),
       ],
-    },
-    now,
+    ),
+    { now, selected: '1' },
   );
   // Final replies only, the unread first: a call is never among what looking reads.
   assert.deepEqual(
@@ -157,7 +187,7 @@ test('replies to read come without their text; what was told before is not kept'
   assert.equal(JSON.stringify(told).includes('결과 본문'), false);
   assert.equal(told.agents[0].branch, 'feat/x');
   // An ended row keeps its conversation, not the state it had: here the office let go of it.
-  const [later] = withOfficeNews([told], { sessions: [], notices: [] }, now);
+  const [later] = withOfficeNews([told], officeOf([]), { now, selected: '1' });
   assert.equal(rowNews(later), null);
   assert.equal(later.agents[0].replies, undefined);
   assert.equal(later.agents[0].branch, undefined);
@@ -166,52 +196,189 @@ test('replies to read come without their text; what was told before is not kept'
   );
   const [bounded] = withOfficeNews(
     [row('1', ['a'])],
-    { sessions: [session('a')], notices: [...many, notice('a', 'unread', { at: 1 })] },
-    now,
+    officeOf([session('a')], [...many, notice('a', 'unread', { at: 1 })]),
+    { now, selected: '1' },
   );
   assert.equal(bounded.agents[0].replies?.length, TERM_REPLIES_MAX);
   assert.equal(bounded.agents[0].replies?.[0].id, 'unread');
 });
 
-test('an ended row reads only what its own screen can show', () => {
-  const office = {
-    sessions: [session('a')],
-    notices: [
-      notice('a', 'before', { at: 1_000 }),
-      // Said later, where the conversation was resumed.
-      notice('a', 'after', { at: 3_000 }),
-    ],
-  };
-  const read = (r: BuiltinSessionRow, ranAt?: number) =>
-    withOfficeNews([r], office, now, () => ranAt)[0].agents[0].replies?.map((x) => x.id);
-  const exit = { code: 0, signal: null, at: 2_000 };
-  assert.deepEqual(read(row('1', ['a'], { agent: true })), ['after', 'before']);
-  assert.deepEqual(read(row('1', ['a'], { agent: true, exit })), ['before']);
-  // Its news stays: the office still has an unread result.
-  const [ended] = withOfficeNews([row('1', ['a'], { agent: true, exit })], office, now);
+test('only the session the manager shows carries its replies, and only while it runs', () => {
+  const office = officeOf([session('a'), session('b')], [notice('a', 'ra'), notice('b', 'rb')]);
+  const carried = (rows: BuiltinSessionRow[], selected?: string | null) =>
+    withOfficeNews(rows, office, { now, selected }).map((r) =>
+      r.agents.flatMap((a) => (a.replies ?? []).map((n) => n.id)),
+    );
+  const rows = [row('1', ['a']), row('2', ['b'])];
+  assert.deepEqual(carried(rows, '1'), [['ra'], []]);
+  // Settings' list, or nothing chosen yet.
+  assert.deepEqual(carried(rows), [[], []]);
+  // Ended: what the conversation said may be on another screen by now. Asleep: there is none.
+  const exit = { code: 0, signal: null, at: now };
+  assert.deepEqual(carried([row('1', ['a'], { exit })], '1'), [[]]);
+  assert.deepEqual(carried([row('1', ['a'], { asleep: { at: now } })], '1'), [[]]);
+  // Their marks stay all the same: the result is still unread.
+  const [ended] = withOfficeNews([row('1', ['a'], { exit })], office, { now, selected: '1' });
   assert.equal(rowNews(ended), 'result');
-  // An agent started by hand in a shell can leave long before the shell ends: until it was last
-  // seen there, and nothing when that is not known.
-  const shell = row('1', ['a'], { program: 'zsh', exit: { ...exit, at: 9_000 } });
-  assert.deepEqual(read(shell, 2_000), ['before']);
-  assert.equal(read(shell), undefined);
-  assert.deepEqual(read({ ...shell, exit }, 8_000), ['before'], 'never past the exit');
-  // Asleep: it has no screen.
-  assert.equal(read(row('1', ['a'], { agent: true, asleep: { at: 5_000 } })), undefined);
+});
+
+test('the manager marks read only final replies of the session it shows', () => {
+  const office = officeOf(
+    [session('a'), session('b')],
+    [
+      notice('a', 'ra'),
+      notice('a', 'call', { kind: 'attention', phase: undefined }),
+      notice('b', 'rb'),
+    ],
+  );
+  const listed = withOfficeNews([row('1', ['a']), row('2', ['b'])], office, { now, selected: '1' });
+  const receipt = (id: string) => ({ id, version: 'v1' });
+  const all = ['ra', 'call', 'rb', 'unknown'].map(receipt);
+  assert.deepEqual(managerReads(all, listed, '1'), [receipt('ra')]);
+  // It moved to another session meanwhile, or shows none.
+  assert.deepEqual(managerReads(all, listed, '2'), []);
+  assert.deepEqual(managerReads(all, listed, null), []);
+  // Nothing but a receipt's own two fields goes on; what is none is dropped.
+  assert.deepEqual(managerReads([{ ...receipt('ra'), more: 1 }], listed, '1'), [receipt('ra')]);
+  for (const bad of [null, 'ra', {}, [null, 'ra', { id: 'ra' }, { id: 1, version: 'v1' }]])
+    assert.deepEqual(managerReads(bad, listed, '1'), []);
+});
+
+/** One colleague per case, each with a terminal of its own (its helpers have none). */
+const HOUR = 3_600_000;
+const helperOf = (host: string, id: string, patch: Partial<Session> = {}) =>
+  session(id, {
+    parentId: host,
+    relation: { kind: 'subagent', parentNativeId: host } as Session['relation'],
+    status: 'call',
+    updatedAt: now - 60_000,
+    ...patch,
+  });
+const call = (id: string, patch: Partial<OfficeNotice> = {}) =>
+  notice(id, `call:${id}`, { kind: 'attention', phase: undefined, ...patch });
+const CASES: Record<string, { sessions: Session[]; notices?: OfficeNotice[] }> = {
+  'waiting now': { sessions: [session('now', { status: 'call' })] },
+  'waiting since before the off-work time': {
+    sessions: [session('old', { status: 'call', updatedAt: now - 5 * HOUR })],
+    notices: [call('old', { at: now - 5 * HOUR })],
+  },
+  'the same, pinned to its desk': {
+    sessions: [session('pin', { status: 'call', updatedAt: now - 5 * HOUR, pinned: true })],
+  },
+  'an unread result past the off-work time': {
+    sessions: [session('late', { updatedAt: now - 5 * HOUR })],
+    notices: [notice('late', 'rl', { at: now - 5 * HOUR })],
+  },
+  'resting in the office with an unread result': {
+    sessions: [session('rest', { updatedAt: now - 3 * HOUR })],
+    notices: [notice('rest', 'rr', { at: now - 3 * HOUR })],
+  },
+  'hidden with a call already waiting': {
+    sessions: [session('hid', { status: 'call', updatedAt: now - HOUR, hiddenAt: now - HOUR / 2 })],
+    notices: [call('hid', { at: now - HOUR })],
+  },
+  'hidden with a result from before': {
+    sessions: [session('hidr', { updatedAt: now - HOUR, hiddenAt: now - HOUR / 2 })],
+    notices: [notice('hidr', 'rh', { at: now - HOUR })],
+  },
+  'hidden, then asked something new': {
+    sessions: [session('back', { status: 'call', updatedAt: now - 60_000, hiddenAt: now - HOUR })],
+    notices: [call('back', { at: now - 60_000 })],
+  },
+  archived: { sessions: [session('arch', { status: 'call', archived: true })] },
+  'a helper waiting in its colleague’s terminal': {
+    sessions: [session('host'), helperOf('host', 'help')],
+  },
+  'a helper waiting while its colleague is off work': {
+    sessions: [session('hostz', { updatedAt: now - 5 * HOUR }), helperOf('hostz', 'helpz')],
+  },
+  'a helper hidden on its own': {
+    sessions: [
+      session('host2'),
+      helperOf('host2', 'help2', { updatedAt: now - HOUR, hiddenAt: now - HOUR / 2 }),
+    ],
+  },
+  'a hidden colleague’s helper, waiting since before': {
+    sessions: [
+      session('host3', { updatedAt: now - HOUR, hiddenAt: now - HOUR / 2 }),
+      helperOf('host3', 'help3', { updatedAt: now - HOUR }),
+    ],
+  },
+  'a scheduled run’s result': {
+    sessions: [session('cron', { origin: { kind: 'scheduled' } as Session['origin'] })],
+    notices: [notice('cron', 'rc', { background: true })],
+  },
+};
+
+test('the marks are the office’s own count, whatever the case', () => {
+  /** Lists a terminal per colleague and compares it with what the office counts. */
+  const same = (name: string, office: Snapshot) => {
+    const rows = withOfficeNews(
+      office.sessions.filter((s) => !s.relation).map((s) => row(`t-${s.id}`, [s.id])),
+      office,
+      { now },
+    );
+    const { attention, results } = buildOfficeModel(office, now).counts;
+    assert.deepEqual(newsCounts(rows), { calling: attention, result: results }, name);
+    return attention + results;
+  };
+  let told = 0;
+  for (const [name, { sessions, notices }] of Object.entries(CASES))
+    told += same(name, officeOf(sessions, notices));
+  // The cases do tell something: some count and some do not.
+  assert.ok(told >= 5 && told < Object.keys(CASES).length, String(told));
+  const everyone = (preferences?: Partial<Preferences>) =>
+    officeOf(
+      Object.values(CASES).flatMap((c) => c.sessions),
+      Object.values(CASES).flatMap((c) => c.notices ?? []),
+      preferences,
+    );
+  assert.equal(same('all of them together', everyone()), told);
+  // By the person's own hours, too.
+  assert.ok(same('a longer off-work time', everyone({ standbyHours: 12 })) > told);
+});
+
+test('a helper’s call is told where the helper runs, else at its colleague', () => {
+  const office = officeOf([session('host'), helperOf('host', 'help')]);
+  const told = (rows: BuiltinSessionRow[]) => withOfficeNews(rows, office, { now }).map(rowNews);
+  assert.deepEqual(told([row('1', ['host'])]), ['calling']);
+  // A teammate with a terminal of its own: there, and not at its lead too.
+  assert.deepEqual(told([row('1', ['host']), row('2', ['help'])]), [null, 'calling']);
+});
+
+test('the finished list: hidden, before the office answered, or with its news', () => {
+  const listing = {
+    supported: true,
+    hidden: false,
+    daemon: null,
+    sessions: [row('1', ['a'], { project: { key: '/work/app', name: 'app' } })],
+  };
+  const office = officeOf([session('a', { status: 'call' })]);
+  const told = officeListing(listing, office, { now });
+  assert.equal(rowNews(told.sessions[0]), 'calling');
+  assert.equal(told.early, undefined);
+  const early = officeListing(listing, null, { now });
+  assert.equal(early.early, true);
+  assert.equal(early.sessions[0].cwd, '/work/app');
+  // Hiding turned on while the list was read, or before it.
+  const masked = officeListing(listing, officeOf(office.sessions, [], { privacy: true }), { now });
+  assert.equal(masked.hidden, true);
+  assert.deepEqual([masked.sessions[0].cwd, masked.sessions[0].agents], ['', []]);
+  assert.equal(officeListing({ ...listing, hidden: true }, office, { now }).sessions[0].cwd, '');
 });
 
 test('a conversation resumed in another session waits once, where it runs now', () => {
-  const office = {
-    sessions: [session('a', { status: 'call', branch: 'feat/x' })],
-    notices: [notice('a', 'r', { at: 1 })],
-  };
+  const office = officeOf(
+    [session('a', { status: 'call', branch: 'feat/x' })],
+    [notice('a', 'r', { at: 1 })],
+  );
   const exit = { code: 0, signal: null, at: 5 };
   // As main lists them: running, asleep, ended (the latest first).
   for (const at of [{}, { asleep: { at: 1 } }, { exit: { ...exit, at: 9 } }]) {
     const [now1, old] = withOfficeNews(
       [row('new', ['a'], at), row('old', ['a'], { agent: true, exit })],
       office,
-      now,
+      { now, selected: 'old' },
     );
     assert.equal(rowNews(now1), 'calling');
     assert.equal(rowNews(old), null);
@@ -268,11 +435,8 @@ test('hidden screen content: only the named fields of a row leave, whatever it g
 test('another office’s session of the same id tells nothing here', () => {
   const [r] = withOfficeNews(
     [row('1', ['a'])],
-    {
-      sessions: [session('a', { status: 'call', remote: { officeId: 'p' } as Session['remote'] })],
-      notices: [],
-    },
-    now,
+    officeOf([session('a', { status: 'call', remote: { officeId: 'p' } as Session['remote'] })]),
+    { now },
   );
   assert.equal(rowNews(r), null);
 });
@@ -325,10 +489,28 @@ test('the simple line: the branch, else the folder when nothing else says it', (
   assert.equal(rowPlace(row('1', [], { cwd: '' })), null);
 });
 
+test('rows of one project whose lines would read the same add their folders', () => {
+  const on = (id: string, branch: string, cwd: string, program = 'claude') =>
+    row(id, [], {
+      program,
+      cwd,
+      agents: [{ id, name: id, provider: 'claude', ...(branch && { branch }) }],
+    });
+  const twins = (...rows: BuiltinSessionRow[]) => Object.fromEntries(twinFolders(rows));
+  assert.deepEqual(twins(on('1', 'main', '/w/api'), on('2', 'main', '/w/web')), {
+    1: 'api',
+    2: 'web',
+  });
+  // Told apart already (another branch or program), the same folder, or no branch on the line.
+  assert.deepEqual(twins(on('1', 'main', '/w/api'), on('2', 'x', '/w/web')), {});
+  assert.deepEqual(twins(on('1', 'main', '/w/api'), on('2', 'main', '/w/web', 'codex')), {});
+  assert.deepEqual(twins(on('1', 'main', '/w/api'), on('2', 'main', '/w/api')), {});
+  assert.deepEqual(twins(on('1', '', '/w/api'), on('2', '', '/w/web')), {});
+});
+
 test('a detached checkout is no branch; a commit label is not a name', () => {
   const branchOf = (patch: Partial<Session>) =>
-    withOfficeNews([row('1', ['a'])], { sessions: [session('a', patch)], notices: [] }, now)[0]
-      .agents[0].branch;
+    withOfficeNews([row('1', ['a'])], officeOf([session('a', patch)]), { now })[0].agents[0].branch;
   assert.equal(branchOf({ branch: 'HEAD' }), undefined);
   assert.equal(branchOf({ branch: null }), undefined);
   assert.equal(branchOf({ branch: 'main' }), 'main');

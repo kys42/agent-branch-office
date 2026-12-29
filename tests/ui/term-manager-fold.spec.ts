@@ -204,7 +204,7 @@ test('asleep sessions fold into 잠듦 N per project, closed by default', async 
     .locator(':scope > ul > li')
     .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session') ?? 'fold'));
   expect(order).toEqual(['ao-2', 'ao-1', 'ao-7', 'fold']);
-  // ⌘ badges number the rows drawn only, and ⌘3 is the ended one, not a folded asleep row.
+  // ⌘ numbers go to running and ended sessions; an asleep one has none.
   if (isMac)
     expect(await keyBadges(page)).toEqual([
       ['ao-2', '⌘1'],
@@ -213,8 +213,9 @@ test('asleep sessions fold into 잠듦 N per project, closed by default', async 
     ]);
   await page.keyboard.press('Meta+3');
   await expect.poll(() => page.evaluate(() => (window as any).selects)).toContain('ao-7');
-  // ⌘4 has no row while the lines are closed.
+  // ⌘4 is nobody's.
   await page.keyboard.press('Meta+4');
+  await expect(page.getByRole('status')).toHaveText('⌘4 번호를 쓰는 세션이 없어요.');
   // Stepping passes over the folded rows too.
   await page.keyboard.press('Control+Tab');
   await expect.poll(() => page.evaluate(() => (window as any).selects.at(-1))).toBe('ao-2');
@@ -243,11 +244,11 @@ test('opening a line shows its rows on one line each, wakes nothing, and is reme
   // The other project stays closed; opening wakes nothing.
   await expect(foldLine(page, 'repo:docs')).toHaveAttribute('aria-expanded', 'false');
   expect(await acts(page)).toEqual([]);
-  // The opened rows take the next numbers.
+  // Asleep rows have no number, in sight or not.
   if (isMac)
     expect((await keyBadges(page)).slice(3)).toEqual([
-      ['ao-3', '⌘4'],
-      ['ao-4', '⌘5'],
+      ['ao-3', null],
+      ['ao-4', null],
     ]);
   await page.screenshot({ path: '.local/term-manager-fold-open.png', animations: 'disabled' });
   // Remembered per project: a new window opens it again.

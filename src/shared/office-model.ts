@@ -86,6 +86,10 @@ export interface OfficeModel {
   ownerOf: (id: string) => Session | undefined;
 }
 
+/** The desks the office counts (`counts`): every shown colleague, and its shown helpers. */
+export const countedDesks = (seats: readonly ResidentView[]) =>
+  seats.filter((v) => !v.veiled).flatMap((v) => [v, ...v.helpers.filter((h) => !h.veiled)]);
+
 const seatOrder = (a: Session, b: Session) => (a.officeSeat ?? 0) - (b.officeSeat ?? 0);
 
 /**
@@ -185,7 +189,7 @@ export function buildOfficeModel(
   const seats = bySeat.filter((s) => !s.attachedTo).map((s) => byId.get(s.id)!);
   // Helpers count on their own (like the roster) and follow their host's seat for the lead.
   const shown = seats.filter((v) => !v.veiled);
-  const desks = shown.flatMap((v) => [v, ...v.helpers.filter((h) => !h.veiled)]);
+  const desks = countedDesks(seats);
   const counts = Object.fromEntries(
     TRIAGE_ORDER.map((g) => [g, desks.filter((v) => v.group === g).length]),
   ) as Record<TriageGroup, number>;
@@ -430,10 +434,7 @@ export function tallyCounts(model: OfficeModel, groups: readonly PetTallyGroup[]
 
 /** Who a number counts: every desk shown in that group, helpers too (as `model.counts`). */
 export function tallyMembers(model: OfficeModel, group: PetTallyGroup): ResidentView[] {
-  return model.seats
-    .filter((v) => !v.veiled)
-    .flatMap((v) => [v, ...v.helpers.filter((h) => !h.veiled)])
-    .filter((v) => v.group === group);
+  return countedDesks(model.seats).filter((v) => v.group === group);
 }
 
 /** The groups the pet counts: the chosen ones on its numbers pill, every busy one without it. */

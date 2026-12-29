@@ -321,7 +321,7 @@ export const settings: Messages['settings'] = {
   builtinPreviewOff: '끄기',
   builtinRowLine: '관리 창 줄 정보',
   builtinRowLineHint:
-    '세션 이름 아래 한 줄이에요. 간단히는 프로그램과 브랜치(없으면 폴더 이름)만 보여주고, 경로와 메모리는 줄에 마우스를 올리면 나와요. 자세히는 경로·뒤에서 실행 중인지·메모리까지 줄에 보여줘요.',
+    '세션 이름 아래에 보이는 정보예요. 간단히는 프로그램과 브랜치(없으면 폴더 이름)만 보여주고, 경로와 메모리는 줄에 마우스를 올리면 나와요. 자세히는 브랜치에 더해 경로·뒤에서 실행 중인지·메모리까지 모두 보여줘요.',
   builtinRowLineSimple: '간단히',
   builtinRowLineDetail: '자세히',
   builtinFoldAsleep: '잠든 세션 접기',

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppWindow,
   ChevronRight,
@@ -27,6 +27,8 @@ import { useTermAdd } from '../lib/useTermAdd';
 import { usePageFocus } from '../lib/usePageFocus';
 import { useReadOnOpen } from '../lib/useReadOnOpen';
 import { keepProjectOrder, readProjectOrder } from '../lib/termOrder';
+import { ManagerNumbers } from '../lib/termNumbers';
+import { useListFocus } from '../lib/useListFocus';
 import type { ReceiptAction } from '../lib/useOffice';
 import type { NoticeReceipt } from '../shared/types';
 import { arrangeGroups, projectsOf } from '../shared/term-order';
@@ -48,11 +50,13 @@ import {
   rowNews,
   rowPlace,
   rowPreview,
+  rowRunning,
   stepSelection,
   nextSelection,
   TERM_MANAGER_PREVIEW_MS,
   termRowTitle,
   toggleOpenFold,
+  twinFolders,
   visibleOrder,
   type BuiltinListing,
   type BuiltinSessionAction,
@@ -90,8 +94,9 @@ const readOpenFolds = () => {
  * window is seen and never while it is hidden. Ended sessions: only the latest few.
  *
  * The list stands still (#572): projects keep the place they first took, and in one the oldest
- * session is first. What waits for the person is told where it is, never moved. The session
- * shown is looked at, so its new result is read here as a work card reads it.
+ * session is first; a session keeps its ⌘ number whatever happens around it. What waits for the
+ * person is told where it is, never moved. The session shown is looked at, so its new result is
+ * read here as a work card reads it.
  */
 export function TermManagerWindow() {
   const { t } = useI18n();
@@ -124,7 +129,11 @@ export function TermManagerWindow() {
   const detailed = listing?.rowLine === 'detail';
   /** Projects whose 잠듦 N line is open (#569): remembered per project, closed by default. */
   const [openFolds, setOpenFolds] = useState(readOpenFolds);
-  const toggleFold = (key: string) =>
+  /** Lines the list head's 응답 필요 N opened to show a session: open now, not remembered. */
+  const [peeked, setPeeked] = useState<ReadonlySet<string>>(new Set());
+  const toggleFold = (key: string) => {
+    if (peeked.has(key))
+      return setPeeked((open) => new Set([...open].filter((other) => other !== key)));
     setOpenFolds((open) => {
       const next = toggleOpenFold(open, key);
       try {
@@ -134,18 +143,19 @@ export function TermManagerWindow() {
       }
       return next;
     });
+  };
   /** The asleep session being woken: kept out of the fold while it wakes. */
   const waking = acting.endsWith(':wake') ? acting.slice(0, -':wake'.length) : null;
   // Under project headings in their fixed order (#572), each one's asleep rows folded into
-  // 잠듦 N (#569); ⌘1…9 and stepping follow the rows drawn.
+  // 잠듦 N (#569); stepping follows the rows drawn.
   const groups = useMemo(
     () =>
       foldGroups(arrangeGroups(groupRows(managerRows(listing, target?.session)), order), {
         fold: foldOn,
         keep: [target?.session, waking],
-        open: openFolds,
+        open: new Set([...openFolds, ...peeked]),
       }),
-    [listing, target?.session, order, foldOn, waking, openFolds],
+    [listing, target?.session, order, foldOn, waking, openFolds, peeked],
   );
   const rows = useMemo(() => visibleOrder(groups), [groups]);
   const rowsRef = useRef(rows);
@@ -153,6 +163,11 @@ export function TermManagerWindow() {
   const selected = target?.session ?? null;
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  /** ⌘1…9: each session's own number (#572), whatever row it is drawn on. */
+  const [book] = useState(() => new ManagerNumbers());
+  const [numbers, setNumbers] = useState(book.numbers);
+  const numbersRef = useRef(numbers);
+  numbersRef.current = numbers;
 
   const refresh = useCallback(async () => {
     if (!service) return;
@@ -161,14 +176,22 @@ export function TermManagerWindow() {
       const moved: Record<string, boolean> = {};
       for (const row of next.sessions)
         moved[row.id] = outputMoved(previous.current.get(row.id), row);
-      setOrder(keepProjectOrder(next, projectsOf([...previous.current.values()])));
+      const placed = keepProjectOrder(next, projectsOf([...previous.current.values()]));
+      setOrder(placed);
+      const inOrder = arrangeGroups(groupRows(managerRows(next, selectedRef.current)), placed);
+      setNumbers(
+        book.follow(
+          next,
+          inOrder.flatMap((g) => g.rows),
+        ),
+      );
       previous.current = new Map(next.sessions.map((r) => [r.id, r]));
       setBusy(moved);
       setListing(next);
     } catch (e) {
       setNote((e as Error).message);
     }
-  }, [service]);
+  }, [service, book]);
 
   // Said once (#535): sleeping is on by default now, and where to turn it off (⚙). Its own line,
   // kept until the person closes it: the passing notes (a selection, a refusal) never clear it.
@@ -187,7 +210,10 @@ export function TermManagerWindow() {
       setNote('');
       try {
         const next = await service.select(session);
-        if (wanted.current === session) setTarget(next);
+        if (wanted.current !== session) return;
+        setTarget(next);
+        // Main tells the replies to read of the session it shows only: this one's now.
+        void refresh();
       } catch (e) {
         if (wanted.current === session) {
           wanted.current = selectedRef.current;
@@ -195,7 +221,7 @@ export function TermManagerWindow() {
         }
       }
     },
-    [service],
+    [service, refresh],
   );
 
   // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
@@ -205,6 +231,7 @@ export function TermManagerWindow() {
     groups,
     notify: setNote,
     created: (id) => {
+      book.add(id);
       void refresh();
       void choose(id);
     },
@@ -215,17 +242,18 @@ export function TermManagerWindow() {
   overlayRef.current = overlay;
 
   // The session shown is being looked at (#572): its unread results are read as a work card reads
-  // them (the same hook, delay and receipt), only while its screen is drawn with nothing of this
-  // window over it, and the window is seen and has the keyboard; the delay starts anew when that
-  // is so again. Never its calls, and nothing while screen content is hidden (no row names any).
+  // them (the same hook, delay and receipt), only while it runs and the end of its screen is in
+  // sight, with nothing of this window over it, and the window is seen and has the keyboard; the
+  // delay starts anew when that is so again. Never its calls, and nothing of an ended one (its
+  // conversation may go on elsewhere) or while screen content is hidden (no row names any).
   const focused = usePageFocus();
-  /** The session whose own screen the view shows now (TermPanel `onDrawn`). */
-  const [drawn, setDrawn] = useState<string | null>(null);
-  const drew = (session: string, on: boolean) =>
-    setDrawn((now) => (on ? session : now === session ? null : now));
+  /** The session whose running screen the view shows the end of now (TermPanel `onFollowing`). */
+  const [followed, setFollowed] = useState<string | null>(null);
+  const follow = (session: string, on: boolean) =>
+    setFollowed((now) => (on ? session : now === session ? null : now));
   const shownRow = useMemo(
     () =>
-      hidden ? undefined : listing?.sessions.find((r) => r.id === target?.session && !r.asleep),
+      hidden ? undefined : listing?.sessions.find((r) => r.id === target?.session && rowRunning(r)),
     [hidden, listing, target?.session],
   );
   const looking = useMemo(
@@ -254,7 +282,7 @@ export function TermManagerWindow() {
     looking.replies,
     looking.members,
     markRead,
-    focused && !overlay && !!shownRow && drawn === selected && !!listing?.reading?.enabled,
+    focused && !overlay && !!shownRow && followed === selected && !!listing?.reading?.enabled,
     listing?.reading?.dwellMs,
   );
 
@@ -283,12 +311,16 @@ export function TermManagerWindow() {
         if (alive && id) void choose(id);
       })
       .catch(() => {});
-    const off = service.onSelect((id) => void choose(id));
+    // Main chooses one after the person opened, woke or reopened it: it gets a number too.
+    const off = service.onSelect((id) => {
+      book.add(id);
+      void choose(id);
+    });
     return () => {
       alive = false;
       off();
     };
-  }, [service, choose]);
+  }, [service, choose, book]);
 
   // The session shown left the list (the daemon dropped it, or it was closed): the next one.
   useEffect(() => {
@@ -388,7 +420,7 @@ export function TermManagerWindow() {
       e.stopPropagation();
       if ('close' in key) void term?.window('close').catch(() => window.close());
       else if ('reopen' in key) reopenRef.current();
-      else if ('select' in key) pickRef.current(rowsRef.current[key.select] ?? null);
+      else if ('number' in key) pickNumberRef.current(key.number);
       // Stepping passes over asleep rows: only an explicit choice wakes one.
       else
         void choose(
@@ -475,18 +507,23 @@ export function TermManagerWindow() {
   };
 
   /**
-   * A row chosen on purpose (clicked, Enter, ⌘1…9): a running or ended one is shown; an asleep
-   * one is woken (main resumes its conversation in a new session and selects that one here),
+   * A row chosen on purpose (clicked, Enter): a running or ended one is shown; an asleep one is
+   * woken (main resumes its conversation in a new session and selects that one here),
    * unless waking is off, which is said instead.
    */
-  const pick = (row: BuiltinSessionRow | null) => {
-    if (!row) return;
+  const pick = (row: BuiltinSessionRow) => {
     if (!row.asleep || row.exit) return void choose(row.id);
     if (wakeOff) setNote(t.shell.term.wakeOff);
     else void act(row, 'wake');
   };
-  const pickRef = useRef(pick);
-  pickRef.current = pick;
+  /** ⌘1…9: the session with that number; a free number is said, never another session's. */
+  const pickNumber = (n: number) => {
+    const row = rows.find((r) => numbersRef.current.get(r.id) === n);
+    if (row) pick(row);
+    else setNote(s.numberFree(n));
+  };
+  const pickNumberRef = useRef(pickNumber);
+  pickNumberRef.current = pickNumber;
   /** ⌘R / Enter on the selected ended session: its conversation resumed (이어서 다시 열기). */
   const reopenSelected = () => {
     const row = rowsRef.current.find((r) => r.id === selectedRef.current);
@@ -498,6 +535,11 @@ export function TermManagerWindow() {
   /** What waits for the person, over every session listed (folded ones too). */
   const counts = useMemo(() => newsCounts(groups.flatMap((g) => g.rows)), [groups]);
   const sidebar = useRef<HTMLElement>(null);
+  useListFocus(
+    sidebar,
+    overlay,
+    (session) => groups.find((g) => !g.open && g.folded.some((r) => r.id === session))?.key,
+  );
   /** The row the list head's 응답 필요 N went to last, and what was selected then. */
   const lastCall = useRef<{ id: string; selected: string | null } | null>(null);
   /** A row to bring into sight once drawn (`focus`: and give the keyboard, to act on it). */
@@ -511,7 +553,7 @@ export function TermManagerWindow() {
   }, [reveal]);
   /**
    * The next session waiting for the person (응답 필요 N pressed). An asleep one is only shown,
-   * its fold opened: waking stays the person's choice.
+   * its fold opened for now: waking, and what stays open, are the person's choice.
    */
   const toCalling = () => {
     const from = lastCall.current?.selected === selected ? lastCall.current.id : selected;
@@ -521,7 +563,7 @@ export function TermManagerWindow() {
     lastCall.current = { id: row.id, selected: asleep ? selected : row.id };
     if (asleep) {
       const group = groups.find((g) => g.folded.includes(row));
-      if (group && !group.open) toggleFold(group.key);
+      if (group && !group.open) setPeeked((open) => new Set([...open, group.key]));
     } else void choose(row.id);
     setReveal({ id: row.id, focus: asleep });
   };
@@ -535,10 +577,10 @@ export function TermManagerWindow() {
   /**
    * One session of the list. `folded`: an asleep row shown under its open 잠듦 N line, drawn on
    * one line (name and when it fell asleep); the same button either way, so a row moving out of
-   * the fold keeps its focus.
+   * the fold keeps its focus. `twin`: its folder, when another row's line would read the same.
    */
-  const drawRow = (row: BuiltinSessionRow, folded: boolean) => {
-    const i = rows.indexOf(row);
+  const drawRow = (row: BuiltinSessionRow, folded: boolean, twin?: string) => {
+    const number = numbers.get(row.id);
     const title = termRowTitle(row, previews[row.id], hidden, shortPath);
     const program = hidden ? '' : row.program;
     const cwd = hidden ? '' : row.cwd;
@@ -594,7 +636,7 @@ export function TermManagerWindow() {
             {folded && !badge && row.asleep && (
               <span className="term-manager-when">{ago(row.asleep.at)}</span>
             )}
-            {isMac && i < 9 && <kbd className="term-manager-key">⌘{i + 1}</kbd>}
+            {isMac && number && <kbd className="term-manager-key">⌘{number}</kbd>}
           </span>
           {!folded && (
             <span className="term-manager-meta">
@@ -604,6 +646,11 @@ export function TermManagerWindow() {
                 <span className="term-manager-place" data-place={place.kind}>
                   {place.kind === 'branch' && <GitBranch size={9} aria-hidden />}
                   <span>{place.text}</span>
+                </span>
+              )}
+              {place && twin && (
+                <span className="term-manager-place" data-place="folder">
+                  <span>{twin}</span>
                 </span>
               )}
               {detailed && cwd && title.source !== 'path' && (
@@ -636,15 +683,25 @@ export function TermManagerWindow() {
               {detailed && !asleep && row.rss !== undefined && <span>{formatBytes(row.rss)}</span>}
             </span>
           )}
+          {/* Everything the simple line says and more: the branch on a line of its own. */}
+          {!folded && detailed && branch && (
+            <span className="term-manager-meta">
+              <span className="term-manager-place" data-place="branch">
+                <GitBranch size={9} aria-hidden />
+                <span>{branch}</span>
+              </span>
+            </span>
+          )}
           {preview && (
             <span className="term-manager-preview" data-preview={preview.kind} aria-hidden>
               {preview.kind === 'message' ? preview.text : preview.lines.join('\n')}
             </span>
           )}
         </button>
+        {/* Keyed by state: a button never turns into another action under the keyboard. */}
         <span className="term-manager-actions">
           {asleep ? (
-            <>
+            <Fragment key="asleep">
               <button
                 type="button"
                 className="mini-shell-btn icon"
@@ -665,9 +722,9 @@ export function TermManagerWindow() {
               >
                 <Trash2 size={12} />
               </button>
-            </>
+            </Fragment>
           ) : ended ? (
-            <>
+            <Fragment key="ended">
               <button
                 type="button"
                 className="mini-shell-btn icon"
@@ -688,9 +745,9 @@ export function TermManagerWindow() {
               >
                 <X size={12} />
               </button>
-            </>
+            </Fragment>
           ) : (
-            <>
+            <Fragment key="running">
               <button
                 type="button"
                 className="mini-shell-btn icon"
@@ -733,7 +790,7 @@ export function TermManagerWindow() {
                   <Moon size={12} />
                 </button>
               )}
-            </>
+            </Fragment>
           )}
         </span>
       </li>
@@ -829,6 +886,7 @@ export function TermManagerWindow() {
             {groups.map((group) => {
               const calls = newsCounts(group.rows).calling;
               const inside = newsCounts(group.folded);
+              const twins = twinFolders(group.shown);
               const foldName = hidden ? '' : group.name;
               const foldLabel = [
                 group.open
@@ -884,7 +942,7 @@ export function TermManagerWindow() {
                     {/* One keyed list (rows, line, folded rows): a row moving out of the fold is
                         moved, not drawn anew, so it keeps its focus. */}
                     {[
-                      ...group.shown.map((row) => drawRow(row, false)),
+                      ...group.shown.map((row) => drawRow(row, false, twins.get(row.id))),
                       group.folded.length > 0 && (
                         <li key="fold" className="term-manager-fold" data-term-fold={group.key}>
                           <button
@@ -936,7 +994,7 @@ export function TermManagerWindow() {
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
                 holdFocus={overlay}
-                onDrawn={(on) => drew(target.session, on)}
+                onFollowing={(on) => follow(target.session, on)}
                 ended={(() => {
                   const row = rows.find((r) => r.id === target.session);
                   return row?.exit

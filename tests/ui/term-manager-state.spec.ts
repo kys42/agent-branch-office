@@ -1,246 +1,22 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import './korean';
+import {
+  chip,
+  drawn,
+  DWELL,
+  heads,
+  item,
+  nav,
+  project,
+  receipts,
+  refreshed,
+  selects,
+  setup,
+} from './term-manager-fixture';
 
 // #572: the terminal manager's list says who waits for the person (응답 필요, 새 결과), reads the
 // result of the session it shows, keeps its order, and says little on each row. The desktop API
 // is stubbed: no daemon, no PTY, no agent; every row below is synthetic.
-
-interface Options {
-  privacy?: boolean;
-  rowLine?: 'simple' | 'detail';
-  /** `reading` as main reports it. */
-  reading?: { enabled: boolean; dwellMs: number };
-  /** Without the keyboard: another window is in front. */
-  unfocused?: boolean;
-  /** Fewer rows: only these ids. */
-  only?: string[];
-  /** The session main already chose. */
-  selected?: string;
-  lang?: 'ko' | 'en';
-  /** What a session's attach does from the start (see `command`). */
-  attach?: 'hold' | 'fail';
-}
-
-const DWELL = 400;
-
-async function setup(page: Page, options: Options = {}) {
-  await page.setViewportSize({ width: 900, height: 700 });
-  await page.addInitScript(
-    ({ options, now, DWELL }) => {
-      const w = window as any;
-      w.selects = [];
-      w.acts = [];
-      w.saved = [];
-      w.receipts = [];
-      w.lists = 0;
-      w.attach = options.attach;
-      w.focused = !options.unfocused;
-      document.hasFocus = () => w.focused;
-      w.setFocused = (on: boolean) => {
-        w.focused = on;
-        window.dispatchEvent(new Event(on ? 'focus' : 'blur'));
-      };
-      w.hiddenWindow = false;
-      Object.defineProperty(document, 'visibilityState', {
-        get: () => (w.hiddenWindow ? 'hidden' : 'visible'),
-      });
-      Object.defineProperty(document, 'hidden', { get: () => w.hiddenWindow });
-      w.setHidden = (on: boolean) => {
-        w.hiddenWindow = on;
-        document.dispatchEvent(new Event('visibilitychange'));
-      };
-      const reply = (id: string) => ({
-        id: `reply-${id}`,
-        sessionId: `s-${id}`,
-        version: 'v1',
-        kind: 'reply',
-        phase: 'final',
-        seenAt: null,
-        resolvedAt: null,
-      });
-      const row = (id: string, project: string, name: string, minutes: number, over: any = {}) => {
-        const { news, branch, said, ...rest } = over;
-        return {
-          id,
-          program: 'claude',
-          agent: true,
-          cwd: `/Users/me/work/${project}`,
-          agents: [
-            {
-              id: `s-${id}`,
-              name,
-              title: name,
-              provider: 'claude',
-              said: said ?? `${name}: 마쳤어요.`,
-              ...(news && { news }),
-              ...(news === 'result' && { replies: [reply(id)] }),
-              ...(branch && { branch }),
-            },
-          ],
-          project: { key: `repo:${project}`, name: project },
-          startedAt: now - minutes * 60_000,
-          pid: 4000,
-          rss: 214 * 1024 * 1024,
-          windowOpen: false,
-          attached: 0,
-          output: 10,
-          ...rest,
-        };
-      };
-      const asleep = (minutes: number) => ({
-        pid: 0,
-        rss: undefined,
-        asleep: { at: now - minutes * 60_000 },
-      });
-      // As main lists them: running (newest first), then asleep, then ended.
-      w.rows = [
-        row('ao-1', 'shop', '장바구니 할인 계산', 5, {
-          branch: 'feat/cart-discount',
-          windowOpen: true,
-        }),
-        row('ao-2', 'shop', '결제 오류 찾기', 30, {
-          news: 'calling',
-          branch: 'fix/payment-timeout-on-slow-networks',
-          said: '이 명령을 실행해도 될까요?',
-        }),
-        row('ao-3', 'shop', '테스트 정리', 60, { news: 'result', branch: 'main' }),
-        row('ao-4', 'docs', '안내서 다듬기', 90, { news: 'calling' }),
-        row('ao-5', 'shop', 'npm run dev', 100, {
-          program: 'zsh',
-          agent: undefined,
-          agents: [],
-          cwd: '/Users/me/work/shop/web',
-        }),
-        row('ao-8', 'docs', '', 110, { program: 'codex', agents: [] }),
-        row('ao-6', 'docs', '번역 여우', 300, { news: 'calling', ...asleep(12) }),
-        row('ao-7', 'docs', '색인 만들기', 320, { news: 'result', ...asleep(40) }),
-      ];
-      if (options.only) w.rows = w.rows.filter((r: any) => options.only!.includes(r.id));
-      const masked = (r: any) =>
-        options.privacy ? { ...r, program: '', cwd: '', agents: [], project: undefined } : r;
-      w.prefs = {
-        builtinTerminal: true,
-        ...(options.rowLine && { builtinTerminalRowLine: options.rowLine }),
-      };
-      w.office = {
-        snapshot: async () => ({ preferences: structuredClone(w.prefs) }),
-        preferences: async (p: any) => {
-          w.saved.push(p);
-          w.prefs = { ...w.prefs, ...p };
-          return { preferences: structuredClone(w.prefs) };
-        },
-        notices: async (receipts: any[], action: string) => {
-          w.receipts.push([receipts, action]);
-          if (w.failReceipts) throw new Error('기록하지 못했어요');
-          for (const r of w.rows)
-            for (const a of r.agents)
-              for (const n of a.replies ?? [])
-                if (receipts.some((x) => x.id === n.id && x.version === n.version)) {
-                  n.seenAt = Date.now();
-                  if (a.news === 'result') delete a.news;
-                }
-          return {};
-        },
-        subscribe: () => () => {},
-        termManager: {
-          list: async () => {
-            w.lists++;
-            return {
-              supported: true,
-              hidden: !!options.privacy,
-              sleep: true,
-              foldAsleep: true,
-              rowLine: w.prefs.builtinTerminalRowLine ?? 'simple',
-              reading: options.reading ?? { enabled: true, dwellMs: DWELL },
-              daemon: { pid: 9, startedAt: now, rss: 72 * 1024 * 1024, live: 5, sessions: 7 },
-              sessions: structuredClone(w.rows.map(masked)),
-            };
-          },
-          selected: async () => options.selected ?? null,
-          notice: async () => null,
-          onPrefs: () => () => {},
-          select: async (id: string) => {
-            w.selects.push(id);
-            const r = w.rows.find((x: any) => x.id === id);
-            return { session: id, title: r?.program ?? id, cwd: r?.cwd ?? '' };
-          },
-          preview: async (ids: string[]) =>
-            Object.fromEntries(
-              ids.map((id) => [
-                id,
-                {
-                  lines: [`${id} 화면`, 'ready on :3000'],
-                  title: id === 'ao-5' ? 'npm run dev' : '',
-                },
-              ]),
-            ),
-          act: async (id: string, what: string) => {
-            w.acts.push([id, what]);
-            return true;
-          },
-          onSelect: (cb: (id: string) => void) => {
-            w.mainSelects = cb;
-            return () => {};
-          },
-        },
-        term: {
-          command: async (c: any) => {
-            if (c.type === 'attach') {
-              // `attach`: 'hold' answers once `releaseAttach` is called, 'fail' never attaches.
-              if (w.attach === 'fail') throw new Error('붙지 못했어요');
-              if (w.attach === 'hold') await new Promise((done) => (w.releaseAttach = done));
-              return {
-                viewId: `view-${c.session}`,
-                restore: `restored-${c.session}`,
-                cols: 80,
-                rows: 20,
-              };
-            }
-          },
-          input: () => {},
-          onData: () => () => {},
-          onResync: () => () => {},
-          onLost: (cb: (id: string) => void) => {
-            w.lose = cb;
-            return () => {};
-          },
-          onExit: () => () => {},
-          window: async () => {},
-        },
-      };
-      w.row = row;
-    },
-    { options, now: Date.now(), DWELL },
-  );
-  await page.goto(options.lang === 'en' ? '/?lang=en#terms' : '/#terms');
-}
-
-const nav = (page: Page) => page.locator('.term-manager-list');
-const item = (page: Page, id: string) => nav(page).locator(`li[data-term-session="${id}"]`);
-const project = (page: Page, key: string) => nav(page).locator(`[data-term-project="${key}"]`);
-const chip = (page: Page) => nav(page).locator('.term-manager-calls');
-const receipts = (page: Page) =>
-  page.evaluate(() =>
-    ((window as any).receipts as [{ id: string }[], string][]).map(([list, action]) => [
-      list.map((r) => r.id),
-      action,
-    ]),
-  );
-const selects = (page: Page) => page.evaluate(() => (window as any).selects as string[]);
-const drawn = (page: Page) =>
-  nav(page)
-    .locator('li[data-term-session]')
-    .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session')));
-const heads = (page: Page) =>
-  nav(page)
-    .locator('[data-term-project]')
-    .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-project')));
-const lists = (page: Page) => page.evaluate(() => (window as any).lists as number);
-/** Two more looks at the list (a change main tells is drawn by the second). */
-const refreshed = async (page: Page) => {
-  const before = await lists(page);
-  await expect.poll(() => lists(page), { timeout: 10_000 }).toBeGreaterThan(before + 1);
-};
 
 test('a waiting session and a new result are said on the row, its project and the list head', async ({
   page,
@@ -315,6 +91,33 @@ test('응답 필요 N goes to the next waiting session in list order, wrapping; 
   expect(await page.evaluate(() => (window as any).acts)).toEqual([]);
 });
 
+test('응답 필요 N brings the next one into sight; a line it opened is not remembered open', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.setViewportSize({ width: 900, height: 330 });
+  await expect(item(page, 'ao-1')).toHaveAttribute('aria-current', 'true');
+  await nav(page).evaluate((el) => el.scrollTo(0, 0));
+  await expect(item(page, 'ao-4')).not.toBeInViewport({ ratio: 0.9 });
+  await chip(page).click();
+  await expect(item(page, 'ao-4')).toHaveAttribute('aria-current', 'true');
+  await expect(item(page, 'ao-4')).toBeInViewport({ ratio: 0.9 });
+  // An asleep one behind its line: opened to show it, by the list and not by the person.
+  await chip(page).click();
+  const fold = project(page, 'repo:docs').locator('.term-manager-fold-line');
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(item(page, 'ao-6')).toBeInViewport({ ratio: 0.9 });
+  const remembered = () =>
+    page.evaluate(() => localStorage.getItem('office:term-manager:open-folds'));
+  expect(await remembered()).toBeNull();
+  // The person closes it as any other, and opening it is remembered.
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  expect(await remembered()).toBe('["repo:docs"]');
+});
+
 test('the session shown has its new result read after the delay, by the card’s receipt', async ({
   page,
 }) => {
@@ -339,6 +142,49 @@ test('stepping past a session does not read it', async ({ page }) => {
   await expect(item(page, 'ao-5')).toHaveAttribute('aria-current', 'true');
   await page.waitForTimeout(2_000);
   expect(await receipts(page)).toEqual([]);
+});
+
+test('scrolled up from the end of its screen, a new result is not read until the end is back', async ({
+  page,
+}) => {
+  await setup(page, { selected: 'ao-1' });
+  await page.evaluate(() => {
+    (window as any).restores['ao-3'] = Array.from({ length: 200 }, (_, i) => `줄 ${i}`).join(
+      '\r\n',
+    );
+  });
+  await item(page, 'ao-3').locator('.term-manager-row').click();
+  await expect(page.locator('.xterm-rows')).toContainText('줄 199');
+  // Up at once, within the delay: what was said last is below.
+  await page.locator('.xterm').hover();
+  await page.mouse.wheel(0, -600);
+  await expect(page.locator('.xterm-rows')).not.toContainText('줄 199');
+  await page.waitForTimeout(DWELL * 3);
+  expect(await receipts(page)).toEqual([]);
+  await page.mouse.wheel(0, 20_000);
+  await expect(page.locator('.xterm-rows')).toContainText('줄 199');
+  await expect.poll(() => receipts(page)).toEqual([[['reply-ao-3'], 'read']]);
+});
+
+test('an ended session shown reads nothing: its conversation may go on elsewhere', async ({
+  page,
+}) => {
+  // Without the keyboard until it has ended, so nothing was read before.
+  await setup(page, { selected: 'ao-3', unfocused: true });
+  const exit = (on: boolean) =>
+    page.evaluate((on) => {
+      const row = (window as any).rows.find((r: any) => r.id === 'ao-3');
+      row.exit = on ? { code: 0, signal: null, at: Date.now() } : undefined;
+    }, on);
+  await exit(true);
+  await expect(item(page, 'ao-3')).toHaveAttribute('data-state', 'ended', { timeout: 8_000 });
+  await page.evaluate(() => (window as any).setFocused(true));
+  await page.waitForTimeout(DWELL * 3);
+  expect(await receipts(page)).toEqual([]);
+  await expect(item(page, 'ao-3').locator('.term-manager-news')).toHaveText('새 결과');
+  // Only that it had ended kept it: the same view of a running one reads.
+  await exit(false);
+  await expect.poll(() => receipts(page), { timeout: 8_000 }).toEqual([[['reply-ao-3'], 'read']]);
 });
 
 test('without the keyboard, or hidden, the window reads nothing until it has them again', async ({
@@ -474,7 +320,7 @@ test('projects stay where they are: activity, calls and sleep move none; a new o
   });
   await expect(item(page, 'ao-9')).toBeVisible({ timeout: 8_000 });
   expect(await heads(page)).toEqual(['repo:shop', 'repo:docs', 'repo:api']);
-  // The new session is below those that ran before it: their numbers stay.
+  // The new session is below those that ran before it.
   expect((await drawn(page)).slice(0, 4)).toEqual(['ao-5', 'ao-3', 'ao-1', 'ao-10']);
   // Another window later: the same order, though by activity it would differ.
   const stored = await page.evaluate(() =>
@@ -521,9 +367,21 @@ test('the simple line: program and branch or folder; the rest in the tooltip', a
   await expect(item(page, 'ao-8').locator('.term-manager-preview')).toHaveCount(0);
 });
 
-test('자세히 (⚙) brings the path, background state and memory back to the line', async ({
-  page,
-}) => {
+test('two rows of a project on one branch say their folders; others do not', async ({ page }) => {
+  await setup(page, { only: ['ao-1', 'ao-3', 'ao-4'] });
+  const meta = (id: string) => item(page, id).locator('.term-manager-meta');
+  await expect(meta('ao-3')).toHaveText('새 결과claudemain');
+  await page.evaluate(() => {
+    const w = window as any;
+    const web = w.row('ao-11', 'shop', '화면 다듬기', 2, { branch: 'main' });
+    w.rows.push({ ...web, cwd: '/Users/me/work/shop/web' });
+  });
+  await expect(meta('ao-11')).toHaveText('claudemainweb', { timeout: 8_000 });
+  await expect(meta('ao-3')).toHaveText('새 결과claudemainshop');
+  await expect(meta('ao-1')).toHaveText('claudefeat/cart-discount창 열림');
+});
+
+test('자세히 (⚙) says the path, background state and memory too', async ({ page }) => {
   await setup(page);
   await expect(item(page, 'ao-1')).toBeVisible();
   await page.getByRole('button', { name: '터미널 설정' }).click();
@@ -534,12 +392,13 @@ test('자세히 (⚙) brings the path, background state and memory back to the l
     { builtinTerminalRowLine: 'detail' },
   ]);
   const meta = item(page, 'ao-3').locator('.term-manager-meta');
-  await expect(meta).toHaveText('claude~/work/shop뒤에서214 MB', { timeout: 8_000 });
+  // Never less than the simple line: the branch too, on a line of its own.
+  await expect(meta).toHaveText(['claude~/work/shop뒤에서214 MB', 'main'], { timeout: 8_000 });
   // As it was before; what waits is said beside the name.
   await expect(item(page, 'ao-3').locator('.term-manager-name .term-manager-news')).toHaveText(
     '새 결과',
   );
-  await expect(meta.locator('.term-manager-place')).toHaveCount(0);
+  await expect(meta.locator('.term-manager-place')).toHaveAttribute('data-place', 'branch');
 });
 
 for (const lang of ['ko', 'en'] as const)

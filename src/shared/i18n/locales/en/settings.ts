@@ -332,7 +332,7 @@ export const settings = {
   builtinPreviewOff: 'Off',
   builtinRowLine: 'Terminal manager row details',
   builtinRowLineHint:
-    'The line under each session name. Simple shows the program and its branch (or folder name); hover a row for its path and memory. Detailed shows the path, background state and memory in the line too.',
+    'What each row says under the session name. Simple shows the program and its branch (or folder name); hover a row for its path and memory. Detailed shows the branch, path, background state and memory.',
   builtinRowLineSimple: 'Simple',
   builtinRowLineDetail: 'Detailed',
   builtinFoldAsleep: 'Fold asleep sessions',

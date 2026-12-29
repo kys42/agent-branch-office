@@ -1,7 +1,8 @@
 // The fixed order of the terminal list's projects (#572), shared by the terminal manager and
 // Settings › 내장 터미널. A project keeps the place it first took: activity, calls, sleeping and
-// ending never move it, so a session is found where it was and ⌘1…9 keep their numbers. The
-// order is a plain list of project keys: moving a project is one more function over that list.
+// ending never move it, so a session is found where it was (its ⌘ number is its own besides,
+// term-numbers.ts). The order is a plain list of project keys: moving a project is one more
+// function over that list.
 import type { BuiltinSessionRow, TermGroup } from './term-list';
 
 /**
@@ -34,10 +35,11 @@ export const projectsOf = (rows: readonly Pick<BuiltinSessionRow, 'id' | 'projec
  *
  * A project's key can change under the same sessions: a folder becomes the office's project once
  * a conversation is linked there, a custom zone is added. So a new key first looks for the place
- * its own sessions had, by the project they were listed under before (`was`): it takes that place
- * when nothing is left there, and stands right below it when other sessions still are. Only when
- * no such project is known (the window was closed meanwhile) does the one keyed by their folder
- * say it, and only if nothing is left there: a folder still listed is another project.
+ * its own sessions had: by the project they were listed under before (`was`), else (the window
+ * was closed meanwhile) by the one they would be under without a custom zone (`origin`) or by
+ * their folder, and those only if no session is left there: still listed, it is another project.
+ * It stands right above that place when nothing is left in it, right below when other sessions
+ * still are. The old key keeps its place either way, for when its sessions come back.
  */
 export function placeProjects(
   order: readonly string[],
@@ -46,28 +48,40 @@ export function placeProjects(
 ): string[] {
   const next = [...order];
   const listed = new Set(groups.map((g) => g.key));
-  /** Keys that gave up their place in this round, and which key has it now. */
-  const heir = new Map<string, string>();
   for (const { key, rows } of groups) {
     // '' is the unnamed group (screen content hidden, no folder known): it has no place.
     if (!key || next.includes(key)) continue;
-    const had = new Set(rows.map((r) => was.get(r.id)).map((k) => (k && heir.get(k)) ?? k));
-    const folders = new Set(rows.map((r) => r.cwd));
-    const left = (keys: ReadonlySet<string | undefined>) =>
-      next.findIndex((k) => keys.has(k) && !listed.has(k));
-    const known = next.some((k) => had.has(k));
-    const empty = known ? left(had) : left(folders);
-    const beside = next.findIndex((k) => had.has(k));
-    if (empty >= 0) {
-      heir.set(next[empty], key);
-      next[empty] = key;
-    } else if (beside >= 0) next.splice(beside + 1, 0, key);
+    const had = rows.map((r) => was.get(r.id));
+    const beside = next.findIndex((k) => had.includes(k));
+    const empty = (keys: readonly (string | undefined)[]) =>
+      next.findIndex((k) => keys.includes(k) && !listed.has(k));
+    const left = (
+      beside >= 0 ? [had] : [rows.map((r) => r.project?.origin), rows.map((r) => r.cwd)]
+    )
+      .map(empty)
+      .find((i) => i >= 0);
+    if (left !== undefined) next.splice(left, 0, key);
+    else if (beside >= 0) next.splice(beside + 1, 0, key);
     else next.push(key);
   }
   // Bounded: never a project listed now, else its place would be lost at once.
   for (let i = 0; next.length > TERM_ORDER_MAX && i < next.length;)
     if (listed.has(next[i])) i++;
     else next.splice(i, 1);
+  return next;
+}
+
+/**
+ * `order` with the projects of `known` it lacks, each right below the one it stood below there.
+ * Two windows extend one stored order: the later write may not have seen the other's project.
+ */
+export function joinOrders(order: readonly string[], known: readonly string[]): string[] {
+  const next = [...order];
+  known.forEach((key, i) => {
+    if (next.includes(key)) return;
+    const above = known.slice(0, i).findLast((k) => next.includes(k));
+    next.splice(above === undefined ? 0 : next.indexOf(above) + 1, 0, key);
+  });
   return next;
 }
 

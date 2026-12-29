@@ -3,13 +3,10 @@
 // builds the list (desktop/term-list.ts); Settings only draws it.
 import { TERM_SESSION } from './term-view';
 import type { ReadableNotice } from './notices';
+import type { OfficeNews } from './office-news';
 
-/**
- * What the office knows of a conversation that is for the person (#572): it waits for them
- * (응답 필요) or its latest result is unread (새 결과). The office's own rule (`triageGroup`), read
- * by main from the snapshot.
- */
-export type TermNews = 'calling' | 'result';
+/** What a conversation has for the person (#572), as the office itself counts it. */
+export type TermNews = OfficeNews;
 
 /** An office conversation found running in a session (located like a jump). */
 export interface BuiltinSessionAgent {
@@ -49,6 +46,11 @@ export interface BuiltinSessionAgent {
 export interface TermProject {
   key: string;
   name: string;
+  /**
+   * The key it would have without the person's custom zones (its repository or folder), when that
+   * is another one: how its place in the list is found after a zone changed (`placeProjects`).
+   */
+  origin?: string;
 }
 
 export interface BuiltinSessionRow {
@@ -287,7 +289,7 @@ export const rowRunning = (r: Pick<BuiltinSessionRow, 'exit' | 'asleep'>) => !r.
 
 /**
  * The order of sessions inside a project (#572): running ones by when they started, the oldest
- * first, so a new one never renumbers those above it; then asleep ones, then ended ones, each
+ * first, so a new one never moves those above it; then asleep ones, then ended ones, each
  * as main lists them.
  */
 export function listOrder(sessions: readonly BuiltinSessionRow[]): BuiltinSessionRow[] {
@@ -431,17 +433,17 @@ export function outputMoved(
   return now.output > before.output;
 }
 
-/** A manager shortcut: select the nth row (0-based), step through the rows, or close. */
+/** A manager shortcut: the session with that number, a step through the rows, or close. */
 export type ManagerKey =
-  | { select: number }
+  | { number: number }
   | { step: 1 | -1 }
   | { close: true }
   /** ⌘R: an ended selected session is resumed (이어서 다시 열기). */
   | { reopen: true };
 
 /**
- * The manager's own keys, read before the terminal sees them: ⌘1…⌘9 select, ⌘⇧[ / ⌘⇧] and
- * ⌃Tab / ⌃⇧Tab step, ⌘W closes the window (the sessions keep running). Anything else is the
+ * The manager's own keys, read before the terminal sees them: ⌘1…⌘9 select the session with that
+ * number (term-numbers.ts), ⌘⇧[ / ⌘⇧] and ⌃Tab / ⌃⇧Tab step, ⌘W closes the window (the sessions keep running). Anything else is the
  * terminal's (⌘0 stays the font reset).
  */
 export function managerKey(e: {
@@ -463,7 +465,7 @@ export function managerKey(e: {
     return null;
   }
   const digit = /^Digit([1-9])$/.exec(e.code ?? '')?.[1] ?? (/^[1-9]$/.test(e.key) ? e.key : '');
-  if (digit) return { select: Number(digit) - 1 };
+  if (digit) return { number: Number(digit) };
   if (e.code === 'KeyW' || e.key.toLowerCase() === 'w') return { close: true };
   if (e.code === 'KeyR' || e.key.toLowerCase() === 'r') return { reopen: true };
   return null;
@@ -542,8 +544,9 @@ export const rowBranch = (row: Pick<BuiltinSessionRow, 'agents'>) =>
   row.agents.find((a) => a.branch)?.branch ?? '';
 
 /**
- * What tells a row apart in its simple line (#572): its branch (`rowBranch`), else its folder's own name, unless the project heading or the row's own
- * title (`title`: a path) already says it. Null: nothing more to say.
+ * What tells a row apart in its simple line (#572): its branch (`rowBranch`), else its folder's
+ * own name, unless the project heading or the row's own title (`title`: a path) already says it.
+ * Null: nothing more to say.
  */
 export function rowPlace(
   row: Pick<BuiltinSessionRow, 'agents' | 'cwd' | 'project'>,
@@ -555,6 +558,24 @@ export function rowPlace(
   return folder && folder !== row.project?.name && title !== 'path'
     ? { kind: 'folder', text: folder }
     : null;
+}
+
+/**
+ * The rows of one project whose simple lines would read the same (one program, one branch) though
+ * they work in different folders: the folder's name each adds, by session id.
+ */
+export function twinFolders(
+  rows: readonly Pick<BuiltinSessionRow, 'id' | 'agents' | 'cwd' | 'program'>[],
+): Map<string, string> {
+  const lines = new Map<string, { id: string; folder: string }[]>();
+  for (const row of rows) {
+    const branch = rowBranch(row);
+    if (!branch) continue;
+    const line = `${row.program}\n${branch}`;
+    lines.set(line, [...(lines.get(line) ?? []), { id: row.id, folder: folderName(row.cwd) }]);
+  }
+  const twins = [...lines.values()].filter((same) => new Set(same.map((r) => r.folder)).size > 1);
+  return new Map(twins.flat().flatMap((r) => (r.folder ? [[r.id, r.folder] as const] : [])));
 }
 
 // ─── What waits for the person (#572) ──────────────────────────────────────────────────────────
@@ -714,7 +735,7 @@ export function foldGroups(
 
 /**
  * The rows on screen in the order drawn: each group's shown rows, then its folded ones while its
- * line is open. What ⌘1…9, their badges and stepping count; a folded row takes no number.
+ * line is open. What stepping follows (⌘1…9 are the sessions' own, term-numbers.ts).
  */
 export const visibleOrder = (groups: TermFoldedGroup[]) =>
   groups.flatMap((g) => (g.open ? [...g.shown, ...g.folded] : g.shown));

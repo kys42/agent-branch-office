@@ -105,6 +105,7 @@ export const shell = {
     resultCount: (count: number) => `New results ${count}`,
     /** The list head's 응답 필요 N: goes to the next session waiting. */
     callingNext: 'Go to the next session that needs your reply',
+    numberFree: (n: number) => `No session has ⌘${n}.`,
     branchTip: (branch: string) => `Branch ${branch}`,
     memoryTip: (size: string) => `Memory ${size}`,
     /** The 잠듦 N line folding a project's asleep sessions (#569). */

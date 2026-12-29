@@ -1,0 +1,259 @@
+import { expect, type Page } from '@playwright/test';
+
+// A stubbed terminal manager (#572): the desktop API with synthetic rows, shared by the specs of
+// its list. No daemon, no PTY, no agent.
+
+export interface Options {
+  privacy?: boolean;
+  rowLine?: 'simple' | 'detail';
+  /** `reading` as main reports it. */
+  reading?: { enabled: boolean; dwellMs: number };
+  /** Without the keyboard: another window is in front. */
+  unfocused?: boolean;
+  /** Fewer rows: only these ids. */
+  only?: string[];
+  /** The session main already chose. */
+  selected?: string;
+  lang?: 'ko' | 'en';
+  /** Asleep rows not folded (Settings › 잠든 세션 접기 off). */
+  unfolded?: boolean;
+  /** What a session's attach does from the start (see `command`). */
+  attach?: 'hold' | 'fail';
+}
+
+export const DWELL = 400;
+
+export async function setup(page: Page, options: Options = {}) {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.addInitScript(
+    ({ options, now, DWELL }) => {
+      const w = window as any;
+      w.selects = [];
+      w.acts = [];
+      w.saved = [];
+      w.receipts = [];
+      w.lists = 0;
+      w.attach = options.attach;
+      /** A session's screen as its attach answers it, when not the short default. */
+      w.restores = {};
+      w.focused = !options.unfocused;
+      document.hasFocus = () => w.focused;
+      w.setFocused = (on: boolean) => {
+        w.focused = on;
+        window.dispatchEvent(new Event(on ? 'focus' : 'blur'));
+      };
+      w.hiddenWindow = false;
+      Object.defineProperty(document, 'visibilityState', {
+        get: () => (w.hiddenWindow ? 'hidden' : 'visible'),
+      });
+      Object.defineProperty(document, 'hidden', { get: () => w.hiddenWindow });
+      w.setHidden = (on: boolean) => {
+        w.hiddenWindow = on;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      const reply = (id: string) => ({
+        id: `reply-${id}`,
+        sessionId: `s-${id}`,
+        version: 'v1',
+        kind: 'reply',
+        phase: 'final',
+        seenAt: null,
+        resolvedAt: null,
+      });
+      const row = (id: string, project: string, name: string, minutes: number, over: any = {}) => {
+        const { news, branch, said, ...rest } = over;
+        return {
+          id,
+          program: 'claude',
+          agent: true,
+          cwd: `/Users/me/work/${project}`,
+          agents: [
+            {
+              id: `s-${id}`,
+              name,
+              title: name,
+              provider: 'claude',
+              said: said ?? `${name}: 마쳤어요.`,
+              ...(news && { news }),
+              ...(news === 'result' && { replies: [reply(id)] }),
+              ...(branch && { branch }),
+            },
+          ],
+          project: { key: `repo:${project}`, name: project },
+          startedAt: now - minutes * 60_000,
+          pid: 4000,
+          rss: 214 * 1024 * 1024,
+          windowOpen: false,
+          attached: 0,
+          output: 10,
+          ...rest,
+        };
+      };
+      const asleep = (minutes: number) => ({
+        pid: 0,
+        rss: undefined,
+        asleep: { at: now - minutes * 60_000 },
+      });
+      // As main lists them: running (newest first), then asleep, then ended.
+      w.rows = [
+        row('ao-1', 'shop', '장바구니 할인 계산', 5, {
+          branch: 'feat/cart-discount',
+          windowOpen: true,
+        }),
+        row('ao-2', 'shop', '결제 오류 찾기', 30, {
+          news: 'calling',
+          branch: 'fix/payment-timeout-on-slow-networks',
+          said: '이 명령을 실행해도 될까요?',
+        }),
+        row('ao-3', 'shop', '테스트 정리', 60, { news: 'result', branch: 'main' }),
+        row('ao-4', 'docs', '안내서 다듬기', 90, { news: 'calling' }),
+        row('ao-5', 'shop', 'npm run dev', 100, {
+          program: 'zsh',
+          agent: undefined,
+          agents: [],
+          cwd: '/Users/me/work/shop/web',
+        }),
+        row('ao-8', 'docs', '', 110, { program: 'codex', agents: [] }),
+        row('ao-6', 'docs', '번역 여우', 300, { news: 'calling', ...asleep(12) }),
+        row('ao-7', 'docs', '색인 만들기', 320, { news: 'result', ...asleep(40) }),
+      ];
+      if (options.only) w.rows = w.rows.filter((r: any) => options.only!.includes(r.id));
+      const masked = (r: any) =>
+        options.privacy ? { ...r, program: '', cwd: '', agents: [], project: undefined } : r;
+      w.prefs = {
+        builtinTerminal: true,
+        ...(options.rowLine && { builtinTerminalRowLine: options.rowLine }),
+      };
+      w.office = {
+        snapshot: async () => ({ preferences: structuredClone(w.prefs) }),
+        preferences: async (p: any) => {
+          w.saved.push(p);
+          w.prefs = { ...w.prefs, ...p };
+          return { preferences: structuredClone(w.prefs) };
+        },
+        notices: async (receipts: any[], action: string) => {
+          w.receipts.push([receipts, action]);
+          if (w.failReceipts) throw new Error('기록하지 못했어요');
+          for (const r of w.rows)
+            for (const a of r.agents)
+              for (const n of a.replies ?? [])
+                if (receipts.some((x) => x.id === n.id && x.version === n.version)) {
+                  n.seenAt = Date.now();
+                  if (a.news === 'result') delete a.news;
+                }
+          return {};
+        },
+        subscribe: () => () => {},
+        termManager: {
+          list: async () => {
+            w.lists++;
+            return {
+              supported: true,
+              hidden: !!options.privacy,
+              sleep: true,
+              foldAsleep: !options.unfolded,
+              rowLine: w.prefs.builtinTerminalRowLine ?? 'simple',
+              reading: options.reading ?? { enabled: true, dwellMs: DWELL },
+              daemon: { pid: 9, startedAt: now, rss: 72 * 1024 * 1024, live: 5, sessions: 7 },
+              sessions: structuredClone(w.rows.map(masked)),
+            };
+          },
+          selected: async () => options.selected ?? null,
+          notice: async () => null,
+          onPrefs: () => () => {},
+          select: async (id: string) => {
+            w.selects.push(id);
+            const r = w.rows.find((x: any) => x.id === id);
+            return { session: id, title: r?.program ?? id, cwd: r?.cwd ?? '' };
+          },
+          preview: async (ids: string[]) =>
+            Object.fromEntries(
+              ids.map((id) => [
+                id,
+                {
+                  lines: [`${id} 화면`, 'ready on :3000'],
+                  title: id === 'ao-5' ? 'npm run dev' : '',
+                },
+              ]),
+            ),
+          act: async (id: string, what: string) => {
+            w.acts.push([id, what]);
+            // What main does then (its rows change, it selects a session): the spec's own.
+            await w.onAct?.(id, what);
+            return true;
+          },
+          onSelect: (cb: (id: string) => void) => {
+            w.mainSelects = cb;
+            return () => {};
+          },
+        },
+        term: {
+          command: async (c: any) => {
+            if (c.type === 'attach') {
+              // `attach`: 'hold' answers once `releaseAttach` is called, 'fail' never attaches.
+              if (w.attach === 'fail') throw new Error('붙지 못했어요');
+              if (w.attach === 'hold') await new Promise((done) => (w.releaseAttach = done));
+              return {
+                viewId: `view-${c.session}`,
+                restore: w.restores[c.session] ?? `restored-${c.session}`,
+                cols: 80,
+                rows: 20,
+              };
+            }
+          },
+          input: () => {},
+          onData: () => () => {},
+          onResync: () => () => {},
+          onLost: (cb: (id: string) => void) => {
+            w.lose = cb;
+            return () => {};
+          },
+          onExit: () => () => {},
+          window: async () => {},
+        },
+      };
+      w.row = row;
+    },
+    { options, now: Date.now(), DWELL },
+  );
+  await page.goto(options.lang === 'en' ? '/?lang=en#terms' : '/#terms');
+}
+
+export const nav = (page: Page) => page.locator('.term-manager-list');
+export const item = (page: Page, id: string) => nav(page).locator(`li[data-term-session="${id}"]`);
+export const project = (page: Page, key: string) =>
+  nav(page).locator(`[data-term-project="${key}"]`);
+export const chip = (page: Page) => nav(page).locator('.term-manager-calls');
+export const receipts = (page: Page) =>
+  page.evaluate(() =>
+    ((window as any).receipts as [{ id: string }[], string][]).map(([list, action]) => [
+      list.map((r) => r.id),
+      action,
+    ]),
+  );
+export const selects = (page: Page) => page.evaluate(() => (window as any).selects as string[]);
+export const drawn = (page: Page) =>
+  nav(page)
+    .locator('li[data-term-session]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session')));
+export const heads = (page: Page) =>
+  nav(page)
+    .locator('[data-term-project]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-project')));
+const lists = (page: Page) => page.evaluate(() => (window as any).lists as number);
+/** Two more looks at the list (a change main tells is drawn by the second). */
+export const refreshed = async (page: Page) => {
+  const before = await lists(page);
+  await expect.poll(() => lists(page), { timeout: 10_000 }).toBeGreaterThan(before + 1);
+};
+
+/** Each row's ⌘ number in the order drawn, '' for none. */
+export const numbers = (page: Page) =>
+  nav(page)
+    .locator('li[data-term-session]')
+    .evaluateAll((els) =>
+      els.map((e) => [
+        e.getAttribute('data-term-session'),
+        e.querySelector('.term-manager-key')?.textContent ?? '',
+      ]),
+    );
