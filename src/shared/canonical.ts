@@ -173,7 +173,10 @@ function activityText(text: string, kind: string | undefined, locale: Locale) {
     localizeText(text, locale)
   );
 }
-function localizeTitle(s: Session, locale: Locale) {
+export function localizeTitle(
+  s: Pick<Session, 'title' | 'nativeTitle' | 'cwd' | 'project'>,
+  locale: Locale,
+) {
   if (!s.nativeTitle) {
     const from = canonical().server.session;
     // The fallback title names the project seen at parse time; workspace detection may rename it.

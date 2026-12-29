@@ -38,8 +38,11 @@ export type MatchTier = (typeof MATCH)[keyof typeof MATCH];
 const hasAll = (text: string, words: readonly string[]) => words.every((w) => text.includes(w));
 
 /** How well the name or title alone matches a normalized query; null when they do not. */
-export function titleTier(s: Session, q: string): MatchTier | null {
-  const names = [searchNorm(sessionName(s)), searchNorm(s.title)];
+export const titleTier = (s: Session, q: string) => namesTier([sessionName(s), s.title], q);
+
+/** `titleTier` for the names themselves. */
+export function namesTier(given: readonly string[], q: string): MatchTier | null {
+  const names = given.map(searchNorm);
   if (names.includes(q)) return MATCH.exact;
   if (names.some((n) => n.startsWith(q))) return MATCH.prefix;
   if (names.some((n) => n.includes(q))) return MATCH.phrase;
@@ -112,13 +115,32 @@ export function rankGroups<G extends { sessions: Session[] }>(
   const q = searchNorm(query);
   if (!q) return [...groups];
   return groups
-    .map((g) => {
+    .flatMap((g) => {
+      // Rows still shown from the previous search may all be gone: no heading without a row.
       const sessions = rankSessions(g.sessions, q, privacy);
-      const best = sessions.length ? matchTier(sessions[0], q, privacy)! : Infinity;
-      return { group: { ...g, sessions }, best };
+      return sessions.length
+        ? [{ group: { ...g, sessions }, best: matchTier(sessions[0], q, privacy)! }]
+        : [];
     })
-    .sort((a, b) => (a.best === b.best ? 0 : a.best - b.best))
+    .sort((a, b) => a.best - b.best)
     .map((x) => x.group);
+}
+
+/**
+ * What to ask a trigram index for so that no text the matcher accepts is left out: per word, the
+ * forms it may be stored in. A path can mix them (a folder typed, a file name from macOS), so
+ * Korean is looked up by its longest unbroken run. Null: some word is too short for the index.
+ */
+export function indexForms(q: string): string[] | null {
+  const forms: string[] = [];
+  for (const word of searchWords(q)) {
+    const plain = word.normalize('NFD') === word;
+    const runs = plain ? [word] : (word.match(/[\p{L}\p{N}\p{M}]+/gu) ?? []);
+    const run = runs.reduce((a, b) => ([...b].length > [...a].length ? b : a), '');
+    if ([...run].length < 3) return null;
+    forms.push(run, run.normalize('NFD'));
+  }
+  return [...new Set(forms)];
 }
 
 // ── Highlights ──

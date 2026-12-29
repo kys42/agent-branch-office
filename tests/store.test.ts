@@ -92,6 +92,7 @@ test('Search puts a matching title before any number of newer mentions, and show
     for (let i = 0; i < 6; i++) s.archive.indexBatch();
     assert.equal(s.search('alpha beta')[0].eventId, 'both-1');
     assert.equal(s.search(mixed)[0]?.eventId, 'both-2');
+    assert.equal(s.search(mixed.normalize('NFC'))[0]?.eventId, 'both-2');
     assert.deepEqual(
       s.search('배포점검표').map((h) => h.session.id),
       [pieces.id],

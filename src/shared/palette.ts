@@ -43,6 +43,10 @@ export function paletteSessions(
     if (tier !== null) tiers.set(s, tier);
   }
   const late = new Set(recorded);
+  // A run found by its title stands for its colleague here: one row each.
+  const runs = new Set(recorded.map((s) => s.id));
+  for (const s of sessions)
+    if (q && s.resident?.sessionIds.some((id) => id !== s.id && runs.has(id))) tiers.delete(s);
   const found = [...tiers.keys()];
   const better = (a: Session, b: Session) =>
     tiers.get(a)! - tiers.get(b)! || Number(late.has(a)) - Number(late.has(b));
@@ -73,14 +77,23 @@ export function paletteTitled(
 ): Session[] {
   const q = searchNorm(query);
   if (!q) return [];
-  const known = new Set(sessions.map((s) => s.id));
-  return hits.flatMap(({ session }) =>
-    !known.has(session.id) &&
-    (room === ALL_ROOMS || sessionRoom(session) === room) &&
-    titleTier(session, q) !== null
-      ? [session]
-      : [],
+  // A colleague stands for all its runs: another run's title brings the colleague once, and only
+  // when its own name or title does not already.
+  const owners = new Map(
+    sessions.flatMap((s) => (s.resident?.sessionIds ?? [s.id]).map((id) => [id, s] as const)),
   );
+  const listed = new Set(sessions.map((s) => s.id));
+  const brought = new Set<string>();
+  return hits.flatMap(({ session }) => {
+    if (room !== ALL_ROOMS && sessionRoom(session) !== room) return [];
+    if (listed.has(session.id) || titleTier(session, q) === null) return [];
+    const owner = owners.get(session.id);
+    if (owner) {
+      if (brought.has(owner.id) || titleTier(owner, q) !== null) return [];
+      brought.add(owner.id);
+    }
+    return [session];
+  });
 }
 
 /**

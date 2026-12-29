@@ -5,6 +5,7 @@ import { paletteRecords, paletteSessions, paletteTitled } from '../src/shared/pa
 import { awayList } from '../src/shared/dock-plus.js';
 import {
   highlightParts,
+  indexForms,
   MATCH,
   matchReveals,
   matchTier,
@@ -143,6 +144,29 @@ test('a title only the record search knows joins the colleagues, above weaker ma
   );
 });
 
+test('a colleague of several runs is one row, by whichever run has the title', () => {
+  const resident = (id: string, runs: string[], over: Partial<Session> = {}) =>
+    mk(id, {
+      ...over,
+      resident: { key: id, name: '당근', sessionIds: runs, activeCount: 0, backgroundCount: 0 },
+    });
+  const hits = ['r2', 'r3'].map((id) => ({
+    session: mk(id, { title: Q }),
+    eventId: null,
+    snippet: Q,
+  }));
+  const found = (s: Session) =>
+    ids(paletteSessions([s], [], Q, false, 'recent', undefined, paletteTitled(hits, [s], Q)));
+  assert.deepEqual(found(resident('r1', ['r1', 'r2', 'r3'], { project: Q })), ['r2']);
+  assert.deepEqual(found(resident('r1', ['r1', 'r2', 'r3'], { title: `새 ${Q}` })), ['r1']);
+});
+
+test('the index is asked for every form a word may be stored in, or not at all', () => {
+  assert.deepEqual(indexForms('monitor-1'), ['monitor-1']);
+  assert.deepEqual(indexForms('/작업/문서함'), ['문서함', '문서함'.normalize('NFD')]);
+  assert.equal(indexForms('운영 모니터링'), null);
+});
+
 test('groups keep their rows together, the best match first', () => {
   const groups = [
     { key: 'a', sessions: [mk('a1', { project: Q }), mk('a2', { project: Q })] },
@@ -157,6 +181,11 @@ test('groups keep their rows together, the best match first', () => {
     ],
   );
   assert.deepEqual(rankGroups(groups, ' '), groups);
+  assert.deepEqual(
+    rankGroups([{ key: 'gone', sessions: [mk('x')] }, groups[0]], Q).map((g) => g.key),
+    ['a'],
+    'a group left without a match is not drawn',
+  );
   assert.deepEqual(ids(awayList([groups[0].sessions[0], groups[1].sessions[1]], Q)), ['b2', 'a1']);
   assert.deepEqual(ids(titledFirst([mk('x'), mk('t', { title: Q })], Q)), ['t', 'x']);
 });
