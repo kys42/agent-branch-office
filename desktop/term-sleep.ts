@@ -564,7 +564,7 @@ export class SleepStore {
 }
 
 /** An asleep session's row in the list (no process, no window). */
-export function asleepRow(r: SleptSession, said = ''): BuiltinSessionRow {
+export function asleepRow(r: SleptSession, said = '', waking = false): BuiltinSessionRow {
   return {
     id: r.id,
     program: r.program,
@@ -586,7 +586,7 @@ export function asleepRow(r: SleptSession, said = ''): BuiltinSessionRow {
     pid: 0,
     windowOpen: false,
     attached: 0,
-    asleep: { at: r.at, ...(r.restored && { restored: true }) },
+    asleep: { at: r.at, ...(r.restored && { restored: true }), ...(waking && { waking: true }) },
   };
 }
 
@@ -667,6 +667,14 @@ export class TermSleeper {
 
   has(id: string) {
     return !!this.deps.store.get(id);
+  }
+
+  /**
+   * Its wake is under way now (#569), whoever asked (the manager, a card's send, the resume after
+   * a restart, Settings): the manager keeps such a row out of its 잠듦 N fold.
+   */
+  isWaking(id: string) {
+    return this.waking.has(id);
   }
 
   /**

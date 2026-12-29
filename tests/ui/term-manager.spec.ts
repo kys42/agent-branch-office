@@ -556,6 +556,7 @@ test('⚙ changes the built-in terminal settings in place, saved as Settings sav
     'builtin-terminal-open-in',
     'builtin-terminal-on-top',
     'builtin-terminal-preview',
+    'builtin-terminal-fold-asleep',
     'builtin-terminal-sleep',
     'builtin-terminal-sleep-minutes',
     'builtin-terminal-restore',

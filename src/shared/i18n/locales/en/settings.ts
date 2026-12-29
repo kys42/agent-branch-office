@@ -330,6 +330,9 @@ export const settings = {
   builtinPreviewMessage: 'Latest message',
   builtinPreviewScreen: 'Terminal screen',
   builtinPreviewOff: 'Off',
+  builtinFoldAsleep: 'Fold asleep sessions',
+  builtinFoldAsleepHint:
+    "In the terminal manager's list, each project's asleep sessions fold into one ‘Asleep N’ line at its bottom. Press it to open them; each project remembers whether it is open. The selected session, one waking up and ended ones are never folded.",
   termFontSize: 'Terminal text size',
   termFontSizeHint:
     'Text size of the mini and built-in terminal windows. ⌘= / ⌘- in a terminal change it too, and ⌘0 brings back the default (12px). Kept on this computer.',

@@ -319,6 +319,9 @@ export const settings: Messages['settings'] = {
   builtinPreviewMessage: '마지막 메시지',
   builtinPreviewScreen: '터미널 화면',
   builtinPreviewOff: '끄기',
+  builtinFoldAsleep: '잠든 세션 접기',
+  builtinFoldAsleepHint:
+    '관리 창 목록에서 프로젝트마다 잠든 세션을 맨 아래 ‘잠듦 N’ 한 줄로 접어 둬요. 누르면 펼쳐지고, 펼친 상태는 프로젝트별로 기억해요. 고른 세션·깨우는 중인 세션·끝난 세션은 접지 않아요.',
   termFontSize: '터미널 글자 크기',
   termFontSizeHint:
     '미니 터미널·내장 터미널 창의 글자 크기예요. 터미널에서 ⌘= / ⌘- 로도 바꿀 수 있고, ⌘0 을 누르면 기본 크기(12px)로 돌아와요. 이 컴퓨터에만 저장돼요.',

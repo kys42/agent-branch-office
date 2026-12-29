@@ -49,6 +49,8 @@ export interface TermListDeps {
   asleep?(): BuiltinSessionRow[];
   /** Sleeping idle sessions is on. */
   sleeping?(): boolean;
+  /** The manager folds asleep sessions into 잠듦 N (`builtinFoldAsleep`, #569). */
+  foldAsleep?(): boolean;
   /** Asleep sessions can be woken now (the built-in terminal setting is on). */
   wakeable?(): boolean;
 }
@@ -70,6 +72,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     hidden: hiddenAtStart,
     ...(preview && { preview }),
     ...(deps.sleeping?.() && { sleep: true }),
+    ...(deps.foldAsleep?.() && { foldAsleep: true }),
     ...(deps.wakeable?.() === false && { wakeOff: true }),
   };
   if (!deps.supported) return empty;
@@ -153,6 +156,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     hidden,
     ...(preview && { preview }),
     ...(deps.sleeping?.() && { sleep: true }),
+    ...(deps.foldAsleep?.() && { foldAsleep: true }),
     ...(deps.wakeable?.() === false && { wakeOff: true }),
     daemon: {
       pid: list.daemon.pid,
