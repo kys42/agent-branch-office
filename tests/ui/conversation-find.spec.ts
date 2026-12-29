@@ -715,6 +715,14 @@ async function longCard(page: Page) {
   await box(page).fill('');
 }
 
+/** The page's clock goes on by 5 ms each time it is read: the same turns on any machine. */
+const steppedClock = (page: Page) =>
+  page.evaluate(() => {
+    let at = performance.now();
+    (window as any).pass = (ms: number) => (at += ms);
+    performance.now = () => (at += 5);
+  });
+
 test('a step asked for while the messages are still read waits for them; the last one counts', async ({
   page,
 }) => {
@@ -722,25 +730,30 @@ test('a step asked for while the messages are still read waits for them; the las
   await longCard(page);
   await page.keyboard.press('Escape');
   await expect(row(page)).toHaveCount(0);
-  // A slower machine, so reading takes long enough to say so.
+  // Only some are read in a turn, and the turns after the first wait until told.
+  await steppedClock(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    const later = window.setTimeout.bind(window);
+    const held: (() => void)[] = [];
+    w.setTimeout = (run: () => void, ms?: number) =>
+      ms === 0 ? held.push(run) && 0 : later(run, ms);
+    w.goOn = () => {
+      w.setTimeout = later;
+      delete (performance as any).now;
+      for (const run of held) run();
+    };
+  });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await page.keyboard.press('Meta+f');
   const took = await box(page).evaluate(async (input: HTMLInputElement) => {
-    const w = window as any;
-    const shown = document.querySelector('.conversation-find .term-find-count')!;
-    w.said = [];
-    new MutationObserver(() => w.said.push(shown.textContent)).observe(shown, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
     const press = (shiftKey: boolean) => {
-      const at = performance.now();
+      const at = Date.now();
       input.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true }),
       );
-      return performance.now() - at;
+      return Date.now() - at;
     };
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
       input,
@@ -753,8 +766,10 @@ test('a step asked for while the messages are still read waits for them; the las
     await new Promise(requestAnimationFrame);
     return [press(false), press(true)];
   });
-  // Reading them all takes hundreds of milliseconds here; the keys never wait for it.
+  // The keys never wait for the reading, and it says that it goes on.
   expect(Math.max(...took)).toBeLessThan(100);
+  await expect(count(page)).toHaveText('세는 중…');
+  await page.evaluate(() => (window as any).goOn());
   await page.waitForFunction(
     () => /\d/.test(document.querySelector('.conversation-find .term-find-count')!.textContent!),
     null,
@@ -763,7 +778,45 @@ test('a step asked for while the messages are still read waits for them; the las
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await expect(count(page)).toHaveText('4799/4800');
   expect((await marks(page)).in).toBe('m399');
-  expect(await page.evaluate(() => (window as any).said)).toContain('세는 중…');
+});
+
+test('marking, however slow, does not hold back the reading', async ({ page }) => {
+  test.setTimeout(90_000);
+  await longCard(page);
+  await page.keyboard.press('Escape');
+  await expect(row(page)).toHaveCount(0);
+  await steppedClock(page);
+  await page.keyboard.press('Meta+f');
+  // Every marking takes far longer than a turn of reading, as on a slow machine.
+  const marked = await box(page).evaluate(async (input: HTMLInputElement) => {
+    const set = CSS.highlights.set.bind(CSS.highlights);
+    let times = 0;
+    CSS.highlights.set = (name, marks) => {
+      if (name === 'card-find') {
+        times++;
+        (window as any).pass(300);
+      }
+      return set(name, marks);
+    };
+    const shown = document.querySelector('.conversation-find .term-find-count')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      '바나나 우유와 함께',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    // Looked up at once: hardly anything is read yet.
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+    while (!/\d/.test(shown.textContent!)) await new Promise((r) => setTimeout(r, 5));
+    return times;
+  });
+  // For the new words, for the match gone to, and once all are read (or something else changed):
+  // not at every turn, of which there are dozens.
+  expect(marked).toBeLessThanOrEqual(6);
+  await expect(count(page)).toHaveText('4800/4800');
+  await expect.poll(async () => (await marks(page)).others.length).toBe(4799);
 });
 
 test('the words are looked up once typing pauses, not at every key', async ({ page }) => {

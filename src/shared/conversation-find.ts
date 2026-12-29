@@ -77,6 +77,9 @@ export function findEntries(
   return [...out.values()];
 }
 
+/** A turn of reading never holds the window up for longer. */
+export const READ_AT_MOST = 500;
+
 /** A message holding the words, and how many times. */
 export interface FindHit {
   key: string;
@@ -93,18 +96,30 @@ export class FindIndex {
   private texts = new Map<string, string[]>();
   private words = '';
   private counts = new Map<string, number>();
+  /** When the last turn ended, while some was left to read. */
+  private left: number | null = null;
   constructor(
     private read: (markdown: string) => string[],
     private now: () => number = () => performance.now(),
   ) {}
 
-  /** Reads what was not read yet for about `ms`, one at least; false while some of it is left. */
+  /**
+   * Reads what was not read yet for about `ms`, one at least; false while some of it is left.
+   * Longer where more than that went by since the last turn: whatever else the window does in
+   * between (drawing on a slow machine), reading gets as much time, so it comes to its end.
+   */
   readSome(entries: readonly FindEntry[], ms: number): boolean {
-    const until = this.now() + ms;
+    const from = this.now();
+    const between = this.left === null ? 0 : from - this.left;
+    const until = from + Math.max(ms, Math.min(between, READ_AT_MOST));
+    this.left = null;
     let read = false;
     for (const { body } of entries.toReversed()) {
       if (!body || this.texts.has(body)) continue;
-      if (read && this.now() >= until) return false;
+      if (read && this.now() >= until) {
+        this.left = this.now();
+        return false;
+      }
       this.texts.set(body, this.read(body));
       read = true;
     }

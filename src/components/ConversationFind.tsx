@@ -43,8 +43,6 @@ const TYPING_PAUSE = 120;
 const COMPOSING_PAUSE = 600;
 /** Reading the messages takes turns this long, so typing and scrolling go on between them. */
 const READ_TURN = 8;
-/** Meanwhile what was found so far is marked this often. */
-const MARK_EVERY = 200;
 /** Reading that takes longer than this says so where the count will be. */
 const COUNTING_AFTER = 250;
 const NONE: FindHit[] = [];
@@ -246,12 +244,13 @@ export function ConversationFind({
     }
     markMatches(all, current);
   });
-  const marked = useRef<{ at: number; spot: FindSpot | null; words: string } | null>(null);
+  // While the messages are being read, only for new words and a new current match: marking takes
+  // longer than a turn of reading, so all the others come at once in the end.
+  const marked = useRef<{ spot: FindSpot | null; words: string } | null>(null);
   useLayoutEffect(() => {
-    const at = performance.now();
     const last = marked.current;
-    if (!done && last?.spot === spot && last.words === words && at - last.at < MARK_EVERY) return;
-    marked.current = { at, spot, words };
+    if (!done && last?.spot === spot && last.words === words) return;
+    marked.current = { spot, words };
     mark();
   }, [hits, done, spot, words]);
   useLayoutEffect(() => {

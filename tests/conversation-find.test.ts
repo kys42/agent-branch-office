@@ -4,6 +4,7 @@ import { conversationGroups, messageShown } from '../src/shared/conversation.js'
 import {
   FIND_BACK_PAGES,
   FIND_BACK_SIZE,
+  READ_AT_MOST,
   findBack,
   findEntries,
   FindIndex,
@@ -189,6 +190,50 @@ test('the index reads in turns, newest first, and reads a text once', () => {
   assert.deepEqual(index.hits(entries, '사과'), [{ key: 'e2', at: 2, count: 1 }]);
   assert.equal(index.readSome([...entries, entry(4, '포도')], 0), true);
   assert.deepEqual(read, ['바나나 바나나', '사과', '바나나', '포도']);
+});
+
+test('reading gets its share of the time, whatever the window does in between', () => {
+  const entries = Array.from({ length: 400 }, (_, i) => entry(i, `말 ${i}`));
+  /** Reads them all, 2 ms each, with `other` ms of something else after every turn. */
+  const run = (other: (turn: number) => number) => {
+    let clock = 0;
+    let longest = 0;
+    let turns = 0;
+    const index = new FindIndex(
+      (text) => ((clock += 2), [text]),
+      () => clock,
+    );
+    for (;;) {
+      const from = clock;
+      const done = index.readSome(entries, 8);
+      longest = Math.max(longest, clock - from);
+      if (done) return { took: clock, longest, turns };
+      clock += other(turns++);
+    }
+  };
+  const reading = 400 * 2;
+  // A quick machine: short turns, so that typing stays smooth.
+  assert.ok(run(() => 1).longest <= 10);
+  // Marking and drawing take far longer than a turn: about half of the time is still reading.
+  for (const slow of [30, 100, 300]) {
+    const { took, longest } = run(() => slow);
+    assert.ok(took <= 2 * reading + 2 * slow, `${slow}: ${took}`);
+    assert.ok(longest <= slow + 2);
+  }
+  // Even then, and after the machine slept, the window is never held up for long.
+  assert.ok(run(() => 5000).longest <= READ_AT_MOST + 2);
+  assert.ok(run((turn) => (turn ? 1 : 3_600_000)).longest <= READ_AT_MOST + 2);
+  // A new reading starts with a short turn, however long ago the last one ended.
+  let clock = 0;
+  const index = new FindIndex(
+    (text) => ((clock += 2), [text]),
+    () => clock,
+  );
+  assert.equal(index.readSome(entries.slice(0, 2), 8), true);
+  clock += 60_000;
+  const from = clock;
+  assert.equal(index.readSome(entries, 8), false);
+  assert.ok(clock - from <= 10);
 });
 
 test('texts gone from the conversation are let go of once they are many', () => {
