@@ -28,6 +28,9 @@ const part = (page: Page, id: string) => page.locator(`[data-shortcut-part="${id
 const row = (page: Page, id: string) => page.locator(`[data-shortcut="${id}"]`);
 const keys = (at: Locator) => at.locator('kbd').allTextContents();
 const parts = (page: Page) => page.locator('[data-shortcut-part] h3').allTextContents();
+/** What reached which terminal. */
+const typed = (page: Page) =>
+  page.evaluate(() => ((window as any).typed as [string, string][]).map((t) => t.join(' ')));
 /** Nothing is cut off or spills sideways. */
 const fits = (page: Page) =>
   page.locator('.shortcut-grid').evaluate((el) => {
@@ -56,6 +59,7 @@ async function office(
   prefs: Partial<Preferences> = {},
   failed: { quickSwitch?: string; nextTodo?: string } = {},
   lang = 'ko',
+  demo = false,
 ) {
   const snapshot = demoSnapshot();
   Object.assign(snapshot.preferences, prefs);
@@ -77,6 +81,7 @@ async function office(
         terminals: async () => ({}),
         subscribe: () => () => {},
         preferences: async () => structuredClone(s),
+        send: async () => ({ status: 'sent' }),
         quickSwitch: shortcut(failed.quickSwitch),
         nextTodo: shortcut(failed.nextTodo),
         termManager: {},
@@ -84,7 +89,7 @@ async function office(
     },
     { s: snapshot, failed },
   );
-  await page.goto(`/?lang=${lang}`);
+  await page.goto(`/?lang=${lang}${demo ? '&demo' : ''}`);
   await expect(page.locator('.office-pet').first()).toBeVisible();
   await page.keyboard.press('?');
   await expect(help(page, lang === 'ko' ? '키보드 단축키' : 'Keyboard shortcuts')).toBeVisible();
@@ -128,7 +133,10 @@ test.describe('on a Mac', () => {
     await shots(page, 'office-off');
     await page.getByRole('button', { name: '다음 할 일: 설정에서 바꾸기' }).click();
     await expect(help(page)).toHaveCount(0);
-    await expect(page.getByTestId('next-todo-setting')).toBeInViewport();
+    // The row itself, not the top of its section.
+    await expect(page.getByTestId('next-todo-setting')).toBeFocused();
+    await expect(page.getByTestId('next-todo-setting')).toBeInViewport({ ratio: 1 });
+    await shots(page, 'settings-row');
   });
 
   test('a global shortcut that could not be registered says so', async ({ page }) => {
@@ -158,6 +166,23 @@ test.describe('on a Mac', () => {
     await page.keyboard.press('?');
     await expect(help(page)).toBeVisible();
     expect(await parts(page)).toEqual(['사무실', '업무 카드']);
+    // Nothing is sent from a browser.
+    await expect(row(page, 'cardFind')).toBeVisible();
+    await expect(row(page, 'cardSend')).toHaveCount(0);
+    await expect(row(page, 'cardNewline')).toHaveCount(0);
+  });
+
+  test('the sample office in the desktop app says nothing of the person’s settings', async ({
+    page,
+  }) => {
+    await office(page, {}, {}, 'ko', true);
+    expect(await parts(page)).toEqual(['사무실', '어디서나', '업무 카드', '터미널 창']);
+    await expect(row(page, 'switchInside')).toBeVisible();
+    await expect(row(page, 'cardSend')).toBeVisible();
+    await expect(row(page, 'quickSwitch')).toHaveCount(0);
+    await expect(row(page, 'nextTodo')).toHaveCount(0);
+    await expect(part(page, 'terminal')).not.toContainText('꺼져 있어요');
+    await expect(help(page).getByRole('button', { name: /설정에서/ })).toHaveCount(0);
   });
 
   test('narrow and in English: one column, nothing cut off', async ({ page }) => {
@@ -173,9 +198,8 @@ test.describe('on a Mac', () => {
   }) => {
     await terminal(page, { prefs: { quickSwitchKeys: 'Control+Alt+Space' } });
     const typing = page.locator('.xterm-helper-textarea');
-    const typed = () => page.evaluate(() => (window as any).typed.map((t: string[]) => t[1]));
     await page.keyboard.type('?/');
-    await expect.poll(typed).toEqual(['?', '/']);
+    await expect.poll(() => typed(page)).toEqual(['view-ao-1 ?', 'view-ao-1 /']);
     await expect(help(page)).toHaveCount(0);
 
     await page.keyboard.press('Meta+/');
@@ -193,9 +217,9 @@ test.describe('on a Mac', () => {
     await expect(help(page)).toHaveCount(0);
     await expect(typing).toBeFocused();
     expect(await selects(page)).toEqual(['ao-1']);
-    expect(await typed()).toEqual(['?', '/']);
+    expect(await typed(page)).toEqual(['view-ao-1 ?', 'view-ao-1 /']);
     await page.keyboard.type('w');
-    await expect.poll(typed).toEqual(['?', '/', 'w']);
+    await expect.poll(() => typed(page)).toEqual(['view-ao-1 ?', 'view-ao-1 /', 'view-ao-1 w']);
   });
 
   test('terminal window: the button beside ⚙, one panel at a time, and the way to Settings', async ({
@@ -225,7 +249,92 @@ test.describe('on a Mac', () => {
     );
     await expect(row(page, 'nextTodo')).toContainText('등록하지 못했어요');
     await page.getByRole('button', { name: '다음 할 일: 설정에서 바꾸기' }).click();
-    expect(await page.evaluate(() => (window as any).opened)).toEqual(['reading']);
+    expect(await page.evaluate(() => (window as any).opened)).toEqual(['next-todo']);
+    // Changed there (or in any other window): the new keys show here.
+    await page.evaluate(() => {
+      const w = window as any;
+      w.prefs = { ...w.prefs, nextTodoKeys: 'Control+Alt+J' };
+      w.prefsChanged();
+    });
+    await expect(row(page, 'nextTodo').locator('kbd')).toHaveText('⌃⌥J');
+  });
+
+  for (const [how, close] of Object.entries<(page: Page) => Promise<void>>({
+    Esc: (page) => page.keyboard.press('Escape'),
+    '✕': (page) => help(page).getByRole('button', { name: '닫기', exact: true }).click(),
+    'a press outside': (page) =>
+      page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } }),
+  }))
+    for (const by of ['the button', '⌘/'])
+      test(`terminal window: opened with ${by}, closed with ${how}, the keys go on into the terminal`, async ({
+        page,
+      }) => {
+        await terminal(page);
+        if (by === '⌘/') await page.keyboard.press('Meta+/');
+        else await page.getByRole('button', { name: '키보드 단축키' }).click();
+        await expect(help(page)).toBeVisible();
+        await close(page);
+        await expect(help(page)).toHaveCount(0);
+        await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+        await page.keyboard.type('ls');
+        await expect.poll(() => typed(page)).toEqual(['view-ao-1 l', 'view-ao-1 s']);
+      });
+
+  test('terminal window: main chose another session behind the help: that one gets the keys', async ({
+    page,
+  }) => {
+    await terminal(page);
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    await page.evaluate(() => (window as any).mainSelects('ao-3'));
+    await expect.poll(() => selects(page)).toEqual(['ao-1', 'ao-3']);
+    await expect(page.locator('.term-view[data-status="live"]')).toContainText('restored-ao-3');
+    await expect(page.locator('.xterm-helper-textarea')).not.toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+    await page.keyboard.type('w');
+    await expect.poll(() => typed(page)).toEqual(['view-ao-3 w']);
+  });
+
+  test('terminal window: closing never takes the keys from what the person pressed', async ({
+    page,
+  }) => {
+    await terminal(page);
+    await page.getByRole('button', { name: '터미널 설정' }).click();
+    await expect(page.getByRole('dialog', { name: '터미널 설정' })).toBeVisible();
+    const other = page.locator('li[data-term-session="ao-3"] .term-manager-row');
+    await other.focus();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: '터미널 설정' })).toHaveCount(0);
+    await page.waitForTimeout(200);
+    await expect(other).toBeFocused();
+  });
+
+  test('terminal window: ⚙ closed with Esc gives the keys back too', async ({ page }) => {
+    await terminal(page);
+    await page.getByRole('button', { name: '터미널 설정' }).click();
+    await expect(page.getByRole('dialog', { name: '터미널 설정' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: '터미널 설정' })).toHaveCount(0);
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  });
+
+  test('terminal window: the terminal’s own menu closes when the help opens', async ({ page }) => {
+    await terminal(page);
+    await page.locator('.xterm-screen').click({ button: 'right' });
+    await expect(page.locator('.term-menu')).toBeVisible();
+    await page.keyboard.press('Meta+/');
+    await expect(help(page)).toBeVisible();
+    await expect(page.locator('.term-menu')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(help(page)).toHaveCount(0);
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  });
+
+  test('the list shows that it has the keyboard', async ({ page }) => {
+    await office(page);
+    await expect(page.locator('.shortcut-grid')).toBeFocused();
+    await expect(page.locator('.shortcut-grid')).toHaveCSS('outline-style', 'solid');
   });
 
   test('terminal window: the key waits while the "+" menu is up', async ({ page }) => {

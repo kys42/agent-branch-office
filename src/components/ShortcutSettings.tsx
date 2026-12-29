@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Keyboard, ListTodo } from 'lucide-react';
+import type { SettingsSection } from '../shared/settings';
 import type { OfficeAPI, Preferences } from '../shared/types';
 import {
   acceleratorFromKeys,
@@ -88,7 +89,8 @@ function ShortcutRow({
   onToggle,
   onKeys,
 }: {
-  id: string;
+  /** Its place for `openSettings` too (src/shared/settings.ts): wherever the row is drawn. */
+  id: SettingsSection;
   icon: ReactNode;
   title: string;
   hint: string;
@@ -152,7 +154,12 @@ function ShortcutRow({
         ? q.taken(label)
         : null;
   return (
-    <div className="setting-row" data-testid={`${id}-setting`}>
+    <div
+      className="setting-row"
+      data-testid={`${id}-setting`}
+      data-guide-section={id}
+      tabIndex={-1}
+    >
       {icon}
       <div>
         <b>{title}</b>

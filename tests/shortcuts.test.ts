@@ -12,6 +12,7 @@ import {
   shortcutLabel,
   shortcutParts,
   shortcutsOf,
+  type ShortcutNeed,
   type ShortcutPart,
 } from '../src/shared/shortcuts.js';
 import { addMenuKey } from '../src/shared/term-add.js';
@@ -46,6 +47,10 @@ const KEYS: Record<string, [code: string, key: string, shifted?: string]> = {
   ',': ['Comma', ',', '<'],
   '.': ['Period', '.', '>'],
   ';': ['Semicolon', ';', ':'],
+  "'": ['Quote', "'", '"'],
+  '\\': ['Backslash', '\\', '|'],
+  '`': ['Backquote', '`', '~'],
+  Space: ['Space', ' '],
   Left: ['ArrowLeft', 'ArrowLeft'],
   Right: ['ArrowRight', 'ArrowRight'],
   Up: ['ArrowUp', 'ArrowUp'],
@@ -143,20 +148,31 @@ const DOES: Record<string, string[]> = {
   termHelp: ['help'],
 };
 
-/** Handled, and another way to press a listed key: not worth a line of its own. */
-function alias(part: ShortcutPart, e: Press, mac: boolean) {
+/**
+ * The listed key a press is only another way to type, when it is one: not worth a line of its
+ * own, as long as it does the same.
+ */
+function aliasOf(part: ShortcutPart, e: Press, mac: boolean): Press | null {
   if (part === 'office') {
-    // ⌘K and Ctrl+K are one key there, whatever else is held; Shift changes no single key but /.
-    if (e.code === 'KeyK' && (e.metaKey || e.ctrlKey)) return true;
-    return e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+    // ⌘K and Ctrl+K are one key there, whatever else is held.
+    if (e.code === 'KeyK' && (e.metaKey || e.ctrlKey)) return listed('Mod+K', mac);
+    // Shift changes no single key but / (listed as ?).
+    if (!e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return null;
+    return press(
+      Object.keys(KEYS).find((name) => KEYS[name][0] === e.code)!,
+      [],
+      mac,
+    );
   }
   // The brief takes ⌘ and Ctrl alike.
-  if (part === 'card') return e.code === 'KeyB';
+  if (part === 'card') return e.code === 'KeyB' ? listed('Shift+Mod+B', mac) : null;
   // ⌘+ typed as ⇧⌘=.
-  if (part === 'terminal' && mac) return e.code === 'Equal' && e.metaKey && e.shiftKey;
-  // Off a Mac the ⌘ keys of the terminal window are the Windows key's: the system has them.
-  return part === 'terminal' && e.metaKey;
+  if (part === 'terminal' && mac && e.code === 'Equal' && e.metaKey) return listed('Mod+=', mac);
+  return null;
 }
+/** Off a Mac the ⌘ keys of the terminal window are the Windows key's: the system has them. */
+const systems = (part: ShortcutPart, e: Press, mac: boolean) =>
+  part === 'terminal' && !mac && e.metaKey;
 
 const MODS = ['Mod', 'Control', 'Alt', 'Shift', 'Meta'];
 function* everyPress(mac: boolean) {
@@ -185,9 +201,12 @@ for (const mac of [true, false])
 
     test(`${part} (${mac ? 'macOS' : 'Windows/Linux'}): every key handled is in the help`, () => {
       const missing = new Set<string>();
+      const inHelp = (e: Press) => presses.some((p) => same(p, e));
       for (const e of everyPress(mac)) {
         const does = HANDLERS[part](e, mac);
-        if (does && !presses.some((p) => same(p, e)) && !alias(part, e, mac))
+        if (!does || inHelp(e) || systems(part, e, mac)) continue;
+        const as = aliasOf(part, e, mac);
+        if (!as || !inHelp(as) || HANDLERS[part](as, mac) !== does)
           missing.add(`${text(e)}: ${does}`);
       }
       assert.deepEqual([...missing], []);
@@ -263,10 +282,14 @@ test('the parts: the one asked for first, and only those this app has', () => {
   assert.deepEqual(shortcutParts({ desktop: false, terminal: false }), ['office', 'card']);
 });
 
-test('the session brief key shows only with that beta on', () => {
-  const ids = (brief: boolean) => shortcutsOf('card', { mac: true, brief }).map((r) => r.id);
-  assert.ok(ids(true).includes('cardBrief'));
-  assert.ok(!ids(false).includes('cardBrief'));
+test('what a screen lacks is left out: the brief beta, sending, the person’s own shortcuts', () => {
+  const ids = (part: ShortcutPart, ...lacks: ShortcutNeed[]) =>
+    shortcutsOf(part, { mac: true, lacks }).map((r) => r.id as string);
+  const without = (part: ShortcutPart, lack: ShortcutNeed) =>
+    ids(part).filter((id) => !ids(part, lack).includes(id));
+  assert.deepEqual(without('card', 'brief'), ['cardBrief']);
+  assert.deepEqual(without('card', 'send'), ['cardSend', 'cardNewline']);
+  assert.deepEqual(without('anywhere', 'global'), ['quickSwitch', 'nextTodo']);
 });
 
 test('every row has words in both languages', () => {
@@ -290,6 +313,43 @@ test('the terminal help key is never one the program needs', () => {
   }
   const composed = { ...press('/', ['Mod'], true), isComposing: true };
   assert.equal(isTermHelpKey(composed, true), false);
+});
+
+test('the terminal help key is the one that types /, wherever a keyboard has it', () => {
+  type Typed = [code: string, key: string, shift?: 'Shift'];
+  const typed = ([code, key, shift]: Typed, mac: boolean): Press => ({
+    ...press('/', [mac ? 'Mod' : 'Control'], mac),
+    code,
+    key,
+    shiftKey: !!shift,
+  });
+  const opens = (t: Typed, mac: boolean) => isTermHelpKey(typed(t, mac), mac);
+  // Another sign where the US keyboard has /: that sign's own key.
+  for (const [layout, plain, shifted] of [
+    ['German, Nordic, Spanish, Italian', '-', '_'],
+    ['French', '!', '§'],
+    ['Turkish, Russian', '.', ':'],
+    ['Brazilian', ';', ':'],
+    ['Canadian French', 'é', 'É'],
+    ['Dvorak', 'z', 'Z'],
+  ]) {
+    assert.equal(opens(['Slash', plain], true), false, layout);
+    assert.equal(opens(['Slash', shifted, 'Shift'], false), false, layout);
+  }
+  // ⌘- there still makes the text smaller.
+  assert.equal(termShortcut(typed(['Slash', '-'], true)), 'font-smaller');
+  // / where those keyboards have it.
+  assert.equal(opens(['IntlRo', '/'], true), true, 'Brazilian');
+  assert.equal(opens(['IntlRo', '?', 'Shift'], false), true, 'Brazilian');
+  assert.equal(opens(['Digit7', '/', 'Shift'], true), true, 'German');
+  assert.equal(opens(['Digit7', '/', 'Shift'], false), true, 'German');
+  assert.equal(opens(['BracketLeft', '/'], true), true, 'Dvorak');
+  // Korean types / there; a letter of another script says nothing, so the place decides.
+  assert.equal(opens(['Slash', '/'], true), true, 'Korean');
+  assert.equal(opens(['Slash', 'ظ'], true), true, 'Arabic');
+  // ⇧⌘/ is macOS's own (its Help menu), whichever of the two it is said to type.
+  assert.equal(opens(['Slash', '?', 'Shift'], true), false);
+  assert.equal(opens(['Slash', '/', 'Shift'], true), false);
 });
 
 test('a global shortcut: on, off, the other one’s keys, or refused by the system', () => {

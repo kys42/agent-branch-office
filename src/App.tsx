@@ -1324,6 +1324,7 @@ export default function App() {
       {help && (
         <ShortcutHelp
           prefs={prefs}
+          demo={demo}
           onSettings={(section) => {
             closeHelp();
             openSettings(section);

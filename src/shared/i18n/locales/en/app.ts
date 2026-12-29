@@ -127,7 +127,7 @@ export const app = {
       },
       zones: { label: 'Office · Lounge · Archive', hint: '' },
       zoom: { label: 'Fit · Zoom in · Zoom out', hint: 'In the office' },
-      close: { label: 'Close', hint: 'Work card · windows · leaves a text box' },
+      close: { label: 'Close', hint: 'Work card · windows · leaves a text box or a zoomed zone' },
       help: { label: 'Open this help', hint: '' },
       quickSwitch: { label: 'Quick switch', hint: 'From any app, while the dock is shown' },
       nextTodo: { label: 'Next up', hint: 'From any app, to the card of a waiting teammate' },

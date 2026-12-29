@@ -25,6 +25,7 @@ import { LaunchSheet } from './LaunchSheet';
 import { TermHelp } from './TermHelp';
 import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
+import { useKeyboardBack } from '../lib/useKeyboardBack';
 import { usePageFocus } from '../lib/usePageFocus';
 import { useReadOnOpen } from '../lib/useReadOnOpen';
 import { keepProjectOrder, readProjectOrder } from '../lib/termOrder';
@@ -117,6 +118,7 @@ export function TermManagerWindow() {
   /** The header's ⚙ panel (#535): the built-in terminal's options, changed here. */
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  useKeyboardBack(settingsOpen || helpOpen);
   const onTop = usePopupOnTop(term?.window);
   /** The session asked for last: a slower answer for an earlier one is dropped. */
   const wanted = useRef<string | null>(null);
@@ -864,6 +866,8 @@ export function TermManagerWindow() {
           title={s.settingsTitle}
           aria-haspopup="dialog"
           aria-expanded={settingsOpen}
+          // The keyboard stays where it is: closing gives it back there.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => setSettingsOpen((open) => !open)}
         >
           <Settings2 size={13} />

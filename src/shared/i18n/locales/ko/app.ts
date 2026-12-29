@@ -125,7 +125,7 @@ export const app: Messages['app'] = {
       },
       zones: { label: '사무실 · 라운지 · 보관', hint: '' },
       zoom: { label: '전체 보기 · 확대 · 축소', hint: '사무실에서' },
-      close: { label: '닫기', hint: '업무 카드 · 창 · 입력칸에서 나오기' },
+      close: { label: '닫기', hint: '업무 카드 · 창 · 입력칸 · 확대한 구역에서 나오기' },
       help: { label: '이 안내 열기', hint: '' },
       quickSwitch: { label: '빠른 세션 전환', hint: '데스크를 띄워 둔 동안 어느 앱에서든' },
       nextTodo: { label: '다음 할 일', hint: '어느 앱에서든 기다리는 동료의 카드로' },

@@ -416,7 +416,12 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  outline: none;
+}
+/* In the dialog's padding, clear of the words. */
+.shortcut-grid:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 6px;
+  border-radius: 6px;
 }
 .shortcut-parts {
   columns: 2 290px;

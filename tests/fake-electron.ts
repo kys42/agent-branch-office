@@ -28,6 +28,7 @@ export class FakeWindow extends EventEmitter {
     focus: none,
     isLoadingMainFrame: () => this.loading,
     isFocused: () => FakeWindow.key === this,
+    isDestroyed: () => this.gone,
   });
   constructor(options: { x: number; y: number; width: number; height: number }) {
     super();

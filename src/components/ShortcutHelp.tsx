@@ -14,6 +14,7 @@ import {
   shortcutParts,
   shortcutsOf,
   type Shortcut,
+  type ShortcutNeed,
   type ShortcutPart,
 } from '../shared/shortcuts';
 import { api } from '../lib/api';
@@ -29,12 +30,15 @@ import { Modal } from './Modal';
 export function ShortcutHelp({
   first,
   prefs,
+  demo = false,
   onSettings,
   onClose,
 }: {
   first?: ShortcutPart;
   /** Not read yet (the terminal manager asks for them): the global shortcuts' keys wait. */
   prefs: Preferences | undefined;
+  /** The sample office: `prefs` are its own, so nothing is said of the person's settings. */
+  demo?: boolean;
   onSettings: (section: SettingsSection) => void;
   onClose: () => void;
 }) {
@@ -49,7 +53,10 @@ export function ShortcutHelp({
     desktop: !!api.quickSwitch,
     terminal: !!api.termManager,
   });
-  const brief = briefSettings(prefs?.sessionBrief).enabled;
+  const lacks: ShortcutNeed[] = [];
+  if (!briefSettings(prefs?.sessionBrief).enabled) lacks.push('brief');
+  if (!api.send) lacks.push('send');
+  if (demo) lacks.push('global');
   return (
     <Modal title={h.title} onClose={onClose} wide passing>
       <div className="shortcut-grid" ref={list} tabIndex={0} role="group" aria-label={h.title}>
@@ -58,7 +65,7 @@ export function ShortcutHelp({
             <section key={part} aria-labelledby={`${id}-${part}`} data-shortcut-part={part}>
               <h3 id={`${id}-${part}`}>{h.parts[part]}</h3>
               <div className="shortcut-rows">
-                {shortcutsOf(part, { mac: isMac, brief }).map((row) =>
+                {shortcutsOf(part, { mac: isMac, lacks }).map((row) =>
                   row.global ? (
                     <GlobalRow
                       key={row.id}
@@ -86,7 +93,7 @@ export function ShortcutHelp({
               {part === 'terminal' && first !== 'terminal' && (
                 <p className="shortcut-note">{h.terminalNote}</p>
               )}
-              {part === 'terminal' && prefs && prefs.builtinTerminal !== true && (
+              {part === 'terminal' && !demo && prefs && prefs.builtinTerminal !== true && (
                 <p className="shortcut-note">
                   {h.terminalOff}{' '}
                   <button
@@ -155,7 +162,7 @@ function GlobalRow({
           type="button"
           className="shortcut-link"
           aria-label={`${label}: ${h.change}`}
-          onClick={() => onSettings('reading')}
+          onClick={() => onSettings(todo ? 'next-todo' : 'quick-switch')}
         >
           {h.change}
         </button>

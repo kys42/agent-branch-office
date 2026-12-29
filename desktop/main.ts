@@ -97,7 +97,6 @@ import { agentTimers } from './agent-timers.js';
 import { notifyPreferences } from '../src/shared/notify-plan.js';
 import { helperResponded } from '../src/shared/residents.js';
 import { isWorking } from '../src/shared/presentation.js';
-import { BUILTIN_OPTION_KEYS } from '../src/shared/builtin-options.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
 import { RestoreOffer, restoreStep } from './term-restore-resume.js';
 import { canonicalProject } from '../src/shared/canonical.js';
@@ -2254,19 +2253,10 @@ function setupBuiltinViews(
         }),
     );
   const offerRestored = () => void restoreOffer.check().catch(() => undefined);
-  /** The shared preferences the manager's ⚙ panel shows, as last told (#535). */
-  let managerPrefs = '';
   builtinPrefsChanged = () => {
     restorer.prefsChanged();
     offerSleepNotice();
-    const p = delivery.latest?.preferences;
-    const shown = JSON.stringify(
-      p && [p.builtinTerminal, p.privacy, ...BUILTIN_OPTION_KEYS.map((k) => p[k])],
-    );
-    if (shown !== managerPrefs) {
-      managerPrefs = shown;
-      termManager.prefsChanged();
-    }
+    termManager.prefsChanged(delivery.latest?.preferences);
     // Settings now known, privacy off, the feature on: a batch waiting is asked about now.
     offerRestored();
   };
@@ -2937,16 +2927,17 @@ function setupIPC() {
     else if (action === 'room-on' || action === 'room-off') setDockRoom(action === 'room-on');
     else throw new Error(m().desktop.badRequest);
   });
+  /** Settings shows each one's row; the terminal manager's shortcut help (#577) asks only this. */
+  const shortcutStatus = (e: Electron.IpcMainInvokeEvent, which: 'quickSwitch' | 'nextTodo') => {
+    if (!fromManager(e)) trusted(e);
+    shortcuts.retry();
+    return shortcuts[which].status();
+  };
   ipcMain.handle('office:quick-switch', (e, action: unknown, id: unknown, value: unknown) => {
     if (!quickSwitch) throw new Error(m().desktop.badRequest);
     // Only the switch window closes itself or picks a session; nothing else of the app's.
     if (!fromSwitch(e)) {
-      // Settings shows its row; the terminal manager's shortcut help too (#577), and only that.
-      if (action === 'status') {
-        if (!fromManager(e)) trusted(e);
-        shortcuts.retry();
-        return shortcuts.quickSwitch.status();
-      }
+      if (action === 'status') return shortcutStatus(e, 'quickSwitch');
       trusted(e);
       // ⌘K inside the dock or a card window.
       if (action === 'open') return void quickSwitch.open();
@@ -2965,10 +2956,9 @@ function setupIPC() {
     throw new Error(m().desktop.badRequest);
   });
   ipcMain.handle('office:next-todo', (e, action: unknown) => {
-    if (!fromManager(e)) trusted(e);
-    if (action !== 'status') throw new Error(m().desktop.badRequest);
-    shortcuts.retry();
-    return shortcuts.nextTodo.status();
+    if (action === 'status') return shortcutStatus(e, 'nextTodo');
+    trusted(e);
+    throw new Error(m().desktop.badRequest);
   });
   ipcMain.handle('office:card-state', (e) => {
     trusted(e);

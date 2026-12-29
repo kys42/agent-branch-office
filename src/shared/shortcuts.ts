@@ -26,9 +26,14 @@ interface Row {
   range?: true;
   /** A global shortcut: its keys are the person's setting. */
   global?: 'quickSwitch' | 'nextTodo';
-  /** Only with the session brief beta on. */
-  brief?: true;
+  /** Shown only where the app has this (`lacks` of `shortcutsOf`). */
+  needs?: ShortcutNeed;
 }
+/**
+ * What not every screen with the help has: the session brief beta turned on, sending messages (a
+ * browser cannot), and the person's own global shortcuts (the sample office knows only its own).
+ */
+export type ShortcutNeed = 'brief' | 'send' | 'global';
 
 const LIST = {
   office: {
@@ -43,8 +48,8 @@ const LIST = {
     help: { keys: ['?'] },
   },
   anywhere: {
-    quickSwitch: { global: 'quickSwitch' },
-    nextTodo: { global: 'nextTodo' },
+    quickSwitch: { global: 'quickSwitch', needs: 'global' },
+    nextTodo: { global: 'nextTodo', needs: 'global' },
     switchInside: { keys: ['Mod+K'] },
     switchPick: { keys: ['Up', 'Down', 'Enter', 'Esc'] },
     deskStep: { keys: ['Left', 'Right'] },
@@ -54,9 +59,9 @@ const LIST = {
     cardFind: { keys: ['Mod+F'] },
     cardFindNext: { keys: ['Enter', 'Mod+G'] },
     cardFindPrevious: { keys: ['Shift+Enter', 'Shift+Mod+G'] },
-    cardSend: { keys: ['Enter'] },
-    cardNewline: { keys: ['Shift+Enter'] },
-    cardBrief: { keys: ['Shift+Mod+B'], brief: true },
+    cardSend: { keys: ['Enter'], needs: 'send' },
+    cardNewline: { keys: ['Shift+Enter'], needs: 'send' },
+    cardBrief: { keys: ['Shift+Mod+B'], needs: 'brief' },
     cardClose: { keys: ['Esc'] },
   },
   terminal: {
@@ -91,7 +96,7 @@ export interface Shortcut {
 /** One part's shortcuts as this system has them, in the order drawn. */
 export function shortcutsOf(
   part: ShortcutPart,
-  { mac, brief = true }: { mac: boolean; brief?: boolean },
+  { mac, lacks = [] }: { mac: boolean; lacks?: readonly ShortcutNeed[] },
 ): Shortcut[] {
   return Object.entries<Row>(LIST[part])
     .map(([id, row]) => ({
@@ -99,7 +104,7 @@ export function shortcutsOf(
       keys: [...((mac ? row.mac : row.other) ?? []), ...(row.keys ?? [])],
       range: !!row.range,
       global: row.global,
-      shown: !row.brief || brief,
+      shown: !row.needs || !lacks.includes(row.needs),
     }))
     .filter((row) => row.shown && (row.global || row.keys.length > 0))
     .map(({ shown: _, ...row }) => row);
@@ -149,6 +154,18 @@ export function shortcutLabel(keys: string, mac: boolean): string {
   return [...names, name].join('+');
 }
 
+/** A sign, a digit or a Latin letter: on this keyboard the key is that one's, wherever it sits. */
+const OWN_SIGN = /^[\p{P}\p{S}\p{N}\p{Script=Latin}]$/u;
+/**
+ * The key that types `/`. It is not always where the US one is: there a German, Nordic, Spanish or
+ * Italian keyboard has `-` (⌘- is smaller text, Ctrl+Shift+- the shell's undo). The place counts
+ * only when what it typed says nothing (a letter of another script).
+ */
+const slashKey = (e: KeyLike) =>
+  e.key === '/' ||
+  e.key === '?' ||
+  (e.code === 'Slash' && e.key !== 'Dead' && !OWN_SIGN.test(e.key));
+
 /**
  * The terminal manager's key for the help: ⌘/ on a Mac, Ctrl+Shift+/ elsewhere. A terminal never
  * needs either: ⌘ keys are not sent to the program, and with Ctrl the app's own keys take Shift
@@ -156,6 +173,9 @@ export function shortcutLabel(keys: string, mac: boolean): string {
  */
 export function isTermHelpKey(e: KeyLike, mac: boolean): boolean {
   if ((e.type !== undefined && e.type !== 'keydown') || composing(e) || e.altKey) return false;
-  if (e.code ? e.code !== 'Slash' : e.key !== '/' && e.key !== '?') return false;
-  return mac ? e.metaKey && !e.ctrlKey && !e.shiftKey : e.ctrlKey && e.shiftKey && !e.metaKey;
+  if (!slashKey(e)) return false;
+  if (!mac) return e.ctrlKey && e.shiftKey && !e.metaKey;
+  // Shift only where `/` itself takes it (⇧7 on a German keyboard): ⇧⌘/ is macOS's own.
+  const shifted = e.shiftKey && !(e.key === '/' && e.code !== 'Slash');
+  return e.metaKey && !e.ctrlKey && !shifted;
 }

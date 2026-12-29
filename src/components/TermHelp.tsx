@@ -50,6 +50,8 @@ export function TermHelp({
         title={`${t.app.help.title} (${shortcutLabel(HELP_KEYS, isMac)})`}
         aria-haspopup="dialog"
         aria-expanded={open}
+        // The keyboard stays where it is: closing gives it back there.
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => onOpen(true)}
       >
         <Keyboard size={13} />

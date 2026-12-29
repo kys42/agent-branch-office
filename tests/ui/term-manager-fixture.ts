@@ -175,7 +175,11 @@ export async function setup(page: Page, options: Options = {}) {
           },
           selected: async () => options.selected ?? null,
           notice: async () => null,
-          onPrefs: () => () => {},
+          // The preferences changed in another window: `w.prefs`, then `w.prefsChanged()`.
+          onPrefs: (cb: () => void) => {
+            w.prefsChanged = cb;
+            return () => {};
+          },
           select: async (id: string) => {
             w.selects.push(id);
             const r = w.rows.find((x: any) => x.id === id);
@@ -256,6 +260,7 @@ export async function setup(page: Page, options: Options = {}) {
           open: async (section: string) => void w.opened.push(section),
           onOpen: () => () => {},
         };
+        w.office.send = async () => ({ status: 'sent' });
         w.office.quickSwitch = shortcut('quickSwitch');
         w.office.nextTodo = shortcut('nextTodo');
       }
