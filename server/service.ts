@@ -59,6 +59,7 @@ import {
   BUILTIN_SLEEP_MINUTES,
   RESTORE_RESUME_MODES,
   TERM_PREVIEW_MODES,
+  TERM_ROW_LINES,
 } from '../src/shared/term-list.js';
 import { DAEMON_UPDATE_MODES } from '../src/shared/term-daemon.js';
 import { PET_NAME_CHOICES, PET_TALLY_GROUPS } from '../src/shared/view-prefs.js';
@@ -273,6 +274,7 @@ const prefsSchema = z
     builtinTerminalWindow: z.boolean().optional(),
     builtinTerminalOpenIn: z.enum(BUILTIN_OPEN_IN).optional(),
     builtinTerminalPreview: z.enum(TERM_PREVIEW_MODES).optional(),
+    builtinTerminalRowLine: z.enum(TERM_ROW_LINES).optional(),
     builtinTerminalFoldAsleep: z.boolean().optional(),
     builtinTerminalSleep: z.boolean().optional(),
     builtinTerminalSleepMinutes: z.literal(BUILTIN_SLEEP_MINUTES).optional(),

@@ -647,10 +647,16 @@ export interface Preferences {
   builtinTerminalOpenIn?: import('./term-list').BuiltinOpenIn;
   /**
    * Desktop: what the terminal manager shows under a session it is not showing: the latest
-   * message of the conversation there (its screen when none is linked), a few rows of its
-   * screen, or nothing. Missing: the message.
+   * message of the conversation there (a plain shell: a few rows of its screen), a few rows of
+   * every screen, or nothing. Missing: the message.
    */
   builtinTerminalPreview?: import('./term-list').TermPreviewMode;
+  /**
+   * Desktop (#572): how much a row's line says in the terminal manager's list: the program and
+   * its branch (or folder), or the path, background state and memory too. Missing: simple. Read
+   * through `termRowLine` (shared/term-list).
+   */
+  builtinTerminalRowLine?: import('./term-list').TermRowLine;
   /**
    * Desktop (#569): in the terminal manager's list, each project's asleep sessions fold into one
    * 잠듦 N line at its bottom (closed until pressed); the selected, a waking and ended ones stay
@@ -1481,8 +1487,13 @@ export interface OfficeAPI {
       session: string,
       action: import('./term-list').BuiltinSessionAction,
     ) => Promise<boolean | string>;
-    /** Main chose a session for it (a jump while it was open). */
-    onSelect: (cb: (session: string) => void) => () => void;
+    /**
+     * Main chose a session for it: the person opened, woke or jumped to it, or, with `previous`,
+     * the daemon was replaced and the session shown goes on as this one.
+     */
+    onSelect: (cb: (session: string, previous?: string) => void) => () => void;
+    /** The daemon was replaced: `previous` goes on as `session`, shown or not. */
+    onReplaced?: (cb: (session: string, previous: string) => void) => () => void;
     /** The "+" menu (#496): why a plain shell cannot open now, or the folders it may open in. */
     adds?: () => Promise<import('./term-add').TermAddOptions>;
     /** A plain login shell as a new built-in session in one of those folders: its id. */

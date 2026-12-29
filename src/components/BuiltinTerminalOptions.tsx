@@ -8,6 +8,7 @@ import {
   Palette,
   RefreshCcw,
   RotateCw,
+  Rows3,
   SquareTerminal,
   Timer,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import {
   RESTORE_RESUME_MODES,
   restoreResumeMode,
   TERM_PREVIEW_MODES,
+  termRowLine,
 } from '../shared/term-list';
 import { daemonUpdateMode } from '../shared/term-daemon';
 import { builtinOptionRows } from '../shared/builtin-options';
@@ -141,6 +143,24 @@ export function BuiltinTerminalOptions({
               <option value="message">{s.builtinPreviewMessage}</option>
               <option value="screen">{s.builtinPreviewScreen}</option>
               <option value="off">{s.builtinPreviewOff}</option>
+            </select>
+          </>
+        );
+      case 'builtin-terminal-row-line':
+        return (
+          <>
+            <Rows3 size={18} />
+            <div>
+              <b>{s.builtinRowLine}</b>
+              <p title={s.builtinRowLineHint}>{s.builtinRowLineHint}</p>
+            </div>
+            <select
+              aria-label={s.builtinRowLine}
+              value={termRowLine(prefs?.builtinTerminalRowLine)}
+              onChange={(e) => onPrefs({ builtinTerminalRowLine: termRowLine(e.target.value) })}
+            >
+              <option value="simple">{s.builtinRowLineSimple}</option>
+              <option value="detail">{s.builtinRowLineDetail}</option>
             </select>
           </>
         );

@@ -170,10 +170,15 @@ const api: OfficeAPI = {
             action('office:term-manager', 'act', session, what),
           adds: () => action('office:term-manager', 'adds'),
           shell: (cwd: string) => action('office:term-manager', 'shell', cwd),
-          onSelect: (cb: (session: string) => void) => {
-            const f = (_: unknown, session: string) => cb(session);
+          onSelect: (cb: (session: string, previous?: string) => void) => {
+            const f = (_: unknown, session: string, previous?: string) => cb(session, previous);
             ipcRenderer.on('office:term-manager-select', f);
             return () => ipcRenderer.removeListener('office:term-manager-select', f);
+          },
+          onReplaced: (cb: (session: string, previous: string) => void) => {
+            const f = (_: unknown, session: string, previous: string) => cb(session, previous);
+            ipcRenderer.on('office:term-manager-replaced', f);
+            return () => ipcRenderer.removeListener('office:term-manager-replaced', f);
           },
         } as OfficeAPI['termManager'],
         // The built-in terminal's daemon (#458): its state, updating it, a launch failure's card.

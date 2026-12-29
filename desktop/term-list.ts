@@ -7,19 +7,37 @@ import type {
   TermPreview,
   TermPreviewMode,
   TermProject,
+  TermRowLine,
 } from '../src/shared/term-list.js';
-import type { Activity, OfficeEvent, Session, ZoneRule } from '../src/shared/types.js';
+import type {
+  Activity,
+  NoticeReceipt,
+  OfficeEvent,
+  OfficeNotice,
+  Preferences,
+  Session,
+  Snapshot,
+  ZoneRule,
+} from '../src/shared/types.js';
 import { messageExcerpt } from '../src/shared/activity.js';
-import { projectKey } from '../src/shared/office.js';
+import { branchName } from '../src/shared/branch.js';
+import { cardReadSettings } from '../src/shared/card-reads.js';
+import { InOrder } from '../src/shared/in-order.js';
+import { isFinalNotice, isInboxNotice, type ReadableNotice } from '../src/shared/notices.js';
+import { nativeProjectKey, projectKey } from '../src/shared/office.js';
+import { buildOfficeModel } from '../src/shared/office-model.js';
+import { officeNews } from '../src/shared/office-news.js';
 import { applyZone, zoneLabel } from '../src/shared/zones.js';
 import {
   parseManagerSession,
   parsePreviewRequest,
   previewLines,
+  rowRunning,
   TERM_MANAGER_MESSAGE_CHARS,
   TERM_MANAGER_PREVIEW_COLS,
 } from '../src/shared/term-list.js';
 import type { TermTarget } from '../src/shared/term-view.js';
+import { anyAgentCli } from './launch/agents.js';
 import type { ListResult, ScreenRead, SessionStats } from './term-host/protocol.js';
 
 /**
@@ -45,6 +63,10 @@ export interface TermListDeps {
   project?(cwd: string): TermProject | null;
   /** What the manager shows under a row (`preferences.builtinTerminalPreview`). */
   preview?(): TermPreviewMode | undefined;
+  /** How much a row's line says (`termRowLine`, #572). */
+  rowLine?(): TermRowLine;
+  /** The person's reading preferences (`cardReadSettings`), for the session the manager shows. */
+  reading?(): BuiltinListing['reading'];
   /** The asleep sessions' rows (desktop/term-sleep.ts `asleepRow`), newest first. */
   asleep?(): BuiltinSessionRow[];
   /** Sleeping idle sessions is on. */
@@ -55,25 +77,66 @@ export interface TermListDeps {
   wakeable?(): boolean;
 }
 
-/** An asleep row as the list shows it: nothing but its id while screen content is hidden. */
-const maskAsleep = (row: BuiltinSessionRow, hidden: boolean): BuiltinSessionRow =>
-  hidden ? { ...row, program: '', cwd: '', agents: [], project: undefined } : row;
+/**
+ * A row while screen content is hidden: the one place that says what still leaves, field by
+ * field (that it runs, sleeps or ended, its memory and its window). A field added to rows stays
+ * hidden until it is named here.
+ */
+export function hiddenRow(row: BuiltinSessionRow): BuiltinSessionRow {
+  const { id, startedAt, pid, rss, exit, windowOpen, attached, output, asleep, failed } = row;
+  return {
+    id,
+    program: '',
+    cwd: '',
+    agents: [],
+    startedAt,
+    pid,
+    ...(rss !== undefined && { rss }),
+    ...(exit && { exit }),
+    windowOpen,
+    attached,
+    ...(output !== undefined && { output }),
+    ...(asleep && { asleep }),
+    ...(failed && { failed }),
+  };
+}
+
+/** The list once hiding was turned on after its rows were read. */
+export const hideListing = (listing: BuiltinListing): BuiltinListing => ({
+  ...listing,
+  hidden: true,
+  sessions: listing.sessions.map(hiddenRow),
+});
+
+const rowsShown = (rows: BuiltinSessionRow[], hidden: boolean) =>
+  hidden ? rows.map(hiddenRow) : rows;
 
 /** The rank of a row in the list: running, then asleep, then ended. */
 const rank = (r: BuiltinSessionRow) => (r.exit ? 2 : r.asleep ? 1 : 0);
 
+/** The person's choices the list carries for its views (missing ones left out). */
+function listOptions(deps: TermListDeps) {
+  const preview = deps.preview?.();
+  const rowLine = deps.rowLine?.();
+  const reading = deps.reading?.();
+  return {
+    ...(preview && { preview }),
+    ...(rowLine && { rowLine }),
+    ...(reading && { reading }),
+    ...(deps.sleeping?.() && { sleep: true }),
+    ...(deps.foldAsleep?.() && { foldAsleep: true }),
+    ...(deps.wakeable?.() === false && { wakeOff: true }),
+  };
+}
+
 export async function builtinListing(deps: TermListDeps, fresh = true): Promise<BuiltinListing> {
   const hiddenAtStart = deps.hidden();
-  const preview = deps.preview?.();
   const empty: BuiltinListing = {
     supported: deps.supported,
     daemon: null,
     sessions: [],
     hidden: hiddenAtStart,
-    ...(preview && { preview }),
-    ...(deps.sleeping?.() && { sleep: true }),
-    ...(deps.foldAsleep?.() && { foldAsleep: true }),
-    ...(deps.wakeable?.() === false && { wakeOff: true }),
+    ...listOptions(deps),
   };
   if (!deps.supported) return empty;
   // Read once the daemon answered: that very answer may have added asleep records (sessions
@@ -97,14 +160,14 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     return {
       ...empty,
       hidden,
-      sessions: asleepRows.map((r) => maskAsleep(r, hidden)),
+      sessions: rowsShown(asleepRows, hidden),
       error: (error as Error).message,
     };
   }
   // No daemon runs (every session asleep or none started): the asleep ones are still listed.
   if (!list) {
     const hidden = hiddenAtStart || deps.hidden();
-    return { ...empty, hidden, sessions: asleepRows.map((r) => maskAsleep(r, hidden)) };
+    return { ...empty, hidden, sessions: rowsShown(asleepRows, hidden) };
   }
   // An asleep session's record wins over what the daemon still has of it: its agent ending
   // (the grace before the kill) or its exit kept for a few minutes. Its row offers to wake it.
@@ -126,9 +189,11 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
       const found = agents.get(s.id) ?? [];
       return {
         id: s.id,
-        program: hidden ? '' : path.basename(s.argv[0] ?? ''),
-        cwd: hidden ? '' : s.cwd,
-        agents: hidden ? [] : found,
+        program: path.basename(s.argv[0] ?? ''),
+        ...(anyAgentCli(s.argv[0] ?? '') && { agent: true }),
+        cwd: s.cwd,
+        agents: found,
+        // Not looked up while hidden (it would not leave anyway).
         ...(!hidden && { project: rowProject(s.cwd, found, deps) }),
         startedAt: s.createdAt,
         pid: s.pid,
@@ -139,7 +204,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
         ...(typeof s.bytesIn === 'number' && { output: s.bytesIn }),
       };
     })
-    .concat(asleepRows.map((r) => maskAsleep(r, hidden)))
+    .concat(asleepRows)
     // Running first, newest first; asleep ones next, most recently asleep first; ended ones
     // last, most recently ended first.
     .sort(
@@ -154,10 +219,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
   return {
     supported: true,
     hidden,
-    ...(preview && { preview }),
-    ...(deps.sleeping?.() && { sleep: true }),
-    ...(deps.foldAsleep?.() && { foldAsleep: true }),
-    ...(deps.wakeable?.() === false && { wakeOff: true }),
+    ...listOptions(deps),
     daemon: {
       pid: list.daemon.pid,
       startedAt: list.daemon.startedAt,
@@ -165,7 +227,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
       live: live.length,
       sessions: own.length,
     },
-    sessions,
+    sessions: rowsShown(sessions, hidden),
   };
 }
 
@@ -237,13 +299,19 @@ export const officeNickname = (c: OfficeConversation) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/** The project a session would be under without the person's custom zones, when another. */
+const originOf = (session: Session, key: string): Pick<TermProject, 'origin'> => {
+  const origin = nativeProjectKey(session);
+  return origin === key ? {} : { origin };
+};
+
 /** A conversation's project as the office groups it: its zone key and the zone's name. */
 export function conversationProject(c: OfficeConversation): TermProject {
   // The office's own grouping (custom areas, then the repository, then the folder).
   const session = { ...c, cwd: c.cwd ?? null, project: c.project ?? '' } as unknown as Session;
   const key = projectKey(session);
   const name = zoneLabel(session) || c.workspace?.name || path.basename(c.cwd ?? '') || key;
-  return { key, name };
+  return { key, name, ...originOf(session, key) };
 }
 
 /**
@@ -294,7 +362,7 @@ export function folderProject(
         }),
   } as unknown as Session;
   const area = applyZone(own, rules).area;
-  if (area) return { key: area.key, name: area.name };
+  if (area) return { key: area.key, name: area.name, ...originOf(own, area.key) };
   // No area of its own: the conversation's project (its folder's, or its repository's).
   return conversationProject(
     sameTree ? { ...c, area: undefined } : (own as unknown as OfficeConversation),
@@ -350,6 +418,136 @@ export async function officeAgentsIn(
     found.set(session, list);
   }
   return found;
+}
+
+/** A notice without its text. */
+const readable = (n: OfficeNotice): ReadableNotice => ({
+  id: n.id,
+  sessionId: n.sessionId,
+  version: n.version,
+  kind: n.kind,
+  phase: n.phase,
+  background: n.background,
+  seenAt: n.seenAt,
+  resolvedAt: n.resolvedAt,
+});
+
+/** Final replies a conversation's row carries at most: the unread ones first, then the newest. */
+export const TERM_REPLIES_MAX = 100;
+
+/**
+ * The rows with what the office knows now of the conversations in them (#572): whether each
+ * waits for the person or has an unread result, by the office's own model (`officeNews`: in the
+ * office or the lounge), its branch, and its latest message. The same for running, asleep and
+ * ended rows: an ended one keeps its conversation from when it ran, not its state from then. A
+ * conversation in several rows (ended here, resumed in another) tells its state in the first one
+ * listed, the one it runs or sleeps in: it waits once, not twice. Rows whose conversations are
+ * left out (screen content hidden) get nothing.
+ *
+ * `selected`: the session the manager shows. Only it carries its final replies, for looking at
+ * it to read, and only while it runs: an ended or asleep one has no screen that says them.
+ */
+export function withOfficeNews(
+  rows: BuiltinSessionRow[],
+  snapshot: Snapshot,
+  { selected = null, now = Date.now() }: { selected?: string | null; now?: number } = {},
+): BuiltinSessionRow[] {
+  const ids = new Set(rows.flatMap((r) => r.agents.map((a) => a.id)));
+  if (!ids.size) return rows;
+  const sessions = new Map(
+    snapshot.sessions.filter((s) => ids.has(s.id) && !s.remote).map((s) => [s.id, s]),
+  );
+  const listed = new Set(sessions.keys());
+  const news = officeNews(buildOfficeModel(snapshot, now), snapshot.sessions, listed);
+  const repliesOf = (id: string) =>
+    (snapshot.notices ?? [])
+      .filter((n) => n.sessionId === id && isFinalNotice(n) && isInboxNotice(n))
+      .sort((a, b) => Number(!!a.seenAt) - Number(!!b.seenAt) || b.at - a.at)
+      .slice(0, TERM_REPLIES_MAX)
+      .map(readable);
+  const said = new Set<string>();
+  const told = (agent: BuiltinSessionAgent, looked: boolean): BuiltinSessionAgent => {
+    // What was told in an earlier list (kept for an ended row) is not told again.
+    const { news: _news, branch: _branch, replies: _replies, ...known } = agent;
+    const s = sessions.get(agent.id);
+    if (!s) return known;
+    const branch = branchName(s);
+    if (said.has(s.id)) return { ...known, ...(branch && { branch }) };
+    said.add(s.id);
+    const latest = conversationSaid(s);
+    const replies = looked ? repliesOf(s.id) : [];
+    const own = news.get(s.id);
+    return {
+      ...known,
+      ...(latest && { said: latest }),
+      ...(branch && { branch }),
+      ...(own && { news: own }),
+      ...(replies.length && { replies }),
+    };
+  };
+  return rows.map((r) =>
+    r.agents.length
+      ? { ...r, agents: r.agents.map((a) => told(a, r.id === selected && rowRunning(r))) }
+      : r,
+  );
+}
+
+/**
+ * The finished list as it leaves main, by the office's latest snapshot: hidden once hiding was
+ * turned on during any of its lookups, marked `early` before the office first answered, and
+ * otherwise with what the office knows of its conversations (`withOfficeNews`).
+ */
+export function officeListing(
+  listing: BuiltinListing,
+  snapshot: Snapshot | null | undefined,
+  options: { selected?: string | null; now?: number } = {},
+): BuiltinListing {
+  if (listing.hidden || snapshot?.preferences?.privacy) return hideListing(listing);
+  if (!snapshot) return { ...listing, early: true };
+  return { ...listing, sessions: withOfficeNews(listing.sessions, snapshot, options) };
+}
+
+/**
+ * The receipts the manager asks to mark read, when it may: each one a final reply, in the very
+ * version, that the last list it was given (`listed`) offered for the session it shows now, and
+ * reading by looking is on by the latest settings (the page's are a few seconds old). One that is
+ * not so refuses them all: what the page hears back is then true of every one it asked for, and
+ * it asks again by its next list.
+ */
+export function managerReads(
+  raw: unknown,
+  listed: readonly BuiltinSessionRow[],
+  selected: string | null | undefined,
+  preferences?: Preferences | null,
+): NoticeReceipt[] {
+  if (!cardReadSettings(preferences).enabled || preferences?.privacy) return [];
+  const row = selected ? listed.find((r) => r.id === selected) : undefined;
+  const offered = row?.agents.flatMap((a) => a.replies ?? []) ?? [];
+  if (!Array.isArray(raw)) return [];
+  const reads = raw.flatMap((r: Partial<NoticeReceipt> | null) => {
+    const reply = offered.find((n) => n.id === r?.id && n.version === r?.version);
+    return reply ? [{ id: reply.id, version: reply.version }] : [];
+  });
+  return reads.length === raw.length ? reads : [];
+}
+
+/** What the manager was told last: its lists can be answered out of order. */
+export class ManagerListed {
+  private readonly order = new InOrder();
+  private rows: readonly BuiltinSessionRow[] = [];
+
+  /** Reads a list for the manager; its rows are kept unless a newer one was told meanwhile. */
+  async tell(read: () => Promise<BuiltinListing>): Promise<BuiltinListing> {
+    const newest = this.order.ask();
+    const list = await read();
+    if (newest()) this.rows = list.sessions;
+    return list;
+  }
+
+  /** `managerReads` by those rows. */
+  reads(raw: unknown, selected: string | null | undefined, preferences?: Preferences | null) {
+    return managerReads(raw, this.rows, selected, preferences);
+  }
 }
 
 /** `ps -o pid=,rss=` output (rss in KB) as bytes by pid. */

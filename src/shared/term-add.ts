@@ -30,7 +30,7 @@ export interface TermAddOptions {
 /** Where a "+" was pressed: the sidebar's header, or a project group's heading. */
 export type TermAddScope =
   | { at: 'header' }
-  /** `key`: the group's project key; `cwds`: its rows' folders, the first shown first. */
+  /** `key`: the group's project key; `cwds`: its rows' folders, the newest session's first. */
   | { at: 'group'; key: string; cwds: string[] };
 
 /**

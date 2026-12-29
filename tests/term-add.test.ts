@@ -483,6 +483,18 @@ test('IPC scope: the manager window may make only its few service calls, from it
     'builtinTerminalSleep',
   ])
     assert.equal(managerMayCall('preferences', args), false, JSON.stringify(args));
+  // The session it shows has its results read (#572): marking read, no other receipt.
+  const receipts = [{ id: 'n1', version: 'v1' }];
+  assert.equal(managerMayCall('notices', [receipts, 'read']), true);
+  for (const args of [
+    [receipts, 'unread'],
+    [receipts, 'viewed'],
+    [receipts, 'dismiss'],
+    [receipts],
+    [receipts, 'read', 'more'],
+    undefined,
+  ])
+    assert.equal(managerMayCall('notices', args), false, JSON.stringify(args));
   // Its own requests ("+" shell included) trust nothing else: another window, or a subframe.
   assert.equal(fromManagerFrame({ manager: true, mainFrame: true }), true);
   assert.equal(fromManagerFrame({ manager: false, mainFrame: true }), false);

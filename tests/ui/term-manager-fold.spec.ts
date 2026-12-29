@@ -189,8 +189,9 @@ const isMac = process.platform === 'darwin';
 test('asleep sessions fold into 잠듦 N per project, closed by default', async ({ page }) => {
   await setup(page);
   await expect.poll(() => screenText(page)).toContain('restored-ao-1');
+  // The newest is shown; in the list the oldest is first (#572).
   // Only the running and ended ones are drawn; the asleep ones sit behind their project's line.
-  await expect.poll(() => shownIds(page)).toEqual(['ao-1', 'ao-2', 'ao-7']);
+  await expect.poll(() => shownIds(page)).toEqual(['ao-2', 'ao-1', 'ao-7']);
   const app = foldLine(page, 'repo:app');
   await expect(app).toHaveText('잠듦 2');
   await expect(app).toHaveAttribute('aria-expanded', 'false');
@@ -202,21 +203,22 @@ test('asleep sessions fold into 잠듦 N per project, closed by default', async 
   const order = await group(page, 'repo:app')
     .locator(':scope > ul > li')
     .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session') ?? 'fold'));
-  expect(order).toEqual(['ao-1', 'ao-2', 'ao-7', 'fold']);
-  // ⌘ badges number the rows drawn only, and ⌘3 is the ended one, not a folded asleep row.
+  expect(order).toEqual(['ao-2', 'ao-1', 'ao-7', 'fold']);
+  // ⌘ numbers go to running and ended sessions; an asleep one has none.
   if (isMac)
     expect(await keyBadges(page)).toEqual([
-      ['ao-1', '⌘1'],
-      ['ao-2', '⌘2'],
+      ['ao-2', '⌘1'],
+      ['ao-1', '⌘2'],
       ['ao-7', '⌘3'],
     ]);
   await page.keyboard.press('Meta+3');
   await expect.poll(() => page.evaluate(() => (window as any).selects)).toContain('ao-7');
-  // ⌘4 has no row while the lines are closed.
+  // ⌘4 is nobody's.
   await page.keyboard.press('Meta+4');
+  await expect(page.getByRole('status')).toHaveText('⌘4 번호를 쓰는 세션이 없어요.');
   // Stepping passes over the folded rows too.
   await page.keyboard.press('Control+Tab');
-  await expect.poll(() => page.evaluate(() => (window as any).selects.at(-1))).toBe('ao-1');
+  await expect.poll(() => page.evaluate(() => (window as any).selects.at(-1))).toBe('ao-2');
   expect(await acts(page)).toEqual([]);
 });
 
@@ -224,13 +226,13 @@ test('opening a line shows its rows on one line each, wakes nothing, and is reme
   page,
 }) => {
   await setup(page);
-  await expect.poll(() => shownIds(page)).toEqual(['ao-1', 'ao-2', 'ao-7']);
+  await expect.poll(() => shownIds(page)).toEqual(['ao-2', 'ao-1', 'ao-7']);
   await expect.poll(() => screenText(page)).toContain('restored-ao-1');
   await page.screenshot({ path: '.local/term-manager-fold-closed.png', animations: 'disabled' });
   const app = foldLine(page, 'repo:app');
   await app.click();
   await expect(app).toHaveAttribute('aria-expanded', 'true');
-  await expect.poll(() => shownIds(page)).toEqual(['ao-1', 'ao-2', 'ao-7', 'ao-3', 'ao-4']);
+  await expect.poll(() => shownIds(page)).toEqual(['ao-2', 'ao-1', 'ao-7', 'ao-3', 'ao-4']);
   const coco = list(page).locator('li[data-term-session="ao-3"]');
   await expect(coco).toHaveAttribute('data-folded', 'true');
   await expect(coco).toHaveAttribute('data-state', 'asleep');
@@ -242,11 +244,11 @@ test('opening a line shows its rows on one line each, wakes nothing, and is reme
   // The other project stays closed; opening wakes nothing.
   await expect(foldLine(page, 'repo:docs')).toHaveAttribute('aria-expanded', 'false');
   expect(await acts(page)).toEqual([]);
-  // The opened rows take the next numbers.
+  // Asleep rows have no number, in sight or not.
   if (isMac)
     expect((await keyBadges(page)).slice(3)).toEqual([
-      ['ao-3', '⌘4'],
-      ['ao-4', '⌘5'],
+      ['ao-3', null],
+      ['ao-4', null],
     ]);
   await page.screenshot({ path: '.local/term-manager-fold-open.png', animations: 'disabled' });
   // Remembered per project: a new window opens it again.
@@ -257,7 +259,7 @@ test('opening a line shows its rows on one line each, wakes nothing, and is reme
   await foldLine(page, 'repo:app').focus();
   await page.keyboard.press('Enter');
   await expect(foldLine(page, 'repo:app')).toHaveAttribute('aria-expanded', 'false');
-  await expect.poll(() => shownIds(page)).toEqual(['ao-1', 'ao-2', 'ao-7']);
+  await expect.poll(() => shownIds(page)).toEqual(['ao-2', 'ao-1', 'ao-7']);
   expect(await acts(page)).toEqual([]);
 });
 
@@ -265,7 +267,7 @@ test('waking a folded row keeps it in sight while it wakes, then shows the new s
   page,
 }) => {
   await setup(page, { open: ['repo:app'] });
-  await expect.poll(() => shownIds(page)).toEqual(['ao-1', 'ao-2', 'ao-7', 'ao-3', 'ao-4']);
+  await expect.poll(() => shownIds(page)).toEqual(['ao-2', 'ao-1', 'ao-7', 'ao-3', 'ao-4']);
   // The newest session is shown first (its live view takes the focus once attached).
   await expect.poll(() => screenText(page)).toContain('restored-ao-1');
   await page.evaluate(() => ((window as any).wakeDelay = 600));
@@ -312,7 +314,7 @@ test('with the option off the list is as before: every asleep row, no line', asy
   await setup(page, { fold: false });
   await expect
     .poll(() => shownIds(page))
-    .toEqual(['ao-1', 'ao-2', 'ao-3', 'ao-4', 'ao-7', 'ao-5', 'ao-6']);
+    .toEqual(['ao-2', 'ao-1', 'ao-3', 'ao-4', 'ao-7', 'ao-5', 'ao-6']);
   await expect(list(page).locator('.term-manager-fold')).toHaveCount(0);
   await expect(list(page).locator('li[data-folded]')).toHaveCount(0);
   await expect(list(page).locator('li[data-term-session="ao-3"] .term-manager-meta')).toBeVisible();

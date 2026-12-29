@@ -174,7 +174,8 @@ test('a conversation is grouped like the office: area, repository, then folder',
     conversationProject(
       conv({ workspace, area: { key: 'area:Front', name: 'Front', ruleId: 'r', match: 'path' } }),
     ),
-    { key: 'area:Front', name: 'Front' },
+    // Its repository says where it was before the area (its place in the list, #572).
+    { key: 'area:Front', name: 'Front', origin: 'repo:agent-office' },
   );
 });
 
@@ -312,6 +313,7 @@ test('an unlinked folder gets the area rules that hold it, not its neighbour’s
   assert.deepEqual(folderProject('/repo/packages/ui/src', list, rules), {
     key: 'area:UI',
     name: 'UI',
+    origin: 'repo:mono',
   });
   // A sibling folder of the same repository: the repository, not the UI area.
   assert.deepEqual(folderProject('/repo/docs', list, rules), { key: 'repo:mono', name: 'mono' });
@@ -329,6 +331,7 @@ test('an unlinked folder gets the area rules that hold it, not its neighbour’s
   assert.deepEqual(folderProject('/wt/feat/src', wtList, wtRules), {
     key: 'area:Feat',
     name: 'Feat',
+    origin: 'repo:mono',
   });
   assert.deepEqual(folderProject('/repo/docs', wtList, wtRules), {
     key: 'repo:mono',

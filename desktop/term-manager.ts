@@ -46,6 +46,14 @@ export class TermManagerWindow extends PopupWindows<null> {
     if (this.has(KEY)) this.send(KEY, 'office:term-manager-prefs');
   }
 
+  /**
+   * The daemon was replaced and `previous` goes on as `session`: its number in the list goes with
+   * it (#572), whether or not the manager shows it.
+   */
+  replaced(session: string, previous: string) {
+    if (this.has(KEY)) this.send(KEY, 'office:term-manager-replaced', session, previous);
+  }
+
   /** The window chose this session (already checked against the daemon's list). */
   select(target: TermTarget) {
     this.chosen = target;
@@ -64,17 +72,20 @@ export class TermManagerWindow extends PopupWindows<null> {
 
   /**
    * Opens the manager beside `anchor` (or brings it forward). With a session, it is chosen and
-   * the window, if already open, is told to switch to it.
+   * the window, if already open, is told to switch to it. `previous`: the session it goes on in
+   * place of, when no person asked for it (the daemon was replaced).
    */
   show(
     anchor: Rect,
     target?: TermTarget,
     options?: { float?: boolean; inactive?: boolean; covered?: () => void },
+    previous?: string,
   ) {
     if (!this.has(KEY)) this.chosen = null;
     if (target) this.chosen = target;
     const how = this.open(KEY, null, anchor, options);
-    if (how === 'reopened' && target) this.send(KEY, 'office:term-manager-select', target.session);
+    if (how === 'reopened' && target)
+      this.send(KEY, 'office:term-manager-select', target.session, previous);
     return how;
   }
 }

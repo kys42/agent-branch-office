@@ -112,6 +112,7 @@ async function setup(page: Page, options: Options = {}) {
             supported: true,
             hidden: !!privacy,
             daemon: { pid: 9, startedAt: now, rss: 1, live: 2, sessions: 2 },
+            ...(w.reading && { reading: w.reading }),
             sessions: structuredClone(w.rows.map(masked)),
           }),
           selected: async () => null,
@@ -225,6 +226,37 @@ test("a group's + : the launch sheet in its folder, the built-in terminal chosen
   );
   // The manager's own preselection, left as it was, is not remembered as the person's choice.
   expect(launches.at(-1).remember).toBe(false);
+});
+
+test('behind the launch sheet the session shown is not read (#572); closed, it is', async ({
+  page,
+}) => {
+  await setup(page);
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-1');
+  await headerPlus(page).click();
+  await menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' }).click();
+  const modal = page.getByRole('dialog', { name: '세션 시작' });
+  await expect(modal).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.receipts = [];
+    w.office.notices = async (due: any[], action: string) => void w.receipts.push([due, action]);
+    w.reading = { enabled: true, dwellMs: 300 };
+    const reply = { id: 'r1', sessionId: 's1', version: 'v1', kind: 'reply', phase: 'final' };
+    w.rows[0].agents = [
+      { id: 's1', name: '버터', provider: 'claude', news: 'result', replies: [reply] },
+    ];
+  });
+  await expect(list(page).locator('li[data-term-session="ao-1"]')).toContainText('새 결과', {
+    timeout: 8_000,
+  });
+  await page.waitForTimeout(900);
+  expect(await read(page, 'receipts')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect
+    .poll(() => read(page, 'receipts'))
+    .toEqual([[[{ id: 'r1', version: 'v1' }], 'read']]);
 });
 
 test('a destination the person picks in the sheet is remembered as usual', async ({ page }) => {

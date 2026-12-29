@@ -14,7 +14,7 @@ import {
   type TermAgentEntry,
 } from '../shared/term-add';
 import { m } from '../shared/i18n';
-import type { TermGroup } from '../shared/term-list';
+import { newestRunning, type TermGroup } from '../shared/term-list';
 import type { OfficeZone, Session } from '../shared/types';
 
 /** What the office answered for one opening of the menu (an agent session's projects). */
@@ -32,18 +32,23 @@ interface OfficeAnswer {
  * shell may open in, refusals); the manager only draws this. ⌘N opens the header's menu.
  * While the menu or the sheet is up (`overlay`) the manager's own keys and its terminal's
  * autofocus wait; closing gives the keyboard back to what had it before (the terminal, a row).
+ * Not when an empty terminal was chosen: the person types on for the new one, so until it shows
+ * the keyboard waits where no session has it (`aside`).
  */
 export function useTermAdd({
   hidden,
   groups,
   notify,
   created,
+  aside,
 }: {
   hidden: boolean;
   groups: TermGroup[];
   notify: (message: string) => void;
   /** A new empty terminal started: its session id (chosen in the manager). */
   created: (session: string) => void;
+  /** An empty terminal was asked for: where the keyboard waits for it. */
+  aside: () => HTMLElement | null;
 }) {
   const service = api.termManager;
   const support = useLaunchSupport();
@@ -65,6 +70,8 @@ export function useTermAdd({
   const ticket = useRef(0);
   /** What had the keyboard before the menu opened (the terminal, after ⌘N): given back on close. */
   const returnTo = useRef<HTMLElement | null>(null);
+  /** An empty terminal that did not open: where the keyboard waits, and the "+" it came from. */
+  const unopened = useRef<{ waiting: HTMLElement | null; from?: HTMLElement | null } | null>(null);
   const order = useMemo(() => groups.map((g) => g.key), [groups]);
   const launchable = !!support?.supported && !!api.launch && !!api.launchOptions;
   // Only this opening's answers count: a reopened menu waits for its own, never shows the last.
@@ -175,7 +182,11 @@ export function useTermAdd({
     (cwd: string | null) => {
       const folder = cwd ?? (scope.at === 'group' ? groupShellFolder(scope.cwds) : null);
       if (!folder || !service?.shell || busy || !items.shell.available) return;
-      close(true);
+      const from = menuRef.current?.anchor;
+      returnTo.current = null;
+      close(false);
+      const waiting = aside();
+      waiting?.focus({ preventScroll: true });
       setBusy(true);
       notify(m().shell.managerAdd.opening);
       void service
@@ -184,11 +195,22 @@ export function useTermAdd({
           notify('');
           created(session);
         })
-        .catch((e: Error) => notify(e.message))
+        .catch((e: Error) => {
+          notify(e.message);
+          unopened.current = { waiting, from };
+        })
         .finally(() => setBusy(false));
     },
-    [scope, service, busy, items.shell.available, close, notify, created],
+    [scope, service, busy, items.shell.available, close, notify, created, aside],
   );
+  // It did not open: back to the "+" it was asked from, once that can have the keyboard again,
+  // unless the person took it elsewhere. Never to a terminal: they may still be typing.
+  useEffect(() => {
+    if (busy || !unopened.current) return;
+    const { waiting, from } = unopened.current;
+    unopened.current = null;
+    if (waiting && document.activeElement === waiting) from?.focus();
+  }, [busy]);
 
   /**
    * The sheet's "bring back to the office" for a lounge or archive conversation it resumes, as
@@ -257,11 +279,13 @@ export function useTermAdd({
     shell,
     onReturn,
     closeSheet,
-    /** A group's scope: its project, and its rows' folders (its newest first). */
+    /** A group's scope: its project, and its rows' folders (its newest running session's first). */
     groupScope: (group: TermGroup): TermAddScope => ({
       at: 'group',
       key: group.key,
-      cwds: [...new Set(group.rows.map((r) => r.cwd).filter(Boolean))],
+      cwds: [
+        ...new Set([...newestRunning(group.rows), ...group.rows].map((r) => r.cwd).filter(Boolean)),
+      ],
     }),
   };
 }
