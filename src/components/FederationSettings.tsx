@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { OFFICE_COLORS, OFFICE_SWATCH, type OfficeColor } from '../shared/federation';
@@ -25,6 +25,19 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
       active = false;
     };
   }, [snapshot]);
+  // Where the focus was in the form being saved: back there after, unless it went elsewhere.
+  const back = useRef<{ office: string; at: number } | null>(null);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const was = back.current;
+    if (busy || !was) return;
+    back.current = null;
+    const form = [...section.current!.querySelectorAll('form')].find(
+      (x) => x.dataset.office === was.office,
+    );
+    const field = form?.elements[was.at];
+    if (document.activeElement === document.body && field instanceof HTMLElement) field.focus();
+  }, [busy]);
   if (!api.federation || !state) return null;
   const command = async (value: FederationCommand) => {
     setBusy(true);
@@ -40,7 +53,7 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
     }
   };
   return (
-    <section className="settings-section federation-settings">
+    <section className="settings-section federation-settings" ref={section}>
       <h2>
         {f.title} <small>{f.beta}</small>
       </h2>
@@ -96,6 +109,9 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
                 peer.color,
               ])}
               className="connector-card"
+              data-office={peer.officeId}
+              // Nothing is typed while a save is under way: a saved form is drawn anew.
+              inert={busy}
               // While it differs from what is saved (src/lib/unfinished.ts).
               onInput={(e) =>
                 e.currentTarget.toggleAttribute('data-unsaved', edited(e.currentTarget))
@@ -113,6 +129,8 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
                       if (at < 1 || !line.slice(at + 1).trim()) throw new Error(f.invalid);
                       return [line.slice(0, at).trim(), line.slice(at + 1).trim()];
                     });
+                  const at = [...form.elements].indexOf(document.activeElement!);
+                  if (at >= 0) back.current = { office: peer.officeId, at };
                   void command({
                     action: 'update',
                     color: data.get('color') as OfficeColor,
@@ -124,9 +142,7 @@ export function FederationSettings({ snapshot }: { snapshot?: FederationState })
                       .filter(Boolean),
                     projects: Object.fromEntries(entries),
                   }).then((saved) => {
-                    // What was typed since is still to be saved.
-                    const now = [...new FormData(form)];
-                    if (!saved || now.some(([name, value]) => data.get(name) !== value)) return;
+                    if (!saved) return;
                     // Saved as what it was before (a space more), the same form stays: it shows
                     // that again. Otherwise a new one has taken its place (its key).
                     form.reset();
