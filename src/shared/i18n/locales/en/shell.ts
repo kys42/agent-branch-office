@@ -100,9 +100,10 @@ export const shell = {
     group: (name: string, count: number) => `${name}: ${count} session${count === 1 ? '' : 's'}`,
     /** The 잠듦 N line folding a project's asleep sessions (#569). */
     folded: (count: number) => `Asleep ${count}`,
-    foldOpen: (count: number) =>
-      `Show ${count} asleep session${count === 1 ? '' : 's'} (does not wake them)`,
-    foldClose: (count: number) => `Fold ${count} asleep session${count === 1 ? '' : 's'}`,
+    foldOpen: (count: number, project: string) =>
+      `Show ${count} asleep session${count === 1 ? '' : 's'}${project ? ` in ${project}` : ''} (does not wake them)`,
+    foldClose: (count: number, project: string) =>
+      `Fold ${count} asleep session${count === 1 ? '' : 's'}${project ? ` in ${project}` : ''}`,
     keys: '⌘1–9 select · ⌘⇧[ ] move · ⌘W close',
     close: 'Close (the sessions keep running)',
     /** The header's ⚙ (#535): the built-in terminal's options, changed right here. */

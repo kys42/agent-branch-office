@@ -25,6 +25,7 @@ import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
 import {
   BUILTIN_LIST_REFRESH_MS,
+  anySession,
   foldGroups,
   formatBytes,
   groupRows,
@@ -398,8 +399,13 @@ export function TermManagerWindow() {
     } catch (e) {
       setNote((e as Error).message);
     } finally {
-      setActing('');
-      void refresh();
+      // Cleared once the next list is in (refresh never throws), so a woken row does not drop back
+      // into its fold for a moment before the list says what became of it.
+      try {
+        await refresh();
+      } finally {
+        setActing('');
+      }
     }
   };
 
@@ -457,7 +463,7 @@ export function TermManagerWindow() {
           // Not `disabled`: a row being woken keeps its focus as it leaves the fold (#569); a
           // press meanwhile does nothing (one action at a time).
           aria-disabled={(asleep && !!acting) || undefined}
-          aria-busy={waking === row.id || undefined}
+          aria-busy={waking === row.id || !!row.asleep?.waking || undefined}
           title={
             asleep
               ? row.asleep?.restored
@@ -623,9 +629,9 @@ export function TermManagerWindow() {
 
   const empty = listing?.error
     ? s.error(listing.error)
-    : listing && !listing.daemon && !rows.length
+    : listing && !listing.daemon && !anySession(groups)
       ? s.off
-      : listing && !rows.length
+      : listing && !anySession(groups)
         ? s.empty
         : '';
   return (
@@ -729,10 +735,16 @@ export function TermManagerWindow() {
                           type="button"
                           className="term-manager-fold-line"
                           aria-expanded={group.open}
+                          // Names its project (none while screen content is hidden: no name).
+                          aria-label={
+                            group.open
+                              ? s.foldClose(group.folded.length, hidden ? '' : group.name)
+                              : s.foldOpen(group.folded.length, hidden ? '' : group.name)
+                          }
                           title={
                             group.open
-                              ? s.foldClose(group.folded.length)
-                              : s.foldOpen(group.folded.length)
+                              ? s.foldClose(group.folded.length, hidden ? '' : group.name)
+                              : s.foldOpen(group.folded.length, hidden ? '' : group.name)
                           }
                           onClick={() => toggleFold(group.key)}
                         >

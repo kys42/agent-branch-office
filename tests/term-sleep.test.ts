@@ -189,6 +189,11 @@ test('an asleep row has no process, no memory and no window, and its conversatio
   assert.deepEqual(row.project, { key: 'repo:app', name: 'app' });
 });
 
+test('an asleep row says when main is waking it (#569)', () => {
+  assert.deepEqual(asleepRow(record(), '', true).asleep, { at: 5_000, waking: true });
+  assert.deepEqual(asleepRow(record(), '', false).asleep, { at: 5_000 });
+});
+
 const stats = (over: Partial<SessionStats>): SessionStats => ({
   id: 'ao-1',
   pid: 100,
@@ -508,6 +513,16 @@ test('지금 재우기 and 깨우기: asleep now, then resumed once and forgotte
     t.s.wake('ao-1'),
     (e: unknown) => e instanceof SleepError && e.code === 'gone',
   );
+});
+
+test('the sleeper says a session is waking only while its wake runs (#569)', async () => {
+  const t = sleeper();
+  await t.s.sleep('ao-1');
+  assert.equal(t.s.isWaking('ao-1'), false);
+  const woken = t.s.wake('ao-1');
+  assert.equal(t.s.isWaking('ao-1'), true);
+  assert.equal(await woken, 'ao-new');
+  assert.equal(t.s.isWaking('ao-1'), false);
 });
 
 test('a refused wake keeps the session asleep; a failed end forgets the record', async () => {

@@ -66,9 +66,10 @@ export interface BuiltinSessionRow {
    * listed; waking it resumes the same conversation in a new session (desktop/term-sleep.ts).
    * Such a row has no process (`pid` 0, no `rss`) and no window. `restored` (#494): not put to
    * sleep but open in an earlier terminal daemon that went away (a restart, a crash), listed
-   * again so it can be resumed the same way.
+   * again so it can be resumed the same way. `waking` (#569): its wake is under way in main,
+   * whoever asked for it (the manager keeps it out of its 잠듦 N fold).
    */
-  asleep?: { at: number; restored?: boolean };
+  asleep?: { at: number; restored?: boolean; waking?: boolean };
   /**
    * Ended right after it started (#458): why, as far as main has read its last screen
    * (`generic` until then). The terminal's failure card says more.
@@ -510,9 +511,6 @@ export function groupRows(rows: BuiltinSessionRow[]): TermGroup[] {
   );
 }
 
-/** The rows in the order the grouped list shows them (what ⌘1…9 and stepping follow). */
-export const groupedOrder = (groups: TermGroup[]) => groups.flatMap((g) => g.rows);
-
 /**
  * The session to show once the selected one left the list (the daemon dropped an ended one, or
  * it was closed): the first running one, else the first that is not asleep, else none.
@@ -538,6 +536,12 @@ export function nextSelection(
 export const builtinFoldAsleep = (prefs: { builtinTerminalFoldAsleep?: boolean } | undefined) =>
   prefs?.builtinTerminalFoldAsleep !== false;
 
+/**
+ * Whether the list has any session at all, folded ones included (#569): the manager's "nothing
+ * runs" / "off" words go by this, never by the rows drawn.
+ */
+export const anySession = (groups: TermGroup[]) => groups.some((g) => g.rows.length > 0);
+
 /** A project group as the manager draws it: the rows shown, and the asleep ones folded away. */
 export interface TermFoldedGroup extends TermGroup {
   /** Rows drawn as usual, in their order (all of them while folding is off). */
@@ -548,9 +552,12 @@ export interface TermFoldedGroup extends TermGroup {
   open: boolean;
 }
 
-/** A row the fold may hide: asleep and not ended, and none of the ones kept in sight. */
+/**
+ * A row the fold may hide: asleep and not ended, not being woken (main says so, whoever woke
+ * it), and none of the ones kept in sight.
+ */
 const foldable = (r: BuiltinSessionRow, keep: ReadonlySet<string>) =>
-  !!r.asleep && !r.exit && !keep.has(r.id);
+  !!r.asleep && !r.asleep.waking && !r.exit && !keep.has(r.id);
 
 /**
  * The groups with their asleep rows folded: in each, the rows that stay in sight keep their

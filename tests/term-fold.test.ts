@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  anySession,
   foldGroups,
   groupRows,
   managerRows,
@@ -159,4 +160,22 @@ test('open lines are remembered as a list of project keys; anything else opens n
   assert.equal(many.has('p0'), false);
   assert.equal(many.has(`p${TERM_FOLD_OPEN_MAX + 4}`), true);
   assert.equal(parseOpenFolds(JSON.stringify([...Array(150).keys()].map(String))).size, 100);
+});
+
+test('a session main is waking (whoever asked) stays out of the fold', () => {
+  const waking = row('a2', 'app', { pid: 0, asleep: { at: 2_000, waking: true } });
+  const [app] = foldGroups(groupRows([row('a1', 'app'), waking, nap('a3', 'app')]), {
+    fold: true,
+  });
+  assert.deepEqual(ids(app.shown), ['a1', 'a2']);
+  assert.deepEqual(ids(app.folded), ['a3']);
+});
+
+test('whether any session is listed goes by every row, folded ones included', () => {
+  const asleepOnly = grouped();
+  assert.deepEqual(ids(visibleOrder(foldGroups(groupRows([nap('b1', 'b')]), { fold: true }))), []);
+  assert.equal(anySession(groupRows([nap('b1', 'b')])), true);
+  assert.equal(anySession(foldGroups(groupRows([nap('b1', 'b')]), { fold: true })), true);
+  assert.equal(anySession(asleepOnly), true);
+  assert.equal(anySession([]), false);
 });

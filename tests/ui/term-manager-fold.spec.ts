@@ -11,13 +11,16 @@ interface Options {
   privacy?: boolean;
   /** Folds opened earlier (this computer's local storage). */
   open?: string[];
+  /** Every session asleep; `daemon: false` too (all asleep, the daemon ended). */
+  asleepOnly?: boolean;
+  daemon?: boolean;
 }
 
 async function setup(page: Page, options: Options = {}) {
   await page.setViewportSize({ width: 900, height: 560 });
   const now = Date.now();
   await page.addInitScript(
-    ({ now, fold, privacy, open }) => {
+    ({ now, fold, privacy, open, asleepOnly, daemon }) => {
       const w = window as any;
       w.selects = [];
       w.acts = [];
@@ -66,6 +69,7 @@ async function setup(page: Page, options: Options = {}) {
           exit: { code: 0, signal: null, at: now - 30_000 },
         }),
       ];
+      if (asleepOnly) w.rows = w.rows.filter((r: any) => r.asleep);
       const masked = (r: any) =>
         privacy ? { ...r, program: '', cwd: '', agents: [], project: undefined } : r;
       w.prefs = {
@@ -86,7 +90,10 @@ async function setup(page: Page, options: Options = {}) {
             hidden: !!privacy,
             sleep: true,
             ...(w.prefs.builtinTerminalFoldAsleep !== false && { foldAsleep: true }),
-            daemon: { pid: 9, startedAt: now, rss: 72 * 1024 * 1024, live: 2, sessions: 3 },
+            daemon:
+              daemon === false
+                ? null
+                : { pid: 9, startedAt: now, rss: 72 * 1024 * 1024, live: 2, sessions: 3 },
             sessions: structuredClone(w.rows.map(masked)),
           }),
           selected: async () => null,
@@ -140,8 +147,20 @@ async function setup(page: Page, options: Options = {}) {
         const r = w.rows.find((x: any) => x.id === id);
         Object.assign(r, { pid: 0, rss: undefined, asleep: { at: Date.now() } });
       };
+      // Main starts waking it on its own (a card's send, the resume after a restart, Settings).
+      w.startWaking = (id: string) => {
+        const r = w.rows.find((x: any) => x.id === id);
+        r.asleep = { ...r.asleep, waking: true };
+      };
     },
-    { now, fold: options.fold, privacy: !!options.privacy, open: options.open },
+    {
+      now,
+      fold: options.fold,
+      privacy: !!options.privacy,
+      open: options.open,
+      asleepOnly: !!options.asleepOnly,
+      daemon: options.daemon,
+    },
   );
   await page.goto('/#terms');
 }
@@ -328,4 +347,53 @@ test('⚙ turns folding off and on, saved as a built-in terminal option', async 
   // The next list read draws every row again.
   await expect(list(page).locator('.term-manager-fold')).toHaveCount(0, { timeout: 8000 });
   await expect(list(page).locator('li[data-term-session="ao-5"]')).toBeVisible();
+});
+
+for (const daemon of [true, false])
+  test(`every session asleep and folded${daemon ? '' : ', no daemon'}: no "nothing runs" word`, async ({
+    page,
+  }) => {
+    await setup(page, { asleepOnly: true, daemon });
+    await expect(foldLine(page, 'repo:app')).toHaveText('잠듦 2');
+    await expect(foldLine(page, 'repo:docs')).toHaveText('잠듦 2');
+    await expect(list(page).locator('li[data-term-session]')).toHaveCount(0);
+    const hints = list(page).locator('.term-manager-hint');
+    await expect(hints).toHaveCount(0);
+    await expect(list(page)).not.toContainText('돌고 있는 세션이 없어요');
+    await expect(list(page)).not.toContainText('내장 터미널이 꺼져 있어요');
+    // Nothing was chosen or woken on its own.
+    expect(await acts(page)).toEqual([]);
+    expect(await page.evaluate(() => (window as any).selects)).toEqual([]);
+  });
+
+test('a session main wakes on its own (a send, a restart) leaves the fold while it wakes', async ({
+  page,
+}) => {
+  await setup(page);
+  await expect(foldLine(page, 'repo:docs')).toHaveText('잠듦 2');
+  await page.evaluate(() => (window as any).startWaking('ao-5'));
+  const cat = list(page).locator('li[data-term-session="ao-5"]');
+  await expect(cat).toBeVisible({ timeout: 8000 });
+  await expect(cat).not.toHaveAttribute('data-folded', 'true');
+  await expect(cat.locator('.term-manager-row')).toHaveAttribute('aria-busy', 'true');
+  await expect(foldLine(page, 'repo:docs')).toHaveText('잠듦 1');
+  expect(await acts(page)).toEqual([]);
+});
+
+test('the line names its project for assistive tech, but not while screen content is hidden', async ({
+  page,
+}) => {
+  await setup(page);
+  await expect(
+    list(page).getByRole('button', { name: 'app의 잠든 세션 2개 펼치기 (깨우지 않아요)' }),
+  ).toBeVisible();
+  await foldLine(page, 'repo:docs').click();
+  await expect(list(page).getByRole('button', { name: 'docs의 잠든 세션 2개 접기' })).toBeVisible();
+});
+
+test('hidden screen content: the line says no project name', async ({ page }) => {
+  await setup(page, { privacy: true });
+  const line = list(page).locator('.term-manager-fold').getByRole('button');
+  await expect(line).toHaveAttribute('aria-label', '잠든 세션 4개 펼치기 (깨우지 않아요)');
+  await expect(line).not.toHaveAttribute('title', /app|docs/);
 });

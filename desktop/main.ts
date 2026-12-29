@@ -2256,7 +2256,7 @@ function setupBuiltinViews(
         const shown = shownAsleep(sleeper.asleep(), excludedFromOffice);
         return shown.map((r) => {
           const c = office.get(r.officeId);
-          return asleepRow(r, c && !c.remote ? conversationSaid(c) : '');
+          return asleepRow(r, c && !c.remote ? conversationSaid(c) : '', sleeper.isWaking(r.id));
         });
       },
       sleeping: () => sleepOffered(),

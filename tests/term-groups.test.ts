@@ -12,10 +12,11 @@ import {
 } from '../desktop/term-list.js';
 import type { ListResult, SessionStats } from '../desktop/term-host/protocol.js';
 import {
-  groupedOrder,
+  foldGroups,
   groupRows,
   promptCommand,
   termRowTitle,
+  visibleOrder,
   type BuiltinSessionRow,
 } from '../src/shared/term-list.js';
 
@@ -141,7 +142,7 @@ test('rows group by project: running and most recent first, order kept inside', 
     ],
   );
   assert.deepEqual(
-    groupedOrder(groups).map((r) => r.id),
+    visibleOrder(foldGroups(groups, { fold: false })).map((r) => r.id),
     ['w1', 'a1', 'a2', 'old'],
     '⌘1…9 follow the drawn order',
   );
