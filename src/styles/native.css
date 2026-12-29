@@ -1754,6 +1754,12 @@ body.card-narrow .card-progress-switch span {
   display: none;
 }
 
+/* Being written now, not in the record yet: only its tag differs, so the message of the record
+   takes its place without a change of shape. */
+.message-writing .message-meta .message-category {
+  color: var(--accent);
+}
+
 /* Sent, not in the record yet (a busy colleague reads it when it gets to it). */
 .message-pending .message-meta small {
   color: var(--text-3);

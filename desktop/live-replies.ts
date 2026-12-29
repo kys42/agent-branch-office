@@ -1,0 +1,385 @@
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  watch,
+  type FSWatcher,
+} from 'node:fs';
+import path from 'node:path';
+import { redact } from '../server/adapters/normalize.js';
+import { getLocale } from '../src/shared/i18n/index.js';
+import { LIVE_TEXT_MAX, type LiveReply } from '../src/shared/live-reply.js';
+import type { Provider } from '../src/shared/types.js';
+import type { LiveReplyAdapter } from './live-reply/types.js';
+
+/*
+ * Replies being written now, for every agent that tells them (desktop/live-reply/): each part is
+ * a file `<folder>/<terminal session>.<n>` its session's own hook left. They are put together
+ * here, in the main process only, and handed to the windows that show that conversation. The
+ * collector, the store, notifications and other offices never see them.
+ *
+ * The folder is the switch: it exists only while someone listens, so with the app closed, the
+ * setting off or the screen hidden, a session writes nothing. A message's files go when it ends;
+ * until then they stay, so an app that died and started again reads the message from its start.
+ */
+
+/** Unmatched, a finished reply stays this long: the record has it long before. */
+export const DONE_MS = 10_000;
+/** With no part for this long, an unfinished one is taken as stopped. */
+export const SILENT_MS = 45_000;
+/** A file that cannot be read as a part is given up after this long (it is written at once). */
+const UNREAD_MS = 5_000;
+/** The largest file read: what the hook may write, whatever its shell's block size. */
+const FILE_MAX = 512 * 1024;
+/** Text put together of one message before redaction; nothing past it can show. */
+const RAW_MAX = LIVE_TEXT_MAX * 4;
+/** Files come in bursts: looked at together after this short wait. */
+const SETTLE_MS = 25;
+
+const FILE = /^([\w-]{1,64})\.(\d{1,10})$/;
+const OPEN_KEY = /-----BEGIN [\w ]*PRIVATE KEY-----(?![\s\S]*-----END [\w ]*PRIVATE KEY-----)/;
+
+interface Message {
+  id: string;
+  terminal: string;
+  /** Parts by index, until joined into `raw`. */
+  parts: Map<number, string>;
+  raw: string;
+  /** The next part `raw` waits for. */
+  next: number;
+  /** The index of its last part, once told. */
+  last: number | null;
+  startedAt: number;
+  updatedAt: number;
+  dropped: boolean;
+  files: Set<string>;
+}
+
+export interface LiveRepliesOptions {
+  /** The folder, made and taken away here. */
+  dir: string;
+  adapters: readonly LiveReplyAdapter[];
+  now?: () => number;
+}
+
+export class LiveReplies {
+  /** Told each conversation whose replies changed. */
+  onChange?: (provider: Provider, nativeId: string) => void;
+  /** By `<provider>:<native id>`, each oldest first. */
+  private readonly talks = new Map<string, Message[]>();
+  /** Files read already (kept on disk until their message ends). */
+  private readonly read = new Set<string>();
+  private watcher: FSWatcher | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Null until first told: an app that died may have left its folder. */
+  private listening: boolean | null = null;
+  private readonly now: () => number;
+
+  constructor(private readonly options: LiveRepliesOptions) {
+    this.now = options.now ?? Date.now;
+  }
+
+  /** What a session's hook is given (`LIVE_REPLY_ENV`); it makes nothing. */
+  target(sessionId: string): string {
+    if (!/^[\w-]{1,64}$/.test(sessionId)) throw new Error('bad session id');
+    return path.join(this.options.dir, sessionId);
+  }
+
+  /** Starts or stops listening. Stopping removes every file and the folder. Never throws. */
+  listen(on: boolean) {
+    if (!on) {
+      if (this.listening !== false || existsSync(this.options.dir)) this.stop();
+      return;
+    }
+    if (this.listening) return;
+    try {
+      mkdirSync(this.options.dir, { recursive: true, mode: 0o700 });
+      if (!lstatSync(this.options.dir).isDirectory()) return;
+      chmodSync(this.options.dir, 0o700);
+    } catch {
+      return; // Tried again on the next call.
+    }
+    this.listening = true;
+    this.scan();
+  }
+
+  /** Stops, whatever was on; also clears what an app that died left behind. */
+  stop() {
+    this.listening = false;
+    this.watcher?.close();
+    this.watcher = null;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    // Again when a hook wrote between the two.
+    for (let i = 0; i < 3 && existsSync(this.options.dir); i++) {
+      for (const name of this.names()) this.remove(name);
+      try {
+        rmdirSync(this.options.dir);
+      } catch {
+        // Not empty yet; `listen(false)` tries again too.
+      }
+    }
+    const keys = [...this.talks.keys()];
+    this.talks.clear();
+    this.read.clear();
+    for (const key of keys) this.tell(key);
+  }
+
+  /** The conversation's replies not known to be recorded, oldest first. */
+  of(provider: Provider, nativeId: string): LiveReply[] {
+    return (this.talks.get(`${provider}:${nativeId}`) ?? []).map((m) => {
+      // Told finished, but a part before its end never came.
+      const partial = m.last !== null && m.next <= m.last;
+      return {
+        id: m.id,
+        text: shown(m.raw),
+        state: m.dropped ? 'dropped' : m.last !== null ? 'done' : 'writing',
+        ...(partial && { partial }),
+        startedAt: m.startedAt,
+        updatedAt: m.updatedAt,
+      };
+    });
+  }
+
+  /**
+   * Terminal sessions that still run (null: not known now): what the others were writing goes at
+   * once. Also looks at the folder again, should its watch have missed something.
+   */
+  alive(sessions: ReadonlySet<string> | null) {
+    if (!this.listening) return;
+    if (sessions) {
+      for (const name of this.names()) if (!sessions.has(FILE.exec(name)![1])) this.remove(name);
+      for (const [key, list] of this.talks) {
+        const kept = list.filter((m) => sessions.has(m.terminal));
+        if (kept.length === list.length) continue;
+        this.put(key, kept);
+        this.tell(key);
+      }
+    }
+    this.scan();
+  }
+
+  /** Reads what is new in the folder, then lets go of what ended. */
+  scan() {
+    if (!this.listening) return;
+    this.follow();
+    const changed = new Set<string>();
+    const found: { name: string; at: number; size: number }[] = [];
+    for (const name of this.names()) {
+      if (this.read.has(name)) continue;
+      try {
+        const { mtimeMs, size } = statSync(path.join(this.options.dir, name));
+        found.push({ name, at: mtimeMs, size });
+      } catch {
+        // Gone meanwhile.
+      }
+    }
+    let unread = false;
+    for (const { name, at, size } of found.sort((a, b) => a.at - b.at)) {
+      const key = size <= FILE_MAX ? this.take(name, at) : null;
+      if (key) changed.add(key);
+      else if (key === null) {
+        if (this.now() - at > UNREAD_MS) this.remove(name);
+        else unread = true;
+      }
+    }
+    const next = this.settle(changed);
+    for (const key of changed) this.tell(key);
+    this.wake(unread ? Math.min(next, 200) : next);
+  }
+
+  /** The key of the conversation it belongs to, '' when it is no reply, null when not readable. */
+  private take(name: string, at: number): string | null {
+    let text: string;
+    try {
+      text = readFileSync(path.join(this.options.dir, name), 'utf8');
+    } catch {
+      return null;
+    }
+    for (const { provider, parse } of this.options.adapters) {
+      const batch = parse(text);
+      if (!batch) continue;
+      if (batch === 'ignored') {
+        this.remove(name);
+        return '';
+      }
+      const key = `${provider}:${batch.nativeId}`;
+      const list = this.talks.get(key) ?? [];
+      let m = list.find((x) => x.id === batch.message);
+      if (!m) {
+        m = {
+          id: batch.message,
+          terminal: FILE.exec(name)![1],
+          parts: new Map(),
+          raw: '',
+          next: 0,
+          last: null,
+          startedAt: at,
+          updatedAt: at,
+          dropped: false,
+          files: new Set(),
+        };
+        list.push(m);
+      }
+      this.read.add(name);
+      m.files.add(name);
+      if (batch.index >= m.next) m.parts.set(batch.index, batch.text);
+      for (let part = m.parts.get(m.next); part !== undefined; part = m.parts.get(m.next)) {
+        m.parts.delete(m.next++);
+        if (m.raw.length < RAW_MAX) m.raw += part;
+      }
+      if (batch.final) m.last = batch.index;
+      m.startedAt = Math.min(m.startedAt, at);
+      m.updatedAt = Math.max(m.updatedAt, at);
+      // Taken as stopped too early: it goes on.
+      m.dropped = false;
+      list.sort((a, b) => a.startedAt - b.startedAt);
+      this.put(key, list);
+      return key;
+    }
+    return null;
+  }
+
+  /** Ends and forgets what is due; answers when to look again (ms, `Infinity` for never). */
+  private settle(changed: Set<string>): number {
+    const now = this.now();
+    let next = Infinity;
+    for (const [key, list] of this.talks) {
+      const kept = list.filter((m, i) => {
+        const quiet = now - m.updatedAt;
+        // One message at a time: a newer one means this one stopped without its end told.
+        if (m.last === null && !m.dropped && (i < list.length - 1 || quiet > SILENT_MS)) {
+          m.dropped = true;
+          changed.add(key);
+        }
+        const over = m.last !== null || m.dropped;
+        if (over) for (const name of m.files) this.remove(name);
+        if (over) m.files.clear();
+        const limit = m.last !== null ? DONE_MS : m.dropped ? SILENT_MS + DONE_MS : SILENT_MS;
+        if (over && quiet > limit) return false;
+        next = Math.min(next, limit - quiet + 1);
+        return true;
+      });
+      if (kept.length === list.length) continue;
+      this.put(key, kept);
+      changed.add(key);
+    }
+    return next;
+  }
+
+  private put(key: string, list: Message[]) {
+    if (list.length) this.talks.set(key, list);
+    else this.talks.delete(key);
+  }
+
+  private tell(key: string) {
+    const at = key.indexOf(':');
+    this.onChange?.(key.slice(0, at) as Provider, key.slice(at + 1));
+  }
+
+  private names(): string[] {
+    try {
+      return readdirSync(this.options.dir).filter((name) => FILE.test(name));
+    } catch {
+      return [];
+    }
+  }
+
+  private remove(name: string) {
+    this.read.delete(name);
+    try {
+      unlinkSync(path.join(this.options.dir, name));
+    } catch {
+      // Gone already.
+    }
+  }
+
+  /** Watches the folder (a hint: `alive` looks again anyway). */
+  private follow() {
+    if (this.watcher) return;
+    try {
+      const watcher = watch(this.options.dir, { persistent: false }, () => this.wake(SETTLE_MS));
+      watcher.on('error', () => {
+        watcher.close();
+        if (this.watcher === watcher) this.watcher = null;
+      });
+      this.watcher = watcher;
+    } catch {
+      this.watcher = null;
+    }
+  }
+
+  private due = Infinity;
+  /** Looks again in `ms`, or sooner when that was asked already. */
+  private wake(ms: number) {
+    if (!this.listening || ms === Infinity) return;
+    const at = Date.now() + ms;
+    if (this.timer && this.due <= at) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.due = at;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.scan();
+    }, ms);
+    this.timer.unref?.();
+  }
+}
+
+/** The text as the record would show it; a private key not closed yet shows nothing of itself. */
+function shown(raw: string): string {
+  const open = OPEN_KEY.exec(raw);
+  return redact(open ? raw.slice(0, open.index) : raw, LIVE_TEXT_MAX, getLocale());
+}
+
+/** A window that may show conversations. */
+export interface LiveReplyViewer {
+  readonly id: number;
+  send(sessionId: string, replies: LiveReply[]): void;
+}
+
+/** Hands each window the replies of the conversations it shows, and of no other. */
+export class LiveReplyViews {
+  private readonly shown = new Map<number, { viewer: LiveReplyViewer; ids: Map<string, number> }>();
+  constructor(
+    private readonly replies: Pick<LiveReplies, 'of'>,
+    /** The agent and native id of an office session on this computer; null for any other. */
+    private readonly find: (id: string) => { provider: Provider; nativeId: string } | null,
+  ) {}
+
+  /** The window shows this conversation: told what is being written now, then each change. */
+  open(viewer: LiveReplyViewer, id: string) {
+    const entry = this.shown.get(viewer.id) ?? { viewer, ids: new Map<string, number>() };
+    this.shown.set(viewer.id, entry);
+    entry.ids.set(id, (entry.ids.get(id) ?? 0) + 1);
+    const known = this.find(id);
+    viewer.send(id, known ? this.replies.of(known.provider, known.nativeId) : []);
+  }
+
+  close(viewer: number, id: string) {
+    const ids = this.shown.get(viewer)?.ids;
+    const n = (ids?.get(id) ?? 0) - 1;
+    if (n > 0) ids!.set(id, n);
+    else ids?.delete(id);
+    if (!ids?.size) this.shown.delete(viewer);
+  }
+
+  /** The window is gone, or its page started over. */
+  forget(viewer: number) {
+    this.shown.delete(viewer);
+  }
+
+  changed(provider: Provider, nativeId: string) {
+    for (const { viewer, ids } of this.shown.values())
+      for (const id of ids.keys()) {
+        const known = this.find(id);
+        if (known?.provider === provider && known.nativeId === nativeId)
+          viewer.send(id, this.replies.of(provider, nativeId));
+      }
+  }
+}

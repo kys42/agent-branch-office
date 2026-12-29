@@ -20,6 +20,8 @@ export interface ViewPrefs {
   chatOutputs: boolean;
   /** The card's chat shows its newest message open; older ones stay folded. */
   latestOpen: boolean;
+  /** The chat shows a reply while it is being written (sessions the app started). */
+  liveReply: boolean;
   tinyFinalDot: boolean;
   dockPill: DockPillVisibility;
   dockPillResetAt: number | null;
@@ -133,6 +135,7 @@ export function viewPrefs(p?: Partial<Preferences> | null): ViewPrefs {
     cardOutputs: p?.cardOutputs !== false,
     chatOutputs: p?.chatOutputs !== false,
     latestOpen: p?.latestOpen !== false,
+    liveReply: p?.liveReply !== false,
     tinyFinalDot: p?.tinyFinalDot !== false,
     dockPill: DOCK_PILL_CHOICES.includes(p?.dockPill as DockPillVisibility)
       ? p!.dockPill!

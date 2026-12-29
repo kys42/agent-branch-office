@@ -24,6 +24,8 @@ import {
 } from '../src/shared/launch.js';
 import { clipText, LAUNCH_CONFIRM_LIMITS, type ClipLimits } from '../src/shared/launch-confirm.js';
 import { runCommand } from '../server/adapters/claude-live.js';
+import { LiveReplies, LiveReplyViews } from './live-replies.js';
+import { LIVE_REPLY_ADAPTERS } from './live-reply/index.js';
 import { describeShell, loginShell, MiniShells } from './mini-shell.js';
 import {
   fromManagerFrame,
@@ -3016,6 +3018,13 @@ function setupIPC() {
       .then((list) => builtinTerminals.pruneSignals(new Set(list?.sessions.map((s) => s.id))))
       .catch(() => undefined);
   }, 60_000).unref();
+  // What its sessions are writing now, before their record has it: kept in this process and given
+  // only to the windows showing that conversation. The folder is there while this app listens.
+  const liveReplies = new LiveReplies({
+    dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
+    adapters: LIVE_REPLY_ADAPTERS,
+  });
+  app.on('will-quit', () => liveReplies.stop());
   // Its sessions keep running in the daemon: only this app's connection ends.
   app.on('before-quit', () => builtinTerminals.close());
   const daemonControl = setupBuiltinViews(builtinTerminals, (record, ended, options) =>
@@ -3051,6 +3060,7 @@ function setupIPC() {
             return undefined;
           }
         },
+        liveReply: (id) => liveReplies.target(id),
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).
@@ -4200,6 +4210,59 @@ function setupIPC() {
   const dialogTimer = setInterval(() => void liveDialogs.look().catch(() => undefined), 1500);
   dialogTimer.unref();
   app.once('before-quit', () => clearInterval(dialogTimer));
+  // Replies being written (desktop/live-replies.ts): listened to while they may be shown at all.
+  const liveViews = new LiveReplyViews(liveReplies, (id) => {
+    const c = (delivery.latest?.sessions ?? []).find((x) => x.id === id && !x.remote);
+    return c ? { provider: c.provider, nativeId: c.nativeId } : null;
+  });
+  liveReplies.onChange = (provider, nativeId) => liveViews.changed(provider, nativeId);
+  const followLive = () => {
+    const p = delivery.latest?.preferences;
+    if (p && builtinTerminals.supported)
+      liveReplies.listen(p.liveReply !== false && !p.privacy && !p.paused);
+  };
+  followLive();
+  bridge.on('snapshot', followLive);
+  bridge.on('patch', followLive);
+  const liveTimer = setInterval(() => {
+    followLive();
+    void builtinTerminals.sessions().then(
+      (list) => liveReplies.alive(new Set(list?.sessions.map((s) => s.id))),
+      () => liveReplies.alive(null),
+    );
+  }, 1500);
+  liveTimer.unref();
+  app.once('before-quit', () => clearInterval(liveTimer));
+  const liveWindows = new WeakSet<Electron.WebContents>();
+  ipcMain.on('office:live-reply', (e, what, id) => {
+    try {
+      trusted(e);
+    } catch {
+      return;
+    }
+    if (typeof id !== 'string' || !id || id.length > 400) return;
+    const page = e.sender;
+    if (what === 'close') return liveViews.close(page.id, id);
+    if (what !== 'open') return;
+    if (!liveWindows.has(page)) {
+      liveWindows.add(page);
+      const viewer = page.id;
+      page.once('destroyed', () => liveViews.forget(viewer));
+      // A page that starts over opens what it shows again.
+      page.on('did-start-navigation', (d) => {
+        if (d.isMainFrame && !d.isSameDocument) liveViews.forget(viewer);
+      });
+    }
+    liveViews.open(
+      {
+        id: page.id,
+        send: (of, replies) => {
+          if (!page.isDestroyed()) page.send('office:live-replies', of, replies);
+        },
+      },
+      id,
+    );
+  });
   const answering = new Set<string>();
   ipcMain.handle('office:answer', async (e, id, choice): Promise<AnswerResult> => {
     trusted(e);

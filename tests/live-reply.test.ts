@@ -1,0 +1,424 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { gte } from 'semver';
+import {
+  CLAUDE_LIVE_REPLY_HOOKS,
+  CLAUDE_LIVE_REPLY_SINCE,
+  claudeLiveReplies,
+} from '../desktop/live-reply/claude.js';
+import {
+  CLAUDE_BUILTIN_SETTINGS,
+  CLAUDE_BUILTIN_SETTINGS_SINCE,
+} from '../desktop/launch/claude-hooks.js';
+import { builtinDestination } from '../desktop/launch/destinations.js';
+import type { LaunchTarget } from '../desktop/launch/core.js';
+import { DONE_MS, LiveReplies, LiveReplyViews, SILENT_MS } from '../desktop/live-replies.js';
+import { CLAUDE_SIGNAL_SETTINGS } from '../desktop/prompts/claude-signals.js';
+import { LIVE_REPLY_ENV, SIGNALS_ENV } from '../desktop/terminal-host.js';
+import { setLocale } from '../src/shared/i18n/index.js';
+import { LIVE_TEXT_MAX, reconcileLive, type LiveReply } from '../src/shared/live-reply.js';
+import type { OfficeEvent } from '../src/shared/types.js';
+
+/*
+ * Replies shown while they are written: the hook's real shell command, the parts put together,
+ * and what the conversation draws beside its record. No agent runs: every event is made up here.
+ */
+
+setLocale('ko');
+const SID = '8c43571a-afce-4cab-8e7d-1da615e9ef27';
+const COMMAND = CLAUDE_LIVE_REPLY_HOOKS.MessageDisplay[0].hooks[0].command;
+
+const event = (over: Record<string, unknown> = {}) => ({
+  session_id: SID,
+  transcript_path: '/x/y.jsonl',
+  cwd: '/x',
+  hook_event_name: 'MessageDisplay',
+  turn_id: 't1',
+  message_id: 'm1',
+  index: 0,
+  final: false,
+  delta: '',
+  ...over,
+});
+
+const temp = (t: { after(f: () => void): void }) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'office live-')); // A space, as in userData.
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return path.join(root, 'term-live');
+};
+
+/** Runs the hook as Claude Code does: `sh -c`, the event's JSON on stdin. */
+async function runHook(payload: string, target?: string, shell = '/bin/sh') {
+  const child = execFile(shell, ['-c', COMMAND], {
+    env: { PATH: '/usr/bin:/bin', ...(target && { [LIVE_REPLY_ENV]: target }) },
+  });
+  let out = '';
+  child.stdout?.on('data', (d) => (out += d));
+  child.stderr?.on('data', (d) => (out += d));
+  let broken = false;
+  child.stdin?.on('error', () => (broken = true));
+  child.stdin?.end(payload);
+  const code = await new Promise((resolve) => child.on('close', resolve));
+  assert.deepEqual({ code, out, broken }, { code: 0, out: '', broken: false });
+}
+
+test('The hook leaves each part whole: quotes, newlines, Korean, shell words, a large part', async (t) => {
+  const dir = temp(t);
+  mkdirSync(dir, { mode: 0o700 });
+  const target = path.join(dir, 'ao-1');
+  const texts = [
+    '그는 "안녕"이라고 말했다.\n두 번째 줄\\n 아님\n',
+    `$(touch pwned) \`id\` 'single' "double" %s \\ $HOME ; exit 3\n`,
+    '이모지 👩‍💻 탭\t끝\n',
+    '가나다 라마바\n'.repeat(5000),
+  ];
+  for (const [index, delta] of texts.entries())
+    await runHook(JSON.stringify(event({ index, delta })), target);
+  const files = readdirSync(dir);
+  assert.equal(files.length, texts.length);
+  const parts = files.map((f) => {
+    assert.match(f, /^ao-1\.\d+$/);
+    // The owner's alone, whatever the umask.
+    assert.equal(statSync(path.join(dir, f)).mode & 0o777, 0o600);
+    return claudeLiveReplies.parse(readFileSync(path.join(dir, f), 'utf8'));
+  });
+  const read = parts.map((p) => (p && p !== 'ignored' ? p : assert.fail()));
+  assert.deepEqual(
+    read.sort((a, b) => a.index - b.index).map((p) => p.text),
+    texts,
+  );
+});
+
+test('The hook writes nothing where nobody listens, and is bounded where nobody reads', async (t) => {
+  const dir = temp(t);
+  const one = JSON.stringify(event({ delta: 'x\n' }));
+  // Not a session of ours; the app closed (no folder); a folder it may not write.
+  await runHook(one);
+  await runHook(one, path.join(dir, 'ao-1'));
+  assert.equal(existsSync(dir), false);
+  mkdirSync(dir, { mode: 0o500 });
+  await runHook(one, path.join(dir, 'ao-1'));
+  chmodSync(dir, 0o700);
+  assert.deepEqual(readdirSync(dir), []);
+  // A part past the size limit: cut there, the rest still read, and never taken as a part.
+  await runHook(
+    JSON.stringify(event({ delta: 'x'.repeat(3 * 1024 * 1024) })),
+    path.join(dir, 'ao-1'),
+  );
+  const [cut] = readdirSync(dir);
+  assert.ok(statSync(path.join(dir, cut)).size <= 512 * 1024);
+  assert.equal(claudeLiveReplies.parse(readFileSync(path.join(dir, cut), 'utf8')), null);
+  // Full (an app that died left the folder): this session adds none, another one may.
+  for (let i = 0; i < 400; i++) writeFileSync(path.join(dir, `ao-1.${900000 + i}`), '');
+  const before = readdirSync(dir).length;
+  await runHook(one, path.join(dir, 'ao-1'));
+  assert.equal(readdirSync(dir).length, before);
+  await runHook(one, path.join(dir, 'ao-2'));
+  assert.equal(readdirSync(dir).length, before + 1);
+});
+
+test('A launch gets the signals as they were and the live replies, in one value', async () => {
+  const own = JSON.parse(CLAUDE_BUILTIN_SETTINGS).hooks;
+  const { MessageDisplay, ...signals } = own;
+  assert.deepEqual(signals, JSON.parse(CLAUDE_SIGNAL_SETTINGS).hooks);
+  assert.deepEqual(MessageDisplay, CLAUDE_LIVE_REPLY_HOOKS.MessageDisplay);
+  assert.ok(MessageDisplay[0].hooks[0].timeout <= 2);
+  assert.ok(gte(CLAUDE_BUILTIN_SETTINGS_SINCE, CLAUDE_LIVE_REPLY_SINCE));
+  const env = async (over: Partial<LaunchTarget>, version: string) => {
+    let made: Record<string, string> = {};
+    const d = builtinDestination({
+      platform: 'darwin',
+      enabled: () => true,
+      terminals: {
+        create: async (spec) => {
+          made = spec.env as Record<string, string>;
+          return { id: spec.id! } as never;
+        },
+        sessions: async () => ({ daemonPid: 1, sessions: [{ id: 'ao-1' } as never] }),
+      },
+      binary: async () => '/bin/agent',
+      version: async () => version,
+      directory: async () => true,
+      // The app started from such a session: its own is never passed on.
+      env: { PATH: '/bin', [LIVE_REPLY_ENV]: '/other/ao-9' },
+      wait: async () => {},
+      newId: () => 'ao-1',
+      signals: (id) => `/s/${id}.log`,
+      liveReply: (id) => `/l/${id}`,
+    });
+    const target = { provider: 'claude', kind: 'new', cwd: '/tmp', ...over } as LaunchTarget;
+    const probe = await d.probe(target, false);
+    await d.start(target, { probe, hold: () => {} });
+    return made;
+  };
+  const claude = await env({}, '2.1.358');
+  assert.equal(claude[LIVE_REPLY_ENV], '/l/ao-1');
+  assert.equal(claude[SIGNALS_ENV], '/s/ao-1.log');
+  assert.equal((await env({}, '2.1.151'))[LIVE_REPLY_ENV], undefined);
+  assert.equal((await env({ provider: 'codex' }, '2.1.358'))[LIVE_REPLY_ENV], undefined);
+});
+
+/** A listener over made-up files, with its own clock. */
+function office(t: { after(f: () => void): void }, dir = temp(t)) {
+  const clock = { now: 1_800_000_000_000 };
+  const make = () => new LiveReplies({ dir, adapters: [claudeLiveReplies], now: () => clock.now });
+  let live = make();
+  live.listen(true);
+  t.after(() => live.stop());
+  let n = 0;
+  return {
+    dir,
+    clock,
+    get live() {
+      return live;
+    },
+    /** The app died (its folder stays) and started again. */
+    restart() {
+      live = make();
+      live.listen(true);
+    },
+    part(over: Record<string, unknown>, terminal = 'ao-1') {
+      const file = path.join(dir, `${terminal}.${++n}`);
+      writeFileSync(file, JSON.stringify(event(over)));
+      utimesSync(file, clock.now / 1000, clock.now / 1000);
+      live.scan();
+      return file;
+    },
+    texts: (id = SID) => live.of('claude', id).map((r) => `${r.state}:${r.text}`),
+  };
+}
+
+test('Parts grow one message; its files go when it ends, itself a little later', (t) => {
+  const o = office(t);
+  assert.equal(statSync(o.dir).mode & 0o777, 0o700);
+  o.part({ index: 0, delta: '첫 줄\n' });
+  o.part({ index: 1, delta: '둘째 줄\n' });
+  assert.deepEqual(o.texts(), ['writing:첫 줄\n둘째 줄\n']);
+  // Kept until its end, so an app that starts again has it from its start.
+  assert.equal(readdirSync(o.dir).length, 2);
+  o.part({ index: 2, final: true, delta: '' });
+  assert.deepEqual(o.texts(), ['done:첫 줄\n둘째 줄\n']);
+  assert.deepEqual(readdirSync(o.dir), []);
+  o.clock.now += DONE_MS + 1;
+  o.live.scan();
+  assert.deepEqual(o.texts(), []);
+});
+
+test('Lost and out-of-order parts: never a hole in the text', (t) => {
+  const o = office(t);
+  o.part({ index: 1, delta: 'b\n' });
+  assert.deepEqual(o.texts(), ['writing:']);
+  o.part({ index: 0, delta: 'a\n' });
+  assert.deepEqual(o.texts(), ['writing:a\nb\n']);
+  o.part({ index: 3, delta: 'd\n' });
+  o.part({ index: 4, final: true, delta: 'e' });
+  const [reply] = o.live.of('claude', SID);
+  assert.deepEqual([reply.state, reply.partial, reply.text], ['done', true, 'a\nb\n']);
+  o.part({ index: 2, delta: 'c\n' });
+  const [whole] = o.live.of('claude', SID);
+  assert.deepEqual([whole.partial, whole.text], [undefined, 'a\nb\nc\nd\ne']);
+});
+
+test('A message without its end stops: a newer one, a long silence, its terminal gone', (t) => {
+  const o = office(t);
+  o.part({ delta: 'a\n' });
+  o.clock.now += 100;
+  o.part({ message_id: 'm2', delta: 'b\n' });
+  assert.deepEqual(o.texts(), ['dropped:a\n', 'writing:b\n']);
+  o.clock.now += SILENT_MS + 1;
+  o.live.scan();
+  assert.equal(o.texts().at(-1), 'dropped:b\n');
+  // Slow, not stopped: it goes on.
+  o.part({ message_id: 'm2', index: 1, delta: 'c\n' });
+  assert.equal(o.texts().at(-1), 'writing:b\nc\n');
+  // Not known whether it runs: nothing changes. Known gone: everything of it at once.
+  o.live.alive(null);
+  assert.equal(o.texts().at(-1), 'writing:b\nc\n');
+  o.live.alive(new Set(['ao-2']));
+  assert.deepEqual(o.texts(), []);
+  assert.deepEqual(readdirSync(o.dir), []);
+});
+
+test('An app that starts again mid-reply reads it from its start; old ones are cleaned', (t) => {
+  const o = office(t);
+  o.part({ session_id: 'old', message_id: 'm0', delta: 'old\n' }, 'ao-3');
+  o.clock.now += SILENT_MS + DONE_MS + 1000;
+  o.part({ index: 0, delta: 'a\n' });
+  o.restart();
+  assert.deepEqual(o.texts('old'), []);
+  assert.equal(readdirSync(o.dir).length, 1);
+  o.part({ index: 1, delta: 'b\n' });
+  assert.deepEqual(o.texts(), ['writing:a\nb\n']);
+});
+
+test('Not listening: no folder, no file, nothing held — also what a dead app left', (t) => {
+  const o = office(t);
+  const told: string[] = [];
+  o.part({ delta: 'a\n' });
+  o.live.onChange = (_, id) => told.push(id);
+  o.live.listen(false);
+  assert.equal(existsSync(o.dir), false);
+  assert.deepEqual(o.texts(), []);
+  assert.deepEqual(told, [SID]);
+  mkdirSync(o.dir);
+  writeFileSync(path.join(o.dir, 'ao-1.7'), 'left');
+  new LiveReplies({ dir: o.dir, adapters: [claudeLiveReplies] }).listen(false);
+  assert.equal(existsSync(o.dir), false);
+});
+
+test('Not the reply: a subagent’s words, another event, a broken file, a path as a session', (t) => {
+  const o = office(t);
+  o.part({ agent_id: 'sub-1', delta: 'inner\n' });
+  o.part({ hook_event_name: 'Stop', delta: 'x\n' });
+  o.part({ index: -1, delta: 'x\n' });
+  assert.deepEqual(o.texts(), []);
+  // Half written: read again later, given up in the end.
+  const file = path.join(o.dir, 'ao-1.99');
+  writeFileSync(file, '{"session_id":"');
+  utimesSync(file, o.clock.now / 1000, o.clock.now / 1000);
+  o.live.scan();
+  assert.equal(existsSync(file), true);
+  o.clock.now += 60_000;
+  o.live.scan();
+  assert.deepEqual(readdirSync(o.dir), []);
+  assert.throws(() => o.live.target('../x'));
+});
+
+test('The text shows as the record would: secrets hidden, an open private key too, cut alike', (t) => {
+  const o = office(t);
+  o.part({ delta: 'password: hunter2secret\n-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n' });
+  const [reply] = o.live.of('claude', SID);
+  assert.doesNotMatch(reply.text, /hunter2|MIIabc|BEGIN/);
+  o.part({ message_id: 'm2', delta: 'x'.repeat(LIVE_TEXT_MAX * 6) });
+  assert.equal(o.live.of('claude', SID).at(-1)!.text.length, LIVE_TEXT_MAX);
+});
+
+test('A window gets only the conversations it shows, and nothing once it stops', () => {
+  const sent: string[] = [];
+  const reply = { id: 'm', text: 'a', state: 'writing', startedAt: 1, updatedAt: 1 } as LiveReply;
+  const views = new LiveReplyViews({ of: (_, id) => (id === 'n1' ? [reply] : []) }, (id) =>
+    id === 'remote' ? null : { provider: 'claude', nativeId: id.replace('claude:', '') },
+  );
+  const viewer = (id: number) => ({
+    id,
+    send: (of: string, list: LiveReply[]) => sent.push(`${id}:${of}:${list.length}`),
+  });
+  views.open(viewer(1), 'claude:n1');
+  views.open(viewer(2), 'claude:n2');
+  views.open(viewer(3), 'remote');
+  views.changed('claude', 'n1');
+  views.changed('codex', 'n1');
+  assert.deepEqual(sent.splice(0), [
+    '1:claude:n1:1',
+    '2:claude:n2:0',
+    '3:remote:0',
+    '1:claude:n1:1',
+  ]);
+  // Shown twice in one page (a remount): closed only when both are.
+  views.open(viewer(1), 'claude:n1');
+  views.close(1, 'claude:n1');
+  sent.length = 0;
+  views.changed('claude', 'n1');
+  assert.equal(sent.length, 1);
+  views.close(1, 'claude:n1');
+  views.changed('claude', 'n1');
+  views.forget(2);
+  views.changed('claude', 'n2');
+  assert.equal(sent.length, 1);
+});
+
+// ---- Beside the record
+
+const T = 1_800_000_000_000;
+const live = (id: string, text: string, at: number, over: Partial<LiveReply> = {}): LiveReply => ({
+  id,
+  text,
+  state: 'writing',
+  startedAt: T + at,
+  updatedAt: T + at + 500,
+  ...over,
+});
+const said = (id: string, text: string, at: number, over: Partial<OfficeEvent> = {}) =>
+  ({ id, kind: 'assistant', at: T + at, text, sourceRef: 'f', ...over }) as OfficeEvent;
+const drawn = (l: LiveReply[], e: OfficeEvent[]) => reconcileLive(l, e).bubbles.map((b) => b.text);
+
+test('The record takes a live reply’s place, finished or not, and keeps its key', () => {
+  const l = live('m1', '첫 줄\n둘째 줄\n', 0);
+  assert.deepEqual(drawn([l], [said('old', '첫 줄\n둘째 줄', -60_000)]), [l.text]);
+  // Lines joined or trimmed otherwise are the same words; here it came before the end was told.
+  const full = said('e1', '첫 줄\n\n둘째 줄\n셋째 줄', 400);
+  for (const state of ['writing', 'dropped'] as const) {
+    const r = reconcileLive([{ ...l, state }], [full]);
+    assert.deepEqual(r.bubbles, []);
+    assert.equal(r.keys.get('e1'), 'live:m1');
+  }
+  assert.equal(reconcileLive([l], []).bubbles[0].key, 'live:m1');
+});
+
+test('Several messages, identical short ones, tools between: one of the record each', () => {
+  const a = live('m1', '확인했습니다.', 0, { state: 'done', updatedAt: T + 100 });
+  const b = live('m2', '확인했습니다.', 900, { updatedAt: T + 1000 });
+  const e1 = said('e1', '확인했습니다.', 90);
+  const tool = said('t1', 'Bash', 300, { kind: 'tool' });
+  const r = reconcileLive([a, b], [e1, tool]);
+  assert.deepEqual(
+    r.bubbles.map((x) => x.key),
+    ['live:m2'],
+  );
+  assert.deepEqual([...r.keys], [['e1', 'live:m1']]);
+  const e2 = said('e2', '확인했습니다.', 1000);
+  assert.deepEqual(
+    [...reconcileLive([a, b], [e1, tool, e2]).keys.values()],
+    ['live:m1', 'live:m2'],
+  );
+});
+
+test('One live message the record splits in two: only the rest still shows', () => {
+  const l = live('m1', '앞부분입니다.\n\n뒷부분은 쓰는 중\n', 0);
+  const r = reconcileLive([l], [said('e1', '앞부분입니다.', 200)]);
+  assert.deepEqual(
+    r.bubbles.map((b) => [b.key, b.text]),
+    [['live:m1:1', '뒷부분은 쓰는 중\n']],
+  );
+});
+
+test('Never lingers: stopped, the person spoke, or the record went past it', () => {
+  const l = live('m1', '쓰다가 멈춘 글\n', 0);
+  const stop = said('x', '중단', 700, { kind: 'lifecycle', lifecycle: 'aborted' });
+  assert.deepEqual(drawn([l], [stop]), []);
+  // The request it answers, and one stopped before it, end nothing.
+  assert.deepEqual(drawn([l], [said('u', '요청', -500, { kind: 'user' })]), [l.text]);
+  assert.deepEqual(drawn([l], [{ ...stop, at: T - 300 }]), [l.text]);
+  assert.deepEqual(drawn([l], [said('u2', '다시', 900, { kind: 'user' })]), []);
+  // Finished, but the record has it in other words, or only what came after it.
+  const done = { ...l, state: 'done' as const };
+  assert.deepEqual(drawn([done], [said('e', '다르게 적힌 글', 450)]), []);
+  assert.deepEqual(drawn([done], [said('t', 'Bash', 5000, { kind: 'tool' })]), []);
+  assert.deepEqual(drawn([done], []), [l.text]);
+  // Taken as stopped: not drawn, whatever the record says.
+  assert.deepEqual(drawn([{ ...l, state: 'dropped' }], []), []);
+});
+
+test('Lost parts and long messages match their message by what is there', () => {
+  const cut = live('m1', '앞부분만', 0, { state: 'done', partial: true });
+  assert.deepEqual(drawn([cut], [said('e', '앞부분만 읽혔고 뒤는 잃었다', 480)]), []);
+  const text = '가나다라마바사 '.repeat(1000);
+  const long = live('m2', text.slice(0, LIVE_TEXT_MAX), 0, { state: 'done' });
+  const r = reconcileLive([long], [said('e', text.slice(0, 5990) + '끝', 480)]);
+  assert.deepEqual([r.bubbles.length, r.keys.get('e')], [0, 'live:m2']);
+});

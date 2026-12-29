@@ -178,6 +178,9 @@ export const settings = {
       latestOpen: 'Open the latest message',
       latestOpenHint:
         "In the card's chat the newest message shows in full unless it is very long. Older messages stay folded, and a very long one folds at a longer preview.",
+      liveReply: 'Show replies as they are written',
+      liveReplyHint:
+        "The chat shows a reply before it is finished. Only for Claude sessions started in this app's built-in terminal.",
       terminalButton: 'Terminal manager button',
       terminalButtonHint:
         'Puts a terminal icon on the pill of the tiny dock and desk rows. It opens the terminal manager window.',

@@ -1,0 +1,27 @@
+import type { Provider } from '../../src/shared/types.js';
+
+/** One part of a message an agent is writing, as its own session told it. */
+export interface LiveBatch {
+  /** The conversation (the agent's own id). */
+  nativeId: string;
+  /** The message, as the agent's display names it. */
+  message: string;
+  /** Which part of the message this is, from 0. */
+  index: number;
+  /** The message's last part. */
+  final: boolean;
+  text: string;
+}
+
+/**
+ * How one agent tells what it is writing (desktop/live-replies.ts holds the common part): what its
+ * session leaves in a file, read here.
+ */
+export interface LiveReplyAdapter {
+  provider: Provider;
+  /**
+   * What a file holds: a part of the conversation's own message; `ignored`, something of this
+   * agent that is not (a subagent's); null when it is not this agent's, or not whole yet.
+   */
+  parse(text: string): LiveBatch | 'ignored' | null;
+}

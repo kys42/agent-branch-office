@@ -64,6 +64,7 @@ import {
   ListFilter,
   MessageSquare,
   MessageSquareOff,
+  PenLine,
   WandSparkles,
   type LucideIcon,
   Pin,
@@ -970,6 +971,16 @@ export function Settings({
                 checked={view.latestOpen}
                 onChange={() => onPrefs({ latestOpen: !view.latestOpen })}
               />
+              {/* A reply shows while it is written: only sessions the desktop app started tell it. */}
+              {isDesktop && (
+                <SwitchRow
+                  icon={PenLine}
+                  label={v.desk.liveReply}
+                  hint={v.desk.liveReplyHint}
+                  checked={view.liveReply}
+                  onChange={() => onPrefs({ liveReply: !view.liveReply })}
+                />
+              )}
             </>
           }
         >

@@ -34,6 +34,7 @@ export const conversation: Messages['conversation'] = {
   emptyFiltered: (label) => `${label} 기록이 아직 없어요.`,
   replyHint: '진행 메시지나 구분 없는 응답은 완료로 표시하지 않아요.',
   working: '동료가 작업하고 있어요',
+  writing: '작성 중',
   lastEntry: '마지막 기록',
   bookmark: '이 메시지 북마크',
   bookmarkNear: '북마크한 메시지를 기록에서 찾지 못해 그 시점 근처를 보여 드려요',

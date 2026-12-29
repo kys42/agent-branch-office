@@ -1209,6 +1209,7 @@ export default function App() {
             showOutputs={prefs?.cardOutputs !== false}
             showChatOutputs={prefs?.chatOutputs !== false}
             openLatest={prefs?.latestOpen !== false}
+            showLiveReply={prefs?.liveReply !== false}
             onOutputs={() => setView('outputs')}
             sessionBrief={prefs?.sessionBrief}
           />

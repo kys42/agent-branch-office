@@ -83,6 +83,7 @@ import {
 import { ArtifactCards } from './ArtifactCards';
 import { SessionOutputs } from './Outputs';
 import { useOutputs } from '../lib/useOutputs';
+import { useLiveReplies } from '../lib/useLiveReplies';
 import { OUTPUT_PAGE_MAX } from '../shared/outputs';
 import { sessionName, parentSession } from '../shared/office';
 import { nowState } from '../shared/now-state';
@@ -158,6 +159,7 @@ export function Inspector({
   showOutputs = true,
   showChatOutputs = true,
   openLatest = true,
+  showLiveReply = true,
   onOutputs,
   sessionBrief,
   veil,
@@ -244,6 +246,8 @@ export function Inspector({
   showChatOutputs?: boolean;
   /** Settings: the chat opens its newest message (`latestOpen`). */
   openLatest?: boolean;
+  /** Settings: the chat shows a reply while it is being written (`liveReply`). */
+  showLiveReply?: boolean;
   /** Open the Outputs page (the big office only). */
   onOutputs?: () => void;
   /** What hiding offers for this session (`veilFacts`); the menu hides with `onVeil`. */
@@ -405,6 +409,8 @@ export function Inspector({
         privacy,
       })
     : null;
+  // What it is writing now, until its record has it: for the eye only, never while hidden.
+  const writing = useLiveReplies(s.id, showLiveReply && !privacy && !demo && !s.remote);
   const closePacket = useCallback(() => setPacket(null), []);
   // What was just sent, until the record shows it (a busy Claude reads queued input later).
   // Kept per session outside this panel, so reopening the card or switching back still shows it.
@@ -938,6 +944,7 @@ export function Inspector({
             compact
             hideProgress={!showProgress}
             openLatest={openLatest}
+            writing={writing}
             onShowProgress={() => setShowProgress(true)}
             name={privacy ? undefined : sessionName(s)}
             filtersOpen={filtersOpen}

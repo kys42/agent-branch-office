@@ -35,6 +35,8 @@ export const conversation = {
   emptyFiltered: (label: string) => `Nothing in “${label}” yet.`,
   replyHint: "Progress messages and unlabeled replies aren't marked as final.",
   working: 'Your teammate is working on it',
+  /** On a reply still being written. */
+  writing: 'Writing',
   lastEntry: 'Last entry',
   bookmark: 'Bookmark this message',
   bookmarkNear: "The bookmarked message isn't in the record anymore · showing where it was",

@@ -1,0 +1,134 @@
+import type { OfficeEvent } from './types';
+
+/**
+ * A reply an agent is writing now, told by the session itself before its record has it. Only for
+ * the eye: it is never stored, searched, counted or sent on, and the record stays the truth. The
+ * desktop collects them (desktop/live-replies.ts); a conversation draws what `reconcileLive`
+ * leaves.
+ */
+export interface LiveReply {
+  /** The message as its agent's display names it. Not an id of the record: nothing links them. */
+  id: string;
+  /** What is known so far from its start without a hole, redacted and cut as the record's is. */
+  text: string;
+  /**
+   * `writing`; `done`: its end was told; `dropped`: it stopped without one (a newer message
+   * started, or nothing came for long). A dropped one is never drawn, but still takes its own
+   * message of the record, so a later one does not.
+   */
+  state: 'writing' | 'done' | 'dropped';
+  /** Part of it was lost: `text` is only its beginning. */
+  partial?: boolean;
+  /** When its first and its last part came (ms, this computer's clock, as the record's times). */
+  startedAt: number;
+  updatedAt: number;
+}
+
+/** A live reply (or the rest of one) as the conversation draws it, after everything recorded. */
+export interface LiveBubble {
+  /** Stays the same for the message of the record that takes its place (`keys`). */
+  key: string;
+  text: string;
+  at: number;
+}
+
+export interface Reconciled {
+  bubbles: LiveBubble[];
+  /** By the record's event id: the key its live bubble had, so the same bubble goes on. */
+  keys: Map<string, string>;
+}
+
+/** The record cuts a message here (`redact`), so the live text is cut there too. */
+export const LIVE_TEXT_MAX = 6000;
+/** The record's time of a message may be this much before its first part was read. */
+const EARLY_MS = 2000;
+/** How far the record's time of a message and its last part may lie apart. */
+const NEAR_MS = 1000;
+
+/** Without white space: how lines were joined or trimmed is no difference. */
+const squash = (text: string) => text.replace(/\s+/g, '');
+/** `text` after its first `n` characters that are not white space. */
+function after(text: string, n: number): string {
+  let i = 0;
+  for (; i < text.length && n > 0; i++) if (!/\s/.test(text[i])) n--;
+  return text.slice(i).replace(/^\s+/, '');
+}
+/** Both cut at the limit (placeholders may differ in length, so the very end may too). */
+const sameCut = (a: string, b: string, cut: boolean) => {
+  if (!cut) return false;
+  const n = Math.min(a.length, b.length) - 200;
+  return n > 0 && a.slice(0, n) === b.slice(0, n);
+};
+
+const NONE: Reconciled = { bubbles: [], keys: new Map() };
+
+/**
+ * What of `live` (one conversation's, oldest first) the record's `events` do not show yet. The two
+ * share no id, so they are matched by order, time and text, each event taken by one live reply
+ * only: identical short messages stay two. One live reply may be several events (a message the
+ * record splits), and an event may hold more than was read live (the record came first).
+ *
+ * Where the text cannot tell (the record keeps it otherwise), the record wins: a finished reply
+ * goes once the record has a message of its time or anything after it, an unfinished one once the
+ * record says the turn was stopped or the person spoke again.
+ */
+export function reconcileLive(
+  live: readonly LiveReply[] | undefined,
+  events: readonly OfficeEvent[],
+): Reconciled {
+  if (!live?.length) return NONE;
+  const since = live[0].startedAt - EARLY_MS;
+  const recent = events.filter((e) => e.at >= since);
+  const said = recent.filter((e) => e.kind === 'assistant' && !e.excerpt);
+  const keys = new Map<string, string>();
+  const bubbles: LiveBubble[] = [];
+  for (const reply of live) {
+    let rest = reply.text;
+    let part = 0;
+    const key = () => `live:${reply.id}${part ? `:${part}` : ''}`;
+    const take = (e: OfficeEvent) => {
+      keys.set(e.id, key());
+      part++;
+    };
+    for (const e of said) {
+      if (keys.has(e.id) || e.at < reply.startedAt - EARLY_MS) continue;
+      const mine = squash(rest);
+      if (!mine) break;
+      const theirs = squash(e.text);
+      if (!theirs) continue;
+      if (mine.startsWith(theirs)) {
+        take(e);
+        rest = after(rest, theirs.length);
+        continue;
+      }
+      if (
+        // Not all of it was read yet (or ever): the record is ahead.
+        ((reply.state !== 'done' || reply.partial) && theirs.startsWith(mine)) ||
+        sameCut(mine, theirs, e.text.length >= LIVE_TEXT_MAX - 200)
+      ) {
+        take(e);
+        rest = '';
+        break;
+      }
+    }
+    if (reply.state === 'dropped' || !rest.trim()) continue;
+    if (reply.state === 'done') {
+      const near = said.find(
+        (e) => !keys.has(e.id) && e.at >= reply.startedAt && e.at >= reply.updatedAt - NEAR_MS,
+      );
+      if (near) take(near);
+      if (near || recent.some((e) => e.at > reply.updatedAt + NEAR_MS)) continue;
+    } else if (
+      recent.some(
+        (e) =>
+          (e.kind === 'user' && e.at > reply.updatedAt) ||
+          (e.lifecycle === 'aborted' &&
+            e.at > reply.startedAt &&
+            e.at >= reply.updatedAt - NEAR_MS),
+      )
+    )
+      continue;
+    bubbles.push({ key: key(), text: rest, at: reply.startedAt });
+  }
+  return { bubbles, keys };
+}
