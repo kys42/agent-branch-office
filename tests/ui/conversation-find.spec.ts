@@ -116,6 +116,11 @@ async function card(page: Page, full: OfficeEvent[], change?: (s: Snapshot) => v
   await expect.poll(() => bottomGap(page)).toBeLessThan(2);
 }
 
+/**
+ * For hundreds of messages drawn or looked through, or a slowed CPU: how long it takes there says
+ * nothing. What must be fast is measured by itself.
+ */
+const patient = expect.configure({ timeout: 60_000 });
 const message = (page: Page, id: string) => page.locator(`[data-event-id="${id}"]`);
 const field = (page: Page) => page.locator('.terminal-send-chat textarea');
 const row = (page: Page) => page.getByRole('search');
@@ -397,38 +402,40 @@ test('folded messages, older bubbles and folded work count, and open when steppe
 test('messages not loaded are read only when asked for, and shown only once one matches', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   const said = Array.from({ length: 700 }, (_, i) => filler(i));
   said[250] = `먼옛날 이야기. ${filler(250)}`;
   said[690] = `가까운 이야기, 먼옛날 이야기. ${filler(690)}`;
   await card(page, talk(said));
   await find(page, '먼옛날', '1/1');
-  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await patient(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
   await page.waitForTimeout(300);
   expect(await reads(page)).toEqual([]);
 
   // Past the oldest match, the messages before the loaded ones are looked through.
   await page.keyboard.press('Shift+Enter');
-  await expect(count(page)).toHaveText(/^1\/[12]$/);
-  await expect.poll(async () => (await marks(page)).in).toBe('m250');
+  await patient(count(page)).toHaveText(/^1\/[12]$/);
+  await patient.poll(async () => (await marks(page)).in).toBe('m250');
   expect(await inSight(page)).toBe(true);
   expect(await reads(page)).toEqual([
     ['m660', 200],
     ['m460', 200],
     ['m260', 200],
   ]);
-  await expect(message(page, 'm250')).toBeVisible();
+  await patient(message(page, 'm250')).toBeVisible();
 
   // The card holds 400 messages: the newest gave way, and its button brings them back.
-  await expect(count(page)).toHaveText('1/1');
+  await patient(count(page)).toHaveText('1/1');
   await page.locator('.new-messages').click();
-  await expect(message(page, 'm699')).toBeVisible();
-  await expect.poll(async () => (await marks(page)).in).toBe('m690');
-  await expect(count(page)).toHaveText('1/1');
+  await patient(message(page, 'm699')).toBeVisible();
+  await patient.poll(async () => (await marks(page)).in).toBe('m690');
+  await patient(count(page)).toHaveText('1/1');
 });
 
 test('nothing in the earlier messages: the reader stays, and it can be stopped or gone on with', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   await card(page, talk(Array.from({ length: 1500 }, (_, i) => filler(i))));
   await scroller(page).evaluate((el) => el.scrollBy(0, -500));
   const seen = await message(page, 'm1493').isVisible();
@@ -436,15 +443,15 @@ test('nothing in the earlier messages: the reader stays, and it can be stopped o
   await page.keyboard.press('Meta+f');
   const place = await topOf(page, 'm1493');
   await box(page).fill('어디에도없는말');
-  await expect(count(page)).toHaveText('찾는 글자가 없어요');
+  await patient(count(page)).toHaveText('찾는 글자가 없어요');
 
   // Stopped while reading: the answer still on its way changes nothing.
   await page.evaluate(() => ((window as any).delay = 400));
   await back(page).getByRole('button').click();
-  await expect(back(page)).toContainText('이전 대화에서 찾는 중');
-  await expect(box(page)).toBeFocused();
+  await patient(back(page)).toContainText('이전 대화에서 찾는 중');
+  await patient(box(page)).toBeFocused();
   await back(page).getByRole('button', { name: '그만 찾기' }).click();
-  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await patient(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
   await page.waitForTimeout(600);
   expect((await reads(page)).length).toBe(1);
 
@@ -454,10 +461,10 @@ test('nothing in the earlier messages: the reader stays, and it can be stopped o
     (window as any).reads = [];
   });
   await back(page).getByRole('button').click();
-  await expect(back(page)).toContainText('이전 대화 1,000개에는 없어요');
+  await patient(back(page)).toContainText('이전 대화 1,000개에는 없어요');
   expect((await reads(page)).length).toBe(5);
   await back(page).getByRole('button', { name: '계속 찾기' }).click();
-  await expect(back(page)).toContainText('대화 처음까지 찾아봤어요');
+  await patient(back(page)).toContainText('대화 처음까지 찾아봤어요');
   expect((await reads(page)).map(([id]) => id)).toEqual([
     'm1460',
     'm1260',
@@ -470,36 +477,38 @@ test('nothing in the earlier messages: the reader stays, and it can be stopped o
   ]);
   // Nothing was added, nothing moved.
   await stays(page, 'm1493', place);
-  await expect(message(page, 'm1459')).toHaveCount(0);
-  await expect(message(page, 'm1499')).toHaveCount(1);
+  await patient(message(page, 'm1459')).toHaveCount(0);
+  await patient(message(page, 'm1499')).toHaveCount(1);
   // Other words start from the loaded messages again.
   await box(page).fill('100번째');
-  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
-  await expect(count(page)).toHaveText('찾는 글자가 없어요');
+  await patient(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await patient(count(page)).toHaveText('찾는 글자가 없어요');
   await box(page).press('Shift+Enter');
-  await expect.poll(async () => (await marks(page)).in).toBe('m1100');
+  await patient.poll(async () => (await marks(page)).in).toBe('m1100');
   expect((await reads(page)).slice(8).map(([id]) => id)).toEqual(['m1460', 'm1260']);
 });
 
 test('other messages shown: that the beginning was reached no longer counts', async ({ page }) => {
+  test.setTimeout(120_000);
   const said: (string | Said)[] = Array.from({ length: 300 }, (_, i) => filler(i));
   said[60] = { kind: 'tool', tool: 'Bash', phase: undefined, text: 'echo 숨은도구' };
   await card(page, talk(said));
   await find(page, '숨은도구', '찾는 글자가 없어요');
   await back(page).getByRole('button').click();
-  await expect(back(page)).toContainText('대화 처음까지 찾아봤어요');
+  await patient(back(page)).toContainText('대화 처음까지 찾아봤어요');
   // Tool work is shown now, so the beginning was not reached with it.
   await page.locator('.card-filter-button:not(.card-find-button)').click();
   await page.getByRole('checkbox', { name: /도구 기록 포함/ }).check();
-  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await patient(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
   await box(page).press('Shift+Enter');
-  await expect.poll(async () => (await marks(page)).in).toBe('m60');
-  await expect.poll(() => inSight(page)).toBe(true);
+  await patient.poll(async () => (await marks(page)).in).toBe('m60');
+  await patient.poll(() => inSight(page)).toBe(true);
 });
 
 test('other messages shown while looking back: it stops, and lands on nothing left out', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   const said: (string | Said)[] = Array.from({ length: 300 }, (_, i) => filler(i));
   said[101] = { phase: 'commentary', text: '지나간 메모예요.' };
   await card(page, talk(said));
@@ -507,29 +516,30 @@ test('other messages shown while looking back: it stops, and lands on nothing le
   await find(page, '지나간 메모', '찾는 글자가 없어요');
   await page.evaluate(() => ((window as any).delay = 400));
   await box(page).press('Shift+Enter');
-  await expect(back(page)).toContainText('이전 대화에서 찾는 중');
+  await patient(back(page)).toContainText('이전 대화에서 찾는 중');
   await progress.uncheck();
-  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await patient(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
   await page.waitForTimeout(700);
-  await expect(count(page)).toHaveText('찾는 글자가 없어요');
+  await patient(count(page)).toHaveText('찾는 글자가 없어요');
   await page.evaluate(() => ((window as any).delay = 0));
   await box(page).press('Shift+Enter');
-  await expect(back(page)).toContainText('대화 처음까지 찾아봤어요');
+  await patient(back(page)).toContainText('대화 처음까지 찾아봤어요');
   // The page on its way then was not added to the conversation: reading started from there again.
   expect((await reads(page)).map(([id]) => id)).toEqual(['m260', 'm260', 'm60']);
 });
 
 test('closing lets go of how far back it looked', async ({ page }) => {
+  test.setTimeout(120_000);
   await card(page, talk(Array.from({ length: 1500 }, (_, i) => filler(i))));
   await find(page, '어디에도없는말', '찾는 글자가 없어요');
   await back(page).getByRole('button').click();
-  await expect(back(page)).toContainText('이전 대화 1,000개에는 없어요');
+  await patient(back(page)).toContainText('이전 대화 1,000개에는 없어요');
   await page.keyboard.press('Escape');
-  await expect(row(page)).toHaveCount(0);
+  await patient(row(page)).toHaveCount(0);
   await page.keyboard.press('Meta+f');
-  await expect(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
+  await patient(back(page).getByRole('button')).toHaveText('이전 대화에서 더 찾기');
   await back(page).getByRole('button').click();
-  await expect(back(page)).toContainText('이전 대화 1,000개에는 없어요');
+  await patient(back(page)).toContainText('이전 대화 1,000개에는 없어요');
   expect((await reads(page)).map(([id]) => id).slice(5, 7)).toEqual(['m1460', 'm1260']);
 });
 
@@ -692,6 +702,21 @@ test('“See new entries” leaves a found match for the end; the next step take
   await expect.poll(() => inSight(page)).toBe(true);
 });
 
+/**
+ * What the count says, asked for in the page: each time an `expect` on an element is not met yet,
+ * Playwright reads the whole page for its report, seconds of work in the page's own thread with
+ * 400 messages on a slow machine, which holds back the very thing waited for.
+ */
+const says = (page: Page, what: RegExp) =>
+  page.waitForFunction(
+    (what) =>
+      new RegExp(what).test(
+        document.querySelector('.conversation-find .term-find-count')?.textContent ?? '',
+      ),
+    what.source,
+    { timeout: 60_000 },
+  );
+
 /** 400 loaded messages of about 1,000 characters, every one holding the words several times. */
 async function longCard(page: Page) {
   const long = Array.from({ length: 400 }, (_, i) =>
@@ -710,8 +735,8 @@ async function longCard(page: Page) {
   // Found at the very beginning: all of it is loaded and drawn.
   await find(page, '첫마디', '찾는 글자가 없어요');
   await box(page).press('Shift+Enter');
-  await expect(count(page)).toHaveText('1/1');
-  await expect(page.locator('[data-event-id]')).toHaveCount(400);
+  await says(page, /^1\/1$/);
+  await patient(page.locator('[data-event-id]')).toHaveCount(400);
   await box(page).fill('');
 }
 
@@ -726,10 +751,10 @@ const steppedClock = (page: Page) =>
 test('a step asked for while the messages are still read waits for them; the last one counts', async ({
   page,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(240_000);
   await longCard(page);
   await page.keyboard.press('Escape');
-  await expect(row(page)).toHaveCount(0);
+  await patient(row(page)).toHaveCount(0);
   // Only some are read in a turn, and the turns after the first wait until told.
   await steppedClock(page);
   await page.evaluate(() => {
@@ -768,23 +793,21 @@ test('a step asked for while the messages are still read waits for them; the las
   });
   // The keys never wait for the reading, and it says that it goes on.
   expect(Math.max(...took)).toBeLessThan(100);
-  await expect(count(page)).toHaveText('세는 중…');
+  await says(page, /^세는 중…$/);
+  await page.waitForTimeout(500);
+  expect(await count(page).textContent()).toBe('세는 중…');
   await page.evaluate(() => (window as any).goOn());
-  await page.waitForFunction(
-    () => /\d/.test(document.querySelector('.conversation-find .term-find-count')!.textContent!),
-    null,
-    { timeout: 60_000 },
-  );
+  await says(page, /\d/);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-  await expect(count(page)).toHaveText('4799/4800');
+  await patient(count(page)).toHaveText('4799/4800');
   expect((await marks(page)).in).toBe('m399');
 });
 
 test('marking, however slow, does not hold back the reading', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(240_000);
   await longCard(page);
   await page.keyboard.press('Escape');
-  await expect(row(page)).toHaveCount(0);
+  await patient(row(page)).toHaveCount(0);
   await steppedClock(page);
   await page.keyboard.press('Meta+f');
   // Every marking takes far longer than a turn of reading, as on a slow machine.
@@ -815,8 +838,8 @@ test('marking, however slow, does not hold back the reading', async ({ page }) =
   // For the new words, for the match gone to, and once all are read (or something else changed):
   // not at every turn, of which there are dozens.
   expect(marked).toBeLessThanOrEqual(6);
-  await expect(count(page)).toHaveText('4800/4800');
-  await expect.poll(async () => (await marks(page)).others.length).toBe(4799);
+  await patient(count(page)).toHaveText('4800/4800');
+  await patient.poll(async () => (await marks(page)).others.length).toBe(4799);
 });
 
 test('the words are looked up once typing pauses, not at every key', async ({ page }) => {
@@ -837,7 +860,7 @@ test('the words are looked up once typing pauses, not at every key', async ({ pa
 });
 
 test('typing stays smooth in a long conversation', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(240_000);
   await longCard(page);
   await page.evaluate(() => {
     const w = window as any;
@@ -855,10 +878,10 @@ test('typing stays smooth in a long conversation', async ({ page }) => {
   });
   const words = '바나나 우유와 함께';
   await box(page).pressSequentially(words, { delay: 60 });
-  await expect(count(page)).toHaveText('4800/4800', { timeout: 30_000 });
+  await says(page, /^4800\/4800$/);
   // The count is there from the words before the last key on; its own frame comes a moment later.
   const timed = () => page.evaluate(() => (window as any).keys as number[]);
-  await expect.poll(async () => (await timed()).length).toBe(words.length);
+  await patient.poll(async () => (await timed()).length).toBe(words.length);
   const keys = await timed();
   const middle = keys.toSorted((a, b) => a - b)[Math.floor(keys.length / 2)];
   test.info().annotations.push({
@@ -985,14 +1008,15 @@ for (const open of [true, false])
   test(`sending after finding far back${open ? '' : ', closing and scrolling on'} brings the newest messages back`, async ({
     page,
   }) => {
+    test.setTimeout(120_000);
     const said = Array.from({ length: 700 }, (_, i) => filler(i));
     said[250] = `먼옛날 이야기. ${filler(250)}`;
     await card(page, talk(said));
     await find(page, '먼옛날', '찾는 글자가 없어요');
     await box(page).press('Shift+Enter');
-    await expect.poll(async () => (await marks(page)).in).toBe('m250');
+    await patient.poll(async () => (await marks(page)).in).toBe('m250');
     // The card holds 400 messages: the newest gave way.
-    await expect(page.locator('.new-messages')).toBeVisible();
+    await patient(page.locator('.new-messages')).toBeVisible();
     if (!open) {
       await box(page).press('Escape');
       await scroller(page).hover();
@@ -1001,16 +1025,16 @@ for (const open of [true, false])
     }
     await field(page).fill('보내는 말이에요');
     await field(page).press('Enter');
-    await expect(message(page, 'm699')).toBeVisible();
-    await expect(page.locator('.new-messages')).toHaveCount(0);
-    await expect.poll(() => bottomGap(page)).toBeLessThan(2);
+    await patient(message(page, 'm699')).toBeVisible();
+    await patient(page.locator('.new-messages')).toHaveCount(0);
+    await patient.poll(() => bottomGap(page)).toBeLessThan(2);
     // Longer than a pause between two readings back: none happens by itself.
     await page.waitForTimeout(1000);
     const read = (await reads(page)).length;
     expect(read).toBe(3);
     await page.evaluate(() => (window as any).say('답이에요'));
-    await expect(message(page, 'm700')).toBeInViewport();
-    await expect.poll(() => bottomGap(page)).toBeLessThan(2);
+    await patient(message(page, 'm700')).toBeInViewport();
+    await patient.poll(() => bottomGap(page)).toBeLessThan(2);
   });
 
 test('a pasted text of thousands of characters is looked for without breaking the window', async ({
@@ -1063,6 +1087,7 @@ test('typing other words ends the reading for the ones before at once', async ({
 test('while messages are still read, it waits for the newest match and does not go to an older one', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   const heavy = (i: number) =>
     Array.from(
       { length: 60 },
@@ -1076,9 +1101,9 @@ test('while messages are still read, it waits for the newest match and does not 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
   await page.keyboard.press('Meta+f');
-  await expect(box(page)).toBeFocused();
+  await patient(box(page)).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(row(page)).toHaveCount(0);
+  await patient(row(page)).toHaveCount(0);
   await page.evaluate(async () => {
     const w = window as any;
     w.first = undefined;
@@ -1103,8 +1128,8 @@ test('while messages are still read, it waits for the newest match and does not 
   });
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   expect(await page.evaluate(() => (window as any).first)).toBe('2/2');
-  await expect.poll(async () => (await marks(page)).in).toBe('m5');
-  await expect.poll(() => inSight(page)).toBe(true);
+  await patient.poll(async () => (await marks(page)).in).toBe('m5');
+  await patient.poll(() => inSight(page)).toBe(true);
 });
 
 test('⌘F with the keys on a link in a message opens the row; its other keys stay its own', async ({
