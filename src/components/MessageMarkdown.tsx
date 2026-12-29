@@ -1,12 +1,9 @@
 import { memo } from 'react';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
-import { keepFileLinks } from '../shared/links';
-import remarkGfm from 'remark-gfm';
+import ReactMarkdown from 'react-markdown';
 import { parseArtifact } from '../shared/office';
 import { api, isDesktop } from '../lib/api';
+import { MARKDOWN } from '../lib/markdown-text';
 import { WebLink } from './WebLink';
-
-const urlTransform = keepFileLinks(defaultUrlTransform);
 
 /** The same message formatting in conversations, saved messages and their notes/context. */
 export const MessageMarkdown = memo(function MessageMarkdown({
@@ -20,8 +17,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      urlTransform={urlTransform}
+      {...MARKDOWN}
       components={{
         a: ({ href, children }) => {
           if (!interactive) return <span>{children}</span>;

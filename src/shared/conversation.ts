@@ -2,7 +2,8 @@ import { messageExcerpt } from './activity';
 import type { OfficeEvent, OfficeNotice } from './types';
 import { liveLabels } from './labels';
 import { CODEX_SKILL_EXCERPT, CODEX_SKILL_FILE } from './codex-records';
-import { typedEvents } from './claude-commands';
+import { requestCommand, typedEvents } from './claude-commands';
+import { agentLine, agentMessage } from './agent-messages';
 
 export type ConversationKind = 'request' | 'progress' | 'reply' | 'message' | 'agent' | 'work';
 export type ConversationFilter = 'all' | Exclude<ConversationKind, 'work'>;
@@ -90,4 +91,66 @@ export function retainedConversation(
     typedEvents(result, provider).sort((a, b) => a.at - b.at),
     provider,
   );
+}
+
+/**
+ * The messages of a loaded stretch of the record. Excerpts fill gaps only within it: with more to
+ * read before or after it, an older (or newer) notice waits for its page, so a message not yet
+ * read is never shown as if the record had lost it.
+ */
+export function loadedConversation(
+  events: OfficeEvent[],
+  notices: OfficeNotice[],
+  o: { provider?: string; older?: boolean; newer?: boolean },
+) {
+  const first = o.older ? events[0]?.at : undefined;
+  const last = o.newer ? events.at(-1)?.at : undefined;
+  return retainedConversation(
+    events,
+    notices.filter(
+      (n) => (first === undefined || n.at >= first) && (last === undefined || n.at <= last),
+    ),
+    o.provider,
+  );
+}
+
+/** What the conversation is set to show: the kinds left out are not drawn at all. */
+export interface ConversationView {
+  filter: ConversationFilter;
+  tools: boolean;
+  hideProgress: boolean;
+}
+/** One bubble, or a run of tool work folded into one group. */
+export interface ConversationGroup {
+  id: string;
+  events: OfficeEvent[];
+  work: boolean;
+}
+export function conversationGroups(
+  events: OfficeEvent[],
+  { filter, tools, hideProgress }: ConversationView,
+): ConversationGroup[] {
+  const out: ConversationGroup[] = [];
+  for (const e of events) {
+    const category = conversationKind(e);
+    const work = category === 'work';
+    if (work ? !tools || filter !== 'all' : filter !== 'all' && category !== filter) continue;
+    if (hideProgress && category === 'progress' && filter === 'all') continue;
+    const last = out.at(-1);
+    if (work && last?.work) last.events.push(e);
+    else out.push({ id: e.id, events: [e], work });
+  }
+  return out;
+}
+
+/**
+ * A message as its bubble shows it: a slash command the person typed as a chip with its arguments
+ * as the words; another agent's message with who stopped and why (or its summary) on a line above
+ * its words.
+ */
+export function messageShown(e: OfficeEvent): { command?: string; line?: string; body: string } {
+  const slash = requestCommand(e);
+  if (slash) return { command: slash.command, body: slash.args };
+  const note = agentMessage(e);
+  return note ? { line: agentLine(e) || undefined, body: note.body } : { body: e.text };
 }

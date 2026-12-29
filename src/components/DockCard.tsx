@@ -154,10 +154,12 @@ export function DockCard() {
     // (main checks the window itself: the page may have the focus while the window is not key),
     // with no activation, so ⌘C reaches it while another app stays in front.
     const press = (e: PointerEvent) => {
-      // The card menu's button too: it opens on a search box to type into.
+      // The card menu's button and the find button too: they open on a box to type into.
       const field =
         e.target instanceof Element
-          ? e.target.closest('input, textarea, [contenteditable], .card-menu > button')
+          ? e.target.closest(
+              'input, textarea, [contenteditable], .card-menu > button, .card-find-button',
+            )
           : null;
       if (field) void api.card?.('focus');
       else void api.card?.('key').catch(() => {});
