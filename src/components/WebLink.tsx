@@ -1,8 +1,15 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { FileText } from 'lucide-react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { isMac } from '../lib/platform';
+import { isFindKey } from '../shared/conversation-find';
 import { markdownFileLink, webLink } from '../shared/links';
+
+/** A link's keys never reach the bubble or row around it; find (⌘F) is the whole card's. */
+const ownKeys = (e: KeyboardEvent) => {
+  if (!isFindKey(e.nativeEvent, isMac)) e.stopPropagation();
+};
 
 /**
  * A link from session text. Web pages open in the default browser on click (the real address
@@ -32,7 +39,7 @@ export function WebLink({ href, children }: { href?: string; children: ReactNode
         e.stopPropagation();
         void api.openLink?.(link);
       }}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={ownKeys}
     >
       {children}
     </a>
@@ -72,7 +79,7 @@ function FileLink({ path, here, children }: { path: string; here: boolean; child
           () => setMissing(true),
         );
       }}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={ownKeys}
     >
       <FileText size={12} aria-hidden="true" />
       {children}

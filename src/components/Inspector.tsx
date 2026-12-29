@@ -16,7 +16,15 @@ import {
   titleProblemMessage,
 } from '../shared/session-rename';
 import { branchInfo } from '../shared/branch';
-import { useMemo, useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
+import {
+  useMemo,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  useCallback,
+  useRef,
+} from 'react';
 import {
   X,
   Pin,
@@ -36,6 +44,7 @@ import {
   ListFilter,
   MapPin,
   AppWindow,
+  Search,
 } from 'lucide-react';
 import { CardPinIcon } from './WindowPin';
 import { cardOwnWindow, cardWindowToggle, nextCardPin, type CardPin } from '../shared/card-windows';
@@ -84,6 +93,9 @@ import { ArtifactCards } from './ArtifactCards';
 import { SessionOutputs } from './Outputs';
 import { useOutputs } from '../lib/useOutputs';
 import { useLiveReplies } from '../lib/useLiveReplies';
+import { useFindBack } from '../lib/useFindBack';
+import { isFindKey } from '../shared/conversation-find';
+import { isMac } from '../lib/platform';
 import { OUTPUT_PAGE_MAX } from '../shared/outputs';
 import { sessionName, parentSession } from '../shared/office';
 import { nowState } from '../shared/now-state';
@@ -493,6 +505,40 @@ export function Inspector({
       setLoadingOlder(false);
     }
   };
+  // Finding words in the conversation (#576): the row belongs to one colleague's conversation, so
+  // another colleague, another tab or hiding the screen closes it.
+  const [find, setFind] = useState<{ id: string; asked: number } | null>(null);
+  useEffect(() => setFind(null), [session.id, privacy]);
+  useEffect(() => {
+    if (tab !== 'history') setFind(null);
+  }, [tab]);
+  const findBackwards = useFindBack(view, setView);
+  /** Where the keys were before the row took them. */
+  const findFrom = useRef<HTMLElement | null>(null);
+  const openFind = () => {
+    if (privacy) return;
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && !at.closest('.conversation-find')) findFrom.current = at;
+    setTab('history');
+    setFind((f) => ({ id: s.id, asked: (f?.asked ?? 0) + 1 }));
+  };
+  const closeFind = () => {
+    setFind(null);
+    const from = findFrom.current;
+    findFrom.current = null;
+    const to = from?.isConnected && from !== document.body ? from : panelRef.current;
+    to?.focus({ preventScroll: true });
+  };
+  const onFindKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || privacy || !isFindKey(e, isMac)) return;
+    if (document.querySelector('[role="dialog"]')) return;
+    e.preventDefault();
+    openFind();
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', onFindKey);
+    return () => window.removeEventListener('keydown', onFindKey);
+  }, []);
   const patch = async (p: SessionPatch) => {
     try {
       await onPatch(s.id, p);
@@ -983,6 +1029,11 @@ export function Inspector({
             privacy={privacy}
             demo={demo}
             selection={selection}
+            find={
+              find?.id === s.id
+                ? { asked: find.asked, older: demo ? undefined : findBackwards, onClose: closeFind }
+                : undefined
+            }
           />
         ) : (
           <div className="inspector-memory">
@@ -1557,6 +1608,17 @@ export function Inspector({
         )}
         <div className="card-tabs-row">
           {tabBar}
+          {tab === 'history' && !privacy && (
+            <button
+              className={`card-filter-button card-find-button ${find ? 'active' : ''}`}
+              aria-label={t.conversation.find.label}
+              aria-expanded={!!find}
+              data-tip={t.conversation.find.openTip(isMac ? '⌘F' : 'Ctrl+F')}
+              onClick={() => (find ? closeFind() : openFind())}
+            >
+              <Search size={14} />
+            </button>
+          )}
           {tab === 'history' && (
             <button
               className={`card-filter-button ${filtersOpen ? 'active' : ''}`}
@@ -1596,6 +1658,7 @@ export function Inspector({
             <BubbleShareBar
               bubbles={picked}
               waiting={range.start === range.end}
+              finding={find?.id === s.id}
               from={sessionName(s)}
               targets={shareTargets}
               handBlock={

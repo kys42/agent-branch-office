@@ -15,6 +15,14 @@ import { zoneLabel } from './zones';
 export const searchNorm = (s: string) =>
   s.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
 
+/**
+ * As much of a typed (or pasted) query as is looked for inside a text. Korean makes long patterns:
+ * a few hundred characters more get slow, a few thousand are refused as a regular expression.
+ */
+export const SEARCH_CHARS = 200;
+export const searchHead = (q: string) =>
+  q.length > SEARCH_CHARS ? searchNorm([...q].slice(0, SEARCH_CHARS).join('')) : q;
+
 /** The words of a normalized query. */
 export const searchWords = (q: string) => q.split(' ').filter(Boolean);
 
@@ -266,7 +274,7 @@ interface Patterns {
 let last: { q: string; patterns: Patterns } | undefined;
 function patternsFor(q: string): Patterns {
   if (last?.q === q) return last.patterns;
-  const words = searchWords(q).map((w) => [...w].map(charPattern).join(''));
+  const words = searchWords(searchHead(q)).map((w) => [...w].map(charPattern).join(''));
   // Longest first: a word that begins another never cuts its mark short.
   const apart = [...words].sort((a, b) => b.length - a.length);
   const patterns = {
@@ -289,17 +297,24 @@ function endsWhole(text: string, [start, end]: Range) {
   return !marks || (matched + marks).normalize('NFC').startsWith(matched.normalize('NFC'));
 }
 
+const rangesOf = (text: string, pattern: RegExp) =>
+  [...text.matchAll(pattern)]
+    .map((m): Range => [m.index, m.index + m[0].length])
+    .filter((range) => endsWhole(text, range));
+
+/** Where `text` holds the words as typed (finding inside one text: no match by a single word). */
+export function phraseRanges(text: string, query: string): Range[] {
+  const q = searchNorm(query);
+  return q && text ? rangesOf(text, patternsFor(q).phrase) : [];
+}
+
 /** Where to mark `text`, in its own characters: the words as typed, else each word it holds. */
 export function matchRanges(text: string, query: string): Range[] {
   const q = searchNorm(query);
   if (!q || !text) return [];
   const { phrase, words } = patternsFor(q);
-  const find = (pattern: RegExp) =>
-    [...text.matchAll(pattern)]
-      .map((m): Range => [m.index, m.index + m[0].length])
-      .filter((range) => endsWhole(text, range));
-  const whole = find(phrase);
-  return whole.length ? whole : find(words);
+  const whole = rangesOf(text, phrase);
+  return whole.length ? whole : rangesOf(text, words);
 }
 
 /** `text` cut into marked and plain pieces. */

@@ -53,6 +53,22 @@ export const conversation = {
   bookmarked: 'Bookmarked · find it in the Memory Drawer',
   unbookmarked: 'Bookmark removed',
   newEntries: 'See new entries',
+  /** Finding words in this conversation (⌘F, #576); the rest of the row reads as the terminals'. */
+  find: {
+    label: 'Find in chat',
+    openTip: (keys: string) => `Find in chat (${keys})`,
+    next: (keys: string) => `Next (Enter, ${keys})`,
+    prev: (keys: string) => `Previous (Shift+Enter, ${keys})`,
+    /** In the count's place while a long conversation is still being read. */
+    counting: 'Counting…',
+    /** Earlier messages that are not loaded are only read when asked for. */
+    older: 'Look in earlier messages',
+    reading: 'Looking in earlier messages…',
+    stop: 'Stop',
+    notIn: (n: string) => `Not in ${n} earlier messages`,
+    goOn: 'Keep looking',
+    end: 'Looked back to the start · nothing more',
+  },
   /** Selecting a run of messages to copy or hand to another teammate (#377). */
   share: {
     startHere: 'Select from here',
