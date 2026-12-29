@@ -259,7 +259,7 @@ export interface BuiltinDestinationDeps {
   /** The file a session's agent tells its dialogs in (`SIGNALS_ENV`, #513); none when left out. */
   signals?: (sessionId: string) => string | undefined;
   /** Where it may tell what it is writing (`LIVE_REPLY_ENV`); nowhere when left out. */
-  liveReply?: (sessionId: string) => string | undefined;
+  liveReply?: (sessionId: string, target: LaunchTarget) => string | undefined;
   wait?: (ms: number) => Promise<void>;
   /**
    * A session just started for someone at this computer: its window opens (a first run may
@@ -460,7 +460,7 @@ export function builtinDestination(deps: BuiltinDestinationDeps): LaunchDestinat
       try {
         // Its signal file, made now that it starts (allowed, checked); none if it cannot be.
         const signals = plan.signals ? deps.signals?.(plan.spec.id) : undefined;
-        const liveReply = plan.signals ? deps.liveReply?.(plan.spec.id) : undefined;
+        const liveReply = plan.signals ? deps.liveReply?.(plan.spec.id, t) : undefined;
         const spec = {
           ...plan.spec,
           env: {

@@ -10,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -330,6 +331,46 @@ test('A message of more parts than may wait still gets its end', async (t) => {
   assert.deepEqual(o.parts(), []);
 });
 
+test('A session being started is marked before it can say anything', async (t) => {
+  const o = office(t);
+  o.live.alive([]);
+  const target = o.live.begin('ao-1', '/x');
+  assert.equal(target, path.join(o.dir, 'ao-1'));
+  // A list from just before it started takes nothing away; one long after without it does.
+  o.live.alive([]);
+  assert.deepEqual(readdirSync(o.dir), ['ao-1.on']);
+  o.clock.now += 31_000;
+  o.live.alive([]);
+  assert.deepEqual(readdirSync(o.dir), []);
+  o.out.add('/y');
+  o.live.begin('ao-2', '/y');
+  assert.deepEqual(readdirSync(o.dir), []);
+});
+
+test('After a lost part nothing piles up: the beginning stays, the end is still told', (t) => {
+  const o = office(t);
+  o.part({ index: 0, delta: 'a\n' });
+  for (let index = 2; index < 200; index++) o.part({ index, delta: 'x'.repeat(1000) });
+  assert.ok(o.parts().length <= 70);
+  o.part({ index: 200, final: true });
+  const [reply] = o.live.of('claude', SID);
+  assert.deepEqual([reply.state, reply.partial, reply.text], ['done', true, 'a\n']);
+});
+
+test('A link in the folder’s place is never followed, on or off', (t) => {
+  const dir = temp(t);
+  const other = path.join(path.dirname(dir), 'other');
+  mkdirSync(other);
+  for (const name of ['report.2026', 'a.on']) writeFileSync(path.join(other, name), 'mine');
+  symlinkSync(other, dir);
+  const live = new LiveReplies({ dir, adapters: [claudeLiveReplies] });
+  live.listen(true);
+  live.alive([]);
+  live.listen(false);
+  live.stop();
+  assert.deepEqual(readdirSync(other).sort(), ['a.on', 'report.2026']);
+});
+
 test('Not listening: no folder, no file, nothing held — also what a dead app left', (t) => {
   const o = office(t);
   const told: string[] = [];
@@ -459,6 +500,9 @@ test('A stopped reply never takes the next turn’s message, however alike', () 
   const r = reconcileLive([a, b], [ask, said('e', '네', 9100)]);
   assert.deepEqual([r.bubbles.length, [...r.keys]], [0, [['e', 'live:m2']]]);
   assert.deepEqual([...reconcileLive([a], [ask, said('e', '네', 9100)]).keys], []);
+  // Nor the turn's before: its own request lies between.
+  const quick = said('u', '또', 9_000 - 400, { kind: 'user' });
+  assert.deepEqual(drawn([b], [said('e0', '네', 9_000 - 800), quick]), ['네']);
 });
 
 test('One live message the record splits in two: only the rest still shows', () => {
@@ -483,6 +527,8 @@ test('Never lingers: stopped, the person spoke, or the record went past it', () 
   assert.deepEqual(drawn([done], [said('e', '다르게 적힌 글', 450)]), []);
   assert.deepEqual(drawn([done], [said('t', 'Bash', 5000, { kind: 'tool' })]), []);
   assert.deepEqual(drawn([done], []), [l.text]);
+  // Its end told only after the stop was recorded: it does not come back.
+  assert.deepEqual(drawn([done], [stop]), []);
   // Taken as stopped: not drawn, whatever the record says.
   assert.deepEqual(drawn([{ ...l, state: 'dropped' }], []), []);
 });

@@ -43,6 +43,11 @@ const UNREAD_MS = 5_000;
 const FILE_MAX = 512 * 1024;
 /** Text put together of one message before redaction; nothing past it can show. */
 const RAW_MAX = LIVE_TEXT_MAX * 4;
+/** Parts waiting for a lost one, and files kept, of one message at most. */
+const WAITING_MAX = 64;
+const KEPT_MAX = 500;
+/** A session just being started counts as running this long, listed yet or not. */
+const STARTING_MS = 30_000;
 /** Files come in bursts: looked at together after this short wait. */
 const SETTLE_MS = 25;
 
@@ -60,6 +65,8 @@ interface Message {
   raw: string;
   /** The next part `raw` waits for. */
   next: number;
+  /** Too much came after a lost part: it stays at what came before. */
+  cut: boolean;
   /** The index of its last part, once told. */
   last: number | null;
   startedAt: number;
@@ -84,6 +91,8 @@ export class LiveReplies {
   private readonly talks = new Map<string, Message[]>();
   /** The terminal sessions that run, once known. */
   private terminals: readonly { id: string; cwd?: string }[] | null = null;
+  /** Sessions being started (`begin`), not listed yet: their folder and since when. */
+  private readonly starting = new Map<string, { cwd?: string; at: number }>();
   /** Files read already (kept on disk until their message ends). */
   private readonly read = new Set<string>();
   private watcher: FSWatcher | null = null;
@@ -94,6 +103,17 @@ export class LiveReplies {
 
   constructor(private readonly options: LiveRepliesOptions) {
     this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * A session is about to start in this folder: marked now when it may tell, so not even its
+   * first words are missed. Answers what its hook is given (`target`).
+   */
+  begin(sessionId: string, cwd?: string): string {
+    const target = this.target(sessionId);
+    this.starting.set(sessionId, { cwd, at: this.now() });
+    if (this.listening) this.gate();
+    return target;
   }
 
   /** What a session's hook is given (`LIVE_REPLY_ENV`); it makes nothing. */
@@ -177,17 +197,25 @@ export class LiveReplies {
 
   /** Marks the sessions that may tell, and lets go of everything of the others. */
   private gate() {
-    if (this.terminals) {
+    for (const [id, { at }] of this.starting)
+      if (this.now() - at > STARTING_MS || this.terminals?.some((s) => s.id === id))
+        this.starting.delete(id);
+    // Not known yet which run (just started): the marks of before stay, new ones are added.
+    if (this.terminals || this.starting.size) {
+      const known = this.terminals !== null;
       const may = new Set(
-        this.terminals
+        [...(this.terminals ?? []), ...[...this.starting].map(([id, s]) => ({ id, cwd: s.cwd }))]
           .filter(({ cwd }) =>
             this.options.adapters.some(({ provider }) => this.allowed({ provider, cwd })),
           )
           .map((s) => s.id),
       );
       const marked = new Set(this.names(MARK).map((name) => MARK.exec(name)![1]));
-      for (const id of marked) if (!may.has(id)) this.remove(`${id}.on`);
-      for (const name of this.names()) if (!may.has(FILE.exec(name)![1])) this.remove(name);
+      if (known) {
+        for (const id of marked) if (!may.has(id)) this.remove(`${id}.on`);
+        for (const name of this.names()) if (!may.has(FILE.exec(name)![1])) this.remove(name);
+        this.keep((m) => may.has(m.terminal));
+      }
       for (const id of may)
         if (!marked.has(id) && /^[\w-]{1,64}$/.test(id))
           try {
@@ -195,7 +223,6 @@ export class LiveReplies {
           } catch {
             // Tried again on the next look.
           }
-      this.keep((m) => may.has(m.terminal));
     }
     this.keep((m, provider) => this.allowed({ provider, cwd: m.cwd }));
   }
@@ -266,6 +293,7 @@ export class LiveReplies {
           parts: new Map(),
           raw: '',
           next: 0,
+          cut: false,
           last: null,
           startedAt: at,
           updatedAt: at,
@@ -275,17 +303,21 @@ export class LiveReplies {
         list.push(m);
       }
       m.cwd = batch.cwd;
-      // Past what can show: its place in the order is all that is needed of it.
-      if (m.raw.length >= RAW_MAX) this.remove(name);
+      // Past what can show, or be kept: its place in the order is all that is needed of it.
+      if (m.raw.length >= RAW_MAX || m.cut || m.files.size >= KEPT_MAX) this.remove(name);
       else {
         const kept = this.acknowledge(name);
         this.read.add(kept);
         m.files.add(kept);
       }
-      if (batch.index >= m.next) m.parts.set(batch.index, batch.text);
+      if (batch.index >= m.next && !m.cut) m.parts.set(batch.index, batch.text);
       for (let part = m.parts.get(m.next); part !== undefined; part = m.parts.get(m.next)) {
         m.parts.delete(m.next++);
         if (m.raw.length < RAW_MAX) m.raw += part;
+      }
+      if (m.parts.size > WAITING_MAX) {
+        m.cut = true;
+        m.parts.clear();
       }
       if (batch.final) m.last = batch.index;
       m.startedAt = Math.min(m.startedAt, at);
@@ -347,8 +379,10 @@ export class LiveReplies {
     }
   }
 
+  /** Never through a link: only the folder made here is read or cleared. */
   private names(kind = FILE): string[] {
     try {
+      if (!lstatSync(this.options.dir).isDirectory()) return [];
       return readdirSync(this.options.dir).filter((name) => kind.test(name));
     } catch {
       return [];

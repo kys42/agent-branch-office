@@ -24,6 +24,7 @@ import {
 } from '../src/shared/launch.js';
 import { clipText, LAUNCH_CONFIRM_LIMITS, type ClipLimits } from '../src/shared/launch-confirm.js';
 import { runCommand } from '../server/adapters/claude-live.js';
+import { redact } from '../server/adapters/normalize.js';
 import { LiveReplies, LiveReplyViews } from './live-replies.js';
 import { LIVE_REPLY_ADAPTERS } from './live-reply/index.js';
 import { describeShell, loginShell, MiniShells } from './mini-shell.js';
@@ -3024,8 +3025,10 @@ function setupIPC() {
   const liveReplies = new LiveReplies({
     dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
     adapters: LIVE_REPLY_ADAPTERS,
+    // The project as the collector names it (server/adapters/normalize.ts).
     allowed: ({ provider, cwd }) =>
-      excludedFromOffice({ provider, officeProject: cwd && path.basename(cwd) }) === false,
+      excludedFromOffice({ provider, officeProject: cwd && redact(path.basename(cwd), 120) }) ===
+      false,
   });
   app.on('will-quit', () => liveReplies.stop());
   // Its sessions keep running in the daemon: only this app's connection ends.
@@ -3063,7 +3066,7 @@ function setupIPC() {
             return undefined;
           }
         },
-        liveReply: (id) => liveReplies.target(id),
+        liveReply: (id, target) => liveReplies.begin(id, target.cwd),
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).
