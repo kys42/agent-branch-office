@@ -940,6 +940,9 @@ test('Korean typed at a normal pace moves once, when typing rests, and comes bac
   await page.keyboard.press('Meta+f');
   await expect(box(page)).toBeFocused();
   await page.waitForTimeout(100);
+  // The page's clock goes on only as told: the pace is the same however slow the machine.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
   await page.evaluate(() => {
     const w = window as any;
     w.moves = 0;
@@ -947,19 +950,27 @@ test('Korean typed at a normal pace moves once, when typing rests, and comes bac
   });
   const moves = () => page.evaluate(() => (window as any).moves as number);
   const ime = await composer(page);
-  const seen: string[] = [];
-  for (const text of ['ㅂ', '바', '반', '바나', '바난', '바나나']) {
+  // Counted all the way, gone to nowhere yet.
+  for (const [text, shown] of [
+    ['ㅂ', '찾는 글자가 없어요'],
+    ['바', '4/4'],
+    ['반', '1/1'],
+    ['바나', '3/3'],
+    ['바난', '찾는 글자가 없어요'],
+    ['바나나', '3/3'],
+  ]) {
     await ime.compose(text);
-    await page.waitForTimeout(200);
-    seen.push(await count(page).innerText());
+    await expect(box(page)).toHaveValue(text);
+    await page.clock.runFor(200);
+    await expect(count(page)).toHaveText(shown);
+    await page.waitForTimeout(50);
     expect(await moves(), text).toBe(0);
     await expect(toggleOf(page, 'm31')).toHaveAttribute('aria-expanded', 'false');
   }
-  // Counted all the way.
-  expect(seen).toEqual(['찾는 글자가 없어요', '4/4', '1/1', '3/3', '찾는 글자가 없어요', '3/3']);
   // Never finished (no compositionend), the last syllable is still gone to.
+  await page.clock.runFor(500);
   await expect.poll(() => inSight(page)).toBe(true);
-  expect(await moves()).toBeGreaterThan(0);
+  await expect.poll(moves).toBeGreaterThan(0);
   expect((await marks(page)).in).toBe('m28');
 
   await ime.commit('바나나');
@@ -969,13 +980,15 @@ test('Korean typed at a normal pace moves once, when typing rests, and comes bac
   expect((await marks(page)).in).toBe('m18');
   // No match on the way, and a rest there: typing on returns to the same place.
   await page.keyboard.press('Space');
+  await page.clock.runFor(200);
   await ime.compose('ㅇ');
+  await page.clock.runFor(800);
   await expect(count(page)).toHaveText('찾는 글자가 없어요');
-  await page.waitForTimeout(800);
   await ime.compose('우');
-  await page.waitForTimeout(200);
+  await page.clock.runFor(200);
   await ime.commit('우');
   await ime.compose('유');
+  await page.clock.runFor(700);
   await expect(count(page)).toHaveText('1/2');
   await expect.poll(() => inSight(page)).toBe(true);
   expect((await marks(page)).in).toBe('m18');
