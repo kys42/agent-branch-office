@@ -58,6 +58,9 @@ export interface AppNotice {
   seen?: (shown: boolean) => void;
 }
 
+/** How many notifications keep working (their click, their reply field) at a time. */
+export const LIVE_MAX = 20;
+
 /** The same app notice is not shown again within this long. */
 const APP_NOTICE_GAP_MS = 10 * 60_000;
 
@@ -242,10 +245,13 @@ export class Notifier {
         void reply(details.reply);
       });
     this.live.set(n, canReply);
-    // Never hold on to more than the last few.
-    for (const old of this.live.keys()) {
-      if (this.live.size <= 20) break;
+    // Never hold on to more than the last few. One let go is taken off the screen once it is
+    // collected (Electron), whenever that is: with a reply field, words typed in it until then
+    // would reach nothing, so it is taken down now.
+    for (const [old, field] of this.live) {
+      if (this.live.size <= LIVE_MAX) break;
       this.live.delete(old);
+      if (field) old.close();
     }
     n.show();
   }

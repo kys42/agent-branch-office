@@ -272,7 +272,7 @@ import type { ReleaseCheck } from '../src/shared/release-check.js';
 import { Notifier } from './notify.js';
 import { isReplyNotification, NotifyReplies, replyAtLaunch } from './notify-reply.js';
 import { ReplyShelf } from './reply-shelf.js';
-import { notifyReplySupported, replyCard } from '../src/shared/notify-reply.js';
+import { notifyReplySupported } from '../src/shared/notify-reply.js';
 /** Test runs read notifications instead of showing them, even when not quiet (CI). */
 const recordNotifications = process.env.AGENT_OFFICE_RECORD_NOTIFICATIONS === '1';
 let main: BrowserWindow | null = null,
@@ -530,6 +530,7 @@ else {
       // notice) follows the notification settings of this very snapshot.
       notifier.observe(s);
       builtinPrefsChanged?.();
+      notifyReplies?.officeChanged();
     };
     bridge.on('snapshot', publish);
     bridge.on('patch', (patch: SnapshotPatch) => {
@@ -542,6 +543,7 @@ else {
         followTermLayer(delivery.latest!);
         notifier.observe(delivery.latest!);
         builtinPrefsChanged?.();
+        notifyReplies?.officeChanged();
       }
       // A change that does not start from what is held here (e.g. the collector restarted).
       else void bridge.call('snapshot').then(publish, () => {});
@@ -4175,26 +4177,14 @@ function setupIPC() {
       id: string,
       text: string,
     ) => notifyReplies!.answer(id, text);
-  // Whose card each goes in is read from the office: none handed out before it is there.
   ipcMain.handle('office:kept-replies', (e) => {
     trusted(e);
-    if (!delivery.latest) return [];
-    return replyShelf.hand().map(({ key, sessionId, text }) => ({
-      key,
-      id: replyCard(delivery.latest, sessionId),
-      text,
-    }));
+    return notifyReplies!.handOut();
   });
   ipcMain.handle('office:kept-reply-done', (e, key) => {
     trusted(e);
     if (typeof key === 'string') replyShelf.drop(key);
   });
-  // The office just came, or a window that took one never kept it: told again.
-  const stillKept = () => {
-    if (replyShelf.waiting) repliesKept();
-  };
-  bridge.on('snapshot', stillKept);
-  bridge.on('patch', stillKept);
   // Renames the agent's own session (#384): its rename command, typed as one line into its live
   // terminal by the same send as a follow-up. Local sessions only; the agent's adapter decides
   // the command and whether it is taken mid-turn (src/shared/session-rename.ts).

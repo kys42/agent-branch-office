@@ -56,8 +56,11 @@ export interface NotifyReplyDeps {
 const stopWords = (why: ReplyStop): string =>
   why === 'asking' ? m().desktop.terminal.notReady : m().desktop.notify.replyStop[why];
 
-/** Replies typed in notifications (#575): sent as the card sends, or kept in the card's box. */
+/** Replies typed in notifications (#575): sent as the card sends, or kept for the card's box. */
 export class NotifyReplies {
+  /** Typed while the app was closed, not told yet: no office to say where they are. */
+  private untold: { key: string; sessionId: string }[] = [];
+
   constructor(private readonly deps: NotifyReplyDeps) {}
 
   /** Whether a typed follow-up reaches this colleague now: what the card's send goes by. */
@@ -107,11 +110,39 @@ export class NotifyReplies {
   /** A reply typed while the app was not running: never sent late, on its own. */
   missed(sessionId: string, typed: string) {
     if (!typed.trim()) return;
-    this.back(
-      this.deps.shelf.hold(sessionId, typed),
-      sessionId,
-      m().desktop.notify.replyStop.closed,
-    );
+    const key = this.deps.shelf.hold(sessionId, typed);
+    this.deps.shelf.keep(key);
+    this.untold.push({ key, sessionId });
+    if (this.deps.snapshot()) this.officeChanged();
+  }
+
+  /**
+   * The replies a window may put in their cards' chat boxes now, handed to it. None while screen
+   * content is hidden (a chat box shows what it holds), nor one whose colleague is not in the
+   * office: both wait on the shelf.
+   */
+  handOut(now = Date.now()): { key: string; id: string; text: string }[] {
+    const latest = this.deps.snapshot();
+    return this.deps.shelf
+      .hand(this.placeable(latest), now)
+      .map(({ key, sessionId, text }) => ({ key, id: replyCard(latest, sessionId)!, text }));
+  }
+
+  /**
+   * The office changed (each snapshot): what waited for it, for a colleague to come back, for
+   * hiding to be turned off, or for a window that took it and never kept it, may go now.
+   */
+  officeChanged(now = Date.now()) {
+    const latest = this.deps.snapshot();
+    if (!latest) return;
+    for (const { key, sessionId } of this.untold.splice(0))
+      this.back(key, sessionId, m().desktop.notify.replyStop.closed);
+    if (this.deps.shelf.due(this.placeable(latest), now).length) this.deps.kept();
+  }
+
+  private placeable(latest: Snapshot | null) {
+    return (r: { sessionId: string }) =>
+      !!latest && !latest.preferences.privacy && replyCard(latest, r.sessionId) !== null;
   }
 
   /**
@@ -125,19 +156,26 @@ export class NotifyReplies {
     { inside = false, maybe = false } = {},
   ) {
     this.deps.shelf.keep(key);
-    this.deps.kept();
     const latest = this.deps.snapshot();
     const privacy = !!latest?.preferences.privacy;
-    const who = latest ? colleagueResolver(latest)(sessionId) : undefined;
+    const card = replyCard(latest, sessionId);
+    /** Where the words are, said as it is: in the box only when they may go there now. */
+    const place = card === null ? 'gone' : privacy ? 'hidden' : 'card';
+    if (place === 'card') this.deps.kept();
+    const who = latest && card !== null ? colleagueResolver(latest)(sessionId) : undefined;
     const t = m().desktop.notify;
     this.deps.say({
       key: `reply:${key}`,
       kind: 'error',
       title: (privacy ? who?.provider : who?.name) ?? t.summaryTitle,
-      body: [maybe ? t.replyMaybeSent : t.replyNotSent, inside && privacy ? '' : reason]
+      body: [
+        `${maybe ? t.replyMaybeSent : t.replyNotSent} ${t.replyKept[place]}`,
+        inside && privacy ? '' : reason,
+      ]
         .filter(Boolean)
         .join('\n'),
-      sessionId: replyCard(latest, sessionId),
+      // None in the office: a click opens the office itself.
+      sessionId: card ?? undefined,
       silent: !notifyPreferences(latest?.preferences).sound,
       count: 1,
       finals: 0,

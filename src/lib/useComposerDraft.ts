@@ -44,17 +44,43 @@ export function addToComposerDraft(draftKey: string, text: string) {
   return true;
 }
 
+/** The kept replies already put in a box, beside the drafts: the last few, by their own keys. */
+const APPLIED_KEY = 'office:reply-draft-applied:v1';
+const APPLIED_MAX = 200;
+function applied(): string[] {
+  const keys: unknown = JSON.parse(localStorage.getItem(APPLIED_KEY) ?? '[]');
+  return Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
+}
+
 /**
  * Puts words the person already sent off (a notification's reply that did not go out, #575)
  * after what the colleague's chat box holds, whatever the length: nothing typed is cut or
- * turned away, and a send of too much says so. False, and nothing changes, when it could not be
- * saved: the app then keeps them.
+ * turned away, and a send of too much says so. True once they are in: `replyKey` is remembered,
+ * so the same reply handed out again (the app never heard it was kept) adds nothing, even after
+ * the person sent or erased it. False, and nothing changes, when it could not be saved: the app
+ * then keeps them.
  */
-export function keepInComposerDraft(draftKey: string, text: string) {
+export function keepInComposerDraft(draftKey: string, replyKey: string, text: string) {
   const key = storageKey(draftKey);
-  const next = addToDraft(read(key), text, Infinity)!;
   try {
-    localStorage.setItem(key, next);
+    let done: string[] = [];
+    try {
+      done = applied();
+    } catch (error) {
+      // Not a list: started over. Storage itself out of reach: nothing can be kept here.
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (done.includes(replyKey)) return true;
+    const stored = localStorage.getItem(key);
+    localStorage.setItem(key, addToDraft(read(key), text, Infinity)!);
+    try {
+      localStorage.setItem(APPLIED_KEY, JSON.stringify([...done, replyKey].slice(-APPLIED_MAX)));
+    } catch (error) {
+      // Both or neither: without the note, the next time would add it again.
+      if (stored === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, stored);
+      throw error;
+    }
   } catch {
     return false;
   }

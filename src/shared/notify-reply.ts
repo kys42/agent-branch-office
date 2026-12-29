@@ -21,10 +21,12 @@ export const NOTIFY_REPLY_LOOK_MS = 800;
 
 /**
  * Why nothing goes out for a reply now, whatever its terminal says. `locked`: anyone at the
- * Mac's lock screen can type in a notification. `asking`: a dialog waits on the colleague, and a
- * typed message is never its answer.
+ * Mac's lock screen can type in a notification. `gone`: the conversation is not in the office now
+ * (its project left out, its agent turned off, removed, or no office read yet), though its
+ * terminal may still be found. `asking`: a dialog waits on the colleague, and a typed message is
+ * never its answer.
  */
-export type ReplyStop = 'locked' | 'off' | 'privacy' | 'asking';
+export type ReplyStop = 'locked' | 'off' | 'privacy' | 'gone' | 'asking';
 export function replyStop(
   session: Pick<Session, 'events' | 'openCall' | 'status'> | undefined,
   prefs: Pick<Preferences, 'notifications' | 'privacy'> | undefined,
@@ -33,13 +35,27 @@ export function replyStop(
   if (locked) return 'locked';
   if (!notifyPreferences(prefs).reply) return 'off';
   if (prefs?.privacy) return 'privacy';
-  if (session && (session.status === 'call' || openRequest(session))) return 'asking';
+  if (!session) return 'gone';
+  if (session.status === 'call' || openRequest(session)) return 'asking';
   return null;
 }
 
-/** Whose card a click on this conversation's notification opens: its chat box keeps the words. */
-export const replyCard = (snapshot: Snapshot | null, sessionId: string, now = Date.now()) =>
-  buildOfficeModel(snapshot, now).view(sessionId)?.session.id ?? sessionId;
+/**
+ * Whose card a click on this conversation's notification opens: its chat box keeps the words.
+ * Null while the office does not have the colleague: no card, so no box to put them in.
+ */
+export function replyCard(
+  snapshot: Snapshot | null,
+  sessionId: string,
+  now = Date.now(),
+): string | null {
+  // Looked for first: asked on every change of the office while a reply waits.
+  const here = snapshot?.sessions.some(
+    (s) => s.id === sessionId || s.resident?.sessionIds?.includes(sessionId),
+  );
+  if (!here) return null;
+  return buildOfficeModel(snapshot, now).view(sessionId)?.session.id ?? sessionId;
+}
 
 /**
  * Whether this notification may have a reply field at all; its terminal is looked at after this

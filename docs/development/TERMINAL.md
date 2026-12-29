@@ -92,13 +92,13 @@ terminal_title = ["session-id", "thread-name", "project"]
 
 제품 규칙은 [기능 정책](../golden/FEATURE-POLICY.md#os-알림에서-답장-575). 새 전송 경로는 없다. 알림은 `sendMessage`(카드·모바일과 같은 함수)를 부를 뿐이고, 에이전트마다 다른 점은 그 안의 어댑터에 있다.
 
-- **순수 규칙** `src/shared/notify-reply.ts`: `mayReply`(칸을 붙여도 되는 알림인지), `replyStop`(잠금 → 설정 → 화면 숨기기 → 열린 대화상자 순으로 막는 이유), `replyCard`(글이 들어갈 카드).
+- **순수 규칙** `src/shared/notify-reply.ts`: `mayReply`(칸을 붙여도 되는 알림인지), `replyStop`(잠금 → 설정 → 화면 숨기기 → 사무실에 없음 → 열린 대화상자 순으로 막는 이유), `replyCard`(글이 들어갈 카드, 사무실에 없으면 `null`). main은 세션 정보를 캐시하므로 사무실에서 빠진 대화도 터미널은 찾을 수 있다. 그래서 `replyStop`이 대화가 없는 것 자체를 막는다.
 - **알림** `desktop/notify.ts`: `mayReply`인 것만 `takes`를 최대 `NOTIFY_REPLY_LOOK_MS`(0.8초) 기다린다. 그동안 읽었거나 숨겨졌으면 `revalidateNotifications`로 거른다. Electron `Notification`은 `system`으로 주입받아 테스트가 Electron 없이 돈다. 기록 모드(`record`)는 `hasReply`와 `reply(text)`를 남긴다.
 - **흐름** `desktop/notify-reply.ts`의 `NotifyReplies.answer`: 글을 먼저 디스크에 적고 → 막는 이유·길이 확인 → `sendMessage(id, text, undefined, authorized)`. `authorized`가 `replyStop`을 다시 보므로, 글자를 치기 직전과 Enter 직전에 한 번씩 더 확인한다. 이 값이 있으면 잠든 세션도 화면에 묻지 않고 깨운다(다른 기기의 보내기와 같다).
-- **갔는지 모르는 실패**는 `UnconfirmedSendError`(`maybeSent`)로 구분한다. 터미널·Codex 대기열·Codex Desktop이 던진다. 그 밖의 실패는 "보내지 않았어요"다. 어느 쪽도 다시 시도하지 않는다.
-- **글 보관** `desktop/reply-shelf.ts`: `<userData>/notification-replies.json`(0600). 보내면 지우고, 못 보냈거나 보내는 중에 앱이 꺼졌으면 남는다. 큰 사무실이나 카드 창이 `keptReplies.list()`로 받아 그 카드의 입력칸 초안(`office:reply-draft:v1:live:<id>`) 아래에 붙이고 `done(key)`를 부르면 지운다. 한 창에 준 것은 10초 동안 다른 창에 주지 않아 두 번 붙지 않는다.
+- **갔는지 모르는 실패**는 `UnconfirmedSendError`(`maybeSent`)로 구분한다. 터미널·Codex 대기열·Codex Desktop이 던진다. Orca는 `accepted: false`라고 답한 것만 확실한 거절이고, `accepted`가 없는 답은 모르는 것으로 본다(붙여 넣기·Enter·그대로 보내기 모두). `TerminalInputError`를 잡아 말을 바꾸는 곳은 `UnconfirmedSendError`를 먼저 그대로 넘긴다. 그 밖의 실패는 "보내지 않았어요"다. 어느 쪽도 다시 시도하지 않는다.
+- **글 보관** `desktop/reply-shelf.ts`: `<userData>/notification-replies.json`(0600). 보내면 지우고, 못 보냈거나 보내는 중에 앱이 꺼졌으면 남는다. 큰 사무실이나 카드 창이 `keptReplies.list()`로 받아 그 카드의 입력칸 초안(`office:reply-draft:v1:live:<id>`) 아래에 붙이고 `done(key)`를 부르면 지운다. 한 창에 준 것은 10초 동안 다른 창에 주지 않는다. 붙인 글의 key는 초안 옆(`office:reply-draft-applied:v1`, 최근 200개)에 적어, `done`이 닿지 않아 다시 받아도 붙이지 않고 `done`만 부른다. 화면 숨기기 중이거나 그 동료가 사무실에 없으면 아무 창에도 주지 않고(`handOut`), 사무실이 바뀔 때마다(`officeChanged`) 다시 본다.
 - **잠금**은 `powerMonitor`의 `lock-screen`/`unlock-screen`과 `getSystemIdleState`로 본다.
-- **Electron 44.10.0 사실**(타입 정의·문서·소스 확인): `hasReply`·`replyPlaceholder`는 macOS·Windows, `reply` 이벤트는 `details.reply`(두 번째 인자는 폐기 예정). macOS 알림은 서명된 앱에서만 뜨고 서명이 없으면 `failed`가 온다. 답장 동작에는 잠금 해제 조건이 없다. 답장은 `Notification` 객체가 살아 있을 때만 오므로, 앱을 끌 때 칸이 있는 알림을 닫고 비정상 종료로 남은 것은 다음 시작에 지운다. 남은 알림에 답장해 앱이 켜지면(`ready`의 `launchInfo`) 보내지 않고 카드에 둔다.
+- **Electron 44.10.0 사실**(타입 정의·문서·소스 확인): `hasReply`·`replyPlaceholder`는 macOS·Windows, `reply` 이벤트는 `details.reply`(두 번째 인자는 폐기 예정). macOS 알림은 서명된 앱에서만 뜨고 서명이 없으면 `failed`가 온다. 답장 동작에는 잠금 해제 조건이 없다. 답장은 `Notification` 객체가 살아 있을 때만 오므로, 앱을 끌 때와 최근 20개(`LIVE_MAX`)에서 밀려날 때 칸이 있는 알림을 닫고(참조를 놓은 알림은 객체가 수거될 때 어차피 알림 센터에서 지워진다) 비정상 종료로 남은 것은 다음 시작에 지운다. 남은 알림에 답장해 앱이 켜지면(`ready`의 `launchInfo`) 보내지 않고 카드에 둔다.
 - **확인하지 못한 것:** 실제 macOS 알림의 답장 칸 모양·잠금 화면 동작·이벤트 순서는 서명된 앱에서 직접 봐야 한다([QA](QA.md)).
 
 ## 이동

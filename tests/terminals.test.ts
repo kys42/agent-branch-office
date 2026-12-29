@@ -32,6 +32,7 @@ import {
   SUBMIT_SETTLE,
   terminalTarget,
   TerminalInputError,
+  UnconfirmedSendError,
   type LiveTerminal,
   type RunOptions,
   type TerminalDeps,
@@ -157,6 +158,8 @@ function fakeDeps(
     orcaSource?: string;
     /** Fails `orca terminal send --enter` only. */
     enterRefused?: boolean;
+    /** What `orca terminal send --enter` answers instead (the key may have gone in). */
+    enterAnswer?: object;
     /**
      * Orca 1.4.216: the composer comes apart as `draft` (absent when empty) and the prompt line
      * shows the marker only. Given what the prompt holds (typed text), what `draft` reports.
@@ -247,6 +250,7 @@ function fakeDeps(
         if (args.includes('--enter')) {
           if (options.enterRefused)
             return JSON.stringify({ ok: true, result: { send: { accepted: false } } });
+          if (options.enterAnswer) return JSON.stringify(options.enterAnswer);
           typed = '';
         }
         return JSON.stringify(
@@ -1461,6 +1465,67 @@ test('Orca taking the text but refusing Enter says the text is waiting there', a
       sendToTerminal(orcaLive(), 'hi', deps),
       /글은 넣었지만 Enter를 보내지 못했어요/,
     );
+  });
+});
+
+test('An Orca answer that does not say whether it took the input is never "not sent" (#575)', async () => {
+  const unsaid = [
+    { ok: true, result: { send: {} } },
+    { ok: true, result: {} },
+    { ok: true, result: { send: { accepted: 'yes', refusedReason: 'pane closed' } } },
+  ];
+  const uncertain = (e: Error) => {
+    assert.ok(e instanceof UnconfirmedSendError, e.message);
+    assert.equal(e.maybeSent, true);
+    assert.ok(!('nothingSent' in e));
+    assert.match(e.message, /Orca에 보냈는지 확인하지 못했어요/);
+    return true;
+  };
+  const certain = (words: RegExp) => (e: Error) => {
+    assert.ok(e instanceof TerminalInputError && !(e instanceof UnconfirmedSendError));
+    assert.match(e.message, words);
+    return true;
+  };
+  await withSessions({ '4242.json': record(4242) }, async (dir) => {
+    for (const answer of unsaid) {
+      // Typing the text, then Enter.
+      const paste = fakeDeps(dir, { orcaSend: answer });
+      await assert.rejects(sendToTerminal(orcaLive(), 'hi', paste.deps), uncertain);
+      assert.ok(!sent(paste.calls), 'no Enter after it');
+      const enter = fakeDeps(dir, { enterAnswer: answer });
+      await assert.rejects(sendToTerminal(orcaLive(), 'hi', enter.deps), uncertain);
+      assert.equal(enter.calls.filter((c) => c.args.includes('--enter')).length, 1, 'once');
+      // [Send as is] presses the same Enter.
+      const asIs = fakeDeps(dir, { enterAnswer: answer, screen: () => claudeScreen('쓰던 글') });
+      await assert.rejects(submitTerminalDraft(orcaLive(), '쓰던 글', asIs.deps), uncertain);
+      // A draft cleared for it first: the clipboard notice joins, the doubt stays.
+      const cleared = fakeDeps(dir, { enterAnswer: answer });
+      await cleared.deps.run('/bin/orca', ['terminal', 'send', '--text=쓰던 글']);
+      await assert.rejects(
+        sendToTerminal(orcaLive(), 'hi', cleared.deps, {
+          replaceDraft: '쓰던 글',
+          backup: () => {},
+        }),
+        (e: Error) => uncertain(e) && /클립보드/.test(e.message),
+      );
+    }
+    // Said outright, or stopped before the key: as before.
+    const refused = fakeDeps(dir, { enterRefused: true });
+    await assert.rejects(
+      sendToTerminal(orcaLive(), 'hi', refused.deps),
+      certain(/글은 넣었지만 Enter를 보내지 못했어요/),
+    );
+    let looks = 0;
+    const stopped = fakeDeps(dir);
+    await assert.rejects(
+      sendToTerminal(orcaLive(), 'hi', stopped.deps, {
+        beforeSend: () => {
+          if (++looks > 1) throw new TerminalInputError('locked');
+        },
+      }),
+      certain(/글은 넣었지만 Enter를 보내지 못했어요/),
+    );
+    assert.ok(!sent(stopped.calls));
   });
 });
 

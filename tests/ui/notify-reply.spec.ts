@@ -17,7 +17,8 @@ async function desktop(
   options: {
     kept?: (typeof KEPT)[];
     draft?: string;
-    blocked?: boolean;
+    /** Storage refuses the drafts, or only the note of which replies went in. */
+    blocked?: 'drafts' | 'note';
     locale?: 'ko' | 'en';
     finals?: boolean;
   } = {},
@@ -33,7 +34,9 @@ async function desktop(
       if (options.blocked) {
         const set = Storage.prototype.setItem;
         Storage.prototype.setItem = function (k, value) {
-          if (k.startsWith('office:reply-draft:')) throw new Error('Storage unavailable');
+          const refused =
+            options.blocked === 'note' ? 'office:reply-draft-applied:' : 'office:reply-draft:';
+          if (k.startsWith(refused)) throw new Error('Storage unavailable');
           return set.call(this, k, value);
         };
       }
@@ -73,7 +76,10 @@ async function desktop(
         card: async () => {},
         keptReplies: {
           list: async () => w.kept.splice(0),
-          done: async (k: string) => void w.done.push(k),
+          done: async (k: string) => {
+            if (w.deaf) throw new Error('window closing');
+            w.done.push(k);
+          },
           onChange: (cb: () => void) => {
             listeners.add(cb);
             return () => listeners.delete(cb);
@@ -172,8 +178,57 @@ test('the big office takes one with no card open, however long', async ({ page }
   expect(await page.evaluate(() => (window as any).done)).toEqual(['k1']);
 });
 
+test('one the app never heard was kept, handed out again, is not added twice', async ({ page }) => {
+  await desktop(page, { draft: '쓰던 글' });
+  await page.goto('/#card');
+  await expect(field(page)).toHaveValue('쓰던 글');
+  const box = `쓰던 글\n\n${KEPT.text}`;
+  // In the box, but the app was never told; the next one with it is not held up by that.
+  await page.evaluate(
+    (replies) => {
+      const w = window as any;
+      w.deaf = true;
+      w.kept.push(replies[0]);
+      w.keep(replies[1]);
+    },
+    [KEPT, { ...KEPT, key: 'k2', id: 'demo:1' }],
+  );
+  await expect(field(page)).toHaveValue(box);
+  await expect
+    .poll(() => page.evaluate((k) => localStorage.getItem(k), key('demo:1')))
+    .toBe(KEPT.text);
+  // Handed out again (its lease ran out): only acknowledged.
+  await page.evaluate((r) => {
+    (window as any).deaf = false;
+    (window as any).keep(r);
+  }, KEPT);
+  await expect.poll(() => page.evaluate(() => (window as any).done)).toEqual(['k1']);
+  await expect(field(page)).toHaveValue(box);
+  // Again after the person erased it: it does not come back.
+  await field(page).fill('');
+  await page.evaluate((r) => (window as any).keep(r), KEPT);
+  await expect.poll(() => page.evaluate(() => (window as any).done)).toEqual(['k1', 'k1']);
+  await expect(field(page)).toHaveValue('');
+  // And after a restart, from another window.
+  const other = await page.context().newPage();
+  await desktop(other, { kept: [KEPT] });
+  await other.goto('/?lang=ko');
+  await expect.poll(() => other.evaluate(() => (window as any).done)).toEqual(['k1']);
+  expect(await other.evaluate((k) => localStorage.getItem(k), key())).toBeNull();
+});
+
+test('without room to note that it was added, the box stays as it was', async ({ page }) => {
+  await desktop(page, { kept: [KEPT], draft: '쓰던 글', blocked: 'note' });
+  await page.goto('/#card');
+  await expect.poll(() => page.evaluate(() => (window as any).kept.length)).toBe(0);
+  await expect(field(page)).toHaveValue('쓰던 글');
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => (window as any).done)).toEqual([]);
+  expect(await page.evaluate((k) => localStorage.getItem(k), key())).toBe('쓰던 글');
+});
+
 test('one that could not be saved here stays with the app', async ({ page }) => {
-  await desktop(page, { kept: [KEPT], blocked: true });
+  await desktop(page, { kept: [KEPT], blocked: 'drafts' });
   await page.goto('/#card');
   await expect(field(page)).toBeVisible();
   // It was taken, tried, and never told done.

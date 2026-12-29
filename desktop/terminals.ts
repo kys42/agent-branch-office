@@ -793,6 +793,8 @@ async function submitDraftNow(
       { confirm: true },
     );
   } catch (error) {
+    // Enter may have gone in all the same (#575): said as not known.
+    if (error instanceof UnconfirmedSendError) throw error;
     // Enter itself failed: the text is still in the box, as it was.
     if (error instanceof TerminalInputError)
       throw new TerminalInputError(
@@ -1225,7 +1227,11 @@ export function promptHost(host: TerminalHost, deps: TerminalDeps): PromptHost {
   };
 }
 
-async function orcaSend(host: { handle: string }, input: string[], deps: TerminalDeps) {
+async function orcaSend(
+  host: Extract<TerminalHost, { kind: 'orca' }>,
+  input: string[],
+  deps: TerminalDeps,
+) {
   let out: string;
   try {
     // `--flag=value` is the only form Orca reads for a value that starts with `--`.
@@ -1239,12 +1245,12 @@ async function orcaSend(host: { handle: string }, input: string[], deps: Termina
     if (!/"accepted"\s*:\s*false/.test(out)) throw error;
   }
   const send = JSON.parse(out)?.result?.send;
-  if (send?.accepted !== true) {
-    const reason = typeof send?.refusedReason === 'string' ? ` (${send.refusedReason})` : '';
-    const message = m().desktop.terminal.orcaRefused(reason);
-    // Only an explicit refusal says the bytes never reached the terminal.
-    throw send?.accepted === false ? new Undelivered(message) : new TerminalInputError(message);
-  }
+  if (send?.accepted === true) return;
+  // Only an explicit refusal says the bytes never reached the terminal.
+  if (send?.accepted !== false)
+    throw new UnconfirmedSendError(m().desktop.terminal.unconfirmed(hostName(host)));
+  const reason = typeof send.refusedReason === 'string' ? ` (${send.refusedReason})` : '';
+  throw new Undelivered(m().desktop.terminal.orcaRefused(reason));
 }
 
 /**
@@ -1576,9 +1582,10 @@ async function deliver(
     const backupNotice = state.whole ? t.clipboardKept : t.partialClipboardKept;
     // Once something went to the clipboard, every failure says so (a failed copy says its own).
     if (!saved) throw error;
-    const known = error instanceof TerminalInputError;
-    const reason = known ? error.message : t.unconfirmed(hostName(host));
-    throw new (known ? TerminalInputError : UnconfirmedSendError)(
+    const reason =
+      error instanceof TerminalInputError ? error.message : t.unconfirmed(hostName(host));
+    const sure = error instanceof TerminalInputError && !(error instanceof UnconfirmedSendError);
+    throw new (sure ? TerminalInputError : UnconfirmedSendError)(
       reason === t.backupFailed || reason === t.backupFailedLater || reason.includes(backupNotice)
         ? reason
         : `${reason} ${backupNotice}`,
@@ -1639,6 +1646,8 @@ async function deliver(
       await options.beforeSend?.();
       await pressEnter(host, deps);
     } catch (error) {
+      // Enter may have gone in: not known, never "not submitted" (#575).
+      if (error instanceof UnconfirmedSendError) throw error;
       // The text is in the prompt: a blind resend would type it twice.
       if (error instanceof TerminalInputError) throw new TerminalInputError(t.notSubmitted(where));
       throw error;

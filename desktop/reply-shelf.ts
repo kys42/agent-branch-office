@@ -52,17 +52,19 @@ export class ReplyShelf {
     this.save();
   }
 
-  /** Whether any waits for its card's chat box. */
-  get waiting() {
-    return this.replies.some((r) => !this.sending.has(r.key));
+  /** The ones waiting for a chat box that `may` go in it now, and that no window has. */
+  due(may: (reply: ShelvedReply) => boolean, now = Date.now()): ShelvedReply[] {
+    return this.replies.filter(
+      (r) =>
+        !this.sending.has(r.key) &&
+        now - (this.handedAt.get(r.key) ?? -Infinity) >= SHELF_LEASE_MS &&
+        may(r),
+    );
   }
 
-  /** The ones waiting, handed to the window asking: no other gets them for a while. */
-  hand(now = Date.now()): ShelvedReply[] {
-    const due = this.replies.filter(
-      (r) =>
-        !this.sending.has(r.key) && now - (this.handedAt.get(r.key) ?? -Infinity) >= SHELF_LEASE_MS,
-    );
+  /** Those (`due`), handed to the window asking: no other gets them for a while. */
+  hand(may: (reply: ShelvedReply) => boolean, now = Date.now()): ShelvedReply[] {
+    const due = this.due(may, now);
     for (const r of due) this.handedAt.set(r.key, now);
     return due;
   }
