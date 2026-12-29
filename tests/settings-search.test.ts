@@ -233,6 +233,18 @@ test('The screen a setting is on is part of finding it', () => {
   assert.equal(find('데스크 펫 셀 항목').settings[0].inMore, false);
 });
 
+test('A word that only the long text shows opens it, even when a hidden word matched too', () => {
+  const skip = (q: string, l: 'ko' | 'en') =>
+    find(q, l).settings.find((s) => s.id === 'tmux-skip')!;
+  assert.equal(skip('terminal yolo', 'en').inMore, true);
+  assert.equal(skip('terminal yolo', 'en').target.more, true);
+  assert.equal(skip('yolo', 'en').inMore, true);
+  assert.equal(skip('yolo', 'ko').inMore, true);
+  // In sight, or in no text at all: nothing to open.
+  assert.equal(skip('permission prompts', 'en').inMore, false);
+  assert.equal(skip('욜로', 'ko').inMore, false);
+});
+
 test('A line under a menu’s or a screen’s title has no full stop', () => {
   for (const l of [ko, en])
     for (const { hint } of [

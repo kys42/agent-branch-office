@@ -88,12 +88,9 @@ export function searchSettings(
     const text = shown.items[id];
     const { page, view } = settingItem(id);
     // Where it is, by name: '큰 사무실 브랜치' tells one screen's setting from another's.
-    const place = [words, ...all]
-      .flatMap((l) => [
-        menuText(page, l.settingsMenu, env).label,
-        view ? l.settings.views.modes[view].title : '',
-      ])
-      .join(' ');
+    const placeIn = (l: Words) =>
+      `${menuText(page, l.settingsMenu, env).label} ${view ? l.settings.views.modes[view].title : ''}`;
+    const place = [words, ...all].map(placeIn).join(' ');
     const near = [
       text.hint ?? '',
       text.warn ?? '',
@@ -101,9 +98,13 @@ export function searchSettings(
     ];
     const tier = tierOf([text.label], near, `${text.more ?? ''} ${place}`, q);
     if (tier === null) return [];
-    // A word nothing in sight says, the place included: only the long text does.
-    const inSight = searchNorm([text.label, ...near, place].join(' '));
-    const inMore = tier === MORE && searchWords(q).some((w) => !inSight.includes(w));
+    // A typed word that only the long text shows. What is in sight is this language's name, lines
+    // and place; the other words and the other languages' names only help to match.
+    const inSight = searchNorm(
+      [text.label, text.hint ?? '', text.warn ?? '', placeIn(words)].join(' '),
+    );
+    const more = searchNorm(text.more ?? '');
+    const inMore = searchWords(q).some((w) => !inSight.includes(w) && more.includes(w));
     const blockedBy = settingBlockedBy(id, prefs);
     const target = blockedBy
       ? { route: settingRoute(blockedBy), setting: blockedBy }
