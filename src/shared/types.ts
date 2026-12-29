@@ -650,6 +650,12 @@ export interface Preferences {
    */
   builtinTerminalPreview?: import('./term-list').TermPreviewMode;
   /**
+   * Desktop (#569): in the terminal manager's list, each project's asleep sessions fold into one
+   * 잠듦 N line at its bottom (closed until pressed); the selected, a waking and ended ones stay
+   * in sight. Missing: on. Read through `builtinFoldAsleep` (shared/term-list).
+   */
+  builtinTerminalFoldAsleep?: boolean;
+  /**
    * Desktop: a built-in session left idle for `builtinTerminalSleepMinutes` (no output or
    * input, no window or manager view on it, its conversation neither working nor waiting) is put
    * to sleep: its agent ends to free memory and the session stays listed as asleep, resumed

@@ -2,6 +2,7 @@ import {
   ALargeSmall,
   AppWindow,
   Layers,
+  ListCollapse,
   ListRestart,
   Moon,
   Palette,
@@ -13,6 +14,7 @@ import {
 import type { Preferences } from '../shared/types';
 import {
   BUILTIN_SLEEP_MINUTES,
+  builtinFoldAsleep,
   builtinSleepChosen,
   builtinSleepMinutes,
   RESTORE_RESUME_MODES,
@@ -140,6 +142,23 @@ export function BuiltinTerminalOptions({
               <option value="screen">{s.builtinPreviewScreen}</option>
               <option value="off">{s.builtinPreviewOff}</option>
             </select>
+          </>
+        );
+      case 'builtin-terminal-fold-asleep':
+        return (
+          <>
+            <ListCollapse size={18} />
+            <div>
+              <b>{s.builtinFoldAsleep}</b>
+              <p title={s.builtinFoldAsleepHint}>{s.builtinFoldAsleepHint}</p>
+            </div>
+            <Toggle
+              checked={builtinFoldAsleep(prefs)}
+              label={s.builtinFoldAsleep}
+              onChange={() =>
+                onPrefs((p) => ({ builtinTerminalFoldAsleep: !builtinFoldAsleep(p) }))
+              }
+            />
           </>
         );
       case 'builtin-terminal-sleep':

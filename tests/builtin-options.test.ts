@@ -6,7 +6,7 @@ import {
   builtinOptionRows,
   builtinOptionsPatch,
 } from '../src/shared/builtin-options.js';
-import { builtinSleepChosen, builtinSleepOn } from '../src/shared/term-list.js';
+import { builtinFoldAsleep, builtinSleepChosen, builtinSleepOn } from '../src/shared/term-list.js';
 
 // #535: sleeping idle built-in sessions is on by default; Settings › 터미널 and the terminal
 // manager's ⚙ panel draw one list of options from the same preferences.
@@ -56,4 +56,23 @@ test('a manager patch: built-in terminal options only, at least one, nothing els
     42,
   ])
     assert.equal(builtinOptionsPatch(bad), false, JSON.stringify(bad));
+});
+
+test('folding asleep sessions (#569): missing is on, an explicit false stays off, saved from ⚙', () => {
+  assert.equal(builtinFoldAsleep(undefined), true);
+  assert.equal(builtinFoldAsleep({}), true);
+  assert.equal(builtinFoldAsleep({ builtinTerminalFoldAsleep: true }), true);
+  assert.equal(builtinFoldAsleep({ builtinTerminalFoldAsleep: false }), false);
+  // A row of the built-in terminal's own options, right after the preview, while it is on.
+  const rows = builtinOptionRows({ builtinTerminal: true });
+  assert.equal(
+    rows.indexOf('builtin-terminal-fold-asleep'),
+    rows.indexOf('builtin-terminal-preview') + 1,
+  );
+  assert.equal(
+    builtinOptionRows({ builtinTerminal: false }).includes('builtin-terminal-fold-asleep'),
+    false,
+  );
+  // The manager window may save it (its ⚙ panel), as the other options.
+  assert.equal(builtinOptionsPatch({ builtinTerminalFoldAsleep: false }), true);
 });

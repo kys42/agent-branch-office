@@ -54,6 +54,7 @@ import {
 import {
   builtinSleepMinutes,
   builtinSleepOn,
+  builtinFoldAsleep,
   parseBuiltinAction,
   type BuiltinSessionAgent,
 } from '../src/shared/term-list.js';
@@ -2255,10 +2256,11 @@ function setupBuiltinViews(
         const shown = shownAsleep(sleeper.asleep(), excludedFromOffice);
         return shown.map((r) => {
           const c = office.get(r.officeId);
-          return asleepRow(r, c && !c.remote ? conversationSaid(c) : '');
+          return asleepRow(r, c && !c.remote ? conversationSaid(c) : '', sleeper.isWaking(r.id));
         });
       },
       sleeping: () => sleepOffered(),
+      foldAsleep: () => builtinFoldAsleep(delivery.latest?.preferences),
       wakeable: () => delivery.latest?.preferences?.builtinTerminal === true,
     });
     // The daemon's state (banners, Settings' status line), and rows that ended right after they

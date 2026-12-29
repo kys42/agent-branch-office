@@ -700,3 +700,12 @@ test('a row opens, hides and reports the same window: its own, not the manager',
   assert.equal(await builtinAction(actions, 'ao-1', 'kill'), true);
   assert.deepEqual(calls, ['open:ao-1', 'kill:ao-1']);
 });
+
+test('the list says whether the manager folds asleep sessions (#569), with or without a daemon', async () => {
+  assert.equal((await builtinListing(deps({ foldAsleep: () => true }))).foldAsleep, true);
+  assert.equal((await builtinListing(deps({ foldAsleep: () => false }))).foldAsleep, undefined);
+  assert.equal((await builtinListing(deps())).foldAsleep, undefined);
+  const none = await builtinListing(deps({ listing: async () => null, foldAsleep: () => true }));
+  assert.equal(none.daemon, null);
+  assert.equal(none.foldAsleep, true);
+});
