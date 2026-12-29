@@ -25,6 +25,7 @@ import { api, isDesktop } from '../lib/api';
 import { answerPrompt, usePrompt } from '../lib/usePrompt';
 import { cardAnswers } from '../lib/terminalTargetText';
 import { BubbleMarkdown } from './BubbleMarkdown';
+import { unsaved } from '../lib/unfinished';
 
 /** A choice as picked on the card; the call it answers is the one the screen showed. */
 type Picked = AnswerChoice extends infer C
@@ -160,6 +161,7 @@ function RequestBody({
           noText={ready?.noText ?? []}
           chat={!!ready?.chat}
           sending={sending}
+          sent={sent.length > 0}
           why={blocked}
           onAnswer={send}
           // The toast is a status region: it reads the reason out.
@@ -215,6 +217,7 @@ function Questions({
   noText,
   chat,
   sending,
+  sent,
   why,
   onAnswer,
   onBlocked,
@@ -229,6 +232,8 @@ function Questions({
   /** The dialog offers "Chat about this": leave the questions and talk instead. */
   chat: boolean;
   sending: boolean;
+  /** Answered from here (a question is one call): what is picked is no longer unsaved. */
+  sent: boolean;
   /** Why the options cannot be answered from here (null when they can, or nothing to say). */
   why: string | null;
   onAnswer: (choice: Picked) => Promise<void>;
@@ -272,7 +277,7 @@ function Questions({
   return (
     <>
       {qs.map((q, qi) => (
-        <section className="request-question" key={qi}>
+        <section className="request-question" key={qi} {...unsaved(!!answers[qi] && !sent)}>
           <div className="request-head">
             <MessageCircleQuestion size={13} />
             {q.header && <span className="request-chip">{q.header}</span>}

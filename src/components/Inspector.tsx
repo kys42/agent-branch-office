@@ -126,6 +126,7 @@ import { openRequest } from '../shared/requests';
 import { useSendTargets } from '../lib/useSendTargets';
 import { useI18n } from '../lib/i18n';
 import { useReadOnOpen } from '../lib/useReadOnOpen';
+import { unsaved } from '../lib/unfinished';
 import type { ReceiptHandler } from '../lib/useOffice';
 export function Inspector({
   session,
@@ -199,7 +200,10 @@ export function Inspector({
   onHandTo?: (id: string) => void;
   /** Changes each time a bubble opens this card: it shows the conversation again. */
   showConversation?: number;
-  /** False while a card restored on startup waits for the person to touch the office. */
+  /**
+   * False while a card restored on startup waits for the person to touch the office, or a card
+   * window is left behind (`CardWindowState.away`).
+   */
   readOnOpen?: boolean;
   /** The person's reading preferences (cardReadSettings): off, or after how long. */
   reading?: { enabled: boolean; dwellMs: number };
@@ -337,6 +341,8 @@ export function Inspector({
   const [notes, setNotes] = useState(moved?.notes ?? session.notes);
   const [notesDirty, setNotesDirty] = useState(moved?.notes !== undefined);
   const [packet, setPacket] = useState<Handoff | null>(null);
+  /** The hand-over as it was made, before the person's changes to it. */
+  const written = useRef('');
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -580,6 +586,7 @@ export function Inspector({
             createdAt: Date.now(),
           }
         : await api.handoff(s.id, s.revision);
+      written.current = result.markdown;
       setPacket(result);
     } catch (e) {
       notify((e as Error).message);
@@ -1107,6 +1114,7 @@ export function Inspector({
           </div>
           <textarea
             className="handoff-text"
+            {...unsaved(packet.markdown !== written.current)}
             aria-label={t.inspector.handoff.textLabel}
             value={packet.markdown}
             onChange={(e) => setPacket({ ...packet, markdown: e.target.value })}
@@ -1332,6 +1340,12 @@ export function Inspector({
         aria-label={t.inspector.label}
         ref={panelRef}
         tabIndex={-1}
+        // Another colleague in this card starts over: what is typed here would be gone.
+        {...unsaved(
+          (notesDirty && notes !== session.notes) ||
+            (editing && alias !== session.alias) ||
+            (retitling && titleDraft !== (s.title ?? '')),
+        )}
       >
         <div
           ref={headRef}

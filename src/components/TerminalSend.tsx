@@ -210,6 +210,12 @@ export function TerminalSend({
             {target?.canPrepare ? t.federation.connectAndSend : t.terminal.send}
           </button>
         </div>
+        {reply.keptNote && (
+          // #575: a notification's reply put here that no notification could tell of.
+          <small className="terminal-send-kept" role="status">
+            {t.terminal.keptReply[reply.keptNote]}
+          </small>
+        )}
         {sending && target?.asleep && !remoteOffice && (
           // #535: the send wakes its asleep session first, then sends once its agent is ready.
           <small className="terminal-send-waking" role="status">

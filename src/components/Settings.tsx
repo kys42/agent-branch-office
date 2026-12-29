@@ -73,6 +73,7 @@ import {
   FileText,
   Download,
   FlaskConical,
+  Reply,
 } from 'lucide-react';
 import type {
   AnswerSettings,
@@ -90,9 +91,9 @@ import { ZONE_MATCH_LABELS, isCustomZone, ruleZoneKey } from '../shared/zones';
 import { projectKey } from '../shared/office';
 import { LOCALES, type LocalePreference } from '../shared/i18n';
 import { useI18n } from '../lib/i18n';
-import { isWindows } from '../lib/platform';
+import { isMac, isWindows } from '../lib/platform';
 import { api, isDesktop } from '../lib/api';
-import { QuickSwitchSettings } from './QuickSwitchSettings';
+import { ShortcutSettings } from './ShortcutSettings';
 import { notifyPreferences } from '../shared/notify-plan';
 import { cardReadSettings } from '../shared/card-reads';
 import {
@@ -488,8 +489,8 @@ export function Settings({
             />
           </div>
         )}
-        {/* Desktop: the dock's quick switch shortcut (#466). */}
-        {isDesktop && <QuickSwitchSettings prefs={snapshot.preferences} onPrefs={onPrefs} />}
+        {/* Desktop: the global shortcuts, quick switch (#466) and next to-do (#574). */}
+        {isDesktop && <ShortcutSettings prefs={snapshot.preferences} onPrefs={onPrefs} />}
       </section>
       {isDesktop && !demo && (
         <section className="settings-section" data-guide-section="notifications" tabIndex={-1}>
@@ -498,16 +499,25 @@ export function Settings({
             [
               ['finals', BellRing],
               ['calls', Bell],
+              // Only where a notification has a reply field (notifyReplySupported).
+              ...(isMac ? ([['reply', Reply]] as const) : []),
               ['sound', Volume2],
             ] as const
           ).map(([key, Icon]) => {
             const want = notifyPreferences(p);
+            // A reply is sent to a terminal: both must be on for a field to show.
+            const needs = [!want.finals, terminalSend === false] as const;
             return (
               <div className="setting-row" key={key}>
                 <Icon size={18} />
                 <div>
                   <b>{s.notifications[key]}</b>
-                  <p>{s.notifications[`${key}Hint`]}</p>
+                  <p>
+                    {s.notifications[`${key}Hint`]}
+                    {key === 'reply' &&
+                      needs.includes(true) &&
+                      ` ${s.notifications.replyNeeds(...needs)}`}
+                  </p>
                 </div>
                 <Toggle
                   checked={want[key]}

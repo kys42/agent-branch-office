@@ -71,11 +71,13 @@ export const MANAGER_CALLS: ReadonlySet<string> = new Set([
 ]);
 /**
  * Whether the manager window may make this service call. Besides its "+" calls, its ⚙ panel
- * (#535) saves the built-in terminal's own options, and only those (`builtinOptionsPatch`).
+ * (#535) saves the built-in terminal's own options, and only those (`builtinOptionsPatch`), and
+ * the session it shows has its results read (#572): marking read only, no other receipt.
  */
 export const managerMayCall = (method: unknown, args?: unknown) =>
   typeof method === 'string' &&
   (MANAGER_CALLS.has(method) ||
+    (method === 'notices' && Array.isArray(args) && args.length === 2 && args[1] === 'read') ||
     (method === 'preferences' &&
       Array.isArray(args) &&
       args.length === 1 &&

@@ -2,6 +2,11 @@
 // host daemon in the background, and what the person can do with each session. The main process
 // builds the list (desktop/term-list.ts); Settings only draws it.
 import { TERM_SESSION } from './term-view';
+import type { ReadableNotice } from './notices';
+import type { OfficeNews } from './office-news';
+
+/** What a conversation has for the person (#572), by the office's own model (`officeNews`). */
+export type TermNews = OfficeNews;
 
 /** An office conversation found running in a session (located like a jump). */
 export interface BuiltinSessionAgent {
@@ -26,18 +31,34 @@ export interface BuiltinSessionAgent {
    * `TERM_MANAGER_MESSAGE_CHARS`); missing when the office has none yet.
    */
   said?: string;
+  /** Waiting for the person, or with an unread result. Missing: neither. */
+  news?: TermNews;
+  /** The plain name of the branch it works on, when the office knows one. */
+  branch?: string;
+  /**
+   * Its final replies the snapshot carries, without their text: what looking at its terminal
+   * reads (the manager, through the work card's own `useReadOnOpen`).
+   */
+  replies?: ReadableNotice[];
 }
 
 /** A project heading of the session list: the office's own zone key and name. */
 export interface TermProject {
   key: string;
   name: string;
+  /**
+   * The key it would have without the person's custom zones (its repository or folder), when that
+   * is another one: how its place in the list is found after a zone changed (`placeProjects`).
+   */
+  origin?: string;
 }
 
 export interface BuiltinSessionRow {
   id: string;
   /** The program's name (`claude`, `codex`, …), not its arguments. Empty while hidden. */
   program: string;
+  /** The program is an agent's own CLI (its adapter says so), not a shell or another program. */
+  agent?: boolean;
   /** The session's folder. Empty while screen content is hidden. */
   cwd: string;
   /** The conversations of the office found running here (none when not located). */
@@ -103,6 +124,18 @@ export interface BuiltinListing {
   hidden: boolean;
   /** What the manager shows under a row (`preferences.builtinTerminalPreview`). Missing: message. */
   preview?: TermPreviewMode;
+  /**
+   * The office has not answered yet (the app just started): sessions stand under their folders,
+   * not the office's projects, for a moment. No project order is taken from such a list (#572).
+   */
+  early?: boolean;
+  /** How much a row's line says (`preferences.builtinTerminalRowLine`). Missing: simple. */
+  rowLine?: TermRowLine;
+  /**
+   * The person's reading preferences (`cardReadSettings`): whether looking at a result reads it,
+   * and after how long. Missing: nothing is read here.
+   */
+  reading?: { enabled: boolean; dwellMs: number };
   /** Sleeping idle sessions is on (rows offer 지금 재우기). */
   sleep?: boolean;
   /**
@@ -215,13 +248,23 @@ export type BuiltinOpenIn = (typeof BUILTIN_OPEN_IN)[number];
 
 /**
  * What the manager shows under a row that is not selected: the latest message of the
- * conversation running there (a few rows of its screen when none is linked), always a few rows
- * of its screen, or nothing.
+ * conversation running there (a plain shell has none: a few rows of its screen; an agent with
+ * nothing said yet: nothing), always a few rows of its screen, or nothing.
  */
 export const TERM_PREVIEW_MODES = ['message', 'screen', 'off'] as const;
 export type TermPreviewMode = (typeof TERM_PREVIEW_MODES)[number];
 /** A message preview is cut to this many characters (the row clamps it to a few lines). */
 export const TERM_MANAGER_MESSAGE_CHARS = 300;
+
+/**
+ * How much a row's line says (#572): `simple`, the program and the branch (or folder) that tells
+ * it apart, the rest in its tooltip; `detail`, the path, whether it runs in the background and
+ * its memory too, as before. Every reader of the option goes through `termRowLine`.
+ */
+export const TERM_ROW_LINES = ['simple', 'detail'] as const;
+export type TermRowLine = (typeof TERM_ROW_LINES)[number];
+export const termRowLine = (value: unknown): TermRowLine =>
+  value === 'detail' ? 'detail' : 'simple';
 
 /** Ended sessions the manager still lists (most recently ended first): the latest only. */
 export const TERM_MANAGER_ENDED_MAX = 3;
@@ -245,8 +288,27 @@ export const rowSleepable = (r: BuiltinSessionRow) =>
 export const rowRunning = (r: Pick<BuiltinSessionRow, 'exit' | 'asleep'>) => !r.exit && !r.asleep;
 
 /**
- * The manager's rows: every running session (newest first), then the asleep ones, then the
- * latest few ended ones.
+ * The order of sessions inside a project (#572): running ones by when they started, the oldest
+ * first, so a new one never moves those above it; then asleep ones, then ended ones, each
+ * as main lists them.
+ */
+export function listOrder(sessions: readonly BuiltinSessionRow[]): BuiltinSessionRow[] {
+  return [
+    ...sessions
+      .filter(rowRunning)
+      .sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    ...sessions.filter((s) => s.asleep && !s.exit),
+    ...sessions.filter((s) => s.exit),
+  ];
+}
+
+/** The running rows, the newest first, whatever order they are drawn in. */
+export const newestRunning = (rows: readonly BuiltinSessionRow[]) =>
+  rows.filter(rowRunning).sort((a, b) => b.startedAt - a.startedAt);
+
+/**
+ * The manager's rows, in `listOrder`: every running and asleep session, then the latest few
+ * ended ones.
  */
 export function managerRows(
   listing: BuiltinListing | null,
@@ -254,12 +316,9 @@ export function managerRows(
   keep?: string | null,
 ): BuiltinSessionRow[] {
   if (!listing) return [];
-  const running = listing.sessions.filter(rowRunning);
-  const asleep = listing.sessions.filter((s) => s.asleep && !s.exit);
-  const allEnded = listing.sessions.filter((s) => s.exit);
-  const ended = allEnded.slice(0, TERM_MANAGER_ENDED_MAX);
-  const kept = keep && !ended.some((r) => r.id === keep) && allEnded.find((r) => r.id === keep);
-  return [...running, ...asleep, ...ended, ...(kept ? [kept] : [])];
+  const all = listOrder(listing.sessions);
+  const latest = new Set(all.filter((r) => r.exit).slice(0, TERM_MANAGER_ENDED_MAX));
+  return all.filter((r) => !r.exit || latest.has(r) || r.id === keep);
 }
 
 /** The latest message of the conversations running in a row (the newest first), if any. */
@@ -267,20 +326,25 @@ export const rowMessage = (row: Pick<BuiltinSessionRow, 'agents'>) =>
   row.agents.find((a) => a.said?.trim())?.said?.trim() ?? '';
 
 /**
- * Whether a row needs its screen read: always in `screen` mode; otherwise only when nothing
- * else names or previews it (no conversation linked, or in `message` mode one with no message
- * yet). A row with a conversation gets its name from it, so `off` reads only unlinked rows.
+ * Whether an agent runs in a row: its program is one, or a conversation is linked there (an
+ * agent started by hand in a shell).
  */
-export function wantsScreen(row: Pick<BuiltinSessionRow, 'agents'>, mode: TermPreviewMode) {
-  if (mode === 'screen') return true;
-  return mode === 'message' ? !rowMessage(row) : !row.agents.length;
-}
+export const runsAgent = (row: Pick<BuiltinSessionRow, 'agents' | 'agent'>) =>
+  !!row.agent || row.agents.length > 0;
+
+/**
+ * Whether a row needs its screen read: always in `screen` mode; otherwise only with no
+ * conversation linked, for its name (and a plain shell's preview). A row with a conversation
+ * gets its name and its message from it.
+ */
+export const wantsScreen = (row: Pick<BuiltinSessionRow, 'agents'>, mode: TermPreviewMode) =>
+  mode === 'screen' || !row.agents.length;
 
 /** What a row shows under its name: a message, a few screen rows, or nothing. */
 export type RowPreview = { kind: 'message'; text: string } | { kind: 'screen'; lines: string[] };
 
 export function rowPreview(
-  row: Pick<BuiltinSessionRow, 'agents' | 'asleep'>,
+  row: Pick<BuiltinSessionRow, 'agents' | 'agent' | 'asleep'>,
   screen: TermPreview | undefined,
   mode: TermPreviewMode,
 ): RowPreview | null {
@@ -292,6 +356,8 @@ export function rowPreview(
   }
   const text = mode === 'message' ? rowMessage(row) : '';
   if (text) return { kind: 'message', text };
+  // The bottom of an agent's screen is its input box, never what it said: nothing to show yet.
+  if (mode === 'message' && runsAgent(row)) return null;
   const lines = screen?.lines ?? [];
   return lines.length ? { kind: 'screen', lines } : null;
 }
@@ -308,15 +374,18 @@ export function previewTargets(
   mode: TermPreviewMode = 'screen',
 ): string[] {
   if (hidden) return [];
-  return rows
-    .filter((r) => rowRunning(r) && r.id !== selected && wantsScreen(r, mode))
+  return newestRunning(rows)
+    .filter((r) => r.id !== selected && wantsScreen(r, mode))
     .slice(0, TERM_MANAGER_PREVIEW_MAX)
     .map((r) => r.id);
 }
 
+/** Any letter or digit: a row without one is only drawing (a rule, a box's edge, `❯`). */
+const WORDS = /[\p{L}\p{N}]/u;
+
 /**
- * A preview of a visible screen: its last non-blank rows above and at the cursor (what the
- * program drew last), trimmed, each cut to `TERM_MANAGER_PREVIEW_COLS`, control characters
+ * A preview of a visible screen: its last rows with words in them above and at the cursor (what
+ * the program drew last), trimmed, each cut to `TERM_MANAGER_PREVIEW_COLS`, control characters
  * dropped.
  */
 export function previewLines(
@@ -331,7 +400,7 @@ export function previewLines(
   for (let i = end - 1; i >= 0 && out.length < rows; i--) {
     // eslint-disable-next-line no-control-regex
     const line = (screen.lines[i] ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim();
-    if (line) out.unshift(line.slice(0, TERM_MANAGER_PREVIEW_COLS));
+    if (WORDS.test(line)) out.unshift(line.slice(0, TERM_MANAGER_PREVIEW_COLS));
   }
   return out;
 }
@@ -364,17 +433,17 @@ export function outputMoved(
   return now.output > before.output;
 }
 
-/** A manager shortcut: select the nth row (0-based), step through the rows, or close. */
+/** A manager shortcut: the session with that number, a step through the rows, or close. */
 export type ManagerKey =
-  | { select: number }
+  | { number: number }
   | { step: 1 | -1 }
   | { close: true }
   /** ⌘R: an ended selected session is resumed (이어서 다시 열기). */
   | { reopen: true };
 
 /**
- * The manager's own keys, read before the terminal sees them: ⌘1…⌘9 select, ⌘⇧[ / ⌘⇧] and
- * ⌃Tab / ⌃⇧Tab step, ⌘W closes the window (the sessions keep running). Anything else is the
+ * The manager's own keys, read before the terminal sees them: ⌘1…⌘9 select the session with that
+ * number (term-numbers.ts), ⌘⇧[ / ⌘⇧] and ⌃Tab / ⌃⇧Tab step, ⌘W closes the window (the sessions keep running). Anything else is the
  * terminal's (⌘0 stays the font reset).
  */
 export function managerKey(e: {
@@ -396,7 +465,7 @@ export function managerKey(e: {
     return null;
   }
   const digit = /^Digit([1-9])$/.exec(e.code ?? '')?.[1] ?? (/^[1-9]$/.test(e.key) ? e.key : '');
-  if (digit) return { select: Number(digit) - 1 };
+  if (digit) return { number: Number(digit) };
   if (e.code === 'KeyW' || e.key.toLowerCase() === 'w') return { close: true };
   if (e.code === 'KeyR' || e.key.toLowerCase() === 'r') return { reopen: true };
   return null;
@@ -467,6 +536,81 @@ export function termRowTitle(
   return { text: row.id, source: 'id' };
 }
 
+/** The last name of a folder's path. */
+const folderName = (cwd: string) => cwd.split(/[\\/]/).findLast(Boolean) ?? '';
+
+/** The branch a row's conversations work on: the newest one's that has one; '' when unknown. */
+export const rowBranch = (row: Pick<BuiltinSessionRow, 'agents'>) =>
+  row.agents.find((a) => a.branch)?.branch ?? '';
+
+/**
+ * What tells a row apart in its simple line (#572): its branch (`rowBranch`), else its folder's
+ * own name, unless the project heading or the row's own title (`title`: a path) already says it.
+ * Null: nothing more to say.
+ */
+export function rowPlace(
+  row: Pick<BuiltinSessionRow, 'agents' | 'cwd' | 'project'>,
+  title?: TermTitleSource,
+): { kind: 'branch' | 'folder'; text: string } | null {
+  const branch = rowBranch(row);
+  if (branch) return { kind: 'branch', text: branch };
+  const folder = folderName(row.cwd);
+  return folder && folder !== row.project?.name && title !== 'path'
+    ? { kind: 'folder', text: folder }
+    : null;
+}
+
+/**
+ * The rows of one project whose simple lines would read the same (one program, one branch) though
+ * they work in different folders: the folder's name each adds, by session id.
+ */
+export function twinFolders(
+  rows: readonly Pick<BuiltinSessionRow, 'id' | 'agents' | 'cwd' | 'program'>[],
+): Map<string, string> {
+  const lines = new Map<string, { id: string; folder: string }[]>();
+  for (const row of rows) {
+    const branch = rowBranch(row);
+    if (!branch) continue;
+    const line = `${row.program}\n${branch}`;
+    lines.set(line, [...(lines.get(line) ?? []), { id: row.id, folder: folderName(row.cwd) }]);
+  }
+  const twins = [...lines.values()].filter((same) => new Set(same.map((r) => r.folder)).size > 1);
+  return new Map(twins.flat().flatMap((r) => (r.folder ? [[r.id, r.folder] as const] : [])));
+}
+
+// ─── What waits for the person (#572) ──────────────────────────────────────────────────────────
+
+/** A row's news: the strongest of its conversations (a call before a result), or null. */
+export const rowNews = (row: Pick<BuiltinSessionRow, 'agents'>): TermNews | null =>
+  row.agents.some((a) => a.news === 'calling')
+    ? 'calling'
+    : row.agents.some((a) => a.news === 'result')
+      ? 'result'
+      : null;
+
+/** How many of these rows wait for the person, and how many have an unread result. */
+export function newsCounts(rows: readonly Pick<BuiltinSessionRow, 'agents'>[]) {
+  const news = rows.map(rowNews);
+  return {
+    calling: news.filter((n) => n === 'calling').length,
+    result: news.filter((n) => n === 'result').length,
+  };
+}
+
+/**
+ * The next row waiting for the person after `from` in the order of the list, folded rows
+ * included (below their line, where they would open), wrapping around; null when none waits.
+ */
+export function nextCalling(
+  groups: readonly TermFoldedGroup[],
+  from: string | null,
+): BuiltinSessionRow | null {
+  const all = groups.flatMap((g) => [...g.shown, ...g.folded]);
+  const at = all.findIndex((r) => r.id === from);
+  const calls = (r: BuiltinSessionRow) => rowNews(r) === 'calling';
+  return all.slice(at + 1).find(calls) ?? all.find(calls) ?? null;
+}
+
 /** A project heading and its rows, in the order the list draws them. */
 export interface TermGroup {
   /** '' for the one unnamed group (screen content hidden, or no folder known). */
@@ -491,7 +635,8 @@ export const rowActivity = (r: BuiltinSessionRow) =>
 /**
  * The rows under their project headings: projects with a running session first, the most
  * recently active first; inside one, the rows keep their order. Rows without a project (screen
- * content hidden) make one unnamed group.
+ * content hidden) make one unnamed group. The lists then keep that order fixed
+ * (`arrangeGroups`, src/shared/term-order.ts): it only decides where new projects first go.
  */
 export function groupRows(rows: BuiltinSessionRow[]): TermGroup[] {
   const groups = new Map<string, TermGroup>();
@@ -511,9 +656,13 @@ export function groupRows(rows: BuiltinSessionRow[]): TermGroup[] {
   );
 }
 
+/** The session shown when none was chosen: the newest running one, else one not asleep. */
+export const firstSelection = (rows: readonly BuiltinSessionRow[]): BuiltinSessionRow | null =>
+  newestRunning(rows)[0] ?? rows.find((r) => !r.asleep) ?? null;
+
 /**
  * The session to show once the selected one left the list (the daemon dropped an ended one, or
- * it was closed): the first running one, else the first that is not asleep, else none.
+ * it was closed): as when none was chosen (`firstSelection`), or none.
  */
 export function nextSelection(
   rows: BuiltinSessionRow[],
@@ -522,7 +671,7 @@ export function nextSelection(
   listed: readonly { id: string }[] = rows,
 ): string | null | undefined {
   if (!selected || listed.some((r) => r.id === selected)) return undefined;
-  return (rows.find(rowRunning) ?? rows.find((r) => !r.asleep))?.id ?? null;
+  return firstSelection(rows)?.id ?? null;
 }
 
 // ─── Asleep sessions folded (#569) ─────────────────────────────────────────────────────────────
@@ -586,7 +735,7 @@ export function foldGroups(
 
 /**
  * The rows on screen in the order drawn: each group's shown rows, then its folded ones while its
- * line is open. What ⌘1…9, their badges and stepping count; a folded row takes no number.
+ * line is open. What stepping follows (⌘1…9 are the sessions' own, term-numbers.ts).
  */
 export const visibleOrder = (groups: TermFoldedGroup[]) =>
   groups.flatMap((g) => (g.open ? [...g.shown, ...g.folded] : g.shown));

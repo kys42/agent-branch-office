@@ -210,7 +210,10 @@ for (const option of [
     const f = await fixture(option);
     try {
       assert.equal(await desktopOwnsThread(f.home, THREAD, 100), false);
-      await assert.rejects(sendToCodexDesktop(f.home, THREAD, 'hello', 100), /Nothing was sent/);
+      await assert.rejects(
+        sendToCodexDesktop(f.home, THREAD, 'hello', 100),
+        (e: Error & { maybeSent?: boolean }) => !e.maybeSent && /Nothing was sent/.test(e.message),
+      );
       assert.equal(
         f.calls.some((c) => c.method === 'thread-follower-start-turn'),
         false,
@@ -226,7 +229,8 @@ for (const option of [{ lost: true }, { malformedAck: true }]) {
     try {
       await assert.rejects(
         sendToCodexDesktop(f.home, THREAD, 'hello', 100),
-        /Check the conversation before sending again/,
+        (e: Error & { maybeSent?: boolean }) =>
+          e.maybeSent === true && /Check the conversation before sending again/.test(e.message),
       );
       assert.equal(f.calls.filter((c) => c.method === 'thread-follower-start-turn').length, 1);
     } finally {

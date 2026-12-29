@@ -459,6 +459,8 @@ test('Failed bookmark note save keeps the editor and draft, then can retry', asy
   const first = card.locator('.bookmark-card').first();
   await first.getByRole('button', { name: '메모 추가', exact: true }).click();
   await first.getByRole('textbox').fill('놓치면 안 되는 메모');
+  // Until it is saved, a colleague asked for from outside waits (src/lib/unfinished.ts).
+  await expect(page.locator('[data-unsaved]')).toHaveCount(1);
   await page.evaluate(() => ((window as any).failSave = true));
   await first.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('메모 저장 실패');
@@ -466,6 +468,7 @@ test('Failed bookmark note save keeps the editor and draft, then can retry', asy
   await page.evaluate(() => ((window as any).failSave = false));
   await first.getByRole('button', { name: '저장', exact: true }).click();
   await expect(first.locator('.bookmark-note .message-text')).toHaveText('놓치면 안 되는 메모');
+  await expect(page.locator('[data-unsaved]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

@@ -210,7 +210,10 @@ test('Typed words and several questions are collected, then sent together', asyn
   await expect(card).toContainText('여러 개 고르기');
   const send = card.getByRole('button', { name: '답 보내기' });
   await expect(send).toBeDisabled();
+  // Answers begun are not saved anywhere: a colleague asked for from outside waits for them.
+  await expect(page.locator('[data-unsaved]')).toHaveCount(0);
   await card.getByRole('checkbox', { name: /Apple/ }).click();
+  await expect(page.locator('[data-unsaved]')).toHaveCount(1);
   await card.getByRole('checkbox', { name: /Cherry/ }).click();
   await expect(card.getByRole('checkbox', { name: /Cherry/ })).toHaveAttribute(
     'aria-checked',

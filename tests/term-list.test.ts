@@ -486,10 +486,22 @@ test('previews: the running others only, a few at most, none while hidden', () =
   assert.equal(targets.length, TERM_MANAGER_PREVIEW_MAX);
   assert.ok(!targets.includes('r0'), 'the selected one has a live view instead');
   assert.ok(!targets.includes('x'), 'an ended one has no screen to read');
+  // The newest ones, though the list draws the oldest first (#572).
+  const aged = Array.from({ length: 10 }, (_, i) => row({ id: `r${i}`, startedAt: i }));
+  assert.deepEqual(previewTargets(aged, null, false), [
+    'r9',
+    'r8',
+    'r7',
+    'r6',
+    'r5',
+    'r4',
+    'r3',
+    'r2',
+  ]);
   assert.deepEqual(previewTargets(rows, 'r0', true), []);
 });
 
-test('a row with a conversation previews its latest message; others fall back to the screen', () => {
+test('an agent row previews its latest message, a plain shell its screen', () => {
   const agent = { id: 's1', name: '버터', provider: 'claude' };
   const said = row({ id: 'm', agents: [{ ...agent, said: '고쳤어요. 테스트도 통과해요.' }] });
   const quiet = row({ id: 'q', agents: [agent] });
@@ -501,20 +513,22 @@ test('a row with a conversation previews its latest message; others fall back to
     text: '고쳤어요. 테스트도 통과해요.',
   });
   assert.deepEqual(rowPreview(shell, screen, 'message'), { kind: 'screen', lines: screen.lines });
-  // A conversation with nothing said yet still shows something.
-  assert.deepEqual(rowPreview(quiet, screen, 'message'), { kind: 'screen', lines: screen.lines });
+  // An agent with nothing said yet shows nothing (#572): the bottom of its screen is its input
+  // box. So does one with no conversation linked yet, known by its program.
+  assert.equal(rowPreview(quiet, screen, 'message'), null);
+  assert.equal(rowPreview(row({ agents: [], agent: true }), screen, 'message'), null);
   assert.equal(rowPreview(shell, undefined, 'message'), null);
   // screen: the screen for every row; off: nothing.
   assert.deepEqual(rowPreview(said, screen, 'screen'), { kind: 'screen', lines: screen.lines });
   assert.equal(rowPreview(said, screen, 'off'), null);
   // Screens are read only for rows that need one (a name or a preview).
   assert.equal(wantsScreen(said, 'message'), false);
-  assert.equal(wantsScreen(quiet, 'message'), true);
+  assert.equal(wantsScreen(quiet, 'message'), false);
   assert.equal(wantsScreen(shell, 'message'), true);
   assert.equal(wantsScreen(said, 'screen'), true);
   assert.equal(wantsScreen(quiet, 'off'), false);
   assert.equal(wantsScreen(shell, 'off'), true);
-  assert.deepEqual(previewTargets([said, quiet, shell], null, false, 'message'), ['q', 'sh']);
+  assert.deepEqual(previewTargets([said, quiet, shell], null, false, 'message'), ['sh']);
   assert.deepEqual(previewTargets([said, quiet, shell], null, false, 'screen'), ['m', 'q', 'sh']);
   assert.deepEqual(previewTargets([said, quiet, shell], null, false, 'off'), ['sh']);
   assert.deepEqual(previewTargets([said, quiet, shell], null, true, 'message'), []);
@@ -563,6 +577,15 @@ test('a preview is the last non-blank rows up to the cursor, cleaned and cut', (
     'x'.repeat(TERM_MANAGER_PREVIEW_COLS),
   ]);
   assert.deepEqual(previewLines({ lines: ['', ''], cursor: { y: 1 } }), []);
+  // Rows with no words in them (#572): rules, a box's edges, a bare prompt. What is above them
+  // takes their place.
+  assert.deepEqual(
+    previewLines({
+      lines: ['빌드 완료', '╭──────╮', '│ 다음 │', '╰──────╯', '─────', '❯ ', '$', '> 3'],
+      cursor: { y: 7 },
+    }),
+    ['빌드 완료', '│ 다음 │', '> 3'],
+  );
 });
 
 test('the manager selects only a session the daemon lists, never while hidden', async () => {
@@ -637,8 +660,8 @@ test('the manager keys: ⌘1…⌘9, ⌘⇧[ ], ⌃Tab, ⌘W; everything else is
       shiftKey: false,
       ...over,
     });
-  assert.deepEqual(key({ metaKey: true, key: '1', code: 'Digit1' }), { select: 0 });
-  assert.deepEqual(key({ metaKey: true, key: '9', code: 'Digit9' }), { select: 8 });
+  assert.deepEqual(key({ metaKey: true, key: '1', code: 'Digit1' }), { number: 1 });
+  assert.deepEqual(key({ metaKey: true, key: '9', code: 'Digit9' }), { number: 9 });
   assert.equal(key({ metaKey: true, key: '0', code: 'Digit0' }), null, '⌘0 is the font reset');
   assert.deepEqual(key({ metaKey: true, shiftKey: true, key: '{', code: 'BracketLeft' }), {
     step: -1,

@@ -33,9 +33,11 @@ type Status = 'connecting' | 'live' | 'away' | 'ended' | 'error';
  * buttons (on top, close). Its commands name the session, so main never attaches or ends one
  * the manager has already switched away from. `onTitle`: the title its program sets (OSC 0/2)
  * as it changes, for the manager's row name. `heading`: the name shown in the bar instead of
- * the session's own title (the manager's row name: nickname, session title, …). `holdFocus`:
- * something of the manager is over it (its "+" menu, the launch sheet): attaching does not take
- * the keyboard then.
+ * the session's own title (the manager's row name: nickname, session title, …). `holdFocus`: asked
+ * once it is attached, whether it must not take the keyboard (something of the manager is over
+ * it, or another session was asked for). `onFollowing`: whether the end of its running screen is in
+ * sight now: not while it attaches or is detached, after it failed, was lost or ended, nor scrolled
+ * up from it.
  */
 export default function TermPanel({
   target,
@@ -43,7 +45,8 @@ export default function TermPanel({
   onTitle,
   heading,
   ended: endedFromList,
-  holdFocus = false,
+  holdFocus,
+  onFollowing,
 }: {
   target: TermTarget;
   embedded?: boolean;
@@ -54,7 +57,8 @@ export default function TermPanel({
    * to be restarted, and the actions. A window asks main itself.
    */
   ended?: { reopen: boolean; restart: boolean; onReopen: () => void; onDismiss: () => void };
-  holdFocus?: boolean;
+  holdFocus?: () => boolean;
+  onFollowing?: (following: boolean) => void;
 }) {
   const holdFocusRef = useRef(holdFocus);
   holdFocusRef.current = holdFocus;
@@ -67,6 +71,16 @@ export default function TermPanel({
   const [status, setStatus] = useState<Status>('connecting');
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  /** The view shows the last rows of its buffer (not scrolled up into what was before). */
+  const [atEnd, setAtEnd] = useState(true);
+  // Live only after the daemon's screen was parsed into the view.
+  const following = status === 'live' && atEnd;
+  const followingRef = useRef(onFollowing);
+  followingRef.current = onFollowing;
+  useEffect(() => {
+    followingRef.current?.(following);
+    return () => followingRef.current?.(false);
+  }, [following]);
   const chrome = useTermChrome();
   const onTop = usePopupOnTop(embedded ? undefined : term.window);
 
@@ -121,6 +135,11 @@ export default function TermPanel({
     xterm.loadAddon(fit);
     xterm.open(el);
     const unbind = chrome.bind(xterm, () => refit());
+    // Whoever scrolled it (the wheel, a key, a find, new output): each draws its rows anew.
+    const scrolled = xterm.onRender(() => {
+      const { viewportY, baseY } = xterm.buffer.active;
+      setAtEnd(viewportY >= baseY);
+    });
     const size = () => {
       let proposed;
       try {
@@ -260,7 +279,7 @@ export default function TermPanel({
         }
         setStatus('live');
         refit();
-        if (!holdFocusRef.current) xterm.focus();
+        if (!holdFocusRef.current?.()) xterm.focus();
       } catch (e) {
         if (!alive) return;
         setStatus('error');
@@ -298,6 +317,7 @@ export default function TermPanel({
       offLost();
       input.dispose();
       titled.dispose();
+      scrolled.dispose();
       detach();
       unbind();
       xterm.dispose();

@@ -9,7 +9,7 @@ import type {
 import { officeResidents } from './residents';
 import { officeZone, projectKey, sessionName } from './office';
 import { presentSession } from './presentation';
-import { TRIAGE_ORDER, triageGroup, unreadInbox, type TriageGroup } from './triage';
+import { isTodoGroup, TRIAGE_ORDER, triageGroup, unreadInbox, type TriageGroup } from './triage';
 import { isAttentionNotice, isFinalNotice, isInboxNotice } from './notices';
 import { activityLabel, sessionActivity } from './activity';
 import { callsSince, hiddenSince, isVeiled } from './veil';
@@ -48,6 +48,17 @@ export interface ResidentView {
   /** Its tool's usage limit is used up right now (a fresh read), with what binds it. */
   quota?: QuotaExhaustion;
 }
+
+/**
+ * Whether a colleague still waits for the person: 응답 필요 or 새 결과, in the office or gone home
+ * to the lounge. Not one the person hid (`veiled`: a question asked after that brings it back),
+ * nor one archived. A helper's question counts for its colleague as well, as `needsPerson` does.
+ * One rule for whatever has to find everyone who waits (the global next to-do, #574); the to-do
+ * groups and the pet's numbers count the office alone.
+ */
+export const waitsForPerson = (
+  v: Pick<ResidentView, 'group' | 'needsPerson' | 'zone' | 'veiled'>,
+) => !v.veiled && v.zone !== 'archive' && (v.needsPerson || isTodoGroup(v.group));
 
 export interface OfficeModel {
   now: number;

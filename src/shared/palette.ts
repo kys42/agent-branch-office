@@ -70,6 +70,34 @@ export function paletteSessions(
 
 export const RECORD_LIMIT = 5;
 
+/** The colleagues waiting for an answer at the top of the quick switch: this many at most. */
+export const CALLING_LIMIT = 3;
+
+/**
+ * The quick switch before typing: who waits for the person's answer (`calling`, in the order the
+ * next to-do shortcut goes through them, src/shared/todo-walk.ts), then the recent list without
+ * repeating them; the ones past the limit stay in it with their mark. A calling helper is listed
+ * too: it needs the person like anyone else.
+ * `start`: the row chosen first — the session last active, wherever it is listed, so Enter (and ↓
+ * from there) go where they always did, and a call that came in never slips under Enter.
+ */
+export function switchLists(
+  sessions: readonly Session[],
+  notices: readonly OfficeNotice[],
+  calling: readonly string[],
+  privacy: boolean,
+  helpers?: ReadonlySet<string>,
+) {
+  const recentOf = (list: readonly Session[]) =>
+    paletteSessions(list, notices, '', privacy, 'recent', helpers);
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const top = calling.flatMap((id) => byId.get(id) ?? []).slice(0, CALLING_LIMIT);
+  const above = new Set(top);
+  const recent = recentOf(sessions.filter((s) => !above.has(s)));
+  const last = recentOf(sessions)[0];
+  return { calling: top, recent, start: Math.max(0, last ? [...top, ...recent].indexOf(last) : 0) };
+}
+
 /**
  * Sessions of the record search that the office does not list (old or archived ones) whose name
  * or title matches: they belong with the colleagues, not among the records.

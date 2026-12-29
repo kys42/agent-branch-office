@@ -9,6 +9,7 @@ export const palette: Messages['palette'] = {
     suggested: '지금 볼 동료',
     actions: '이동 · 설정',
     recent: '최근 세션',
+    calling: '응답 필요',
     records: '기록에서 찾기',
   },
   hidden: '내용 숨김',
@@ -36,8 +37,21 @@ export const palette: Messages['palette'] = {
     keysLabel: (keys) => `단축키: ${keys}`,
     taken: (keys) =>
       `${keys}를 등록하지 못했어요. 다른 앱이 쓰고 있을 수 있어요. 다른 키를 녹화해 주세요.`,
+    nobody: '지금 기다리는 동료가 없어요.',
+    away: '가리거나 보관한 동료만 기다리고 있어요.',
   },
+  nextTodo: {
+    settingTitle: '다음 할 일 단축키',
+    settingHint: (keys) =>
+      `어느 앱에서든 ${keys}로 기다리는 동료의 카드를 바로 열어요. 응답 필요, 새 결과 순이고 이어서 누르면 다음 동료로 넘어가요.`,
+    toggle: '다음 할 일 단축키',
+  },
+  shortcutUsed: (keys, other) =>
+    `${keys}는 ‘${other}’에서 쓰는 키예요. 두 단축키는 서로 다른 키여야 해요.`,
   actions: {
+    nextTodo: '다음 할 일',
+    nextTodoHint: '기다리는 동료 → 새 결과 순으로 열기',
+    nextTodoKeywords: '다음 동료 응답 필요 새 결과 기다리는 next todo waiting',
     office: '사무실 보기',
     lounge: '대기 라운지 보기',
     loungeKeywords: '쉬는 퇴근',

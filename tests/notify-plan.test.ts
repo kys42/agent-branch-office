@@ -70,8 +70,11 @@ const plan = (notices: OfficeNotice[], patch: Partial<NotifyPlanInput> = {}) =>
   });
 
 test('Defaults: calls and errors notify silently, finals stay quiet until turned on', () => {
-  assert.deepEqual(DEFAULT_NOTIFY, { finals: false, calls: true, sound: false });
+  assert.deepEqual(DEFAULT_NOTIFY, { finals: false, calls: true, sound: false, reply: true });
   assert.deepEqual(notifyPreferences({}), DEFAULT_NOTIFY);
+  // Saved before replies existed (#575): on, like the default.
+  const before = { finals: true, calls: true, sound: false };
+  assert.deepEqual(notifyPreferences({ notifications: before }), { ...before, reply: true });
   const { items } = plan([notice('f'), call('c', { sessionId: 'b' })], {
     prefs: prefs({ notifications: undefined }),
   });

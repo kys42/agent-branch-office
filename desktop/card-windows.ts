@@ -3,6 +3,7 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import type { CardTarget, CardWindowState } from '../src/shared/types.js';
+import type { OpenCard } from '../src/shared/notify-reply.js';
 import {
   CARD_MIN,
   CARD_SIZE,
@@ -102,6 +103,13 @@ interface Entry {
   pin: CardPin;
   /** Kept open: not the replaceable preview. */
   readonly pinned: boolean;
+  /**
+   * Something typed in it is not saved, as its page says (`unsaved`). Meanwhile it stays where it
+   * is, as if pinned: never turned to another colleague, nor put away by itself (#574).
+   */
+  unsaved: boolean;
+  /** Left for something else while `unsaved`: goes by itself once that is saved or given up. */
+  held: boolean;
   shownAt: number;
   askedAt: number;
   /**
@@ -326,11 +334,29 @@ export class CardWindows {
     this.rememberPinned();
   }
 
-  /** The colleagues whose card is on screen now. */
+  /** The colleagues whose card the person has open to look at: one they left (`away`) is not. */
   shown() {
     return [...this.entries]
-      .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible())
+      .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible() && !this.away(e))
       .map((e) => e.target!.id);
+  }
+  /** Still on screen only for its unsaved words, until the person is back in it. */
+  private away(e: Entry) {
+    return e.held && !e.window.isFocused();
+  }
+  /** Which window shows whose card now, and whether it is being used (#575: its chat box). */
+  openCards(): OpenCard[] {
+    return [...this.entries]
+      .filter((e) => e.target && !e.window.isDestroyed() && e.window.isVisible())
+      .map((e) => ({
+        window: e.window.webContents.id,
+        card: e.target!.id,
+        focused: e.window.isFocused(),
+      }));
+  }
+  /** The colleague whose card has the keys now, or null. */
+  focused() {
+    return this.openCards().find((c) => c.focused)?.card ?? null;
   }
   windows() {
     return [...this.entries].map((e) => e.window).filter((w) => !w.isDestroyed());
@@ -360,6 +386,7 @@ export class CardWindows {
     return {
       pinned: e.pinned,
       pin: e.pin,
+      away: this.away(e),
       target: e.target,
       positionRemembered:
         !!this.position && (!e.pinned || (at.x === this.position.x && at.y === this.position.y)),
@@ -386,6 +413,38 @@ export class CardWindows {
       visibleOnFullScreen: layer.allSpaces,
       skipTransformProcessType: true,
     });
+  }
+  /**
+   * The card's page: something typed in it is not saved (src/lib/unfinished.ts), or no longer. One
+   * the person has left since goes then, as it would have when they left.
+   */
+  unsaved(sender: WebContents, on: boolean) {
+    const e = this.require(sender);
+    e.unsaved = on;
+    if (!on && e.held && !e.window.isFocused()) this.blurred(e);
+  }
+  /** Puts away a card the person did not close themselves; one with `unsaved` words stays. */
+  private putAway(e: Entry) {
+    if (e.unsaved) this.hold(e);
+    else this.hide(e);
+  }
+  /** Keeps a card with `unsaved` words where it is: other windows may cover it, as a pinned one. */
+  private hold(e: Entry) {
+    this.cancelHide(e);
+    e.held = true;
+    this.layer(e.window, 'pinned');
+    this.states();
+  }
+  /** The preview makes room for another card: gone, or left where it is with `unsaved` words. */
+  private makeRoom(e: Entry) {
+    if (e.unsaved) {
+      this.stopDrag(e);
+      this.preview = null;
+      this.hold(e);
+      return;
+    }
+    this.hide(e);
+    e.window.destroy();
   }
   private cancelHide(e: Entry) {
     if (e.hide) clearTimeout(e.hide);
@@ -879,6 +938,8 @@ export class CardWindows {
     this.cancelHide(e);
     this.stopDrag(e);
     e.target = null;
+    // Whatever was typed goes with the card.
+    e.unsaved = false;
     if (e.window.isDestroyed()) return;
     // The preview put away for reuse opens next time as a card alone, at its own size.
     if (e.brief && !e.pinned && e === this.preview) this.closeBrief(e);
@@ -895,12 +956,13 @@ export class CardWindows {
    */
   putAwayFor(window: BrowserWindow) {
     const e = [...this.entries].find((x) => x.window === window);
-    if (e && e === this.preview && !e.pinned && !e.dialogs && !e.window.isDestroyed()) this.hide(e);
+    if (e && e === this.preview && !e.pinned && !e.dialogs && !e.window.isDestroyed())
+      this.putAway(e);
   }
   /** A terminal jump puts away only an ordinary preview, never a pinned card. */
   afterJump(sender: WebContents) {
     const e = this.entry(sender);
-    if (e && !e.pinned) this.hide(e);
+    if (e && !e.pinned) this.putAway(e);
   }
 
   /**
@@ -946,7 +1008,10 @@ export class CardWindows {
   }
 
   open(target: CardTarget, anchor: Rect, keyboard?: KeyboardAsk) {
-    const pinned = [...this.entries].find((e) => e.pinned && e.target?.id === target.id);
+    // A card with unsaved words is brought forward like a pinned one, never toggled away.
+    const pinned = [...this.entries].find(
+      (e) => (e.pinned || e.unsaved) && e.target?.id === target.id,
+    );
     if (pinned) {
       this.cancelHide(pinned);
       if (target.bookmark || target.conversation || target.compose) {
@@ -979,6 +1044,11 @@ export class CardWindows {
       }
       return;
     }
+    // Nor is it turned to another colleague: that one opens in a card of its own.
+    if (e?.unsaved) {
+      this.makeRoom(e);
+      e = null;
+    }
     const size = this.sizes.size;
     const at = this.position ? { ...this.position, ...size } : anchor;
     const area = screen.getDisplayMatching(at).workArea;
@@ -988,13 +1058,16 @@ export class CardWindows {
       size,
       this.position,
       [...this.entries]
-        .filter((w) => w.pinned)
+        .filter((w) => w.pinned || w.unsaved)
         .map((w) => cardBriefChat(w.window.getBounds(), w.brief)),
     );
     if (!e) e = this.create(bounds);
     else {
       this.cancelHide(e);
       this.stopDrag(e);
+      // It floats again when it was held back a while (`hold`).
+      if (e.held) this.layer(e.window, e.pin);
+      e.held = false;
       // A preview turned to another colleague opens as a card alone, at the popup's spot.
       if (e.brief) this.placeBrief(e, null, bounds, { place: false });
       e.placed = { width: bounds.width, height: bounds.height };
@@ -1042,6 +1115,8 @@ export class CardWindows {
       get pinned() {
         return this.pin !== 'off';
       },
+      unsaved: false,
+      held: false,
       shownAt: 0,
       askedAt: Date.now(),
       dialogs: 0,
@@ -1062,7 +1137,11 @@ export class CardWindows {
     this.layer(window, pin);
     window.on('blur', () => {
       e.blurs++;
+      if (e.held) this.states();
       this.blurred(e);
+    });
+    window.on('focus', () => {
+      if (e.held) this.states();
     });
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown') e.keys++;
@@ -1101,6 +1180,10 @@ export class CardWindows {
     // An ordinary card resized by the person: the next ones open at that size (on Linux too,
     // where only `resize` exists).
     this.sizes.watch(window, e);
+    // Another document in the page's place, or none: what was typed is gone with it.
+    const emptied = () => (e.unsaved = false);
+    window.webContents.on('did-navigate', emptied);
+    window.webContents.on('render-process-gone', emptied);
     window.webContents.on('did-finish-load', () => this.revealEntry(e));
     void window.loadFile(this.options.index, { hash: 'card' });
     return e;
@@ -1115,11 +1198,7 @@ export class CardWindows {
   private transfer(e: Entry, pin: CardPin) {
     if (!e.target) throw new Error(m().desktop.badRequest);
     // Back to the preview: the one preview there is makes room, as for `pin-off`.
-    if (pin === 'off' && this.preview && this.preview !== e) {
-      const old = this.preview;
-      this.hide(old);
-      old.window.destroy();
-    }
+    if (pin === 'off' && this.preview && this.preview !== e) this.makeRoom(this.preview);
     this.cancelHide(e);
     this.stopDrag(e);
     // Out of the preview's reuse while the new window loads: a colleague opened meanwhile gets a
@@ -1150,16 +1229,21 @@ export class CardWindows {
           !e.window.isFocused() &&
           !this.options.companion?.()
         )
-          this.hide(e);
+          this.putAway(e);
       },
       Math.max(150, e.shownAt + 500 - Date.now()),
     );
   }
   /** Focus left a companion window: a preview card that is not focused either goes away. */
   recheck() {
-    const e = this.preview;
-    if (e && !e.window.isDestroyed() && e.window.isVisible() && !e.window.isFocused())
-      this.blurred(e);
+    for (const e of this.entries)
+      if (
+        (e === this.preview || e.held) &&
+        !e.window.isDestroyed() &&
+        e.window.isVisible() &&
+        !e.window.isFocused()
+      )
+        this.blurred(e);
   }
 
   private stopDrag(e: Entry) {
@@ -1222,8 +1306,9 @@ export class CardWindows {
     const pin = cardPinOfAction(action);
     if (pin) return this.repin(e, pin);
     if (action === 'select' && target) {
+      // One card a colleague, as `open` has it: a pinned one, or one with unsaved words.
       const other = [...this.entries].find(
-        (w) => w !== e && w.pinned && w.target?.id === target.id,
+        (w) => w !== e && (w.pinned || w.unsaved) && w.target?.id === target.id,
       );
       if (other) {
         if (!e.pinned) this.hide(e);
@@ -1264,7 +1349,7 @@ export class CardWindows {
         (w) => w !== e && w.pinned && w.target?.id === e.target!.id,
       );
       if (other) {
-        this.hide(e);
+        this.putAway(e);
         this.focus(other);
         return;
       }
@@ -1272,14 +1357,11 @@ export class CardWindows {
     if (cardOwnWindow(pin) !== cardOwnWindow(e.pin)) return this.transfer(e, pin);
     if (pin === 'off') {
       // Return this card to the replaceable preview. Leave every other pinned card alone.
-      if (this.preview && this.preview !== e) {
-        const old = this.preview;
-        this.hide(old);
-        old.window.destroy();
-      }
+      if (this.preview && this.preview !== e) this.makeRoom(this.preview);
       this.preview = e;
     } else if (this.preview === e) this.preview = null;
     e.pin = pin;
+    e.held = false;
     // A pin keeps the card open: an ordinary window other apps may cover, or one that stays on
     // top when the person chose that. Neither moves the focus.
     this.layer(e.window, pin);

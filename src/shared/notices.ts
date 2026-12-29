@@ -149,16 +149,25 @@ export function applyNoticeReceipt(
   );
 }
 
-export const isFinalNotice = (n: OfficeNotice) => n.kind === 'reply' && n.phase === 'final';
-export const isAttentionNotice = (n: OfficeNotice) =>
+/** As much of a notice as reading it needs: no text (the terminal manager's list carries these). */
+export type ReadableNotice = Pick<
+  OfficeNotice,
+  'id' | 'sessionId' | 'version' | 'kind' | 'phase' | 'background' | 'seenAt' | 'resolvedAt'
+>;
+export const isFinalNotice = (n: Pick<OfficeNotice, 'kind' | 'phase'>) =>
+  n.kind === 'reply' && n.phase === 'final';
+export const isAttentionNotice = (n: Pick<OfficeNotice, 'kind' | 'resolvedAt'>) =>
   !n.resolvedAt && (n.kind === 'attention' || n.kind === 'error');
-export const isInboxNotice = (n: OfficeNotice) =>
+export const isInboxNotice = (n: ReadableNotice) =>
   isAttentionNotice(n) || (!n.background && isFinalNotice(n));
 /**
  * What opening a colleague's work card reads: the unread final replies of all its runs. Calls
  * and errors stay until handled, and a remote office's notices are read-only here.
  */
-export const cardReadNotices = (notices: OfficeNotice[], memberIds: Iterable<string>) => {
+export const cardReadNotices = <T extends ReadableNotice>(
+  notices: readonly T[],
+  memberIds: Iterable<string>,
+): T[] => {
   const ids = new Set(memberIds);
   return notices.filter(
     (n) =>

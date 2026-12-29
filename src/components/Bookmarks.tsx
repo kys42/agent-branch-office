@@ -5,6 +5,7 @@ import type { Bookmark, Session } from '../shared/types';
 import { PROVIDERS } from '../shared/types';
 import { api } from '../lib/api';
 import { writeClipboard } from '../lib/clipboard';
+import { unsaved } from '../lib/unfinished';
 import { ago, time, date } from '../lib/format';
 import { MessageMarkdown } from './MessageMarkdown';
 import { BookmarkReader } from './BookmarkReader';
@@ -83,7 +84,7 @@ function BookmarkCard({
             <ArrowUpRight size={13} />
           </button>
           {editing ? (
-            <div className="bookmark-note-edit">
+            <div className="bookmark-note-edit" {...unsaved(note !== (b.note ?? ''))}>
               <textarea
                 value={note}
                 maxLength={BOOKMARK_NOTE}

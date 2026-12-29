@@ -1,5 +1,5 @@
-import type { OfficeNotice, Preferences } from './types';
-import { cardReadNotices } from './notices';
+import type { Preferences } from './types';
+import { cardReadNotices, type ReadableNotice } from './notices';
 
 /** How long a card stays on one colleague, in sight, before it reads that colleague's replies. */
 export const CARD_READ_DWELL_MS = 1500;
@@ -43,7 +43,7 @@ export class CardReads {
   }
 
   /** Remember every version of the colleague's runs that is read now. */
-  observe(notices: OfficeNotice[], memberIds: Iterable<string>) {
+  observe(notices: readonly ReadableNotice[], memberIds: Iterable<string>) {
     const ids = new Set(memberIds);
     for (const n of notices) {
       const key = keyOf(n);
@@ -60,7 +60,7 @@ export class CardReads {
   }
 
   /** The unread final replies this open may read now. */
-  due(notices: OfficeNotice[], memberIds: Iterable<string>) {
+  due<T extends ReadableNotice>(notices: readonly T[], memberIds: Iterable<string>): T[] {
     // Once this open exhausts its receipt budget, leave further results unread until a new
     // open/manual action. Never evict an intentional-unread guard and silently read it again.
     if (this.done.size + this.attempts.size >= CARD_READ_BUDGET) return [];

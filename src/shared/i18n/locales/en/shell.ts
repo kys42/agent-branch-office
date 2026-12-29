@@ -98,6 +98,16 @@ export const shell = {
     sleepNow: 'Sleep now',
     forget: 'Remove',
     group: (name: string, count: number) => `${name}: ${count} session${count === 1 ? '' : 's'}`,
+    /** What a session has for the person (#572): it waits for them, or its result is unread. */
+    calling: 'Needs reply',
+    result: 'New result',
+    callingCount: (count: number) => `Needs reply ${count}`,
+    resultCount: (count: number) => `New results ${count}`,
+    /** The list head's 응답 필요 N: goes to the next session waiting. */
+    callingNext: 'Go to the next session that needs your reply',
+    numberFree: (n: number) => `No session has ⌘${n}.`,
+    branchTip: (branch: string) => `Branch ${branch}`,
+    memoryTip: (size: string) => `Memory ${size}`,
     /** The 잠듦 N line folding a project's asleep sessions (#569). */
     folded: (count: number) => `Asleep ${count}`,
     foldOpen: (count: number, project: string) =>

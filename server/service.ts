@@ -59,6 +59,7 @@ import {
   BUILTIN_SLEEP_MINUTES,
   RESTORE_RESUME_MODES,
   TERM_PREVIEW_MODES,
+  TERM_ROW_LINES,
 } from '../src/shared/term-list.js';
 import { DAEMON_UPDATE_MODES } from '../src/shared/term-daemon.js';
 import { PET_NAME_CHOICES, PET_TALLY_GROUPS } from '../src/shared/view-prefs.js';
@@ -236,7 +237,12 @@ const prefsSchema = z
       .enum(['auto', ...Object.keys(LOCALES)] as [LocalePreference, ...LocalePreference[]])
       .optional(),
     notifications: z
-      .object({ finals: z.boolean(), calls: z.boolean(), sound: z.boolean() })
+      .object({
+        finals: z.boolean(),
+        calls: z.boolean(),
+        sound: z.boolean(),
+        reply: z.boolean().optional(),
+      })
       .strict()
       .optional(),
     tinyNames: z.boolean().optional(),
@@ -261,6 +267,12 @@ const prefsSchema = z
       .max(64)
       .refine((v) => !!parseAccelerator(v))
       .optional(),
+    nextTodoShortcut: z.boolean().optional(),
+    nextTodoKeys: z
+      .string()
+      .max(64)
+      .refine((v) => !!parseAccelerator(v))
+      .optional(),
     startupUpdateCheck: z.boolean().optional(),
     updatePreviewChannel: z.boolean().optional(),
     launchDestination: z.enum(LAUNCH_DESTINATIONS).optional(),
@@ -268,6 +280,7 @@ const prefsSchema = z
     builtinTerminalWindow: z.boolean().optional(),
     builtinTerminalOpenIn: z.enum(BUILTIN_OPEN_IN).optional(),
     builtinTerminalPreview: z.enum(TERM_PREVIEW_MODES).optional(),
+    builtinTerminalRowLine: z.enum(TERM_ROW_LINES).optional(),
     builtinTerminalFoldAsleep: z.boolean().optional(),
     builtinTerminalSleep: z.boolean().optional(),
     builtinTerminalSleepMinutes: z.literal(BUILTIN_SLEEP_MINUTES).optional(),

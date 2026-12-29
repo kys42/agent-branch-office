@@ -122,6 +122,26 @@ test('Windows holding the starting version get the patch; others the office; hid
   assert.equal(delivery.update({ ...patchOf(v1, v2), base: 7, version: 8 }, viewers), false);
 });
 
+test('A window about to show is handed the latest office while hidden, and not twice', () => {
+  const got: SnapshotMessage[] = [];
+  let shown = true;
+  const viewer: Viewer = { id: 1, shown: () => shown, send: (m) => got.push(m) };
+  const delivery = new SnapshotDelivery();
+  delivery.hand(viewer);
+  assert.equal(got.length, 0, 'no office yet');
+  const v1 = base();
+  const v2 = later(v1, 2);
+  delivery.publish(v1, [viewer]);
+  shown = false;
+  delivery.update(patchOf(v1, v2), [viewer]);
+  assert.equal(got.length, 1, 'nothing while hidden');
+  delivery.hand(viewer);
+  assert.deepEqual(got.slice(1), [delivery.latest]);
+  shown = true;
+  delivery.reveal(viewer);
+  assert.equal(got.length, 2, 'it holds that one');
+});
+
 test('The collector sends a changed colleague as a patch and catches a poller up', async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'office-patch-'));
   const project = path.join(temp, 'claude', 'projects', 'demo');

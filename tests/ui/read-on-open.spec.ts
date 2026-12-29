@@ -111,7 +111,10 @@ async function bridge(page: Page, snapshot: Snapshot, card?: string) {
           ? {
               card: async () => {},
               cardState: async () => ({ pinned: false, positionRemembered: false }),
-              onCardState: () => () => {},
+              onCardState: (cb: any) => {
+                w.cardState = cb;
+                return () => {};
+              },
               onCard: (cb: any) => {
                 w.showCard = cb;
                 setTimeout(() => cb({ id: card }), 50);
@@ -241,6 +244,42 @@ test('Dock card: opening reads the final reply, and a new one while it is open',
     (window as any).fixture.notices.find((n: any) => n.id === 'call-1'),
   );
   expect(call.seenAt).toBeNull();
+});
+
+test('Dock card left behind with unsaved words: a new reply waits until the person is back (#574)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 480, height: 760 });
+  await bridge(page, office(), 'run-0');
+  await page.goto('/#card');
+  await expect.poll(() => receipts(page)).toEqual([['read', ['final-0']]]);
+  /** As the app says it, on leaving and on going back (tests/card-window-unsaved.test.ts). */
+  const away = (on: boolean) =>
+    page.evaluate(
+      (away) => (window as any).cardState({ pinned: false, positionRemembered: false, away }),
+      on,
+    );
+  await away(true);
+  await page.evaluate(() => {
+    const w = window as any;
+    const at = Date.now();
+    w.fixture.notices.push({
+      ...w.fixture.notices[0],
+      id: 'final-0b',
+      eventId: 'final-0b',
+      at,
+      receivedAt: at,
+      seenAt: null,
+    });
+    w.publish();
+  });
+  await page.waitForTimeout(2200);
+  expect(await receipts(page)).toHaveLength(1);
+  // Back in it: read after the usual while, not at once.
+  await away(false);
+  await page.waitForTimeout(700);
+  expect(await receipts(page)).toHaveLength(1);
+  await expect.poll(() => receipts(page)).toContainEqual(['read', ['final-0b']]);
 });
 
 test('Tiny row: the blue dot goes once the card has read the reply', async ({ page }) => {
