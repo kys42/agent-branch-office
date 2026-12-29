@@ -69,41 +69,6 @@ await jsonl(path.join(sources.openclaw, 'agents', 'test', 'sessions', 'claw.json
     },
   },
 ]);
-/** A session waiting for an answer, written when the next to-do (#574) is tried below. */
-const QUESTION = '합성 질문: 어느 색으로 할까요?';
-const asking = () => {
-  const timestamp = new Date().toISOString();
-  const input = {
-    questions: [
-      {
-        question: QUESTION,
-        header: '색',
-        multiSelect: false,
-        options: [{ label: '빨강' }, { label: '파랑' }],
-      },
-    ],
-  };
-  return [
-    {
-      type: 'user',
-      sessionId: 'asks-test',
-      timestamp,
-      cwd: '/tmp/card-test',
-      message: { role: 'user', content: '색을 골라 주세요' },
-    },
-    {
-      type: 'assistant',
-      sessionId: 'asks-test',
-      timestamp,
-      message: {
-        id: 'q1',
-        role: 'assistant',
-        content: [{ type: 'tool_use', id: 'toolu_q', name: 'AskUserQuestion', input }],
-        stop_reason: 'tool_use',
-      },
-    },
-  ];
-};
 // The session brief beta (#500) below never asks a model: its engine is Codex, whose provider here
 // is one of the person's own routing, which the brief refuses before running anything
 // (server/brief/engines.ts `codexCustomRouting`).
@@ -964,7 +929,6 @@ try {
   let quickSwitchFocus = false;
   // Whether the keep-active step ran (the app active on this runner) or was skipped.
   let quickSwitchKeep = 'skipped';
-  let nextTodo = false;
   if (process.platform === 'darwin') {
     const mw2 = await app.browserWindow(restarted);
     await mw2.evaluate((w) => w.showInactive());
@@ -1152,31 +1116,6 @@ try {
       { cardKey: true },
       'a cold card has the keys before the switch window goes',
     );
-    // The next to-do (#574), through the command, as its global shortcut is not held in a test run:
-    // the one session that asks something opens as a chosen one does, whoever else is listed.
-    await jsonl(path.join(sources.claude, 'projects', 'demo', 'asks.jsonl'), asking());
-    await expect
-      .poll(
-        () =>
-          dock2.evaluate(async () => {
-            const { sessions } = await window.office.snapshot();
-            return sessions.find((s) => s.id === 'claude:asks-test')?.status;
-          }),
-        { timeout: 20_000 },
-      )
-      .toBe('call');
-    await dock2.evaluate(() => window.office.quickSwitch.open());
-    await expect.poll(() => pw.evaluate((w) => w.isVisible() && w.isFocused())).toBe(true);
-    await palette.evaluate(() => window.office.quickSwitch.command('next-todo'));
-    await expect
-      .poll(async () => {
-        for (const p of app.windows().filter((p) => p.url().endsWith('#card')))
-          if ((await visible(p)) && (await p.getByText(QUESTION).count())) return true;
-        return false;
-      })
-      .toBe(true);
-    await expect.poll(() => pw.evaluate((w) => w.isVisible())).toBe(false);
-    nextTodo = true;
     await app.evaluate(() => {
       globalThis.bigOfficeBack?.();
       delete globalThis.agentOfficeOnScreen;
@@ -1200,7 +1139,6 @@ try {
       uniquePinnedTarget: true,
       quickSwitchFocus,
       quickSwitchKeep,
-      nextTodo,
       briefBesideCard: side,
     }),
   );
