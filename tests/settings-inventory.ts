@@ -12,8 +12,6 @@ export interface OldControl {
   id: SettingId;
   /** The control, inside its row. */
   find: string;
-  /** Shown only then. */
-  when?: 'windows' | 'off';
 }
 
 const SWITCH = '[role=switch]';

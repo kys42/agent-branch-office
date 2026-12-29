@@ -1577,7 +1577,7 @@ body.is-windows .settings-window-bar {
   color: var(--text-3);
 }
 .builtin-terms-list > li[data-state='open'] .builtin-terms-state {
-  color: var(--accent, var(--text));
+  color: var(--accent-2);
 }
 .builtin-terms-actions {
   display: flex;

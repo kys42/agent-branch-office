@@ -139,7 +139,7 @@ function Zones() {
         return (
           <li key={key}>
             <div className="zone-list-head">
-              {isCustomZone(key) ? (
+              {isCustomZone(key) && !p.privacy ? (
                 <input
                   aria-label={s.zones.nameAria(name)}
                   defaultValue={name}
@@ -159,9 +159,9 @@ function Zones() {
                   }
                 />
               ) : (
-                <b title={s.zones.projectRuleTitle}>
-                  {p.privacy ? s.projectHidden : name}
-                  <em>{s.zones.projectZone}</em>
+                <b title={isCustomZone(key) ? undefined : s.zones.projectRuleTitle}>
+                  {p.privacy ? s.zones.hidden : name}
+                  {!isCustomZone(key) && <em>{s.zones.projectZone}</em>}
                 </b>
               )}
               <small>{s.zones.sent(members(key))}</small>

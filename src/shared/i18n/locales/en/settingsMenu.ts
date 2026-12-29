@@ -54,9 +54,9 @@ const pages: Record<SettingsPage, { label: string; hint: string; keywords: strin
     keywords: 'work card popup chat messages',
   },
   views: {
-    label: 'What each screen shows',
-    hint: 'What the pet, row, tiny desks and big office draw',
-    keywords: 'appearance look dock name tag pill bubble',
+    label: 'Screens',
+    hint: 'What the pet, row, tiny desks and big office show',
+    keywords: 'what each screen shows appearance look dock name tag pill bubble',
   },
   character: {
     label: 'Characters & desks',
