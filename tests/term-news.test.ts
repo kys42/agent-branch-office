@@ -746,3 +746,100 @@ test('the listing says which programs are agents, and nothing of it while hidden
   const masked = await builtinListing(deps(true));
   assert.ok(masked.sessions.every((r) => !r.agent));
 });
+
+// ─── Its project, its card, whether it rests (#573) ────────────────────────────────────────────
+
+const inZone = (id: string, area?: string) =>
+  session(id, {
+    cwd: '/work/app',
+    project: 'app',
+    workspace: { key: 'repo:app', name: 'app' } as Session['workspace'],
+    area: area ? { key: `area:${area}`, name: area, ruleId: 'r', match: 'path' } : undefined,
+  });
+
+test('an asleep or ended row stands under the project the office has its conversation in now', () => {
+  const kept = { project: { key: 'repo:app', name: 'app' } };
+  const rows = [
+    row('live', ['a'], kept),
+    row('asleep', ['b'], { ...kept, asleep: { at: now } }),
+    row('ended', ['c'], { ...kept, exit: { code: 0, signal: null, at: now } }),
+  ];
+  const office = officeOf(['a', 'b', 'c'].map((id) => inZone(id, '결제')));
+  const projects = withOfficeNews(rows, office, { now }).map((r) => r.project);
+  assert.deepEqual(
+    projects.map((p) => p?.name),
+    ['결제', '결제', '결제'],
+  );
+  assert.equal(new Set(projects.map((p) => p?.key)).size, 1);
+  // Out of the zone again.
+  const back = withOfficeNews(rows, officeOf(['a', 'b', 'c'].map((id) => inZone(id))), { now });
+  assert.equal(new Set(back.map((r) => r.project?.key)).size, 1);
+  assert.notEqual(back[1].project?.key, projects[1]?.key);
+});
+
+test('its conversation gone from the office: as its folder is there now, else as it was', () => {
+  const asleep = row('z', ['gone'], {
+    project: { key: 'old', name: 'old' },
+    asleep: { at: now },
+  });
+  const [there] = withOfficeNews([asleep], officeOf([inZone('a')]), { now });
+  const [neighbour] = withOfficeNews([row('n', ['a'])], officeOf([inZone('a')]), { now });
+  assert.equal(there.project?.key, neighbour.project?.key);
+  const elsewhere = session('b', { cwd: '/other', project: 'other' });
+  const [kept] = withOfficeNews([asleep], officeOf([elsewhere]), { now });
+  assert.deepEqual(kept.project, { key: 'old', name: 'old' });
+});
+
+test('a session at work or waiting is told so, by the same rule that keeps it awake', () => {
+  const states: Partial<Session>[] = [
+    { status: 'idle' },
+    { status: 'work' },
+    { status: 'think' },
+    { status: 'call' },
+    { status: 'idle', runtime: { phase: 'needs-input' } as Session['runtime'] },
+  ];
+  const office = officeOf(states.map((patch, i) => session(`s${i}`, patch)));
+  const rows = states.map((_, i) => row(`${i}`, [`s${i}`]));
+  assert.deepEqual(
+    withOfficeNews(rows, office, { now }).map((r) => !!r.agents[0].busy),
+    [false, true, true, true, true],
+  );
+  // Not kept from an earlier list.
+  const was = row('0', ['s0']);
+  was.agents[0].busy = true;
+  assert.equal(withOfficeNews([was], office, { now })[0].agents[0].busy, undefined);
+});
+
+test('a row opens the card of the colleague its conversation is, one for all its runs', async () => {
+  const actor = { id: 'agent:worker', name: '일꾼' } as Session['actor'];
+  const office = officeOf([
+    session('first', { actor, updatedAt: now - HOUR }),
+    session('latest', { actor, updatedAt: now }),
+    session('host'),
+    helperOf('host', 'help'),
+    session('asks', { status: 'call' }),
+  ]);
+  const listed = new ManagerListed();
+  const rows = [
+    row('1', ['first']),
+    row('2', ['latest']),
+    row('3', ['help']),
+    row('4', []),
+    row('5', ['host', 'asks']),
+  ];
+  await listed.tell(async () =>
+    officeListing({ supported: true, hidden: false, daemon: null, sessions: rows }, office, {
+      now,
+    }),
+  );
+  const card = (id: unknown, at = office) => listed.colleague(id, at);
+  const model = buildOfficeModel(office);
+  assert.equal(card('1'), model.ownerOf('first')?.id);
+  assert.equal(card('1'), card('2'), 'one card for both runs');
+  assert.equal(card('3'), 'help', 'a helper has its own');
+  assert.equal(card('4'), null);
+  // Several there: the one waiting for the person.
+  assert.equal(card('5'), 'asks');
+  assert.equal(card('nope'), null);
+  assert.equal(card('1', officeOf(office.sessions, [], { privacy: true })), null);
+});
