@@ -399,7 +399,29 @@ try {
           timeout: 5_000,
           message: 'a press held back by a window on another Space activates with the anchor',
         })
-        .not.toBeNull();
+        .not.toBeNull()
+        .catch(async (error) => {
+          // What the card and the focus log said, so the cause is in the run's output.
+          const state = await app.evaluate(({ app, BrowserWindow, screen }, id) => {
+            const w = BrowserWindow.fromId(id);
+            const at = screen.getCursorScreenPoint();
+            const r = w.getBounds();
+            return {
+              active: app.isActive(),
+              key: w.isFocused(),
+              pointerOn:
+                at.x >= r.x && at.x < r.x + r.width && at.y >= r.y && at.y < r.y + r.height,
+              read: globalThis.agentOfficeCardRead ?? null,
+            };
+          }, bId);
+          console.log('anchored press failed:', JSON.stringify(state));
+          if (await app.evaluate(({ app }) => app.isPackaged)) {
+            const dir = await app.evaluate(({ app }) => app.getPath('logs'));
+            const text = await readFile(path.join(dir, 'card-focus.log'), 'utf8').catch(() => '');
+            console.log('card focus log at failure:\n' + text.split('\n').slice(-12).join('\n'));
+          }
+          throw error;
+        });
       const anchor = await anchorNoted();
       // The real window server (not the stand-in) lists the anchor on the Space on screen.
       const pid = await app.evaluate(() => process.pid);
@@ -667,9 +689,12 @@ try {
         });
       }
       await b.evaluate(() => getSelection().removeAllRanges());
-      // Back as the steps below expect it: the app active.
+      // Back as the steps below expect it: the app active, its `did-become-active` delivered
+      // (a late one would undo the stand-in resign below), and the stand-in readings above aged
+      // out of the 2 s a reading is reused for (`recentSpaces`).
       await app.evaluate(({ app }) => app.focus({ steal: true }));
       await expect.poll(() => app.evaluate(({ app }) => app.isActive())).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 2500));
     } else console.log('card keys with the app inactive skipped: not a hosted runner');
     // The big office is in fact on this Space (the person came back to it, #486): it still counts
     // as maybe elsewhere since that Space change, but one press reads the real window server and
