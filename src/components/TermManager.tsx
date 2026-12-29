@@ -38,6 +38,7 @@ import { TermProjectMenu } from './TermProjectMenu';
 import { Highlight } from './Highlight';
 import { PanelResizer } from './PanelResizer';
 import { LaunchSheet } from './LaunchSheet';
+import { TermHelp } from './TermHelp';
 import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
 import { usePageFocus } from '../lib/usePageFocus';
@@ -105,6 +106,24 @@ const TermPanel = lazy(() => import('./TermPanel'));
 
 const visible = () => document.visibilityState !== 'hidden';
 
+/** Where the keyboard goes once what is over the terminal or the list (the search, a panel) closes. */
+interface Landing {
+  /** Back to what had it before. */
+  el?: HTMLElement;
+  again?: (nav: HTMLElement) => HTMLElement | null;
+  /** To the terminal shown. */
+  terminal?: boolean;
+  /** To this session's own row, till its terminal takes it. */
+  session?: string;
+}
+/** What has the keyboard now, to land there again; none when only the page has it. */
+const keyboardNow = (): Landing | null => {
+  const on = document.activeElement;
+  return on instanceof HTMLElement && on !== document.body
+    ? { el: on, again: refind(on), terminal: !!on.closest('.term-manager-view') }
+    : null;
+};
+
 /** The projects whose 잠듦 N line is open (#569), kept on this computer. */
 const OPEN_FOLDS_KEY = 'office:term-manager:open-folds';
 const readOpenFolds = () => {
@@ -150,6 +169,7 @@ export function TermManagerWindow() {
   const [note, setNote] = useState('');
   /** The header's ⚙ panel (#535): the built-in terminal's options, changed here. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   /** The project whose "⋯" menu is open (#573), and that button. */
   const [projectAt, setProjectAt] = useState<{ key: string; anchor: HTMLElement } | null>(null);
   const onTop = usePopupOnTop(term?.window);
@@ -342,9 +362,13 @@ export function TermManagerWindow() {
       },
       [asked, focusTerminal],
     ),
+    blocked: helpOpen,
   });
-  /** A menu, the launch sheet or ⚙ is up: the window's own keys wait (they act behind it). */
-  const overlay = add.overlay || settingsOpen || !!projectAt;
+  /**
+   * A menu, the launch sheet, ⚙ or the shortcut help is up: the window's own keys wait (they act
+   * behind it).
+   */
+  const overlay = add.overlay || settingsOpen || helpOpen || !!projectAt;
   const overlayRef = useRef(overlay);
   overlayRef.current = overlay;
   const typingRef = useRef(find.typing);
@@ -717,26 +741,13 @@ export function TermManagerWindow() {
   };
 
   /** Where the keyboard goes once the search is closed. */
-  const landing = useRef<{
-    /** Back to what had it before the search. */
-    el?: HTMLElement;
-    again?: (nav: HTMLElement) => HTMLElement | null;
-    /** To the terminal shown. */
-    terminal?: boolean;
-    /** To this session's own row, till its terminal takes it. */
-    session?: string;
-  } | null>(null);
+  const landing = useRef<Landing | null>(null);
   /** What had the keyboard before the search. */
-  const cameFrom = useRef<typeof landing.current>(null);
+  const cameFrom = useRef<Landing | null>(null);
   /** The search opened, or gone back to (⌘P, the magnifier): what is typed there is chosen. */
   const openFind = () => {
     if (hidden) return setNote(s.hidden);
-    const on = document.activeElement;
-    if (!find.typing())
-      cameFrom.current =
-        on instanceof HTMLElement && on !== document.body
-          ? { el: on, again: refind(on), terminal: !!on.closest('.term-manager-view') }
-          : {};
+    if (!find.typing()) cameFrom.current = keyboardNow() ?? {};
     find.show();
     find.input.current?.focus();
     find.input.current?.select();
@@ -803,12 +814,10 @@ export function TermManagerWindow() {
   useLayoutEffect(() => {
     if (find.open) find.input.current?.focus();
   }, [find.open, find.input]);
-  // Before useListFocus, which would find the search field gone and choose a place itself.
-  useLayoutEffect(() => {
-    const to = landing.current;
+  /** Gives the keyboard to where it was, or as near to it as it may go now. */
+  const land = (to: Landing) => {
     const nav = sidebar.current;
-    if (!to || !nav || find.open) return;
-    landing.current = null;
+    if (!nav) return;
     const back = to.el?.isConnected ? to.el : to.again?.(nav);
     if (back && takes(back) && !back.matches(':disabled')) return back.focus();
     // The terminal it was in may show another session by now: the one selected, or none yet.
@@ -817,7 +826,37 @@ export function TermManagerWindow() {
       ? nav
       : listPlace(nav, { session: to.session, row: true }, foldOf, shownTakes());
     place.focus({ preventScroll: true });
+  };
+  const landRef = useRef(land);
+  landRef.current = land;
+  // Before useListFocus, which would find the search field gone and choose a place itself.
+  useLayoutEffect(() => {
+    const to = landing.current;
+    if (!to || find.open) return;
+    landing.current = null;
+    land(to);
   });
+  // ⚙ or the shortcut help over the window: once closed, however it was, the keyboard lands where
+  // it was before, or in the terminal shown when that is gone or was only where it waited.
+  const panel = settingsOpen || helpOpen;
+  /** A terminal attached behind the panel, and would have taken the keyboard. */
+  const kept = useRef(false);
+  useLayoutEffect(() => {
+    if (!panel) return;
+    kept.current = false;
+    const from = keyboardNow();
+    // The help's dialog would give it back by itself, to a terminal that may not have it now: it
+    // finds that nothing had it.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return () => {
+      // A frame later: after the press that closed it, and only if nothing else has it by then.
+      requestAnimationFrame(() => {
+        const on = document.activeElement;
+        if (on && on !== document.body) return;
+        landRef.current({ ...(!kept.current && from), terminal: true });
+      });
+    };
+  }, [panel]);
   useListFocus(sidebar, overlay, foldOf, shownTakes);
   useDoubleClick(sidebar);
   // Its project left the list, or its name is hidden: the menu goes, and the keyboard with it.
@@ -1200,10 +1239,22 @@ export function TermManagerWindow() {
           title={s.settingsTitle}
           aria-haspopup="dialog"
           aria-expanded={settingsOpen}
+          // The keyboard stays where it is: closing gives it back there.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => setSettingsOpen((open) => !open)}
         >
           <Settings2 size={13} />
         </button>
+        <TermHelp
+          open={helpOpen}
+          onOpen={(open) => {
+            setHelpOpen(open);
+            // One at a time: ⚙ left open behind it would take Esc first.
+            if (open) setSettingsOpen(false);
+          }}
+          blocked={add.overlay || !!projectAt}
+          notify={setNote}
+        />
         <OnTopButton
           className="mini-shell-btn icon"
           size={13}
@@ -1484,7 +1535,11 @@ export function TermManagerWindow() {
                     : undefined;
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
-                holdFocus={() => overlay || find.typing() || !asked.takes(target.session)}
+                holdFocus={() => {
+                  if (find.typing() || !asked.takes(target.session)) return true;
+                  if (panel && !find.open) kept.current = true;
+                  return overlay;
+                }}
                 resizing={resizing}
                 card={cardOf(rows.find((r) => r.id === target.session))}
                 onFollowing={(on) => follow(target.session, on)}

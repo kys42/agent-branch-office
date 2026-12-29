@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import type { Preferences } from '../../src/shared/types';
 
 // A stubbed terminal manager (#572): the desktop API with synthetic rows, shared by the specs of
 // its list. No daemon, no PTY, no agent.
@@ -19,6 +20,10 @@ export interface Options {
   unfolded?: boolean;
   /** What a session's attach does from the start (see `command`). */
   attach?: 'hold' | 'fail';
+  /** More shared preferences (`w.prefs`). */
+  prefs?: Partial<Preferences>;
+  /** The app's global shortcuts and Settings are there too, as in the real app (#577). */
+  shortcuts?: boolean;
 }
 
 export const DWELL = 400;
@@ -132,6 +137,7 @@ export async function setup(page: Page, options: Options = {}) {
       w.prefs = {
         builtinTerminal: true,
         ...(options.rowLine && { builtinTerminalRowLine: options.rowLine }),
+        ...options.prefs,
       };
       w.office = {
         snapshot: async () => ({ preferences: structuredClone(w.prefs) }),
@@ -176,7 +182,11 @@ export async function setup(page: Page, options: Options = {}) {
           },
           selected: async () => options.selected ?? null,
           notice: async () => null,
-          onPrefs: () => () => {},
+          // The preferences changed in another window: `w.prefs`, then `w.prefsChanged()`.
+          onPrefs: (cb: () => void) => {
+            w.prefsChanged = cb;
+            return () => {};
+          },
           select: async (id: string) => {
             w.selects.push(id);
             const r = w.rows.find((x: any) => x.id === id);
@@ -252,6 +262,25 @@ export async function setup(page: Page, options: Options = {}) {
         },
       };
       w.row = row;
+      if (options.shortcuts) {
+        w.opened = [];
+        // What main tells of each shortcut: `w.tell[name](status)`.
+        w.tell = {};
+        const shortcut = (name: string) => ({
+          status: async () => ({ enabled: true, keys: '', registered: true, failed: false }),
+          onStatus: (cb: any) => {
+            w.tell[name] = cb;
+            return () => {};
+          },
+        });
+        w.office.settings = {
+          open: async (section: string) => void w.opened.push(section),
+          onOpen: () => () => {},
+        };
+        w.office.send = async () => ({ status: 'sent' });
+        w.office.quickSwitch = shortcut('quickSwitch');
+        w.office.nextTodo = shortcut('nextTodo');
+      }
     },
     { options, now: Date.now(), DWELL },
   );

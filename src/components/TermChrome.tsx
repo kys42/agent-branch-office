@@ -246,7 +246,8 @@ export function useTermChrome(): {
     live.current?.term.focus();
   };
 
-  // The menu closes on any click elsewhere, Escape or the window losing focus.
+  // The menu closes on any click elsewhere, Escape, the window losing focus, or something opened
+  // over the terminal taking the keyboard (the manager's ⌘/ help or "+" menu).
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -257,10 +258,15 @@ export function useTermChrome(): {
       e.stopPropagation();
       close();
     };
+    const taken = (e: FocusEvent) => {
+      if (e.target instanceof Element && !e.target.closest('.xterm, .term-menu')) close();
+    };
     window.addEventListener('mousedown', close);
     window.addEventListener('blur', close);
     window.addEventListener('keydown', key, true);
+    document.addEventListener('focusin', taken);
     return () => {
+      document.removeEventListener('focusin', taken);
       window.removeEventListener('mousedown', close);
       window.removeEventListener('blur', close);
       window.removeEventListener('keydown', key, true);

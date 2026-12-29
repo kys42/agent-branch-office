@@ -1,4 +1,5 @@
 import { CARD_MIN, clampInto, type Rect } from './dock-geometry.js';
+import type { KeyLike } from './term-keys.js';
 
 /**
  * The session brief (#462) opened from a card popup (#500). The card window grows outward by the
@@ -133,3 +134,10 @@ export function readCardBrief(raw: unknown): CardBrief | null {
   if (typeof b.width !== 'number' || !Number.isFinite(b.width)) return null;
   return { side: b.side, width: clampBriefWidth(b.width) };
 }
+
+/** ⌘⇧B / Ctrl+Shift+B: the brief panel of the card shown. By the physical key too (Korean: ㅠ). */
+export const isBriefKey = (e: KeyLike) =>
+  (e.key.toLowerCase() === 'b' || e.code === 'KeyB') &&
+  e.shiftKey &&
+  (e.metaKey || e.ctrlKey) &&
+  !e.altKey;

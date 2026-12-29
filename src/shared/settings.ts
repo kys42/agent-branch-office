@@ -26,6 +26,9 @@ const SECTION_CATEGORY = {
   terminal: 'terminal',
   builtin: 'terminal',
   reading: 'general',
+  // Each global shortcut's own row (ShortcutSettings.tsx).
+  'quick-switch': 'general',
+  'next-todo': 'general',
   appearance: 'appearance',
   desks: 'appearance',
   views: 'appearance',

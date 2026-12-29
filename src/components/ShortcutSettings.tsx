@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Keyboard, ListTodo } from 'lucide-react';
-import type { OfficeAPI, Preferences, ShortcutStatus } from '../shared/types';
+import type { SettingsSection } from '../shared/settings';
+import type { OfficeAPI, Preferences } from '../shared/types';
 import {
   acceleratorFromKeys,
   acceleratorLabel,
@@ -10,11 +11,13 @@ import {
   QUICK_SWITCH_DEFAULT,
   quickSwitchSetting,
   sameKeys,
+  shortcutState,
   type ShortcutSetting,
 } from '../shared/quick-switch';
 import { api } from '../lib/api';
 import { isMac } from '../lib/platform';
 import { useI18n } from '../lib/i18n';
+import { useShortcutStatus } from '../lib/useShortcutStatus';
 
 /**
  * Settings: the app's global shortcuts, desktop only — the dock's quick switch (#466) and next
@@ -86,7 +89,8 @@ function ShortcutRow({
   onToggle,
   onKeys,
 }: {
-  id: string;
+  /** Its place for `openSettings` too (src/shared/settings.ts): wherever the row is drawn. */
+  id: SettingsSection;
   icon: ReactNode;
   title: string;
   hint: string;
@@ -106,23 +110,9 @@ function ShortcutRow({
   const label = acceleratorLabel(setting.keys, isMac);
   const [recording, setRecording] = useState(false);
   const recorder = useRef<HTMLButtonElement>(null);
-  const [status, setStatus] = useState<ShortcutStatus | null>(null);
+  const status = useShortcutStatus(source, setting);
   /** The keys last asked for were the other shortcut's: not saved. */
   const [refused, setRefused] = useState<string | null>(null);
-  // Whether the system took the keys: asked when the setting changes, and told by the app each
-  // time the registration changes (the dock shown later, another app holding the keys).
-  useEffect(() => {
-    let live = true;
-    void source
-      ?.status()
-      .then((s) => live && setStatus(s))
-      .catch(() => {});
-    const stop = source?.onStatus((s) => live && setStatus(s));
-    return () => {
-      live = false;
-      stop?.();
-    };
-  }, [source, setting.enabled, setting.keys]);
   // Recording ends when the setting is turned off, or the control is hidden (another tab).
   useEffect(() => {
     if (!setting.enabled) setRecording(false);
@@ -155,16 +145,21 @@ function ShortcutRow({
     setRecording(false);
     save(keys);
   };
-  const failed = setting.enabled && status?.failed && status.keys === setting.keys;
+  const state = shortcutState(setting, status, clashes);
   const warning = refused
     ? t.palette.shortcutUsed(acceleratorLabel(refused, isMac), other.title)
-    : clashes
+    : state === 'clash'
       ? t.palette.shortcutUsed(label, other.title)
-      : failed
+      : state === 'taken'
         ? q.taken(label)
         : null;
   return (
-    <div className="setting-row" data-testid={`${id}-setting`}>
+    <div
+      className="setting-row"
+      data-testid={`${id}-setting`}
+      data-guide-section={id}
+      tabIndex={-1}
+    >
       {icon}
       <div>
         <b>{title}</b>

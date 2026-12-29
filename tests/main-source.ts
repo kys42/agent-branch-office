@@ -50,6 +50,19 @@ export function mainOption(callee: string, name: string, uses: Record<string, un
   return run(`(${found})`, uses) as (...args: unknown[]) => unknown;
 }
 
+/** What main.ts sets the variable `name` to, once it is running (`builtinPrefsChanged = …`). */
+export function mainAssigned(name: string, uses: Record<string, unknown>) {
+  const found = first((node) =>
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    node.left.getText() === name
+      ? node.right.getText()
+      : undefined,
+  );
+  if (!found) throw new Error(`main.ts never sets ${name}`);
+  return run(`(${found})`, uses) as (...args: unknown[]) => unknown;
+}
+
 /** A function declared in main.ts. */
 export function mainFunction(name: string, uses: Record<string, unknown>) {
   const found = first((node) =>

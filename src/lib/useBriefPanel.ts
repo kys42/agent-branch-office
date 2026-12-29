@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from './api';
-import { BRIEF_WIDTH, clampBriefWidth, type CardBrief } from '../shared/card-brief';
+import { BRIEF_WIDTH, clampBriefWidth, isBriefKey, type CardBrief } from '../shared/card-brief';
 
 /**
  * Whether the session brief side panel (#462) is open and how wide it is, per kind of window:
@@ -121,8 +121,7 @@ export function useBriefPanel(placement: BriefPlacement, startOpen: boolean, act
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'b' || !e.shiftKey || !(e.metaKey || e.ctrlKey) || e.altKey)
-        return;
+      if (!isBriefKey(e)) return;
       e.preventDefault();
       setBriefPanel(placement, { open: !briefPanelState(placement, startOpen).open });
     };
