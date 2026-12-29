@@ -9,6 +9,7 @@ import { OfficeStore } from '../store.js';
 import {
   exportConfigSchema,
   exportSession,
+  withoutAgentEvents,
   federated,
   wireId,
   idSchema,
@@ -81,6 +82,7 @@ export async function startExportServer(
           return;
         }
         const agy = req.headers['x-agent-office-agy'] === '1';
+        const agents = req.headers['x-agent-office-agents'] === '1';
         const state = agy ? withAgy : legacy;
         const scope = wireId(JSON.stringify(config));
         if (scope !== state.policy) Object.assign(state, cursor(), { policy: scope });
@@ -108,26 +110,28 @@ export async function startExportServer(
               return;
             }
             const detail = store.detail(s.id, { limit: 180 });
+            const session = exportSession(
+              { ...detail, partial: detail.partial || !!detail.olderEvents },
+              sessions,
+              true,
+              {
+                commands: req.headers['x-agent-office-commands'] === '1',
+                waiting: req.headers['x-agent-office-waiting'] === '1',
+              },
+            );
             send(200, {
               officeId: config.officeId,
-              session: exportSession(
-                { ...detail, partial: detail.partial || !!detail.olderEvents },
-                sessions,
-                true,
-                {
-                  commands: req.headers['x-agent-office-commands'] === '1',
-                  waiting: req.headers['x-agent-office-waiting'] === '1',
-                },
-              ),
+              session: agents ? session : withoutAgentEvents(session),
             });
             return;
           }
           // One version for every reader: an older one gets the same sessions without the field.
           const full = sessions.map((s) => exportSession(s, sessions, false, { waiting: true }));
+          const known = agents ? full : full.map(withoutAgentEvents);
           const exported =
             req.headers['x-agent-office-waiting'] === '1'
-              ? full
-              : full.map(({ waitingSince: _waiting, ...s }) => s);
+              ? known
+              : known.map(({ waitingSince: _waiting, ...s }) => s);
           const next = wireId(JSON.stringify([full, prefs.paused]));
           if (next !== state.signature) {
             state.signature = next;

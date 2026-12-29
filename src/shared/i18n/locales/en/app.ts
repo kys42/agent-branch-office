@@ -131,6 +131,7 @@ export const app = {
     checkedHint: 'Your own check, separate from Responded',
     dayCount: (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`,
     kinds: {
+      agent: 'Agent message',
       tool: 'Tool use',
       assistant: 'Reply',
       user: 'Request',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cleanPrompt, cleanTitle, parseRecords } from '../server/adapters/normalize.js';
+import { cleanTitle, parseRecords } from '../server/adapters/normalize.js';
 import { claudeTeammate } from '../server/adapters/identity.js';
 import {
   claudeTeamLead,
@@ -80,8 +80,11 @@ test('A pane teammate is told apart by its records and titled by its member name
   // Not yet linked: the lead is found by the Claude adapter (claudeTeammateLink).
   assert.equal(s.relation?.kind, 'root');
   assert.equal(s.relation?.source, 'Claude agent team');
-  const asked = s.events.find((e) => e.kind === 'user')!;
-  assert.equal(asked.text, '사무실 렌더링이 느린 원인을 찾아 줘');
+  // The lead's message is an agent's, never the person's request.
+  assert.ok(!s.events.some((e) => e.kind === 'user'));
+  const asked = s.events.find((e) => e.kind === 'agent')!;
+  assert.deepEqual(asked.agent, { from: 'team-lead', lead: '성능 조사' });
+  assert.equal(asked.text, '성능 조사\n\n사무실 렌더링이 느린 원인을 찾아 줘');
   assert.doesNotMatch(JSON.stringify(s.events), /teammate-message/);
 });
 
@@ -131,12 +134,18 @@ test('An in-process teammate (a sidechain under the lead) keeps its subagent lin
 });
 
 test('Envelope markup never leaks, even cut off or with several messages', () => {
-  assert.equal(
-    cleanPrompt(`${envelope('첫째')}\n${envelope('둘째', 'teammate_id="scout"')}`),
-    '첫째\n둘째',
+  const s = parse([
+    user(MATE, now, `${envelope('첫째')}\n${envelope('둘째', 'teammate_id="scout"')}`),
+  ]);
+  assert.deepEqual(
+    s.events.map((e) => [e.kind, e.agent?.from, e.text]),
+    [
+      ['agent', 'team-lead', '성능 조사\n\n첫째'],
+      ['agent', 'scout', '둘째'],
+    ],
   );
-  // A stored title cut before the closing tag.
-  assert.equal(cleanTitle('<teammate-message teammate_id="team-lead" summary="a">\n잘림'), '잘림');
+  // A stored title cut before the closing tag: no title of the person's.
+  assert.equal(cleanTitle('<teammate-message teammate_id="team-lead" summary="a">\n잘림'), '');
   assert.equal(cleanTitle('<teammate-message teammate_id="team-lead">'), '');
 });
 

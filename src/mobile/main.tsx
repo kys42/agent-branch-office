@@ -14,6 +14,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { MobileAgent, MobileDetail, MobileReceipt, MobileSnapshot } from '../shared/mobile';
+import { eventText } from '../shared/agent-messages';
 import { conversationEvents, conversationKind } from '../shared/conversation';
 import {
   newestMobilePage,
@@ -66,6 +67,7 @@ const labels = {
   progress: m().mobile.progress,
   reply: m().mobile.reply,
   message: m().mobile.message,
+  agent: m().shared.conversation.agent,
   work: m().mobile.tools,
 };
 const safeLink = (href?: string) => (href && /^https?:\/\//i.test(href) ? href : undefined);
@@ -365,7 +367,7 @@ function Chat({
   };
   const events = conversationEvents(
     detail?.events.map((e) => ({ ...e, sourceRef: '' })) ?? [],
-  ).filter((e) => tools || e.kind === 'user' || e.kind === 'assistant');
+  ).filter((e) => tools || e.kind === 'user' || e.kind === 'agent' || e.kind === 'assistant');
   const reason = agent.stale
     ? m().mobile.officeOffline
     : !enabled
@@ -439,12 +441,15 @@ function Chat({
         {detail && !events.length && <p className="empty">{m().mobile.emptyChat}</p>}
         {events.map((e) => (
           <article
-            className={`message ${e.kind === 'user' ? 'mine' : ''}`}
+            className={`message ${e.kind === 'user' ? 'mine' : e.kind === 'agent' ? 'from-agent' : ''}`}
             key={e.id}
             data-event-id={e.id}
           >
             <div className="message-meta">
-              {labels[conversationKind(e)]} · {time(e.at)}
+              {e.kind === 'agent'
+                ? m().conversation.agentFrom(e.agent?.from)
+                : labels[conversationKind(e)]}{' '}
+              · {time(e.at)}
               {e.excerpt && m().mobile.excerpt}
             </div>
             <div className="message-body">
@@ -462,7 +467,7 @@ function Chat({
                     ),
                 }}
               >
-                {e.text}
+                {eventText(e)}
               </ReactMarkdown>
             </div>
           </article>

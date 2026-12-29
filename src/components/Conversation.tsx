@@ -28,6 +28,7 @@ import { OutputChips } from './Outputs';
 import { BubbleMenu } from './BubbleMenu';
 import { isRemoteId } from '../shared/federation';
 import { clipMarkdown } from '../shared/activity';
+import { agentLine, agentMessage, eventText } from '../shared/agent-messages';
 import { requestCommand } from '../shared/claude-commands';
 import { PROVIDERS } from '../shared/types';
 import {
@@ -108,7 +109,10 @@ function Message({
   // Folded at about `limit` characters (never through a link); "more" only if anything is left.
   // A slash command the person typed: the command as a chip, its arguments as the words.
   const slash = requestCommand(event);
-  const body = slash ? slash.args : event.text;
+  // Another agent's message: who stopped and why (or its summary) on a line above its words.
+  const note = agentMessage(event);
+  const line = note && agentLine(event);
+  const body = slash ? slash.args : note ? note.body : event.text;
   const fold = messageFold({
     latest,
     enabled: openLatest,
@@ -120,7 +124,7 @@ function Message({
   const isOpen = expandedNow(expanded, fold);
   const box = useRef<HTMLDivElement>(null);
   const text = useHeldText(isOpen || !long ? body : folded, writing, box);
-  const label = bubbleSpeaker(event.kind, speakers);
+  const label = bubbleSpeaker(event.kind, speakers, event.agent?.from);
   return (
     <article
       className={`conversation-message message-${event.kind} category-${conversationKind(event)}${marked ? ' is-bookmarked' : ''}${focused ? ' is-focused' : ''}${continued ? ' is-continued' : ''}${pick ? ' is-pickable' : ''}${pick?.picked ? ' is-picked' : ''}${pick?.start ? ' is-pick-start' : ''}${writing ? ' message-writing' : ''}`}
@@ -172,14 +176,17 @@ function Message({
       )}
       <div className="message-meta">
         <b>{label}</b>
-        <span className={`message-category category-${conversationKind(event)}`}>
-          {writing ? t.conversation.writing : CONVERSATION_LABELS[conversationKind(event)]}
-        </span>
+        {/* An agent message's own label already says what it is. */}
+        {!note && (
+          <span className={`message-category category-${conversationKind(event)}`}>
+            {writing ? t.conversation.writing : CONVERSATION_LABELS[conversationKind(event)]}
+          </span>
+        )}
         <time title={date(event.at)}>{time(event.at)}</time>
         <button
           aria-label={t.conversation.copyMessage}
           onClick={() =>
-            writeClipboard(event.text)
+            writeClipboard(eventText(event))
               .then(() => notify(t.conversation.copied))
               .catch(() => notify(t.conversation.copyFailed))
           }
@@ -222,6 +229,11 @@ function Message({
             <code className="message-command" title={slash.command}>
               {slash.command}
             </code>
+          )}
+          {line && (
+            <p className="message-agent-line" title={line}>
+              {line}
+            </p>
           )}
           {text && (
             <FilesHere.Provider value={!isRemoteId(event.id)}>
@@ -378,7 +390,7 @@ export function Conversation({
     });
   }, [events]);
   const counts = Object.fromEntries(
-    ['request', 'progress', 'reply', 'message', 'work'].map((kind) => [
+    ['request', 'progress', 'reply', 'message', 'agent', 'work'].map((kind) => [
       kind,
       events.filter((e) => conversationKind(e) === kind).length,
     ]),
@@ -411,6 +423,7 @@ export function Conversation({
     () => ({
       you: t.conversation.you,
       name: name ?? PROVIDERS[session.provider].name,
+      agent: t.conversation.agentFrom,
       tool: t.conversation.toolUse,
       result: t.conversation.toolResult,
       other: t.conversation.progressUpdate,
@@ -439,7 +452,10 @@ export function Conversation({
       range
         ? shownEvents
             .filter((e) => pickedIds.has(e.id))
-            .map((e) => ({ speaker: bubbleSpeaker(e.kind, speakers), text: e.text }))
+            .map((e) => ({
+              speaker: bubbleSpeaker(e.kind, speakers, e.agent?.from),
+              text: eventText(e),
+            }))
         : NOTHING_PICKED,
     [range, shownEvents, pickedIds, speakers],
   );
@@ -495,7 +511,14 @@ export function Conversation({
         else if (prev) prev.at = g.events.at(-1)!.at;
         continue;
       }
-      const side = e.kind === 'user' ? 'you' : e.kind === 'lifecycle' ? 'system' : 'agent';
+      const side =
+        e.kind === 'user'
+          ? 'you'
+          : e.kind === 'agent'
+            ? `agent:${e.agent?.from ?? ''}`
+            : e.kind === 'lifecycle'
+              ? 'system'
+              : 'agent';
       const kind = conversationKind(e);
       info.set(g.id, {
         continued: !pause && !!prev && prev.side === side && prev.kind === kind,
@@ -816,6 +839,7 @@ export function Conversation({
                   'progress',
                   'reply',
                   ...(counts.message ? ['message'] : []),
+                  ...(counts.agent ? ['agent'] : []),
                 ] as ConversationFilter[]
               ).map((kind) => (
                 <button

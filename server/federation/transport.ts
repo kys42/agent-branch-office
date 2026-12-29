@@ -74,7 +74,8 @@ export function peerRequest(
           ...(route.startsWith('/office/v1/detail') ? { 'X-Agent-Office-Commands': '1' } : {}),
           // A waiting colleague's wait start (`WireSession.waitingSince`), live observation too.
           ...(route.startsWith('/office/v1/detail') || route.startsWith('/office/v1/snapshot')
-            ? { 'X-Agent-Office-Waiting': '1' }
+            ? // … and other agents' messages as events of their own (kind `agent`).
+              { 'X-Agent-Office-Waiting': '1', 'X-Agent-Office-Agents': '1' }
             : {}),
           ...(options.codexIdentities ? { 'X-Agent-Office-Codex-Identities': '1' } : {}),
           ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),

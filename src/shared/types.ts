@@ -137,6 +137,7 @@ export interface BookmarkLine {
   eventId: string;
   kind: OfficeEvent['kind'];
   phase?: OfficeEvent['phase'];
+  agent?: AgentNote;
   at: number;
   text: string;
   /** The copy stops short of the message. */
@@ -304,12 +305,25 @@ export interface Artifact {
   state?: 'open' | 'closed' | 'merged' | 'draft';
   verifiedAt?: number;
 }
+/** Who sent an agent message (`OfficeEvent.agent`), and what its first line says. */
+export interface AgentNote {
+  /** The sender's name, when the record gives one. */
+  from?: string;
+  /** Its summary, or why it stopped. The event's text starts with it. */
+  lead?: string;
+  /** The sender only tells that it stopped: `available`, `interrupted`, `failed`, or as written. */
+  idle?: string;
+}
 export interface OfficeEvent {
   id: string;
   /** Prior transport-ordinal key, solely for preserving local read receipts. */
   legacyId?: string;
   at: number;
-  kind: 'user' | 'assistant' | 'tool' | 'result' | 'lifecycle';
+  /**
+   * `agent`: a message another agent sent this session (`shared/agent-messages.ts`). It opens a
+   * turn like a request (`opensTurn`), but the person did not ask it.
+   */
+  kind: 'user' | 'agent' | 'assistant' | 'tool' | 'result' | 'lifecycle';
   text: string;
   tool?: string;
   intent?: 'request-input' | 'tool-use';
@@ -326,6 +340,7 @@ export interface OfficeEvent {
    * command as typed (`/work-manager args`); the conversation shows the command as a chip.
    */
   command?: string;
+  agent?: AgentNote;
   /** Locally retained public notice excerpt, not the complete source message. */
   excerpt?: boolean;
   lifecycle?: 'started' | 'completed' | 'aborted';

@@ -54,6 +54,7 @@ test('The run is what is shown: a hidden start picks nothing, a hidden end only 
 const labels: SpeakerLabels = {
   you: '나',
   name: '리뷰 담당',
+  agent: (from) => (from ? `에이전트 메시지 · ${from}` : '에이전트 메시지'),
   tool: '도구 사용',
   result: '작업 결과',
   other: '진행 소식',
@@ -62,6 +63,7 @@ const labels: SpeakerLabels = {
 test('Each bubble speaks as it is labelled on screen', () => {
   assert.equal(bubbleSpeaker('user', labels), '나');
   assert.equal(bubbleSpeaker('assistant', labels), '리뷰 담당');
+  assert.equal(bubbleSpeaker('agent', labels, 'worker'), '에이전트 메시지 · worker');
   assert.equal(bubbleSpeaker('tool', labels), '도구 사용');
   assert.equal(bubbleSpeaker('result', labels), '작업 결과');
   assert.equal(bubbleSpeaker('lifecycle', labels), '진행 소식');

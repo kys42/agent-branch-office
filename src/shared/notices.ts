@@ -1,4 +1,5 @@
 import type { NoticeAction, NoticeKind, OfficeEvent, OfficeNotice, Session } from './types';
+import { opensTurn } from './lifecycle';
 import { conversationKind } from './conversation';
 import { messageExcerpt, sessionActivity } from './activity';
 import { getLocale, m, messagesFor, type Locale } from './i18n';
@@ -36,7 +37,7 @@ export function requestClosedAt(events: OfficeEvent[], request: OfficeEvent): nu
     if (
       e !== request &&
       (isResultOf(e, request) ||
-        (e.at > request.at && (e.kind === 'user' || e.kind === 'assistant' || !!e.lifecycle)))
+        (e.at > request.at && (opensTurn(e) || e.kind === 'assistant' || !!e.lifecycle)))
     )
       closed = Math.min(closed ?? e.at, e.at);
   return closed;
@@ -79,7 +80,13 @@ export function noticeCandidates(s: Session, now = Date.now(), bootstrap = false
   for (const e of events.sort((a, b) => a.at - b.at)) {
     const category = conversationKind(e);
     const kind: NoticeKind | null =
-      category !== 'work' ? category : isOpenRequest(s, e) ? 'attention' : null;
+      category === 'agent'
+        ? null
+        : category !== 'work'
+          ? category
+          : isOpenRequest(s, e)
+            ? 'attention'
+            : null;
     if (!kind) continue;
     const text =
       kind === 'attention' ? canonical().shared.notice.attention : messageExcerpt(e.text, 800);

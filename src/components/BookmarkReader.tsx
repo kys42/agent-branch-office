@@ -3,6 +3,7 @@ import { ArrowUpRight, BookmarkCheck } from 'lucide-react';
 import type { Bookmark } from '../shared/types';
 import { savedConversation } from '../shared/bookmarks';
 import { PROVIDERS } from '../shared/types';
+import { eventText } from '../shared/agent-messages';
 import { conversationKind } from '../shared/conversation';
 import { isRemoteId } from '../shared/federation';
 import { useI18n } from '../lib/i18n';
@@ -50,11 +51,17 @@ export function BookmarkReading({
               >
                 <div className="message-meta">
                   <b>
-                    {line.kind === 'user' ? t.conversation.you : PROVIDERS[b.source.provider].name}
+                    {line.kind === 'user'
+                      ? t.conversation.you
+                      : line.kind === 'agent'
+                        ? t.conversation.agentFrom(line.agent?.from)
+                        : PROVIDERS[b.source.provider].name}
                   </b>
-                  <span className={`message-category category-${kind}`}>
-                    {t.shared.conversation[kind]}
-                  </span>
+                  {kind !== 'agent' && (
+                    <span className={`message-category category-${kind}`}>
+                      {t.shared.conversation[kind]}
+                    </span>
+                  )}
                   <time title={date(line.at)}>{time(line.at)}</time>
                   {saved && (
                     <span className="bookmark-saved-label">
@@ -72,7 +79,7 @@ export function BookmarkReading({
                   <div className="message-text">
                     {/* A connected office's paths are on its own computer: shown, not opened. */}
                     <FilesHere.Provider value={!isRemoteId(b.sessionId)}>
-                      <MessageMarkdown text={line.text} notify={notify} />
+                      <MessageMarkdown text={eventText(line)} notify={notify} />
                     </FilesHere.Provider>
                   </div>
                 </div>

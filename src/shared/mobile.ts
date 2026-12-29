@@ -38,7 +38,7 @@ export interface MobileSnapshot {
 }
 export interface MobileDetail {
   id: string;
-  events: Pick<OfficeEvent, 'id' | 'kind' | 'phase' | 'at' | 'text' | 'excerpt'>[];
+  events: Pick<OfficeEvent, 'id' | 'kind' | 'phase' | 'at' | 'text' | 'excerpt' | 'agent'>[];
   older: boolean;
 }
 export interface MobileReceipt {

@@ -1,4 +1,5 @@
 import type { Activity, Mood, OfficeEvent, Session } from './types.js';
+import { opensTurn } from './lifecycle.js';
 import { getLocale, m, messagesFor, type Locale } from './i18n/index.js';
 
 // Display an excerpt of public messages; never turn tool names into invented task descriptions.
@@ -44,7 +45,7 @@ export function summarizeActivity(
   locale: Locale = getLocale(),
 ): Activity {
   // A new turn must not inherit an old answer as its current intention.
-  const boundary = events.findLastIndex((e) => e.kind === 'user' || e.lifecycle === 'started');
+  const boundary = events.findLastIndex(opensTurn);
   const current = events.slice(Math.max(0, boundary));
   const assistant = current.findLast((e) => e.kind === 'assistant' && messageExcerpt(e.text));
   const request = current.findLast((e) => e.kind === 'user' && messageExcerpt(e.text));

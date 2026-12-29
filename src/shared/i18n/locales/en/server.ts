@@ -80,6 +80,7 @@ export const server = {
     taskComplete: 'task_complete event · not the same as the whole job being done',
     turnAborted: 'turn_aborted event',
     afterUser: 'Recorded after a user message',
+    afterAgent: "Recorded after another agent's message",
     inputTool: 'Input request tool call · check the original app',
     toolCall: 'Tool call recorded',
     toolResultWaiting: 'Tool result recorded · waiting for the next reply',

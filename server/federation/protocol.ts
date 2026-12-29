@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Session } from '../../src/shared/types.js';
+import { agentMessage } from '../../src/shared/agent-messages.js';
 import { parentSession } from '../../src/shared/office.js';
 import { needsAttention } from '../../src/shared/residents.js';
 import { waitingSince } from '../../src/shared/veil.js';
@@ -19,13 +20,22 @@ export const eventSchema = z
   .object({
     id: idSchema,
     at: time,
-    kind: z.enum(['user', 'assistant', 'tool', 'result', 'lifecycle']),
+    kind: z.enum(['user', 'agent', 'assistant', 'tool', 'result', 'lifecycle']),
     text: z.string().max(64000),
     excerpt: z.boolean(),
     tool: z.string().max(200).optional(),
     phase: z.enum(['commentary', 'final']).optional(),
     // Only to a reader that asked for it (`X-Agent-Office-Commands`): older readers are strict.
     command: z.string().max(200).optional(),
+    // Kind `agent` and this only to a reader that asked for them (`X-Agent-Office-Agents`).
+    agent: z
+      .object({
+        from: z.string().max(200).optional(),
+        lead: z.string().max(1000).optional(),
+        idle: z.string().max(100).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export const sessionSchema = z
@@ -166,6 +176,27 @@ export const peerSchema = z
   })
   .strict();
 
+type WireEvent = WireSession['events'][number];
+/**
+ * For a reader that does not know agent messages: a note in the work log with the sender in its
+ * text. Never the person's request, and never a kind its strict schema refuses.
+ */
+export const withoutAgentEvents = (s: WireSession): WireSession =>
+  s.events.some((e) => e.kind === 'agent')
+    ? {
+        ...s,
+        events: s.events.map(({ agent, ...e }): WireEvent => {
+          if (e.kind !== 'agent') return e;
+          const from = agentMessage({ ...e, kind: 'agent', agent })?.from;
+          return {
+            ...e,
+            kind: 'lifecycle',
+            text: `${from ? `${from}: ` : ''}${e.text}`.slice(0, 64000),
+          };
+        }),
+      }
+    : s;
+
 /** Allowlist, never a spread of a stored Session. Paths/personal settings do not cross. */
 /** `commands`: the reader understands `OfficeEvent.command` (a request's slash command). */
 export function exportSession(
@@ -212,6 +243,15 @@ export function exportSession(
       excerpt: !detail || !!e.excerpt || e.text.length > eventLimit,
       ...(e.tool ? { tool: e.tool.slice(0, 200) } : {}),
       ...(e.phase ? { phase: e.phase } : {}),
+      ...(e.agent
+        ? {
+            agent: {
+              ...(e.agent.from ? { from: e.agent.from.slice(0, 200) } : {}),
+              ...(e.agent.lead ? { lead: e.agent.lead.slice(0, 1000) } : {}),
+              ...(e.agent.idle ? { idle: e.agent.idle.slice(0, 100) } : {}),
+            },
+          }
+        : {}),
       ...(options.commands && e.command && e.command.length <= 200 ? { command: e.command } : {}),
     })),
     activity:

@@ -15,6 +15,7 @@ import {
   type WireSession,
 } from './protocol.js';
 import { targetResponseSchema, sendResponseSchema } from './command-protocol.js';
+import { withAgentMessages } from '../../src/shared/agent-messages.js';
 import { m } from '../../src/shared/i18n/index.js';
 import { peerRequest, PeerError } from './transport.js';
 
@@ -78,7 +79,8 @@ export function importSession(
 ): Session {
   const id = (value: string) => remoteId(peer.officeId, value);
   const linked = Object.hasOwn(peer.projects, s.project) ? peer.projects[s.project] : undefined;
-  return {
+  // An older office sends other agents' messages as the person's requests.
+  return withAgentMessages({
     id: id(s.id),
     nativeId: id(s.id),
     provider: s.provider,
@@ -149,7 +151,7 @@ export function importSession(
       send: !!peer.sendToken,
       ...(s.waitingSince ? { waitingSince: s.waitingSince } : {}),
     },
-  };
+  });
 }
 
 /** Only configuration and local hiding times persist. Remote contents stay in memory. */

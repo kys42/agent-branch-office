@@ -1,3 +1,4 @@
+import { opensTurn } from './lifecycle';
 import type { OfficeEvent, OutputPreview, Session, SessionOutput } from './types';
 
 // Outputs a session made (#350): documents and other results, collected from its record only.
@@ -181,7 +182,7 @@ export function placeOutputChips<
   const anchor = (from: number): string | undefined => {
     if (group(from)) return group(from);
     let j = from + 1;
-    for (; j < events.length && events[j].kind !== 'user'; j++)
+    for (; j < events.length && !opensTurn(events[j]); j++)
       if (events[j].kind === 'assistant' && group(j)) return group(j);
     // The last turn, still without a visible reply: at the end, until one comes.
     if (j === events.length && !range.newer) return CHIPS_AT_END;
