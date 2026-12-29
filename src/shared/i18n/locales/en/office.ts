@@ -24,7 +24,7 @@ export const office = {
     activeRuns: (active: number, total: number) => `${active} active · ${total} runs`,
     count: (n: number) => `${n} ${n === 1 ? 'teammate' : 'teammates'}`,
   },
-  phase: { dawn: 'Early morning', day: 'Daytime', dusk: 'Dusk', night: 'Night' },
+  phase: { dawn: 'Dawn', day: 'Daytime', dusk: 'Dusk', night: 'Night' },
   station: (name: string, status: string) => `${name}, ${status}`,
   dragToZone: (posture: string) => `${posture} · Drag to reorder or to another zone`,
   empty: {
