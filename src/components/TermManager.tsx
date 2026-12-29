@@ -552,6 +552,7 @@ export function TermManagerWindow() {
     // All of it in the tooltip, whatever the line says.
     const tip = [
       asleep && (row.asleep?.restored ? t.shell.term.restoredTitle : t.shell.term.asleepTitle),
+      !hidden && row.asleep && t.settings.builtinList.asleepAt(ago(row.asleep.at)),
       cwd,
       branch && s.branchTip(branch),
       !hidden && !asleep && row.rss !== undefined && s.memoryTip(formatBytes(row.rss)),
@@ -582,15 +583,17 @@ export function TermManagerWindow() {
               aria-label={ended ? s.ended : asleep ? s.asleep : isBusy ? s.busy : s.idle}
             />
             <b data-title-source={title.source}>{title.text}</b>
-            {folded && badge}
-            {folded && row.asleep && (
+            {/* On the name's line where the one below is full, or there is none. */}
+            {(folded || detailed) && badge}
+            {/* Its news takes this place (the name needs the rest); the tooltip has it. */}
+            {folded && !badge && row.asleep && (
               <span className="term-manager-when">{ago(row.asleep.at)}</span>
             )}
             {isMac && i < 9 && <kbd className="term-manager-key">⌘{i + 1}</kbd>}
           </span>
           {!folded && (
             <span className="term-manager-meta">
-              {badge}
+              {!detailed && badge}
               {program && <span className="term-manager-program">{program}</span>}
               {place && (
                 <span className="term-manager-place" data-place={place.kind}>
@@ -896,9 +899,12 @@ export function TermManagerWindow() {
                             <Moon size={10} aria-hidden />
                             <span>{s.folded(group.folded.length)}</span>
                             {/* Folding never hides news (#572). */}
-                            {inside.calling > 0 &&
-                              newsBadge('calling', s.callingCount(inside.calling))}
-                            {inside.result > 0 && newsBadge('result', s.resultCount(inside.result))}
+                            <span className="term-manager-fold-news">
+                              {inside.calling > 0 &&
+                                newsBadge('calling', s.callingCount(inside.calling))}
+                              {inside.result > 0 &&
+                                newsBadge('result', s.resultCount(inside.result))}
+                            </span>
                           </button>
                         </li>
                       ),

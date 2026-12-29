@@ -197,7 +197,7 @@ export const settings = {
       'When the app starts again, the work cards you pinned open where they were. Colleagues moved to the lounge or the archive open too; ones whose records are gone are skipped.',
     readOnOpen: 'Opening a card marks replies read',
     readOnOpenHint:
-      "A teammate's work card you keep open marks its final replies read. Off, they stay unread until you mark them, message the teammate or jump to its terminal.",
+      "Keeping a teammate's work card open, or its session in view in the terminal manager, marks its final replies read. Off, they stay unread until you mark them, message the teammate or jump to its terminal.",
     dwell: 'Wait before marking read',
     dwellAria: 'Time a card stays open before marking read',
     now: 'Right away',

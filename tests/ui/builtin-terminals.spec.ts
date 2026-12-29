@@ -184,7 +184,7 @@ test('Settings lists the built-in terminals running in the background, with thei
     await list(page)
       .locator('[data-term-session]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session'))),
-  ).toEqual(['ao-1', 'ao-4', 'ao-2', 'ao-3']);
+  ).toEqual(['ao-4', 'ao-1', 'ao-2', 'ao-3']);
   await expect(row(page, 'ao-4').locator('b')).toContainText('테스트 정리');
   const butter = row(page, 'ao-1');
   await expect(butter).toContainText('버터');
@@ -344,6 +344,7 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
     'builtin-terminal-window',
     'builtin-terminal-open-in',
     'builtin-terminal-on-top',
+    'builtin-terminal-row-line',
     'builtin-terminal-preview',
     'builtin-terminal-fold-asleep',
     'term-font-size',

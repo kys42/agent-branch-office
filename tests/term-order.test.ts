@@ -18,6 +18,8 @@ import {
   TERM_ORDER_MAX,
 } from '../src/shared/term-order.js';
 
+import { keepProjectOrder } from '../src/lib/termOrder.js';
+
 /** The terminal list stands still (#572): the projects' fixed order, and the rows' inside one. */
 
 const row = (id: string, project: string, over: Partial<BuiltinSessionRow> = {}) =>
@@ -162,4 +164,34 @@ test('inside a project the oldest running session is first, then asleep, then en
   // The session shown when none was chosen is still the newest, wherever it is drawn.
   assert.equal(firstSelection(managerRows(listing))?.id, 'new');
   assert.equal(nextSelection(managerRows(listing), 'gone'), 'new');
+});
+
+test('the order is remembered from a whole list only: not hidden, early or without the daemon', () => {
+  const store = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    },
+  });
+  try {
+    const listing = { supported: true, hidden: false, daemon: null, sessions: [row('a', 'alpha')] };
+    const none = new Map<string, string>();
+    assert.deepEqual(keepProjectOrder({ ...listing, hidden: true }, none), []);
+    // Drawn in order, kept for no one.
+    assert.deepEqual(keepProjectOrder({ ...listing, early: true }, none), ['alpha']);
+    assert.deepEqual(keepProjectOrder({ ...listing, error: 'busy' }, none), ['alpha']);
+    assert.equal(store.size, 0);
+    assert.deepEqual(keepProjectOrder(listing, none), ['alpha']);
+    assert.deepEqual([...store.values()], ['["alpha"]']);
+    // The other window (Settings) reads and extends the same one.
+    const more = { ...listing, sessions: [row('b', 'beta'), row('a', 'alpha')] };
+    assert.deepEqual(keepProjectOrder(more, none), ['alpha', 'beta']);
+    assert.deepEqual([...store.values()], ['["alpha","beta"]']);
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'localStorage', before);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });

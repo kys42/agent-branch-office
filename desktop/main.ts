@@ -2333,6 +2333,7 @@ function setupBuiltinViews(
     if (!result.hidden) restorer.refresh();
     // Who waits for the person and whose result is unread (#572), as the office says it now.
     // Last, so an ended row's conversation (`ranIn`) is told anew too.
+    if (!delivery.latest) result.early = true;
     if (!result.hidden)
       result.sessions = withOfficeNews(result.sessions, {
         sessions: delivery.latest?.sessions ?? [],

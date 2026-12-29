@@ -122,6 +122,11 @@ export interface BuiltinListing {
   hidden: boolean;
   /** What the manager shows under a row (`preferences.builtinTerminalPreview`). Missing: message. */
   preview?: TermPreviewMode;
+  /**
+   * The office has not answered yet (the app just started): sessions stand under their folders,
+   * not the office's projects, for a moment. No project order is taken from such a list (#572).
+   */
+  early?: boolean;
   /** How much a row's line says (`preferences.builtinTerminalRowLine`). Missing: simple. */
   rowLine?: TermRowLine;
   /**

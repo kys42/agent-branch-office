@@ -64,7 +64,7 @@ async function setup(page: Page, options: Options = {}) {
         },
         {
           id: 'ao-2',
-          program: 'codex',
+          program: 'zsh',
           cwd: '/Users/me/work/b',
           agents: [],
           project: { key: '/Users/me/work/b', name: 'b' },
@@ -268,13 +268,14 @@ test('lists the sessions, shows the newest live and previews the others', async 
   const first = nav.locator('li[data-term-session="ao-1"]');
   await expect(first.getByText('버터')).toBeVisible();
   await expect(first.getByText('claude')).toBeVisible();
-  // Grouped by project, the most recent first; two Claude sessions told apart by name.
+  // Grouped by project; in one the oldest session first (#572), so a new one goes below. Two
+  // Claude sessions told apart by name.
   await expect(nav.locator('.term-manager-group-head')).toHaveText(['app2', 'b1', 'c1']);
   expect(
     await nav
       .locator('li[data-term-session]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session'))),
-  ).toEqual(['ao-1', 'ao-4', 'ao-2', 'ao-3']);
+  ).toEqual(['ao-4', 'ao-1', 'ao-2', 'ao-3']);
   await expect(nav.locator('li[data-term-session="ao-4"] b')).toHaveText('테스트 정리');
   // No conversation linked: what was typed at its prompt.
   await expect(nav.locator('li[data-term-session="ao-2"] b')).toHaveText('npm run dev');
@@ -283,8 +284,14 @@ test('lists the sessions, shows the newest live and previews the others', async 
     'prompt',
   );
   await expect(first.getByText('창 열림')).toBeVisible();
-  await expect(first.getByText('214 MB')).toBeVisible();
-  await expect(nav.locator('li[data-term-session="ao-2"]').getByText('뒤에서')).toBeVisible();
+  // The simple line (#572): running in the background is the usual, and the memory and the path
+  // are in the tooltip.
+  await expect(first).not.toContainText('214 MB');
+  await expect(first.locator('.term-manager-row')).toHaveAttribute(
+    'title',
+    '/Users/me/work/app\n메모리 214 MB',
+  );
+  await expect(nav.getByText('뒤에서')).toHaveCount(0);
   await expect(nav.locator('li[data-term-session="ao-3"]').getByText('끝남')).toBeVisible();
   // The newest is selected and drawn live, through its own session.
   await expect(first).toHaveAttribute('aria-current', 'true');
@@ -292,8 +299,8 @@ test('lists the sessions, shows the newest live and previews the others', async 
   expect(await live(page)).toEqual(['ao-1']);
   // The terminal's bar carries the row's name, not the program and folder.
   await expect(page.locator('.term-manager-view .mini-shell-bar b')).toHaveText('버터');
-  // The others: a conversation's latest message, never its screen; with no conversation, a few
-  // rows of its screen. The selected and the ended one have none.
+  // The others: a conversation's latest message, never its screen; a plain shell, a few rows of
+  // its screen. The selected and the ended one have none.
   const said = nav.locator('li[data-term-session="ao-4"] .term-manager-preview');
   await expect(said).toHaveAttribute('data-preview', 'message');
   await expect(said).toHaveText('테스트 12개를 정리했어요. 남은 실패는 로그인 쪽 하나예요.');
@@ -353,7 +360,7 @@ test('⌘1 / ⌘2 and ⌘⇧] select rows; ⌘W closes the window only', async (
   await setup(page);
   await expect.poll(() => screenText(page)).toContain('restored-ao-1');
   await page.locator('.xterm').click();
-  // The numbers follow the grouped order: app (ao-1, ao-4), then b (ao-2).
+  // The numbers follow the grouped order: app (ao-4, ao-1), then b (ao-2).
   await page.keyboard.press('Meta+3');
   await expect(list(page).locator('li[data-term-session="ao-2"]')).toHaveAttribute(
     'aria-current',
@@ -361,9 +368,9 @@ test('⌘1 / ⌘2 and ⌘⇧] select rows; ⌘W closes the window only', async (
   );
   await expect.poll(() => live(page)).toEqual(['ao-2']);
   await page.keyboard.press('Meta+1');
-  await expect.poll(() => live(page)).toEqual(['ao-1']);
-  await page.keyboard.press('Meta+Shift+BracketRight');
   await expect.poll(() => live(page)).toEqual(['ao-4']);
+  await page.keyboard.press('Meta+Shift+BracketRight');
+  await expect.poll(() => live(page)).toEqual(['ao-1']);
   await page.keyboard.press('Meta+w');
   await expect.poll(() => page.evaluate(() => (window as any).windowCalls)).toContain('close');
   expect((await commands(page)).filter((c) => c.type === 'kill')).toHaveLength(0);
@@ -488,7 +495,7 @@ test('an asleep session is dimmed with no memory; choosing it wakes it into a ne
     await nav
       .locator('li[data-term-session]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-term-session'))),
-  ).toEqual(['ao-1', 'ao-4', 'ao-5', 'ao-2', 'ao-3']);
+  ).toEqual(['ao-4', 'ao-1', 'ao-5', 'ao-2', 'ao-3']);
   // A running session offers 지금 재우기 while the option is on.
   await nav.locator('li[data-term-session="ao-4"]').hover();
   await expect(
@@ -498,6 +505,8 @@ test('an asleep session is dimmed with no memory; choosing it wakes it into a ne
   // Stepping (⌃Tab) passes over it: only an explicit choice wakes one.
   await nav.locator('li[data-term-session="ao-4"] .term-manager-row').click();
   await expect.poll(() => screenText(page)).toContain('restored-ao-4');
+  await page.keyboard.press('Control+Tab');
+  await expect.poll(() => screenText(page)).toContain('restored-ao-1');
   await page.keyboard.press('Control+Tab');
   await expect.poll(() => screenText(page)).toContain('restored-ao-2');
   expect(await page.evaluate(() => (window as any).acts)).toEqual([]);
@@ -555,6 +564,7 @@ test('⚙ changes the built-in terminal settings in place, saved as Settings sav
     'builtin-terminal-window',
     'builtin-terminal-open-in',
     'builtin-terminal-on-top',
+    'builtin-terminal-row-line',
     'builtin-terminal-preview',
     'builtin-terminal-fold-asleep',
     'builtin-terminal-sleep',

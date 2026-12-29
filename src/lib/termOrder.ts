@@ -35,9 +35,9 @@ export function keepProjectOrder(
   const before = readProjectOrder();
   if (listing.hidden) return before;
   const next = placeProjects(before, groupRows(listing.sessions), was);
-  // A list the daemon did not answer has only some of the sessions: drawn in its own order, but
-  // no first order is taken from it.
-  const partial = !!listing.error && !before.length;
-  if (!partial && next.join('\n') !== before.join('\n')) writeProjectOrder(next);
+  // A list the daemon did not answer has only some of the sessions, and one from before the
+  // office answered has folders for projects: drawn in order, but nothing is remembered of them.
+  if (!listing.error && !listing.early && next.join('\n') !== before.join('\n'))
+    writeProjectOrder(next);
   return next;
 }
