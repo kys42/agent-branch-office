@@ -105,7 +105,7 @@ export function CommandPalette({
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   // The highlighted row, kept while the list changes under it: the first choice as the list first
-  // shows, then the one the person moved to. Null: not chosen yet (just opened, a new search).
+  // shows, then the one the person moved to (`rowKey`). Null: nothing listed yet.
   const [picked, setPicked] = useState<string | null>(null);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -218,16 +218,16 @@ export function CommandPalette({
     room,
   ]);
   const flat = sections.flatMap((s) => s.items);
-  const at = picked === null ? -1 : flat.findIndex((item) => itemKey(item) === picked);
+  // Of this search: another one, or its records arriving, chooses anew.
+  const rowKey = (item: Item) => `${hits.length}:${q}:${itemKey(item)}`;
+  const at = flat.findIndex((item) => rowKey(item) === picked);
   const active = at >= 0 ? at : start;
-  const pick = (i: number) => flat[i] && setPicked(itemKey(flat[i]));
-  useEffect(() => setPicked(null), [q, hits.length]);
+  const pick = (i: number) => flat[i] && setPicked(rowKey(flat[i]));
   // Enter opens the row that was highlighted, never one that slipped under it since (a session
-  // that just called is the newest). Gone from the list, the first choice is made anew.
-  const shown = flat[active] ? itemKey(flat[active]) : null;
-  useEffect(() => {
-    if (shown !== null && shown !== picked) setPicked(shown);
-  }, [shown, picked]);
+  // that just called is the newest). Gone from the list, the first choice is made anew. Set while
+  // drawing, not in an effect: a key pressed before that ran would be undone by it.
+  const shown = flat[active] ? rowKey(flat[active]) : null;
+  if (shown !== null && shown !== picked) setPicked(shown);
   useEffect(() => {
     list.current
       ?.querySelector<HTMLElement>(`[data-index="${active}"]`)
@@ -332,7 +332,7 @@ export function CommandPalette({
                     role="option"
                     aria-selected={i === active}
                     className={`palette-item ${i === active ? 'active' : ''}`}
-                    onMouseMove={() => setPicked(itemKey(item))}
+                    onMouseMove={() => pick(i)}
                     onClick={() => run(item)}
                   >
                     {item.kind === 'session' ? (

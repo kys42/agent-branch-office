@@ -389,6 +389,85 @@ test('A match highlighted in a search stays so while the office changes', async 
   await expect(selected).toContainText('찾기 하나');
 });
 
+test('Another search chooses its first match anew, and so do its records as they arrive', async ({
+  page,
+}) => {
+  const s = fixture();
+  const [a, b] = byActivity(s);
+  a.alias = '새 찾기 하나';
+  b.alias = '새 찾기 둘';
+  await open(page, s);
+  // An old session the office no longer lists, found by its name, which matches better.
+  await page.evaluate(
+    (session) => {
+      const w = window as any;
+      w.office.search = async () => {
+        while (!w.found) await new Promise((done) => setTimeout(done, 20));
+        return [{ session, snippet: '', eventId: null }];
+      };
+    },
+    { ...a, id: 'old', nativeId: 'old', alias: '찾기 옛날' },
+  );
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const box = dialog.getByRole('combobox');
+  const selected = dialog.getByRole('option', { selected: true });
+  await box.fill('찾기');
+  await page.keyboard.press('ArrowDown');
+  await expect(selected).toContainText('찾기 둘');
+  await box.fill('찾');
+  await expect(selected).toContainText('찾기 하나');
+  await box.fill('찾기');
+  await expect(selected).toContainText('찾기 하나');
+  await page.evaluate(() => ((window as any).found = true));
+  await expect(dialog.getByRole('option').first()).toContainText('찾기 옛날');
+  await expect(selected).toContainText('찾기 옛날');
+});
+
+test('↓ pressed the moment the list is drawn still moves the highlight, and Enter opens that one', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    /** Presses ↓ in the search box as soon as `ready` holds: before anything set up after drawing. */
+    (window as any).pressWhen = (ready: () => boolean) => {
+      const watch = new MutationObserver(() => {
+        if (!ready()) return;
+        watch.disconnect();
+        const box = document.querySelector('[role="combobox"]')!;
+        (window as any).inBox = document.activeElement === box;
+        box.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+        );
+      });
+      watch.observe(document, { childList: true, subtree: true });
+    };
+    (window as any).pressWhen(() => !!document.querySelector('[role="option"]'));
+  });
+  const s = fixture();
+  const [, second, third, fourth] = byActivity(s);
+  await open(page, s);
+  const dialog = page.getByRole('dialog', { name: '빠른 세션 전환' });
+  const selected = dialog.getByRole('option', { selected: true });
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => (window as any).inBox)).toBe(true);
+  await expect(selected).toContainText(sessionName(second));
+  // Again as the office changes: the highlighted one is gone, the first is chosen anew, then ↓.
+  await page.evaluate((id) => {
+    const w = window as any;
+    const before = document.querySelectorAll('[role="option"]').length;
+    w.pressWhen(() => document.querySelectorAll('[role="option"]').length < before);
+    w.fixture.sessions = w.fixture.sessions.filter((x: any) => x.id !== id);
+    w.publish();
+  }, second.id);
+  await expect(selected).toContainText(sessionName(third));
+  await page.waitForTimeout(200);
+  await expect(selected).toContainText(sessionName(third));
+  await page.keyboard.press('ArrowDown');
+  await expect(selected).toContainText(sessionName(fourth));
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page)).toEqual([['select', fourth.id]]);
+});
+
 test('The highlighted colleague stays so when another of its runs speaks for it', async ({
   page,
 }) => {
