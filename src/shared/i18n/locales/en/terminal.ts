@@ -1,9 +1,12 @@
+/** A host already named a terminal ("Built-in terminal") is not called one twice. */
+const terminalOf = (host: string) => (/terminal$/i.test(host) ? host : `${host} terminal`);
+
 /** Jumping to a teammate's live terminal, sending to it, and quick replies from bubbles. */
 export const terminal = {
   /** Brings the live terminal to the front, e.g. "Jump to Orca". */
   jumpTo: (host: string) => `Jump to ${host}`,
   jumpToTerminal: (name: string) => `Jump to ${name}'s terminal`,
-  jumpHint: (target: string) => `Brings this teammate's ${target} terminal to the front.`,
+  jumpHint: (target: string) => `Brings this teammate's ${terminalOf(target)} to the front.`,
   /** Target line when messages wait in the Codex CLI queue. */
   queueLine: (host: string) => `${host} · session queue`,
   /** #535: its conversation sleeps in the built-in terminal; a send wakes it first. */
@@ -22,13 +25,13 @@ export const terminal = {
     asleep: 'Asleep · sending wakes it in the built-in terminal, then sends',
     /** Only its Orca tab was found: jump there, nothing is typed. */
     tabOnly: 'Its Orca tab is still open, but the agent is not running there · nothing can be sent',
-    direct: (host: string) => `Typed straight into the ${host} terminal`,
+    direct: (host: string) => `Typed straight into the ${terminalOf(host)}`,
     /** No terminal found as last seen. */
     unknown: 'Its terminal is looked up again on send',
   },
   runningDesktop: 'Connected to Codex Desktop',
   runningCodex: 'Running in Codex CLI',
-  runningIn: (host: string) => `Running in a ${host} terminal`,
+  runningIn: (host: string) => `Running in a ${terminalOf(host)}`,
   /** No terminal found so far. */
   runningSomewhere: 'Running in a terminal',
   offHint: (running: string) =>

@@ -9,6 +9,7 @@ import {
   cardMenuActions,
   filterSessionActions,
   firstRunnable,
+  foldHead,
   menuSearches,
   remoteWakes,
   resumeKind,
@@ -442,4 +443,29 @@ test('a short menu drops its search box', () => {
   const list = sessionActions(ko, facts());
   assert.equal(menuSearches(list.slice(0, 6)), false);
   assert.equal(menuSearches(list.slice(0, 7)), true);
+});
+
+test('a narrow card folds header buttons into its menu, never losing one', () => {
+  const list = sessionActions(ko, facts({ surface: { head: true } }));
+  const heads = (width: number) =>
+    foldHead(list, width, true)
+      .filter((a) => a.onCard === 'head')
+      .map((a) => a.id);
+  const all = heads(1000);
+  assert.ok(all.includes('handoff') && all.includes('pin'));
+  // Not measured yet: nothing moves.
+  assert.deepEqual(heads(0), all);
+  let last = all.length;
+  for (let width = 700; width > 0; width -= 10) {
+    const kept = heads(width);
+    assert.ok(kept.length <= last);
+    last = kept.length;
+    const menu = cardMenuActions(foldHead(list, width, true)).map((a) => a.id);
+    for (const id of all) assert.notEqual(kept.includes(id), menu.includes(id));
+  }
+  assert.equal(last, 0);
+  // Handing over goes first, the pin stays longest.
+  const partly = Array.from({ length: 70 }, (_, i) => heads(700 - i * 10));
+  assert.ok(partly.some((ids) => ids.includes('pin') && !ids.includes('handoff')));
+  assert.ok(!partly.some((ids) => ids.includes('handoff') && !ids.includes('pin')));
 });

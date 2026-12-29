@@ -1,10 +1,13 @@
 import type { Messages } from '../en';
 
+/** '내장 터미널'처럼 이름에 이미 터미널이 들어 있으면 다시 붙이지 않아요. */
+const terminalOf = (host: string) => (/터미널$/.test(host) ? host : `${host} 터미널`);
+
 export const terminal: Messages['terminal'] = {
   // Orca·tmux 모두 모음으로 끝나 '로'가 맞아요.
   jumpTo: (host) => `${host}로 이동`,
   jumpToTerminal: (name) => `${name} 터미널로 이동`,
-  jumpHint: (target) => `이 동료가 실행 중인 ${target} 터미널을 앞으로 가져와요.`,
+  jumpHint: (target) => `이 동료가 실행 중인 ${terminalOf(target)}을 앞으로 가져와요.`,
   queueLine: (host) => `${host} · 세션 대기열`,
   asleepLine: (host) => `${host} · 잠듦`,
   waking: '깨우는 중… 준비되면 보내요',
@@ -17,12 +20,12 @@ export const terminal: Messages['terminal'] = {
     promptCard: '터미널에 질문·확인 창이 열려 있어요 · 카드나 터미널에서 답해 주세요',
     asleep: '잠든 세션이에요 · 보내면 내장 터미널에서 깨워서 전달해요',
     tabOnly: 'Orca에 이 대화의 탭이 남아 있지만 에이전트가 실행 중이 아니라 보낼 수 없어요',
-    direct: (host) => `${host} 터미널에 바로 입력돼요`,
+    direct: (host) => `${terminalOf(host)}에 바로 입력돼요`,
     unknown: '보낼 때 터미널을 다시 찾아요',
   },
   runningDesktop: 'Codex Desktop에 연결돼 있어요',
   runningCodex: 'Codex CLI에서 실행 중이에요',
-  runningIn: (host) => `${host} 터미널에서 실행 중이에요`,
+  runningIn: (host) => `${terminalOf(host)}에서 실행 중이에요`,
   runningSomewhere: '터미널에서 실행 중이에요',
   offHint: (running) =>
     `${running}. 설정에서 ‘터미널로 보내기’를 켜면 여기서 바로 이어서 말할 수 있어요.`,

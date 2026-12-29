@@ -420,6 +420,8 @@ test('a conversation already running somewhere offers a fork, not continuing it 
     w.terminals = {
       'demo:0': { kind: 'tmux', label: 'work:1', status: 'idle', canSend: true, canFocus: true },
     };
+    // Its record moved: the card looks its terminal up again, even if it already had.
+    w.fixture.sessions.find((x: any) => x.id === 'demo:0').updatedAt = Date.now();
     w.fixture.version++;
     w.publish(structuredClone(w.fixture));
   });

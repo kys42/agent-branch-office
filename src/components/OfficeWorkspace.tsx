@@ -293,6 +293,8 @@ export function OfficeWorkspace({
           <button
             key={z.id}
             role="tab"
+            // A narrow toolbar shows only the icon.
+            title={t.office.zones[z.id]}
             aria-selected={zone === z.id}
             className={zone === z.id ? 'active' : ''}
             onClick={() => {
@@ -301,7 +303,7 @@ export function OfficeWorkspace({
             }}
           >
             <z.icon size={15} strokeWidth={1.9} />
-            {t.office.zones[z.id]}
+            <b className="zone-tab-name">{t.office.zones[z.id]}</b>
             <span>{zoneSize(z.id)}</span>
           </button>
         ))}
@@ -340,10 +342,12 @@ export function OfficeWorkspace({
   const workspaceFooter = (
     <>
       {model.veiled.length + model.veiledHelpers.length > 0 && (
-        <details className="background-records veiled-records">
-          <summary>
+        // One list open at a time: on a narrow stage both open in the same spot.
+        <details className="background-records veiled-records" name="office-records">
+          <summary title={t.office.veiled.summary}>
             <EyeOff size={13} />
-            {t.office.veiled.summary} <b>{model.veiled.length + model.veiledHelpers.length}</b>
+            <span className="records-label">{t.office.veiled.summary}</span>{' '}
+            <b>{model.veiled.length + model.veiledHelpers.length}</b>
             <ChevronUp size={13} className="chev" />
           </summary>
           <div className="background-pop">
@@ -379,10 +383,10 @@ export function OfficeWorkspace({
         </details>
       )}
       {hidden.length > 0 && (
-        <details className="background-records">
-          <summary>
+        <details className="background-records" name="office-records">
+          <summary title={t.office.records.summary}>
             <Layers size={13} />
-            {t.office.records.summary} <b>{hidden.length}</b>
+            <span className="records-label">{t.office.records.summary}</span> <b>{hidden.length}</b>
             <ChevronUp size={13} className="chev" />
           </summary>
           <div className="background-pop">

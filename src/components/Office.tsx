@@ -996,71 +996,79 @@ export function Office({
                 : t.office.drop.elsewhere}
         </div>
       )}
-      <div className="stage-hud hud-bottom-left office-card-bottom">
-        <span className="hud-pill">
-          {phase === 'night' || phase === 'dusk' ? <Moon size={12} /> : <Sun size={12} />}
-          {t.office.phase[phase]}
-          <i />
-          {t.office.hud.counts(layout.projects.length, primary.length)}
-          {sessions.length - primary.length > 0
-            ? ` · ${t.office.hud.helpers(sessions.length - primary.length)}`
-            : ''}
-          {working > 0 && (
-            <>
-              <i />
-              <em>{t.office.hud.working(working)}</em>
-            </>
+      <div className="stage-hud hud-bottom">
+        <div className="hud-bottom-left office-card-bottom">
+          <span className="hud-pill">
+            {phase === 'night' || phase === 'dusk' ? <Moon size={12} /> : <Sun size={12} />}
+            {t.office.phase[phase]}
+            <i />
+            <span className="hud-counts">
+              {t.office.hud.counts(layout.projects.length, primary.length)}
+              {sessions.length - primary.length > 0
+                ? ` · ${t.office.hud.helpers(sessions.length - primary.length)}`
+                : ''}
+            </span>
+            {working > 0 && (
+              <>
+                <i />
+                <em>{t.office.hud.working(working)}</em>
+              </>
+            )}
+          </span>
+          {callers.length > 0 && (
+            <button
+              className="hud-pill hud-call"
+              title={t.office.hud.callTitle}
+              onClick={() => {
+                const i = callers.findIndex(
+                  (s) => s.id === selected || s.resident?.sessionIds.includes(selected ?? ''),
+                );
+                onSelect(callers[(i + 1) % callers.length].id);
+              }}
+            >
+              <i className="hud-call-dot" />
+              {t.office.hud.calling(callers.length)}
+            </button>
           )}
-        </span>
-        {callers.length > 0 && (
+          {footer}
+        </div>
+        <div className="hud-bottom-right scene-controls">
+          {focused && (
+            <button
+              className="zone-back"
+              title={t.office.zoom.zoneBack(privacy ? t.desk.project : focused.name)}
+              onClick={fit}
+            >
+              <Maximize2 size={12} />
+              <span>{t.office.zoom.zoneBack(privacy ? t.desk.project : focused.name)}</span>
+            </button>
+          )}
           <button
-            className="hud-pill hud-call"
-            title={t.office.hud.callTitle}
-            onClick={() => {
-              const i = callers.findIndex(
-                (s) => s.id === selected || s.resident?.sessionIds.includes(selected ?? ''),
-              );
-              onSelect(callers[(i + 1) % callers.length].id);
-            }}
+            aria-label={t.office.zoom.outLabel}
+            title={t.office.zoom.outTitle}
+            disabled={scale < 0.2}
+            onClick={() => zoomBy(-0.15)}
           >
-            <i className="hud-call-dot" />
-            {t.office.hud.calling(callers.length)}
+            <Minus size={14} />
           </button>
-        )}
-        {footer}
-      </div>
-      <div className="stage-hud hud-bottom-right scene-controls">
-        {focused && (
-          <button className="zone-back" onClick={fit}>
-            <Maximize2 size={12} />
-            <span>{t.office.zoom.zoneBack(privacy ? t.desk.project : focused.name)}</span>
+          <button
+            className={`zoom-readout ${isFit ? 'is-fit' : ''}`}
+            aria-label={t.office.zoom.fitLabel}
+            title={t.office.zoom.fitTitle}
+            onClick={fit}
+          >
+            {isFit ? <Maximize2 size={12} /> : null}
+            <span>{isFit ? t.office.zoom.fit : `${Math.round(scale * 100)}%`}</span>
           </button>
-        )}
-        <button
-          aria-label={t.office.zoom.outLabel}
-          title={t.office.zoom.outTitle}
-          disabled={scale < 0.2}
-          onClick={() => zoomBy(-0.15)}
-        >
-          <Minus size={14} />
-        </button>
-        <button
-          className={`zoom-readout ${isFit ? 'is-fit' : ''}`}
-          aria-label={t.office.zoom.fitLabel}
-          title={t.office.zoom.fitTitle}
-          onClick={fit}
-        >
-          {isFit ? <Maximize2 size={12} /> : null}
-          <span>{isFit ? t.office.zoom.fit : `${Math.round(scale * 100)}%`}</span>
-        </button>
-        <button
-          aria-label={t.office.zoom.inLabel}
-          title={t.office.zoom.inTitle}
-          disabled={scale >= 2}
-          onClick={() => zoomBy(0.2)}
-        >
-          <Plus size={14} />
-        </button>
+          <button
+            aria-label={t.office.zoom.inLabel}
+            title={t.office.zoom.inTitle}
+            disabled={scale >= 2}
+            onClick={() => zoomBy(0.2)}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
       </div>
       {panelHooks && panelArea && panelAnchor && (
         <ProjectPanel
