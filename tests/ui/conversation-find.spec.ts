@@ -397,6 +397,13 @@ test('messages not loaded are read only when asked for, and shown only once one 
     ['m260', 200],
   ]);
   await expect(message(page, 'm250')).toBeVisible();
+
+  // The card holds 400 messages: the newest gave way, and its button brings them back.
+  await expect(count(page)).toHaveText('1/1');
+  await page.locator('.new-messages').click();
+  await expect(message(page, 'm699')).toBeVisible();
+  await expect.poll(async () => (await marks(page)).in).toBe('m690');
+  await expect(count(page)).toHaveText('1/1');
 });
 
 test('nothing in the earlier messages: the reader stays, and it can be stopped or gone on with', async ({

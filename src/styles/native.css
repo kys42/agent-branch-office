@@ -1902,17 +1902,17 @@ body.card-mode:not(.is-mac) .dock-card {
   }
 }
 /* In the big office too, once the tabs need the word's room (a fourth tab, a very narrow card). */
-@container card-tabs (max-width: 416px) {
+@container card-tabs (max-width: 430px) {
   .inspector-tabs:has(> :nth-child(4)) ~ .card-progress-switch span {
     display: none;
   }
 }
-@container card-tabs (max-width: 356px) {
+@container card-tabs (max-width: 372px) {
   .inspector-card .inspector-tabs button {
     padding: 0 8px;
   }
 }
-@container card-tabs (max-width: 330px) {
+@container card-tabs (max-width: 350px) {
   .inspector-card .inspector-tabs:has(> :nth-child(4)) {
     gap: 0;
   }
@@ -1921,6 +1921,11 @@ body.card-mode:not(.is-mac) .dock-card {
   }
   .inspector-tabs:has(> :nth-child(4)) ~ .card-filter-button {
     width: 22px;
+  }
+}
+@container card-tabs (max-width: 320px) {
+  .inspector-card .inspector-tabs:has(> :nth-child(4)) button {
+    padding: 0 4px;
   }
 }
 @container card-tabs (max-width: 316px) {
