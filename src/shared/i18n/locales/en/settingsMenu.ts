@@ -70,7 +70,7 @@ const pages: Record<SettingsPage, { label: string; hint: string; keywords: strin
   },
   rules: {
     label: 'Desks & off duty',
-    hint: 'When teammates rest, go off duty and get archived; zones and helper desks',
+    hint: 'When teammates rest and get archived, zones, helper desks',
     keywords: 'office spaces lounge archive helpers subagents',
   },
   data: {

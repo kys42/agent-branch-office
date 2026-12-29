@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
+import { officeSettings } from './settings-office';
 
 test('open the release, skip it across restarts, then see the next version', async ({ page }) => {
   await page.addInitScript((snapshot) => {
@@ -70,7 +71,7 @@ test('with the update check off nothing is asked; turning it on in Settings chec
   }, snapshot);
   await page.goto('/');
   await expect(page.locator('.toolbar')).toBeVisible();
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await officeSettings(page, 'app');
   const toggle = page.getByRole('switch', { name: '시작할 때 새 버전 확인' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect(page.locator('.release-banner')).toHaveCount(0);
@@ -139,7 +140,7 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   await expect.poll(() => page.evaluate(() => (window as any).asked)).toEqual([false]);
   await expect(page.locator('.release-banner')).toHaveCount(0);
 
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
+  await officeSettings(page, 'app');
   const preview = page.getByRole('switch', { name: '미리보기 업데이트도 받기' });
   await expect(preview).toHaveAttribute('aria-checked', 'false');
   const row = page.locator('.setting-row', { hasText: '업데이트 확인' });
@@ -165,7 +166,7 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   await page.evaluate(() => ((window as any).holdStartup = true));
   await preview.click();
   await expect(page.locator('.release-banner')).toHaveCount(0);
-  await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+  await expect(row).toContainText('지금 GitHub에 한 번 물어봐요.');
   await page.evaluate(() => {
     (window as any).holdStartup = false;
     (window as any).releaseStartup();
@@ -178,14 +179,14 @@ test('preview updates opt-in: check now answers per channel, and the notice asks
   await expect(row).toContainText('확인하는 중');
   await preview.click();
   await expect(preview).toHaveAttribute('aria-checked', 'true');
-  await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+  await expect(row).toContainText('지금 GitHub에 한 번 물어봐요.');
   await page.evaluate(() => {
     (window as any).hold = false;
     (window as any).release();
   });
   await page.waitForTimeout(200);
   await expect(row).not.toContainText('최신 버전이에요.');
-  await expect(row).toContainText('시작할 때 확인을 꺼 둬도');
+  await expect(row).toContainText('지금 GitHub에 한 번 물어봐요.');
 
   // Paged through the recent releases without a build for this computer: not "up to date".
   await page.evaluate(() => ((window as any).inconclusive = true));

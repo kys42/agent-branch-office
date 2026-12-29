@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { demoSnapshot } from '../../src/lib/demo';
+import { goPage } from './settings-office';
 
 async function desktop(page: Page) {
   const snapshot = demoSnapshot();
@@ -54,7 +55,7 @@ test('installation identity is on demand, permissions are explicit, support copy
   await desktop(page);
   await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
   expect(await page.evaluate(() => (window as any).healthCalls)).toBe(0);
-  await page.getByRole('tab', { name: '연결', exact: true }).click();
+  await goPage(page, 'app');
   await expect(page.getByText('개발자 서명 확인됨', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).opened)).toBeUndefined();
   await page.getByText('쓰는 기능에 필요한 권한만', { exact: true }).click();
@@ -123,7 +124,7 @@ test('installation failures can be retried and temporary builds stay distinct at
     (window as any).failHealth = true;
   });
   await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page.getByRole('tab', { name: '연결', exact: true }).click();
+  await goPage(page, 'app');
   await expect(page.getByText('설치 정보를 읽지 못했어요.')).toBeVisible();
   await page.evaluate(() => {
     (window as any).failHealth = false;

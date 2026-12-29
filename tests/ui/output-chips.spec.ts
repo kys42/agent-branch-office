@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { OfficeEvent, SessionOutput } from '../../src/shared/types';
+import { officeSettings } from './settings-office';
 
 // #358: the card's chat shows the outputs a teammate made as chips under the message that made
 // them, even with the work log and progress notes folded away.
@@ -300,11 +301,8 @@ test('Settings can leave the chips out of the chat', async ({ page }) => {
   await expect(card.locator('.output-chips')).toHaveCount(0);
   // The card's Outputs tab is its own setting.
   await expect(card.getByRole('tab', { name: /^산출물/ })).toBeVisible();
-  await page.getByRole('button', { name: '연결과 설정' }).click();
-  await page.getByRole('tablist', { name: '설정 분류' }).getByRole('tab', { name: '모습' }).click();
-  const views = page.locator('[data-guide-section="views"]');
-  await views.getByText('자세히').last().click();
-  const toggle = views.getByRole('switch', { name: '대화 속 산출물' });
+  await officeSettings(page, 'chat');
+  const toggle = page.getByRole('switch', { name: '대화 속 산출물' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
 });
 

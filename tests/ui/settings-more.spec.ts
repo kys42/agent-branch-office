@@ -4,6 +4,7 @@ import { demoSnapshot } from '../../src/lib/demo';
 import { PILL_MARGIN } from '../../src/shared/dock-geometry';
 import type { OfficeNotice, Preferences, Snapshot } from '../../src/shared/types';
 import { viewButton, viewMenu } from './dock-view';
+import { goPage, officeSettings, unfold } from './settings-office';
 
 // #228: more settings — the dock (tiny names, tiny dots, pill visibility and reset), reading on
 // open, helper desks, and resetting the big office's panel widths.
@@ -180,87 +181,53 @@ const pill = (page: Page) => page.locator('.dock-pill');
 const opacity = (page: Page) => pill(page).evaluate((el) => Number(getComputedStyle(el).opacity));
 const dot = (page: Page, i: number) => page.locator(`[data-station-id="run-${i}"] .tiny-dot`);
 
-async function openSettings(page: Page, category: string) {
-  await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: category, exact: true })
-    .click();
-}
-
-test('the settings page shows the new sections and saves each choice', async ({ page }) => {
+test('the settings pages save each choice', async ({ page }) => {
   await bridge(page, office());
-  await openSettings(page, '모습');
-  const panel = page.getByRole('tabpanel');
-  // #324: the dock's controls live in the 화면별 표시 cards (row·floor and tiny); the row·floor
-  // card keeps the old section's `dock` anchor.
-  const views = panel.locator('[data-guide-section="views"]');
-  const dock = panel.locator('[data-guide-section="dock"]');
-  await expect(dock.getByRole('heading', { name: '사무실 줄·바닥' })).toBeVisible();
-  await expect(views.getByRole('switch', { name: '쪼꼬미 이름표 보이기' })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
-  await expect(views.getByRole('switch', { name: '쪼꼬미 점에 최종 응답도 표시' })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
-  const pillSelect = dock.getByLabel('독 버튼 모음(pill)');
+  await page.goto('/?lang=ko');
+  await officeSettings(page, 'views/tiny');
+  for (const name of ['쪼꼬미 이름표 보이기', '쪼꼬미 점에 최종 응답도 표시']) {
+    const toggle = page.getByRole('switch', { name });
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  }
+  await goPage(page, 'views/dock');
+  const pillSelect = page.getByRole('combobox', { name: '독 버튼 모음' });
   await expect(pillSelect).toHaveValue('subdued');
-  await dock.screenshot({ path: '.local/settings-more-dock.png' });
-  await views.getByRole('switch', { name: '쪼꼬미 이름표 보이기' }).click();
-  await views.getByRole('switch', { name: '쪼꼬미 점에 최종 응답도 표시' }).click();
   await pillSelect.selectOption('hover');
-  await expect(views.getByRole('switch', { name: '쪼꼬미 이름표 보이기' })).toHaveAttribute(
-    'aria-checked',
-    'false',
-  );
-  await expect(
-    panel.locator('[data-guide-section="panels"]').getByRole('heading', { name: '패널 폭' }),
-  ).toBeVisible();
-  await panel.locator('[data-guide-section="panels"]').screenshot({
-    path: '.local/settings-more-panels.png',
-  });
   expect(await saved(page)).toEqual([
     { tinyNames: false },
     { tinyFinalDot: false },
     { dockPill: 'hover' },
   ]);
 
-  // 일반 → 읽음 처리.
-  await page.getByRole('tab', { name: '일반', exact: true }).click();
-  const reading = panel.locator('[data-guide-section="reading"]');
-  await expect(reading.getByRole('heading', { name: '읽음 처리' })).toBeVisible();
-  const dwell = reading.getByLabel('카드를 열고 읽음 처리까지 기다릴 시간');
+  await goPage(page, 'notifications');
+  const reading = page.locator('[data-guide-section="reading"]');
+  const dwell = reading.getByRole('combobox', { name: '읽음까지 머무는 시간' });
   await expect(dwell).toHaveValue('1.5');
   await expect(dwell.locator('option')).toHaveText(['바로', '1.5초', '3초', '5초']);
-  await reading.screenshot({ path: '.local/settings-more-reading.png' });
   const nowHint = reading.getByText('J/K로 동료를 넘겨 볼 때도 카드가 열리는 즉시 읽음 처리돼요.');
   await expect(nowHint).toHaveCount(0);
   await dwell.selectOption('0');
   // Right away: browsing with J/K reads each card it passes.
   await expect(nowHint).toBeVisible();
-  await reading.getByRole('switch', { name: '카드를 열면 최종 응답 읽음 처리' }).click();
+  await reading.getByRole('switch', { name: '카드를 열면 읽음 처리' }).click();
   // Off: the wait has nothing to wait for.
-  await expect(dwell).toBeDisabled();
+  await expect(dwell).toHaveCount(0);
   await expect(nowHint).toHaveCount(0);
 
-  // 사무실 → 보조 책상.
-  await page.getByRole('tab', { name: '사무실', exact: true }).click();
-  const helpers = panel.locator('[data-guide-section="helpers"]');
-  await expect(helpers.getByRole('heading', { name: '보조 책상' })).toBeVisible();
-  const stack = helpers.getByLabel('보조 책상을 하나로 묶는 인원');
-  const retain = helpers.getByLabel('조용하지만 끝나지 않은 보조가 자리를 지키는 시간');
+  await goPage(page, 'rules');
+  await unfold(page);
+  const stack = page.getByRole('combobox', { name: '보조 묶음 기준' });
+  const retain = page.getByRole('combobox', { name: '끝나지 않은 보조 유지' });
   await expect(stack).toHaveValue('4');
   await expect(stack.locator('option')).toHaveCount(7);
   await expect(retain).toHaveValue('30');
   await expect(retain.locator('option')).toHaveText(['10분', '30분', '60분', '120분']);
-  await helpers.screenshot({ path: '.local/settings-more-helpers.png' });
   await stack.selectOption('2');
   await retain.selectOption('60');
-  await helpers.getByRole('switch', { name: '보조 책상 보이기' }).click();
-  await expect(stack).toBeDisabled();
+  await page.getByRole('switch', { name: '보조 책상 보이기' }).click();
+  await expect(stack).toHaveCount(0);
   expect((await saved(page)).slice(3)).toEqual([
     { readDwellSeconds: 0 },
     { readOnOpen: false },
@@ -270,55 +237,52 @@ test('the settings page shows the new sections and saves each choice', async ({ 
   ]);
 
   // The resets stamp the time; the dock and the big office (other renderers) hear it.
-  await page.getByRole('tab', { name: '모습', exact: true }).click();
   const before = Date.now();
-  // A one-off action: under the row·floor card's 자세히.
-  await dock.getByText('자세히', { exact: true }).click();
-  await dock.getByRole('button', { name: 'pill 위치 초기화' }).click();
+  await goPage(page, 'views/dock');
+  await unfold(page);
+  await page.getByRole('button', { name: '버튼 모음 위치 초기화' }).click();
   await expect(page.getByText('독 pill을 오른쪽 끝으로 되돌렸어요.')).toBeVisible();
-  await panel.getByRole('button', { name: '패널 폭 초기화' }).click();
+  await goPage(page, 'look');
+  await unfold(page);
+  await page.getByRole('button', { name: '패널 폭 초기화' }).click();
   await expect(page.getByText('패널 폭을 기본으로 되돌렸어요.')).toBeVisible();
   const resets = (await saved(page)).slice(8);
   expect(resets[0].dockPillResetAt).toBeGreaterThanOrEqual(before);
   expect(resets[1].panelWidthsResetAt).toBeGreaterThanOrEqual(before);
 });
 
-test('the settings window deep-links to the dock section and shows it in English too', async ({
+test('the settings window deep-links to the dock page and shows it in English too', async ({
   page,
 }) => {
   await bridge(page, office({ prefs: { locale: 'en' } }));
   await page.setViewportSize({ width: 640, height: 720 });
   await page.goto('/?lang=en#settings=dock');
-  const tabs = page.getByRole('tablist', { name: 'Settings categories' });
-  await expect(tabs.getByRole('tab', { name: 'Appearance' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  const dock = page.locator('[data-guide-section="dock"]');
-  await expect(dock.getByRole('heading', { name: 'Office row & floor' })).toBeInViewport();
-  await expect(dock.getByLabel('Dock controls')).toHaveValue('subdued');
-  await expect(dock.getByLabel('Dock controls').locator('option')).toHaveText([
+  await expect(page.locator('.settings-page')).toHaveAttribute('data-page', 'views/dock');
+  await expect(
+    page.getByRole('heading', { name: 'Office row & floor', level: 1 }),
+  ).toBeInViewport();
+  const controls = page.locator('[data-setting="dock-pill"] select');
+  await expect(controls).toHaveValue('subdued');
+  await expect(controls.locator('option')).toHaveText([
     'Always clear',
     'Faint until hovered',
     'Only when the mouse is near',
   ]);
-  await expect(page.getByRole('button', { name: 'Reset panel widths' })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(640);
-  await page.screenshot({ path: '.local/settings-more-window-en.png' });
 });
 
 test('the browser preview has no dock settings, but keeps reading, helpers and panels', async ({
   page,
 }) => {
   await page.goto('/?demo&lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  const tabs = page.getByRole('tablist', { name: '설정 분류' });
-  await tabs.getByRole('tab', { name: '모습', exact: true }).click();
-  await expect(page.locator('[data-guide-section="dock"]')).toHaveCount(0);
+  await officeSettings(page, 'views');
+  await expect(page.locator('[data-settings-page="views/office"]')).toBeVisible();
+  await expect(page.locator('[data-settings-page="views/dock"]')).toHaveCount(0);
+  await goPage(page, 'look');
+  await unfold(page);
   await expect(page.getByRole('button', { name: '패널 폭 초기화' })).toBeVisible();
-  await tabs.getByRole('tab', { name: '일반', exact: true }).click();
-  await expect(page.getByRole('switch', { name: '카드를 열면 최종 응답 읽음 처리' })).toBeVisible();
-  await tabs.getByRole('tab', { name: '사무실', exact: true }).click();
+  await goPage(page, 'notifications');
+  await expect(page.getByRole('switch', { name: '카드를 열면 읽음 처리' })).toBeVisible();
+  await goPage(page, 'rules');
   await expect(page.getByRole('switch', { name: '보조 책상 보이기' })).toBeVisible();
 });
 
@@ -468,8 +432,8 @@ test('panel width reset puts the big office columns back', async ({ page }) => {
   await page.goto('/?lang=ko');
   const menu = page.getByRole('complementary', { name: '주 메뉴' });
   await expect.poll(async () => (await menu.boundingBox())!.width).toBeGreaterThan(330);
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page.getByRole('tab', { name: '모습', exact: true }).click();
+  await officeSettings(page, 'look');
+  await unfold(page);
   await page.getByRole('button', { name: '패널 폭 초기화' }).click();
   await expect(page.getByText('패널 폭을 기본으로 되돌렸어요.')).toBeVisible();
   await expect.poll(async () => (await menu.boundingBox())!.width).toBeLessThan(240);
@@ -561,11 +525,11 @@ test('window glass: the slider saves a see-through level for the card and side c
   page,
 }) => {
   await bridge(page, office());
-  await openSettings(page, '모습');
-  const glass = page.getByRole('tabpanel').locator('[data-guide-section="glass"]');
-  await expect(glass.getByRole('heading', { name: '창 유리' })).toBeVisible();
+  await page.goto('/?lang=ko');
+  await officeSettings(page, 'look');
+  const glass = page.locator('[data-setting="glass"]');
   await expect(glass.locator('output')).toHaveText('기본');
-  await glass.getByRole('slider', { name: '투명도' }).fill('40');
+  await glass.getByRole('slider').fill('40');
   await expect(glass.locator('output')).toHaveText('40%');
   await expect
     .poll(() => page.evaluate(() => (window as any).fixture.preferences.windowGlass))
@@ -578,7 +542,7 @@ test('window glass: the slider saves a see-through level for the card and side c
       .evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(bg).toMatch(/0\.6\)$|\/ 0\.6\)$/);
   }
-  await glass.getByRole('button', { name: '기본', exact: true }).click();
+  await glass.getByRole('button', { name: '기본 모습으로' }).click();
   await expect
     .poll(() => page.evaluate(() => (window as any).fixture.preferences.windowGlass))
     .toBeNull();

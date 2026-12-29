@@ -4,6 +4,7 @@ import { demoSnapshot } from '../../src/lib/demo';
 import type { Preferences, Snapshot, TextSize } from '../../src/shared/types';
 import { TEXT_SCALE } from '../../src/shared/text-prefs';
 import { PET_SIZE } from '../../src/shared/dock-geometry';
+import { officeSettings } from './settings-office';
 
 // #246: text size and font for reading text, in every window. The pixel scene (name plates,
 // bubble labels) keeps its size and its pixel lettering.
@@ -267,11 +268,7 @@ test('the command palette and the memory drawer follow the size and font', async
 
 test('the demo applies its own choice without touching the boot cache', async ({ page }) => {
   await page.goto('/?demo&lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: '모습', exact: true })
-    .click();
+  await officeSettings(page, 'look');
   await page
     .getByRole('group', { name: '글자 크기' })
     .getByRole('button', { name: '크게', exact: true })
@@ -286,11 +283,7 @@ test('the settings page picks size and font with a live preview', async ({ page 
   await page.setViewportSize({ width: 1440, height: 900 });
   await bridge(page, office());
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: '모습', exact: true })
-    .click();
+  await officeSettings(page, 'look');
   const section = page.locator('[data-guide-section="text"]');
   await expect(section.getByRole('heading', { name: '글자' })).toBeVisible();
   const sizes = section.getByRole('group', { name: '글자 크기' });
@@ -305,7 +298,7 @@ test('the settings page picks size and font with a live preview', async ({ page 
   const preview = section.locator('.text-preview p');
   const rowTitle = section.locator('.setting-row b').first();
   await expectSize(preview, 12.5);
-  await expectSize(rowTitle, 12.5);
+  await expectSize(rowTitle, 13);
 
   await sizes.getByRole('button', { name: '더 크게' }).click();
   await expect(sizes.getByRole('button', { name: '더 크게' })).toHaveAttribute(
@@ -313,7 +306,7 @@ test('the settings page picks size and font with a live preview', async ({ page 
     'true',
   );
   await expectSize(preview, 12.5 * 1.25);
-  await expectSize(rowTitle, 12.5 * 1.25);
+  await expectSize(rowTitle, 13 * 1.25);
   await fonts.getByRole('button', { name: '고정폭' }).click();
   await expect.poll(() => family(preview)).toContain('ui-monospace');
   await section.screenshot({ path: '.local/text-settings-section.png' });
@@ -399,11 +392,7 @@ test('the settings window deep-links to the text section and applies the size at
   await page.setViewportSize({ width: 390, height: 760 });
   await bridge(page, office({ textSize: 'larger', locale: 'en' }));
   await page.goto('/?lang=en#settings=text');
-  const tabs = page.getByRole('tablist', { name: 'Settings categories' });
-  await expect(tabs.getByRole('tab', { name: 'Appearance' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(page.locator('.settings-page')).toHaveAttribute('data-page', 'look');
   const section = page.locator('[data-guide-section="text"]');
   await expect(section.getByRole('heading', { name: 'Text' })).toBeInViewport();
   await expect(section.getByRole('group', { name: 'Text size' }).getByRole('button')).toHaveText([
@@ -415,7 +404,7 @@ test('the settings window deep-links to the text section and applies the size at
   await expect(
     section.getByRole('group', { name: 'Text size' }).getByRole('button', { name: 'Larger' }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await expectSize(section.locator('.setting-row b').first(), 12.5 * 1.25);
+  await expectSize(section.locator('.setting-row b').first(), 13 * 1.25);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   for (const group of await section.locator('.segmented').all()) {
     const box = (await group.boundingBox())!;

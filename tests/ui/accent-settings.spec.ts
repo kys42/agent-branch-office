@@ -3,6 +3,7 @@ import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { Preferences, Snapshot } from '../../src/shared/types';
 import { ACCENT_PALETTES } from '../../src/shared/accent';
+import { officeSettings, setting } from './settings-office';
 
 // The chrome's accent colour: one saved choice, every window (big office, popup card, dock HUD,
 // windows without a snapshot through the boot cache). Blue stays the look from before.
@@ -135,14 +136,10 @@ test('the settings page picks an accent with swatches and a live preview bubble'
   await page.setViewportSize({ width: 1440, height: 900 });
   await bridge(page, office());
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: '모습', exact: true })
-    .click();
-  const section = page.locator('[data-guide-section="accent"]');
-  await expect(section.getByRole('heading', { name: '강조 색' })).toBeVisible();
-  const swatches = section.getByRole('radiogroup', { name: '테마 색' }).getByRole('radio');
+  await officeSettings(page, 'look');
+  const section = setting(page, 'accent');
+  await expect(section.getByText('강조 색', { exact: true })).toBeVisible();
+  const swatches = section.getByRole('radiogroup', { name: '강조 색' }).getByRole('radio');
   await expect(swatches).toHaveCount(6);
   await expect(section.getByRole('radio', { name: '파랑(기본)' })).toHaveAttribute(
     'aria-checked',

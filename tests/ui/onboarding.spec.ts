@@ -103,7 +103,7 @@ test('empty office explains connections and routes setup without a fake work car
     guide.getByRole('button', { name: '동료가 들어오면 사용할 수 있어요' }),
   ).toBeDisabled();
   await guide.getByRole('button', { name: '캐릭터 고르기' }).click();
-  await expect(page.locator('.pet-settings[data-guide-section="appearance"]')).toBeVisible();
+  await expect(page.locator('[data-guide-section="appearance"] .pet-provider-grid')).toBeVisible();
   await expect(page.locator('.office-guide')).toHaveCount(0);
 });
 
@@ -141,7 +141,7 @@ test('setup actions reach the matching settings section and work cards and pets 
   await page.getByRole('button', { name: '우리 사무실', exact: true }).click();
   await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
   await expect(page.locator('[data-guide-section="privacy"]')).not.toBeFocused();
-  await expect(page.locator('.settings-page .page-head')).toBeInViewport();
+  await expect(page.locator('.settings-page h1:visible')).toBeInViewport();
   await menu.click();
   await page
     .getByRole('dialog')
