@@ -32,13 +32,16 @@ import {
   parseManagerSession,
   parsePreviewRequest,
   previewLines,
+  rowColleague,
   rowRunning,
   TERM_MANAGER_MESSAGE_CHARS,
   TERM_MANAGER_PREVIEW_COLS,
 } from '../src/shared/term-list.js';
-import type { TermTarget } from '../src/shared/term-view.js';
-import { anyAgentCli } from './launch/agents.js';
+import { EACH_ACTIONS, type EachAction, type EachOutcome } from '../src/shared/term-project.js';
+import { TERM_SESSION, type TermTarget } from '../src/shared/term-view.js';
+import { agentRuns, anyAgentCli } from './launch/agents.js';
 import type { ListResult, ScreenRead, SessionStats } from './term-host/protocol.js';
+import { conversationBusy } from './term-sleep.js';
 
 /**
  * Settings › 내장 터미널: the sessions the app's terminal host daemon keeps running in the
@@ -67,6 +70,8 @@ export interface TermListDeps {
   rowLine?(): TermRowLine;
   /** The person's reading preferences (`cardReadSettings`), for the session the manager shows. */
   reading?(): BuiltinListing['reading'];
+  /** When the person last put the panel widths back (`preferences.panelWidthsResetAt`, #573). */
+  widthsResetAt?(): number | undefined;
   /** The asleep sessions' rows (desktop/term-sleep.ts `asleepRow`), newest first. */
   asleep?(): BuiltinSessionRow[];
   /** Sleeping idle sessions is on. */
@@ -119,10 +124,12 @@ function listOptions(deps: TermListDeps) {
   const preview = deps.preview?.();
   const rowLine = deps.rowLine?.();
   const reading = deps.reading?.();
+  const widthsResetAt = deps.widthsResetAt?.();
   return {
     ...(preview && { preview }),
     ...(rowLine && { rowLine }),
     ...(reading && { reading }),
+    ...(widthsResetAt && { widthsResetAt }),
     ...(deps.sleeping?.() && { sleep: true }),
     ...(deps.foldAsleep?.() && { foldAsleep: true }),
     ...(deps.wakeable?.() === false && { wakeOff: true }),
@@ -187,10 +194,13 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
     .map((s): BuiltinSessionRow => {
       const rss = s.exit ? undefined : memory.get(s.pid);
       const found = agents.get(s.id) ?? [];
+      const file = s.argv[0] ?? '';
       return {
         id: s.id,
-        program: path.basename(s.argv[0] ?? ''),
-        ...(anyAgentCli(s.argv[0] ?? '') && { agent: true }),
+        program: path.basename(file),
+        ...(anyAgentCli(file) && { agent: true }),
+        // As the sleep itself tells it (desktop/term-sleep.ts `resumableConversation`).
+        ...(found.length === 1 && agentRuns(found[0].provider, file) && { sleepable: true }),
         cwd: s.cwd,
         agents: found,
         // Not looked up while hidden (it would not leave anyway).
@@ -438,8 +448,9 @@ export const TERM_REPLIES_MAX = 100;
 /**
  * The rows with what the office knows now of the conversations in them (#572): whether each
  * waits for the person or has an unread result, by the office's own model (`officeNews`: in the
- * office or the lounge), its branch, and its latest message. The same for running, asleep and
- * ended rows: an ended one keeps its conversation from when it ran, not its state from then. A
+ * office or the lounge), its branch, its latest message and its project. The same for running,
+ * asleep and ended rows: an asleep or ended one keeps its conversation from when it ran, not its
+ * state from then, nor the project it was in (the person's zones may have changed since, #573). A
  * conversation in several rows (ended here, resumed in another) tells its state in the first one
  * listed, the one it runs or sleeps in: it waits once, not twice. Rows whose conversations are
  * left out (screen content hidden) get nothing.
@@ -468,9 +479,10 @@ export function withOfficeNews(
   const said = new Set<string>();
   const told = (agent: BuiltinSessionAgent, looked: boolean): BuiltinSessionAgent => {
     // What was told in an earlier list (kept for an ended row) is not told again.
-    const { news: _news, branch: _branch, replies: _replies, ...known } = agent;
+    const { news: _news, branch: _branch, replies: _replies, busy: _busy, ...kept } = agent;
     const s = sessions.get(agent.id);
-    if (!s) return known;
+    if (!s) return kept;
+    const known = { ...kept, project: conversationProject(s) };
     const branch = branchName(s);
     if (said.has(s.id)) return { ...known, ...(branch && { branch }) };
     said.add(s.id);
@@ -482,14 +494,23 @@ export function withOfficeNews(
       ...(latest && { said: latest }),
       ...(branch && { branch }),
       ...(own && { news: own }),
+      ...(conversationBusy({ status: s.status, phase: s.runtime?.phase }) && { busy: true }),
       ...(replies.length && { replies }),
     };
   };
-  return rows.map((r) =>
-    r.agents.length
-      ? { ...r, agents: r.agents.map((a) => told(a, r.id === selected && rowRunning(r))) }
-      : r,
-  );
+  /** Its project as the office has it now; nothing of it in the office: as a new session there. */
+  const projectNow = (row: BuiltinSessionRow, agents: BuiltinSessionAgent[]) =>
+    agents.find((a) => sessions.has(a.id))?.project ??
+    (rowRunning(row)
+      ? undefined
+      : folderProject(row.cwd, snapshot.sessions, snapshot.preferences?.zoneRules)) ??
+    row.project;
+  return rows.map((r) => {
+    if (!r.agents.length) return r;
+    const agents = r.agents.map((a) => told(a, r.id === selected && rowRunning(r)));
+    const project = projectNow(r, agents);
+    return { ...r, agents, ...(project && { project }) };
+  });
 }
 
 /**
@@ -542,6 +563,18 @@ export class ManagerListed {
     const list = await read();
     if (newest()) this.rows = list.sessions;
     return list;
+  }
+
+  /**
+   * Whose card a row of that list opens (#573): the colleague the office knows its conversation
+   * by, so one of several runs opens the same card as its desk does (a helper's row, the
+   * helper's). Null: no conversation there, or not a session it was told of.
+   */
+  colleague(session: unknown, snapshot: Snapshot | null | undefined): string | null {
+    const row = this.rows.find((r) => r.id === session);
+    const id = row && rowColleague(row)?.id;
+    if (!id || !snapshot || snapshot.preferences?.privacy) return null;
+    return buildOfficeModel(snapshot).ownerOf(id)?.id ?? id;
   }
 
   /** `managerReads` by those rows. */
@@ -664,6 +697,44 @@ export async function builtinAction(
     case 'dismiss':
       return !asleep && !!deps.dismiss?.(session);
   }
+}
+
+/** The most sessions one request names (`eachAction`). */
+const EACH_MAX = 500;
+
+/** Checks a request for several sessions at once: valid, distinct ids and a known action. */
+export function parseEach(
+  raw: unknown,
+  action: unknown,
+): { sessions: string[]; action: EachAction } {
+  if (!EACH_ACTIONS.includes(action as EachAction)) throw new Error('bad action');
+  if (!Array.isArray(raw) || !raw.length || raw.length > EACH_MAX) throw new Error('bad sessions');
+  if (!raw.every((id): id is string => typeof id === 'string' && TERM_SESSION.test(id)))
+    throw new Error('bad session');
+  return { sessions: [...new Set(raw)], action: action as EachAction };
+}
+
+/**
+ * Does it to each of these sessions, one after another, exactly as its row's own button would:
+ * one that refuses stays as it was, with its reason, and the others go on. One that fell asleep
+ * by itself before its turn is asleep all the same.
+ */
+export async function eachAction(
+  deps: TermActionDeps,
+  sessions: readonly string[],
+  action: EachAction,
+): Promise<EachOutcome[]> {
+  const out: EachOutcome[] = [];
+  const asleep = (session: string) => action === 'sleep' && !!deps.asleep?.(session);
+  for (const session of sessions)
+    out.push(
+      await builtinAction(deps, session, action).then(
+        (done) => ({ session, done: !!done || asleep(session) }),
+        (error: Error) =>
+          asleep(session) ? { session, done: true } : { session, done: false, why: error.message },
+      ),
+    );
+  return out;
 }
 
 /** What runs in a built-in session, for a terminal's header: the agent and its folder. */

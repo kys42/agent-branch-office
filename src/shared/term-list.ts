@@ -33,6 +33,8 @@ export interface BuiltinSessionAgent {
   said?: string;
   /** Waiting for the person, or with an unread result. Missing: neither. */
   news?: TermNews;
+  /** At work or waiting for the person now: 지금 재우기 would refuse it (#573). */
+  busy?: boolean;
   /** The plain name of the branch it works on, when the office knows one. */
   branch?: string;
   /**
@@ -59,6 +61,11 @@ export interface BuiltinSessionRow {
   program: string;
   /** The program is an agent's own CLI (its adapter says so), not a shell or another program. */
   agent?: boolean;
+  /**
+   * Its program is the agent of the one conversation found here (that agent's adapter says so,
+   * whatever its executable is called): ended, that conversation can go on in a new session.
+   */
+  sleepable?: boolean;
   /** The session's folder. Empty while screen content is hidden. */
   cwd: string;
   /** The conversations of the office found running here (none when not located). */
@@ -131,6 +138,8 @@ export interface BuiltinListing {
   early?: boolean;
   /** How much a row's line says (`preferences.builtinTerminalRowLine`). Missing: simple. */
   rowLine?: TermRowLine;
+  /** When the person last put the panel widths back (`preferences.panelWidthsResetAt`). */
+  widthsResetAt?: number;
   /**
    * The person's reading preferences (`cardReadSettings`): whether looking at a result reads it,
    * and after how long. Missing: nothing is read here.
@@ -278,11 +287,11 @@ export const TERM_MANAGER_PREVIEW_COLS = 160;
 export const TERM_MANAGER_PREVIEW_MS = 5000;
 
 /**
- * Whether a row offers 지금 재우기: running, with one office conversation found in it whose agent
- * is the session's own program (main checks again before anything ends).
+ * Whether a row offers 지금 재우기: running, and main says its program can be ended and resumed
+ * (`sleepable`; checked again before anything ends).
  */
-export const rowSleepable = (r: BuiltinSessionRow) =>
-  rowRunning(r) && r.agents.length === 1 && r.program === r.agents[0].provider;
+export const rowSleepable = (r: Pick<BuiltinSessionRow, 'exit' | 'asleep' | 'sleepable'>) =>
+  rowRunning(r) && !!r.sleepable;
 
 /** Has a live process now: neither ended nor asleep. */
 export const rowRunning = (r: Pick<BuiltinSessionRow, 'exit' | 'asleep'>) => !r.exit && !r.asleep;
@@ -324,6 +333,13 @@ export function managerRows(
 /** The latest message of the conversations running in a row (the newest first), if any. */
 export const rowMessage = (row: Pick<BuiltinSessionRow, 'agents'>) =>
   row.agents.find((a) => a.said?.trim())?.said?.trim() ?? '';
+
+/**
+ * Whose work card a row opens (#573): the conversation that waits for the person when several run
+ * there, else the newest one. None: a plain terminal, or names are hidden.
+ */
+export const rowColleague = (row: Pick<BuiltinSessionRow, 'agents'>) =>
+  row.agents.find((a) => a.news === 'calling') ?? row.agents.at(0);
 
 /**
  * Whether an agent runs in a row: its program is one, or a conversation is linked there (an

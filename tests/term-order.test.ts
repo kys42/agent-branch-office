@@ -13,6 +13,7 @@ import {
 import {
   arrangeGroups,
   joinOrders,
+  moveProject,
   parseProjectOrder,
   placeProjects,
   projectsOf,
@@ -360,4 +361,60 @@ test('the manager and Settings writing at the same moment lose no project, and s
     assert.deepEqual(keep('manager', ...all), settled);
     assert.deepEqual(JSON.parse(disk!), settled);
   });
+});
+
+test('a project moves past the neighbour the list draws; those between, not listed now, stay', () => {
+  const order = ['a', 'gone', 'b', 'c'];
+  assert.deepEqual(moveProject(order, 'b', -1, ['a', 'b', 'c']), ['b', 'gone', 'a', 'c']);
+  assert.deepEqual(moveProject(order, 'b', 1, ['a', 'b', 'c']), ['a', 'gone', 'c', 'b']);
+  // At an end, not listed, or the unnamed group, which has no place.
+  assert.equal(moveProject(order, 'a', -1, ['a', 'b', 'c']), null);
+  assert.equal(moveProject(order, 'c', 1, ['a', 'b', 'c', '']), null);
+  assert.equal(moveProject(order, 'gone', 1, ['a', 'b', 'c']), null);
+  assert.equal(moveProject(order, '', -1, ['a', 'b', 'c', '']), null);
+});
+
+test('a moved project stays there with the next lists, in the other window too', async () => {
+  const store = new Map<string, string>();
+  const [manager, settings] = [await pageOf('move-1'), await pageOf('move-2')];
+  await withStorage(
+    { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+    () => {
+      const listing = listingOf(row('a', 'alpha'), row('b', 'beta'));
+      manager.keepProjectOrder(listing, none);
+      settings.keepProjectOrder(listing, none);
+      const listed = ['alpha', 'beta'];
+      assert.deepEqual(manager.moveInOrder('beta', -1, listed), ['beta', 'alpha']);
+      assert.deepEqual(manager.keepProjectOrder(listing, none), ['beta', 'alpha']);
+      assert.deepEqual(settings.keepProjectOrder(listing, none), ['beta', 'alpha']);
+      assert.equal(manager.moveInOrder('beta', -1, ['beta', 'alpha']), null);
+      assert.deepEqual(manager.readProjectOrder(), ['beta', 'alpha']);
+    },
+  );
+});
+
+test('a move that could not be stored holds in its window, over the order stored before', async () => {
+  const store = new Map<string, string>();
+  const page = await pageOf('move-full');
+  let full = false;
+  await withStorage(
+    {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => {
+        if (full) throw new Error('QuotaExceededError');
+        store.set(k, v);
+      },
+    },
+    () => {
+      const listing = listingOf(row('a', 'alpha'), row('b', 'beta'));
+      page.keepProjectOrder(listing, none);
+      full = true;
+      page.moveInOrder('beta', -1, ['alpha', 'beta']);
+      assert.deepEqual(page.keepProjectOrder(listing, none), ['beta', 'alpha']);
+      // Stored with the next list, once there is room.
+      full = false;
+      page.keepProjectOrder(listing, none);
+      assert.deepEqual([...store.values()], ['["beta","alpha"]']);
+    },
+  );
 });

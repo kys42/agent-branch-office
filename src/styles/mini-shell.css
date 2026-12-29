@@ -357,6 +357,7 @@ body.shell-mode {
    selected one's terminal on the right. Only that one is a live view; the rows show at most a
    few lines of the others' screens. */
 .term-manager-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -364,6 +365,7 @@ body.shell-mode {
 .term-manager-list {
   display: flex;
   flex-direction: column;
+  /* As wide as the person dragged it (#573, src/shared/panel-widths.ts TERM_LIST). */
   flex: 0 0 248px;
   min-width: 0;
   overflow-y: auto;
@@ -493,7 +495,6 @@ li[data-news='result'] .term-manager-dot {
   background: color-mix(in srgb, var(--news-result) 16%, transparent);
 }
 .term-manager-calls {
-  margin-left: auto;
   padding: 1px 7px;
   font-family: inherit;
   border: 0;
@@ -692,26 +693,45 @@ li[data-state='asleep'] .term-asleep-badge[data-restored='true'] {
 .term-manager-list li[data-term-session]:focus-within .term-manager-actions {
   display: flex;
 }
-/* The sidebar's "+" (#496): on its header always, on a project heading on hover or focus. */
+/* The sidebar's "+" (#496): on its header always, on a project heading on hover or focus, as is
+   that project's "⋯" (#573). */
 .term-manager-list-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
   padding: 6px 6px 2px 12px;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-2);
 }
-.term-manager-group-head .term-manager-add {
+.term-manager-list-head > span:first-child {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-manager-list-head > .mini-shell-btn {
+  width: 22px;
+}
+.term-manager-list-head > .mini-shell-btn + .mini-shell-btn {
+  margin-left: -5px;
+}
+.term-manager-group-head > button {
   width: 18px;
   height: 18px;
-  margin-left: auto;
   opacity: 0;
 }
-.term-manager-group:hover .term-manager-group-head .term-manager-add,
-.term-manager-group-head .term-manager-add:focus-visible,
-.term-manager-group-head .term-manager-add[aria-expanded='true'] {
+/* After whatever stands before them, at the end of the heading. */
+.term-manager-group-head > :not(button) + button {
+  margin-left: auto;
+}
+.term-manager-group-head > button + button {
+  margin-left: -4px;
+}
+.term-manager-group:hover .term-manager-group-head > button,
+.term-manager-group-head > button:focus-visible,
+.term-manager-group-head > button[aria-expanded='true'] {
   opacity: 1;
 }
 /* The launch sheet over the manager (#496): the terminal palette's own surface under the
@@ -802,10 +822,76 @@ body.shell-mode:has(.term-manager) {
   min-height: 0;
   background: var(--term-bg, #1c1c1e);
 }
-@media (max-width: 640px) {
-  .term-manager-list {
-    flex-basis: 190px;
-  }
+/* The list's edge (PanelResizer), in small windows too: the manager is one. */
+.term-manager-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+}
+.term-manager-edge .panel-resizer {
+  display: block;
+}
+/* The search in the list (#573): in sight while its marked row is far down. */
+.term-manager-find {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 6px;
+  padding: 1px 2px 1px 7px;
+  color: var(--text-3);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+}
+.term-manager-find:focus-within {
+  border-color: var(--accent);
+}
+.term-manager-find > svg {
+  flex-shrink: 0;
+}
+.term-manager-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+.term-manager-find input::placeholder {
+  color: var(--text-3);
+}
+/* The row Enter chooses. */
+.term-manager-list li[data-found='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  scroll-margin-top: 34px;
+}
+.term-manager-found {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  margin-top: 1px;
+  padding-left: 13px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+/* The keyboard on a row as a whole (useListFocus): its ring inside, where it is not cut. */
+.term-manager-list li[data-term-session]:focus {
+  outline: none;
+}
+.term-manager-list li[data-term-session]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* The manager's ⚙ panel (#535, TermManagerSettings.tsx): Settings › 터미널's own rows

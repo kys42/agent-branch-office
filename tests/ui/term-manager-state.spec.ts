@@ -452,7 +452,7 @@ for (const lang of ['ko', 'en'] as const)
       await nav(page).screenshot({ path: `${shot}-detail-open.png`, animations: 'disabled' });
       expect(await fits()).toEqual({ width: 248, scrolls: false, out: [] });
       // The narrowest window's list.
-      await page.setViewportSize({ width: 620, height: 700 });
+      await page.setViewportSize({ width: 560, height: 700 });
       await nav(page).screenshot({ path: `${shot}-narrow.png`, animations: 'disabled' });
-      expect(await fits()).toEqual({ width: 190, scrolls: false, out: [] });
+      expect(await fits()).toEqual({ width: 200, scrolls: false, out: [] });
     });

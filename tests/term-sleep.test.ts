@@ -573,13 +573,41 @@ test('an asleep conversation running again somewhere is forgotten', async () => 
   assert.equal(t.s.has('ao-1'), false);
 });
 
-test('a row offers 지금 재우기 only with one conversation of its own agent', () => {
-  const base = asleepRow(record());
+test('a row offers 지금 재우기 only with one conversation of its own agent, by its adapter', async () => {
+  const offers = async (argv: string[], providers: string[]) => {
+    const result = await builtinListing(
+      listDeps({
+        listing: async () => list([stats({ id: 'live', argv })]),
+        agents: async () =>
+          new Map([
+            ['live', providers.map((provider, i) => ({ id: `s${i}`, name: 'a', provider }))],
+          ]),
+      }),
+    );
+    const row = result.sessions.find((r) => r.id === 'live')!;
+    // What the list offers is what the sleep itself allows (`resumableConversation`).
+    const conversations = providers.map((provider) =>
+      conversation({ provider, nativeId: '11111111-2222-3333-4444-555555555555' }),
+    );
+    assert.equal(rowSleepable(row), !!resumableConversation({ command: argv[0], conversations }));
+    return rowSleepable(row);
+  };
+  assert.equal(await offers(['/bin/claude', '--resume'], ['claude']), true);
+  // Executables not named as their agent is: Antigravity's, a platform's, a version's, Windows'.
+  assert.equal(await offers(['/opt/homebrew/bin/agy'], ['antigravity']), true);
+  assert.equal(await offers(['/x/codex-aarch64-apple-darwin'], ['codex']), true);
+  assert.equal(await offers(['/x/claude/versions/2.1.16'], ['claude']), true);
+  assert.equal(await offers(['codex.exe'], ['codex']), true);
+  // A shell that holds one, another agent's, several, none.
+  assert.equal(await offers(['/bin/zsh'], ['claude']), false);
+  assert.equal(await offers(['/bin/codex'], ['claude']), false);
+  assert.equal(await offers(['/bin/claude'], ['claude', 'claude']), false);
+  assert.equal(await offers(['/bin/claude'], []), false);
+
+  const base = { ...asleepRow(record()), sleepable: true };
   const running = { ...base, asleep: undefined, pid: 7 };
   assert.equal(rowSleepable(running), true);
   assert.equal(rowSleepable(base), false, 'already asleep');
-  assert.equal(rowSleepable({ ...running, program: 'zsh' }), false);
-  assert.equal(rowSleepable({ ...running, agents: [] }), false);
   assert.equal(
     rowSleepable({ ...running, exit: { code: 0, signal: null, at: 1 } }),
     false,

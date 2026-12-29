@@ -16,7 +16,7 @@ import {
 import { Modal } from './Modal';
 import { ago } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { useLaunch, type LaunchEntry } from '../lib/useLaunch';
+import { useLaunch, type LaunchEntry, type LaunchHooks } from '../lib/useLaunch';
 import { unsaved } from '../lib/unfinished';
 import {
   LAUNCH_KINDS,
@@ -45,18 +45,21 @@ export function LaunchSheet({
   privacy,
   notify,
   onClose,
+  onStarting,
   onReturn,
 }: {
   entry: LaunchEntry;
   privacy: boolean;
   notify: (message: string) => void;
   onClose: () => void;
+  /** `LaunchHooks.starting`. */
+  onStarting?: LaunchHooks['starting'];
   onReturn?: (id: string) => unknown;
 }) {
   const { t } = useI18n();
   const s = t.launchSheet;
   const id = useId();
-  const l = useLaunch(entry, { notify, close: onClose, onReturn });
+  const l = useLaunch(entry, { notify, close: onClose, starting: onStarting, onReturn });
   const { draft, busy } = l;
   // On the sheet, not on its fields: the draft stays while another kind hides them.
   const [start] = useState(draft);

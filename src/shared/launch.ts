@@ -159,6 +159,8 @@ export type LaunchResult =
       destination: LaunchDestinationId;
       message: string;
       command?: string;
+      /** The built-in terminal's session it started, for a page that shows those. */
+      session?: string;
     }
   | { state: 'cancelled'; destination: LaunchDestinationId }
   | {
