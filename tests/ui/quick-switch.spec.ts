@@ -558,4 +558,16 @@ test.describe('in English', () => {
     await expect(dialog.getByText('No one is waiting for you now.')).toHaveCount(0);
     await shots(page, 'calling-en-narrow');
   });
+
+  test('Quick switch says that only hidden ones wait, narrow too', async ({ page }) => {
+    const s = fixture();
+    s.preferences.locale = 'en';
+    waiting(s, 1).calling[0].hiddenAt = Date.now();
+    await page.setViewportSize({ width: 420, height: 460 });
+    await open(page, s, { nobody: true });
+    await expect(page.locator('.palette-note')).toHaveText(
+      'Only teammates you hid or archived are waiting.',
+    );
+    await shots(page, 'nobody-but-hidden-en-narrow');
+  });
 });

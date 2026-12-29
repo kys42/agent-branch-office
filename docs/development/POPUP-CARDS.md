@@ -87,4 +87,4 @@
 
 독 모드의 빠른 세션 전환(⌥⌘K, 독·카드 안에서는 ⌘K)에서 세션을 고르면 main이 `cards.reveal({ id, compose: true }, 독 자리, 'switch')`를 부르고, 카드가 포커스를 받은 뒤에 전환 창을 숨긴다. `switch`로 연 카드는 앱이 활성이면 옛 Space 추정과 상관없이 활성 상태를 유지하고(`cardActivation`), 포인터 위치를 보지 않으며, 로드가 늦어도 사람이 떠나지 않았으면 10초까지 키를 가져온다(`cardRevealSteals`). 포커스 로그 줄은 `event: "switch"`다. 미리보기 카드가 이미 그 동료면 토글로 닫지 않고 앞으로, 고정 카드면 그 창을 앞으로 가져온다. `compose`는 카드에만 전달되고 위치·크기 기억과 무관하다. 카드(`DockCard`)는 `compose`를 받으면 2초 안에 나타나는 `.terminal-send textarea`에 포커스한다. 정책은 `docs/golden/FEATURE-POLICY.md` '빠른 세션 전환'.
 
-전역 단축키 '다음 할 일'(#574)도 같은 길로 연다. main의 `openNextTodo`가 다음 동료를 고르고 `QuickSwitchWindow.select(id)`를 부른다. 전환 창이 떠 있지 않아도 `KeyboardAsk`는 그대로라 카드의 포커스·앵커·늦은 로드 규칙과 로그(`event: "switch"`)가 같다. 연달아 누르면 앞선 선택은 `wanted()`가 거짓이 되어 키를 가져가지 않는다. 앱이 활성이 아닌 채로 부르는 점만 다르다(전환 창에서 고를 때는 `keep`, 단축키에서는 `activate`나 `anchor`).
+전역 단축키 '다음 할 일'(#574)도 같은 길로 연다. `NextTodo.press`(`desktop/next-todo.ts`)가 다음 동료를 고르고 main이 `QuickSwitchWindow.select(id)`를 부른다. 전환 창이 떠 있지 않아도 `KeyboardAsk`는 그대로라 카드의 포커스·앵커·늦은 로드 규칙과 로그(`event: "switch"`)가 같다. 연달아 누르면 앞선 선택은 `wanted()`가 거짓이 되어 키를 가져가지 않는다. 앱이 활성이 아닌 채로 부르는 점만 다르다(전환 창에서 고를 때는 `keep`, 단축키에서는 `activate`나 `anchor`).
