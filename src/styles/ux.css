@@ -350,6 +350,18 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* What the search matched: readable on the muted second line too. */
+.palette-item mark {
+  color: var(--text);
+}
+/* The chosen row is painted in the accent colour: underline there, no yellow on it. */
+.palette-item.active mark {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+}
 .palette-item > em {
   flex-shrink: 0;
   font-size: calc(10.5px * var(--read-scale));

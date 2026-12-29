@@ -14,6 +14,7 @@ export const memory = {
   next: 'Next',
   results: (n: number) => `${n} ${n === 1 ? 'memory' : 'memories'}`,
   sort: 'Most recent first',
+  sortMatch: 'Title matches first, then most recent',
   hiddenProject: 'Project',
   hiddenTitle: 'Hidden record',
   hiddenBody: 'Content is hidden.',

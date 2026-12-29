@@ -31,6 +31,7 @@ import {
   type SummonProject,
 } from '../shared/dock-plus';
 import { LaunchSheet } from './LaunchSheet';
+import { Highlight, SearchReveal } from './Highlight';
 import { Sprite } from './Sprite';
 
 /** What the dock hands its pill and its pet for the ＋ popover. */
@@ -372,9 +373,14 @@ export function DockPlus({
                 >
                   <Sprite session={s} provider={s.provider} mood={mood} size={22} />
                   <span className="dock-plus-words">
-                    <b>{who.name}</b>
+                    <b>{privacy ? who.name : <Highlight text={who.name} query={query} />}</b>
                     <small>
-                      {who.project} · {ago(s.updatedAt)}
+                      {!privacy && <SearchReveal session={s} query={query} />}
+                      {privacy ? (
+                        who.project
+                      ) : (
+                        <Highlight text={who.project} query={query} />
+                      )} · {ago(s.updatedAt)}
                       {room === 'archive' &&
                         ` · ${s.archived ? t.office.archive.byYou : t.office.archive.aged}`}
                     </small>

@@ -3,6 +3,8 @@ import { zoneLabel } from '../shared/zones';
 import { CheckCheck, ChevronDown, EyeOff, Pin, Search, X } from 'lucide-react';
 import type { OfficeNotice, OfficeZone, Provider, Session } from '../shared/types';
 import { MOODS, PROVIDER_IDS, PROVIDERS } from '../shared/types';
+import { rankGroups } from '../shared/search-match';
+import { Highlight, SearchReveal } from './Highlight';
 import { Sprite } from './Sprite';
 import { ago, date } from '../lib/format';
 import { sessionActivity, activityLabel } from '../shared/activity';
@@ -132,7 +134,11 @@ export function Roster({
   // Rooms other than the office are not a to-do list; keep them as one calm list.
   const groups =
     zone === 'office'
-      ? triage(visible, notices, clock).filter((g) => g.sessions.length)
+      ? rankGroups(
+          triage(visible, notices, clock).filter((g) => g.sessions.length),
+          query,
+          privacy,
+        )
       : [{ group: 'resting' as TriageGroup, sessions: visible }];
   const jump = (ids: readonly Session[]) => {
     const target = ids.find((s) => visible.includes(s)) ?? ids[0];
@@ -304,7 +310,13 @@ export function Roster({
                         </div>
                         <div className="session-copy">
                           <strong>
-                            <span>{privacy ? PROVIDERS[s.provider].name : sessionName(s)}</span>
+                            <span>
+                              {privacy ? (
+                                PROVIDERS[s.provider].name
+                              ) : (
+                                <Highlight text={sessionName(s)} query={query} />
+                              )}
+                            </span>
                             {s.pinned && <Pin size={10} />}
                             {tools?.model.view(s.id)?.veiled && (
                               <EyeOff size={10} aria-label={t.office.veiled.summary} />
@@ -315,7 +327,14 @@ export function Roster({
                             )}
                           </strong>
                           <span className="session-meta">
-                            {privacy ? t.roster.hidden : zoneLabel(s)}
+                            {privacy ? (
+                              t.roster.hidden
+                            ) : (
+                              <>
+                                <SearchReveal session={s} query={query} />
+                                <Highlight text={zoneLabel(s)} query={query} />
+                              </>
+                            )}
                             {(s.remote || showOffice) && (
                               <>
                                 {' '}
