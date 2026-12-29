@@ -13,13 +13,13 @@
  * - `<folder>/<session>.on` is there only while the app listens to that session (running, setting
  *   on, screen not hidden, its project not left out): without it the hook reads the event and
  *   writes nothing.
- * - An app that died without taking it away leaves at most `FILES` unread files of `BLOCKS`
- *   blocks each per session (those it read are renamed, and do not count). `ulimit -f` holds a file to that; the signal it would send is
- *   ignored, so `cat` just fails and the rest of the event is still read.
+ * - An app that died without taking it away leaves at most `FILES` files of `BLOCKS` blocks each
+ *   per session, which its next start clears. `ulimit -f` holds a file to that; the signal it
+ *   would send is ignored, so `cat` just fails and the rest of the event is still read.
  * - It prints nothing and exits 0 whatever happens: Claude Code then draws its own text.
  *
  * A file per event rather than one that grows: nothing is ever cut or removed while it is being
- * appended to, and a message's files go as soon as it ended.
+ * appended to, and each goes as soon as it is read.
  */
 import { LIVE_REPLY_ENV } from '../terminal-host.js';
 import type { LiveReplyAdapter } from './types.js';
@@ -48,6 +48,14 @@ const ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 export const claudeLiveReplies: LiveReplyAdapter = {
   provider: 'claude',
+  launched(argv) {
+    if (!argv.some((word) => word.includes(`$${LIVE_REPLY_ENV}`))) return null;
+    // A fork names both: its own and the one it goes on from.
+    return ['--session-id', '--resume'].flatMap((flag) => {
+      const id = argv[argv.indexOf(flag) + 1];
+      return argv.includes(flag) && id && ID.test(id) ? [id] : [];
+    });
+  },
   parse(text) {
     let event: Record<string, unknown>;
     try {

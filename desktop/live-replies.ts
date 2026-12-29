@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmdirSync,
   statSync,
   unlinkSync,
@@ -26,11 +25,10 @@ import type { LiveReplyAdapter } from './live-reply/types.js';
  * here, in the main process only, and handed to the windows that show that conversation. The
  * collector, the store, notifications and other offices never see them.
  *
- * A session writes only while its mark (`<terminal session>.on`) is there: not with the app
- * closed, the setting off, the screen hidden, or its agent or project left out of the office. A
- * message's files go when it ends; until then they stay, so an app that died and started again
- * reads the message from its start. A file read is renamed (`+…`), so what the hook counts is
- * only what waits.
+ * A session writes only while its mark (`<terminal session>.on`) is there: the app listens (it is
+ * open, the setting on, the screen not hidden) and `allowed` says yes for all that is known of the
+ * session, asked again on every look. Without a yes the mark goes, its files too, and what was
+ * read of it. A file goes as soon as it is read.
  */
 
 /** Unmatched, a finished reply stays this long: the record has it long before. */
@@ -47,9 +45,8 @@ const UNREAD_MS = 5_000;
 const FILE_MAX = 512 * 1024;
 /** Text put together of one message before redaction; nothing past it can show. */
 const RAW_MAX = LIVE_TEXT_MAX * 4;
-/** Parts waiting for a lost one, and files kept, of one message at most. */
+/** Parts waiting for a lost one, of one message at most. */
 const WAITING_MAX = 64;
-const KEPT_MAX = 500;
 /** A session just being started counts as running this long, listed yet or not. */
 const STARTING_MS = 30_000;
 /** Messages let go of that are remembered: a part of one that comes later starts nothing new. */
@@ -57,14 +54,14 @@ const GONE_MAX = 200;
 /** Files come in bursts: looked at together after this short wait. */
 const SETTLE_MS = 25;
 
-const FILE = /^\+?([\w-]{1,64})\.(\d{1,10})$/;
+const FILE = /^([\w-]{1,64})\.(\d{1,10})$/;
 const MARK = /^([\w-]{1,64})\.on$/;
 const OPEN_KEY = /-----BEGIN [\w ]*PRIVATE KEY-----(?![\s\S]*-----END [\w ]*PRIVATE KEY-----)/;
 
 interface Message {
   id: string;
   terminal: string;
-  /** The folder it was last written from, and its record. */
+  /** The folder it was last told from, and its record. */
   cwd?: string;
   record?: string;
   /** Parts by index, until joined into `raw`. */
@@ -81,34 +78,37 @@ interface Message {
   dropped: boolean;
   /** A newer message began: without its end told by now, this one stopped for good. */
   superseded: boolean;
-  files: Set<string>;
 }
 
-/** Where a reply comes from, as far as it is known. */
+/** All that is known of where a session is. */
 export interface Source {
   provider: Provider;
-  cwd?: string;
+  /** The folder it was launched in. */
+  launch?: string;
+  /** Its conversations: the ones it was launched with, or the one it went on to. */
+  nativeIds?: string[];
+  /** The folder its last part was told from, and when. */
+  reported?: { cwd: string; at: number };
   record?: string;
-  /** Its conversation. */
+}
+
+/** A session in the built-in terminal. */
+export interface LiveTerminal {
+  id: string;
+  cwd: string;
+  argv: readonly string[];
+  /** The conversation its signals name. */
   nativeId?: string;
 }
 
-/** A session in the built-in terminal, and its conversation when known. */
-export interface LiveTerminal {
-  id: string;
-  cwd?: string;
-  nativeId?: string;
-}
+type Told = Pick<Source, 'reported' | 'record'> & { nativeId?: string };
 
 export interface LiveRepliesOptions {
   /** The folder, made and taken away here. */
   dir: string;
   adapters: readonly LiveReplyAdapter[];
-  /**
-   * Whether the office may read this agent, folder and record now (asked again on every change).
-   * Null: not known yet (`refresh` once it is); nothing new is marked or read meanwhile.
-   */
-  allowed?: (who: Source) => boolean | null;
+  /** Whether the office may read all of this now; not known yet is a no (`refresh` later). */
+  allowed?: (who: Source) => boolean;
   now?: () => number;
 }
 
@@ -121,14 +121,12 @@ export class LiveReplies {
   private terminals: readonly LiveTerminal[] | null = null;
   /** Sessions being started (`begin`), not listed yet, and since when. */
   private readonly starting = new Map<string, { session: LiveTerminal; at: number }>();
-  /** What each terminal session told last (or was started with): its conversation and record. */
-  private readonly told = new Map<string, Pick<Source, 'nativeId' | 'record'>>();
+  /** What each terminal session told last. */
+  private readonly told = new Map<string, Told>();
   /** The conversation each terminal session's signals named last. */
   private readonly signalled = new Map<string, string>();
   /** Messages let go of, by `<conversation>:<id>`. */
   private readonly gone = new Set<string>();
-  /** Files read already (kept on disk until their message ends). */
-  private readonly read = new Set<string>();
   private watcher: FSWatcher | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Null until first told: an app that died may have left its folder. */
@@ -139,14 +137,18 @@ export class LiveReplies {
     this.now = options.now ?? Date.now;
   }
 
+  /** Whether it listens now: only then is there anything to look for. */
+  get on() {
+    return !!this.listening;
+  }
+
   /**
    * A session is about to start in this folder: marked now when it may tell, so not even its
    * first words are missed. Answers what its hook is given (`target`).
    */
-  begin(sessionId: string, cwd?: string, nativeId?: string): string {
+  begin(sessionId: string, cwd: string, argv: readonly string[]): string {
     const target = this.target(sessionId);
-    this.starting.set(sessionId, { session: { id: sessionId, cwd }, at: this.now() });
-    if (nativeId) this.told.set(sessionId, { nativeId });
+    this.starting.set(sessionId, { session: { id: sessionId, cwd, argv }, at: this.now() });
     if (this.listening) this.gate();
     return target;
   }
@@ -189,6 +191,7 @@ export class LiveReplies {
   /** Stops, whatever was on; also clears what an app that died left behind. */
   stop() {
     this.listening = false;
+    this.terminals = null;
     this.watcher?.close();
     this.watcher = null;
     if (this.timer) clearTimeout(this.timer);
@@ -202,7 +205,6 @@ export class LiveReplies {
     }
     const keys = [...this.talks.keys()];
     this.talks.clear();
-    this.read.clear();
     for (const key of keys) this.tell(key);
   }
 
@@ -227,84 +229,85 @@ export class LiveReplies {
    * once. Also looks at the folder again, should its watch have missed something.
    */
   alive(sessions: readonly LiveTerminal[] | null) {
+    if (!this.listening) return;
     if (sessions) this.terminals = sessions;
     // Its signals name another conversation than before (`/clear`): that one is asked about now.
     for (const { id, nativeId } of sessions ?? []) {
       if (!nativeId || this.signalled.get(id) === nativeId) continue;
       this.signalled.set(id, nativeId);
-      if (this.told.get(id)?.nativeId !== nativeId) this.told.set(id, { nativeId });
+      if (this.told.get(id)?.nativeId !== nativeId)
+        this.told.set(id, { ...this.told.get(id), nativeId });
     }
     if (sessions)
       for (const id of this.signalled.keys())
         if (!sessions.some((s) => s.id === id)) this.signalled.delete(id);
-    if (!this.listening) return;
     this.gate();
     this.scan();
   }
 
-  private allowed(who: Source): boolean | null {
-    return this.options.allowed ? this.options.allowed(who) : true;
+  /** The agent that tells in this session, when all known of the session may be read. */
+  private open({ id, cwd, argv }: LiveTerminal): boolean {
+    const { nativeId, reported, record } = this.told.get(id) ?? {};
+    return this.options.adapters.some(({ provider, launched }) => {
+      const ids = launched(argv);
+      if (!ids) return false;
+      // Another conversation than it was launched with (`/clear`): that one only.
+      const nativeIds = nativeId && !ids.includes(nativeId) ? [nativeId] : ids;
+      return this.allowed({ provider, launch: cwd, nativeIds, reported, record });
+    });
   }
 
-  /** Marks the sessions that may tell, and lets go of everything of the others. */
+  private allowed(who: Source): boolean {
+    return this.options.allowed?.(who) ?? true;
+  }
+
+  private sessions(): LiveTerminal[] {
+    return [...(this.terminals ?? []), ...[...this.starting.values()].map((s) => s.session)];
+  }
+
+  /** A mark for each session that may tell, and nothing at all of any other. */
   private gate() {
     for (const [id, { at }] of this.starting)
       if (this.now() - at > STARTING_MS || this.terminals?.some((s) => s.id === id))
         this.starting.delete(id);
-    // Not known yet which run (just started): the marks of before stay, new ones are added.
-    if (this.terminals || this.starting.size) {
-      const known = this.terminals !== null;
-      const marked = new Set(this.names(MARK).map((name) => MARK.exec(name)![1]));
-      const may = new Set<string>();
-      for (const { id, cwd, nativeId } of [
-        ...(this.terminals ?? []),
-        ...[...this.starting.values()].map((s) => s.session),
-      ]) {
-        const answers = this.options.adapters.map(({ provider }) =>
-          this.allowed({ provider, cwd, nativeId, ...this.told.get(id) }),
-        );
-        // Not known yet: a mark is never set, and one there (its folder was known; now its
-        // conversation is asked about) waits for the answer.
-        if (answers.includes(true) || (marked.has(id) && answers.includes(null))) may.add(id);
-      }
-      if (known) {
-        for (const id of this.told.keys())
-          if (!this.starting.has(id) && !this.terminals!.some((s) => s.id === id))
-            this.told.delete(id);
-        for (const id of marked) if (!may.has(id)) this.remove(`${id}.on`);
-        for (const name of this.names()) if (!may.has(FILE.exec(name)![1])) this.remove(name);
-        this.keep((m) => may.has(m.terminal));
-      }
-      for (const id of may)
-        if (!marked.has(id) && /^[\w-]{1,64}$/.test(id))
-          try {
-            writeFileSync(path.join(this.options.dir, `${id}.on`), '', { mode: 0o600 });
-          } catch {
-            // Tried again on the next look.
-          }
-    }
-    this.keep(
-      (m, provider, nativeId) =>
-        this.allowed({ provider, nativeId, cwd: m.cwd, record: m.record }) !== false,
+    const sessions = this.sessions();
+    const may = new Set(
+      sessions.filter((s) => /^[\w-]{1,64}$/.test(s.id) && this.open(s)).map((s) => s.id),
     );
+    const marked = new Set(this.names(MARK).map((name) => MARK.exec(name)![1]));
+    for (const id of marked) if (!may.has(id)) this.remove(`${id}.on`);
+    for (const name of this.names()) if (!may.has(FILE.exec(name)![1])) this.remove(name);
+    if (this.terminals)
+      for (const id of this.told.keys())
+        if (!sessions.some((s) => s.id === id)) this.told.delete(id);
+    // A message told from a folder left out since goes too, wherever its session is now.
+    this.keep(
+      (m, provider) =>
+        may.has(m.terminal) && this.allowed({ provider, launch: m.cwd, record: m.record }),
+    );
+    for (const id of may)
+      if (!marked.has(id))
+        try {
+          writeFileSync(path.join(this.options.dir, `${id}.on`), '', { mode: 0o600 });
+        } catch {
+          // Tried again on the next look.
+        }
   }
 
-  /** Lets go at once of every message that does not pass, its files too. */
-  private keep(pass: (m: Message, provider: Provider, nativeId: string) => boolean) {
+  /** Lets go at once of every message that does not pass. */
+  private keep(pass: (m: Message, provider: Provider) => boolean) {
     for (const [key, list] of this.talks) {
       const provider = key.slice(0, key.indexOf(':')) as Provider;
-      const nativeId = key.slice(provider.length + 1);
-      const kept = list.filter((m) => pass(m, provider, nativeId));
+      const kept = list.filter((m) => pass(m, provider));
       if (kept.length === list.length) continue;
-      for (const m of list) if (!kept.includes(m)) this.forget(key, m);
+      for (const m of list) if (!kept.includes(m)) this.forget(`${key}:${m.id}`);
       this.put(key, kept);
       this.tell(key);
     }
   }
 
-  private forget(key: string, m: Message) {
-    for (const name of m.files) this.remove(name);
-    this.gone.add(`${key}:${m.id}`);
+  private forget(message: string) {
+    this.gone.add(message);
     if (this.gone.size > GONE_MAX) this.gone.delete(this.gone.values().next().value!);
   }
 
@@ -315,7 +318,6 @@ export class LiveReplies {
     const changed = new Set<string>();
     const found: { name: string; at: number; size: number }[] = [];
     for (const name of this.names()) {
-      if (this.read.has(name)) continue;
       try {
         const { mtimeMs, size } = statSync(path.join(this.options.dir, name));
         found.push({ name, at: mtimeMs, size });
@@ -324,15 +326,18 @@ export class LiveReplies {
       }
     }
     let unread = false;
+    let closed = false;
     for (const { name, at, size } of found.sort((a, b) => a.at - b.at)) {
       const key = size <= FILE_MAX ? this.take(name, at) : null;
-      if (key) changed.add(key);
-      else if (key === undefined) unread = true;
+      if (key === undefined) closed = true;
+      else if (key) changed.add(key);
       else if (key === null) {
         if (this.now() - at > UNREAD_MS) this.remove(name);
         else unread = true;
       }
     }
+    // One spoke from where it may not: everything of it goes now.
+    if (closed) this.gate();
     const next = this.settle(changed);
     for (const key of changed) this.tell(key);
     this.wake(unread ? Math.min(next, 200) : next);
@@ -340,7 +345,7 @@ export class LiveReplies {
 
   /**
    * The key of the conversation it belongs to, '' when it is no reply, null when not readable,
-   * undefined when it waits to be allowed.
+   * undefined when its session may not tell.
    */
   private take(name: string, at: number): string | null | undefined {
     let text: string;
@@ -352,25 +357,26 @@ export class LiveReplies {
     for (const { provider, parse } of this.options.adapters) {
       const batch = parse(text);
       if (!batch) continue;
-      if (batch === 'ignored') {
-        this.remove(name);
-        return '';
-      }
+      this.remove(name);
+      if (batch === 'ignored') return '';
       const { cwd, record, nativeId } = batch;
-      this.told.set(FILE.exec(name)![1], { nativeId, record });
-      const allowed = this.allowed({ provider, cwd, record, nativeId });
-      if (allowed === null) return undefined;
+      const terminal = FILE.exec(name)![1];
+      const reported = cwd ? { cwd, at } : this.told.get(terminal)?.reported;
+      this.told.set(terminal, { nativeId, record, reported });
+      const session = this.sessions().find((s) => s.id === terminal);
       const key = `${provider}:${nativeId}`;
-      if (!allowed || this.gone.has(`${key}:${batch.message}`)) {
-        this.remove(name);
-        return '';
+      if (!session || !this.open(session)) {
+        // Its start is lost: nothing of it can show later.
+        this.forget(`${key}:${batch.message}`);
+        return undefined;
       }
+      if (this.gone.has(`${key}:${batch.message}`)) return '';
       const list = this.talks.get(key) ?? [];
       let m = list.find((x) => x.id === batch.message);
       if (!m) {
         m = {
           id: batch.message,
-          terminal: FILE.exec(name)![1],
+          terminal,
           parts: new Map(),
           raw: '',
           next: 0,
@@ -380,19 +386,11 @@ export class LiveReplies {
           updatedAt: at,
           dropped: false,
           superseded: false,
-          files: new Set(),
         };
         list.push(m);
       }
       m.cwd = cwd;
       m.record = record;
-      // Past what can show, or be kept: its place in the order is all that is needed of it.
-      if (m.raw.length >= RAW_MAX || m.cut || m.files.size >= KEPT_MAX) this.remove(name);
-      else {
-        const kept = this.acknowledge(name);
-        this.read.add(kept);
-        m.files.add(kept);
-      }
       if (batch.index >= m.next && !m.cut) m.parts.set(batch.index, batch.text);
       for (let part = m.parts.get(m.next); part !== undefined; part = m.parts.get(m.next)) {
         m.parts.delete(m.next++);
@@ -434,8 +432,6 @@ export class LiveReplies {
         newer = true;
         const stopped = !ended && (m.superseded || quiet > SILENT_MS);
         const over = ended || stopped;
-        if (over) for (const name of m.files) this.remove(name);
-        if (over) m.files.clear();
         const limit = ended ? DONE_MS : stopped ? SILENT_MS + DONE_MS : SILENT_MS;
         const due = over && quiet > limit;
         if (m.dropped !== (stopped || due)) {
@@ -446,7 +442,7 @@ export class LiveReplies {
         // the next one would take that, the one after the next one's, and so on.
         const close = run - m.updatedAt < CLOSE_MS;
         if (due && (!close || ++past > CLOSE_MAX)) {
-          this.forget(key, m);
+          this.forget(`${key}:${m.id}`);
           continue;
         }
         if (!due) next = Math.min(next, limit - quiet + 1);
@@ -470,17 +466,6 @@ export class LiveReplies {
     this.onChange?.(key.slice(0, at) as Provider, key.slice(at + 1));
   }
 
-  /** Out of the hook's count: a long message never keeps its own end from being written. */
-  private acknowledge(name: string): string {
-    if (name.startsWith('+')) return name;
-    try {
-      renameSync(path.join(this.options.dir, name), path.join(this.options.dir, `+${name}`));
-      return `+${name}`;
-    } catch {
-      return name;
-    }
-  }
-
   /** Never through a link: only the folder made here is read or cleared. */
   private names(kind = FILE): string[] {
     try {
@@ -492,7 +477,6 @@ export class LiveReplies {
   }
 
   private remove(name: string) {
-    this.read.delete(name);
     try {
       unlinkSync(path.join(this.options.dir, name));
     } catch {

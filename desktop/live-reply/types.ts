@@ -24,6 +24,11 @@ export interface LiveBatch {
 export interface LiveReplyAdapter {
   provider: Provider;
   /**
+   * The conversations a session's command line names (none known: empty); null when it was not
+   * launched with this agent's hook, so it never tells anything.
+   */
+  launched(argv: readonly string[]): string[] | null;
+  /**
    * What a file holds: a part of the conversation's own message; `ignored`, something of this
    * agent that is not (a subagent's); null when it is not this agent's, or not whole yet.
    */

@@ -26,7 +26,7 @@ import { clipText, LAUNCH_CONFIRM_LIMITS, type ClipLimits } from '../src/shared/
 import { runCommand } from '../server/adapters/claude-live.js';
 import { LiveReplies, LiveReplyViews } from './live-replies.js';
 import { LIVE_REPLY_ADAPTERS } from './live-reply/index.js';
-import { LivePlaces } from './live-reply/places.js';
+import { LivePlaces, mayTell } from './live-reply/places.js';
 import { lastSignalled } from './prompts/claude-signals.js';
 import { describeShell, loginShell, MiniShells } from './mini-shell.js';
 import {
@@ -3035,14 +3035,13 @@ function setupIPC() {
   const liveReplies: LiveReplies = new LiveReplies({
     dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
     adapters: LIVE_REPLY_ADAPTERS,
-    allowed: ({ provider, cwd, record, nativeId }) => {
-      if (!cwd || (provider === 'claude' && record && !inReadClaudeDir(record))) return false;
-      const projects = livePlaces.of({ provider, cwd, nativeId });
-      return (
-        projects &&
-        projects.every((officeProject) => excludedFromOffice({ provider, officeProject }) === false)
-      );
-    },
+    allowed: (who) =>
+      (who.provider !== 'claude' || !who.record || inReadClaudeDir(who.record)) &&
+      mayTell(
+        who,
+        livePlaces.of,
+        (officeProject) => excludedFromOffice({ provider: who.provider, officeProject }) === false,
+      ),
   });
   app.on('will-quit', () => liveReplies.stop());
   // Its sessions keep running in the daemon: only this app's connection ends.
@@ -3080,7 +3079,7 @@ function setupIPC() {
             return undefined;
           }
         },
-        liveReply: (id, target) => liveReplies.begin(id, target.cwd, target.nativeId),
+        liveReply: (id, cwd, argv) => liveReplies.begin(id, cwd, argv),
         created: (id, target) => rememberLaunch?.(id, target),
         // A new session's window opens unless the person chose to start it hidden. A wake from
         // sleep shows its session itself (where it was asked from).
@@ -4246,14 +4245,17 @@ function setupIPC() {
   bridge.on('patch', followLive);
   const liveTimer = setInterval(() => {
     followLive();
+    if (!liveReplies.on) return;
     void builtinTerminals
       .sessions()
       .then((list) =>
         Promise.all(
-          (list?.sessions ?? []).map(async ({ id, cwd }) => {
-            // Running since before this app: its conversation may work in another project.
+          (list?.sessions ?? []).map(async ({ id, cwd, argv }) => {
+            // No hook of ours in it (a shell, another agent, an older launch): nothing to read.
+            if (!LIVE_REPLY_ADAPTERS.some((a) => a.launched(argv))) return { id, cwd, argv };
+            // Its conversation may be another than it was launched with.
             const signals = await builtinTerminals.signals(id).catch(() => null);
-            return { id, cwd, nativeId: signals ? lastSignalled(signals) : undefined };
+            return { id, cwd, argv, nativeId: signals ? lastSignalled(signals) : undefined };
           }),
         ),
       )

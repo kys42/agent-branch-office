@@ -1532,15 +1532,23 @@ export class OfficeStore {
     if (!this.visible(s, prefs)) throw new Error(m().server.store.excluded);
     return s;
   }
-  /** Where the collector last had a session, also one left out of the office; null: not known. */
-  placeOf(id: string): Pick<Session, 'project' | 'workingLocation'> | null {
+  /**
+   * Where the collector last had a session, also one left out of the office; null: not known.
+   * Asked often: from the catalog, without the stored conversation.
+   */
+  placeOf(
+    id: string,
+  ): Pick<Session, 'provider' | 'project' | 'cwd' | 'workingLocation' | 'updatedAt'> | null {
     const staged = this.staged.get(id)?.row;
+    const [table, column] = this.hasArchive ? ['session_catalog', 'summary'] : ['sessions', 'data'];
     const row = staged
       ? undefined
-      : (this.db.prepare('SELECT data FROM sessions WHERE id=?').get(id) as
+      : (this.db.prepare(`SELECT ${column} AS data FROM ${table} WHERE id=?`).get(id) as
           { data: string } | undefined);
     const s = staged ?? (row && (JSON.parse(row.data) as Session));
-    return s ? { project: s.project, workingLocation: s.workingLocation } : null;
+    if (!s) return null;
+    const { provider, project, cwd, workingLocation, updatedAt } = s;
+    return { provider, project, cwd, workingLocation, updatedAt };
   }
   get(id: string, locale: Locale = getLocale()): Session {
     const prefs = this.preferences();

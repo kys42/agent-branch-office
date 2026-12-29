@@ -28,12 +28,23 @@ import {
 } from '../desktop/launch/claude-hooks.js';
 import { builtinDestination } from '../desktop/launch/destinations.js';
 import type { LaunchTarget } from '../desktop/launch/core.js';
-import { LivePlaces, PENDING_MS } from '../desktop/live-reply/places.js';
-import { DONE_MS, LiveReplies, LiveReplyViews, SILENT_MS } from '../desktop/live-replies.js';
+import { LivePlaces, mayTell } from '../desktop/live-reply/places.js';
+import {
+  DONE_MS,
+  LiveReplies,
+  LiveReplyViews,
+  SILENT_MS,
+  type Source,
+} from '../desktop/live-replies.js';
 import { CLAUDE_SIGNAL_SETTINGS, lastSignalled } from '../desktop/prompts/claude-signals.js';
 import { LIVE_REPLY_ENV, SIGNALS_ENV } from '../desktop/terminal-host.js';
 import { setLocale } from '../src/shared/i18n/index.js';
-import { LIVE_TEXT_MAX, reconcileLive, type LiveReply } from '../src/shared/live-reply.js';
+import {
+  LIVE_TEXT_MAX,
+  reconcileLive,
+  type LiveLocation,
+  type LiveReply,
+} from '../src/shared/live-reply.js';
 import type { OfficeEvent, Session } from '../src/shared/types.js';
 import { demoSnapshot } from '../src/lib/demo.js';
 import { OfficeService } from '../server/service.js';
@@ -183,7 +194,19 @@ test('A launch gets the signals as they were and the live replies, in one value'
   assert.equal((await env({ provider: 'codex' }, '2.1.358'))[LIVE_REPLY_ENV], undefined);
 });
 
-/** A listener over made-up files, with its own clock. */
+/** As the built-in terminal lists a session launched with the hook. */
+const session = (id: string, cwd = '/x', conversation: string | null = SID) => ({
+  id,
+  cwd,
+  argv: [
+    '/bin/claude',
+    '--settings',
+    CLAUDE_BUILTIN_SETTINGS,
+    ...(conversation ? ['--session-id', conversation] : []),
+  ],
+});
+
+/** A listener over made-up files, with its own clock; `ao-1` runs in `/x`. */
 function office(t: { after(f: () => void): void }, dir = temp(t)) {
   const clock = { now: 1_800_000_000_000 };
   const out = new Set<string>();
@@ -193,11 +216,14 @@ function office(t: { after(f: () => void): void }, dir = temp(t)) {
       dir,
       adapters: [claudeLiveReplies],
       now: () => clock.now,
-      allowed: ({ cwd, record, nativeId }) =>
-        pending.has(cwd ?? '') ? null : ![cwd, record, nativeId].some((x) => out.has(x ?? '')),
+      allowed: ({ launch, nativeIds = [], reported, record }) =>
+        ![launch, reported?.cwd, record, ...nativeIds].some(
+          (x) => x && (out.has(x) || pending.has(x)),
+        ),
     });
   let live = make();
   live.listen(true);
+  live.alive([session('ao-1')]);
   t.after(() => live.stop());
   let n = 0;
   return {
@@ -215,6 +241,7 @@ function office(t: { after(f: () => void): void }, dir = temp(t)) {
     restart() {
       live = make();
       live.listen(true);
+      live.alive([session('ao-1')]);
     },
     part(over: Record<string, unknown>, terminal = 'ao-1') {
       const file = path.join(dir, `${terminal}.${++n}`);
@@ -233,11 +260,10 @@ test('Parts grow one message; its files go when it ends, itself a little later',
   o.part({ index: 0, delta: '첫 줄\n' });
   o.part({ index: 1, delta: '둘째 줄\n' });
   assert.deepEqual(o.texts(), ['writing:첫 줄\n둘째 줄\n']);
-  // Kept until its end, so an app that starts again has it from its start.
-  assert.equal(o.parts().length, 2);
+  // Each goes from the disk as it is read.
+  assert.deepEqual(o.parts(), []);
   o.part({ index: 2, final: true, delta: '' });
   assert.deepEqual(o.texts(), ['done:첫 줄\n둘째 줄\n']);
-  assert.deepEqual(readdirSync(o.dir), []);
   o.clock.now += DONE_MS + 1;
   o.live.scan();
   assert.deepEqual(o.texts(), []);
@@ -273,42 +299,37 @@ test('A message without its end stops: a newer one, a long silence, its terminal
   // Not known whether it runs: nothing changes. Known gone: everything of it at once.
   o.live.alive(null);
   assert.equal(o.texts().at(-1), 'writing:b\nc\n');
-  o.live.alive([{ id: 'ao-2' }]);
+  o.live.alive([session('ao-2')]);
   assert.deepEqual(o.texts(), []);
   assert.deepEqual(readdirSync(o.dir), ['ao-2.on']);
 });
 
-test('An app that starts again mid-reply reads it from its start; old ones are cleaned', (t) => {
+test('An app that starts again clears what the last one left, and goes on with the next message', (t) => {
   const o = office(t);
-  o.part({ session_id: 'old', message_id: 'm0', delta: 'old\n' }, 'ao-3');
-  o.clock.now += SILENT_MS + DONE_MS + 1000;
-  o.part({ index: 0, delta: 'a\n' });
+  writeFileSync(path.join(o.dir, 'ao-1.1'), JSON.stringify(event({ delta: 'left\n' })));
+  writeFileSync(path.join(o.dir, 'ao-9.on'), '');
   o.restart();
-  assert.deepEqual(o.texts('old'), []);
-  assert.equal(readdirSync(o.dir).length, 1);
+  assert.deepEqual([o.texts(), readdirSync(o.dir)], [[], ['ao-1.on']]);
+  // The rest of a message whose start is lost never shows as one.
   o.part({ index: 1, delta: 'b\n' });
-  assert.deepEqual(o.texts(), ['writing:a\nb\n']);
+  assert.deepEqual(drawn(o.live.of('claude', SID), []), []);
+  o.part({ message_id: 'm2', delta: 'c\n' });
+  assert.deepEqual(drawn(o.live.of('claude', SID), []), ['c\n']);
 });
 
 test('Only a session the office may read is marked; left out later, all of it goes', async (t) => {
   const o = office(t);
   o.clock.now = Date.now(); // The hook's own files carry the real time.
-  const sessions = [
-    { id: 'ao-1', cwd: '/x' },
-    { id: 'ao-2', cwd: '/secret' },
-  ];
+  const sessions = [session('ao-1'), session('ao-2', '/secret')];
   o.out.add('/secret');
   o.live.alive(sessions);
   assert.deepEqual(readdirSync(o.dir), ['ao-1.on']);
   await runHook(JSON.stringify(event({ delta: 'no\n' })), o.live.target('ao-2'));
   assert.deepEqual(o.parts(), []);
-  // The real hook to the text; then the session moves into a folder left out.
+  // The real hook to the text.
   await runHook(JSON.stringify(event({ delta: 'yes\n' })), o.live.target('ao-1'));
   o.live.scan();
   assert.equal(o.texts().length, 1);
-  o.part({ message_id: 'm2', cwd: '/secret', delta: 'no\n' });
-  assert.equal(o.texts().length, 1);
-  assert.equal(o.parts().length, 1);
   // Its own folder left out while it writes.
   o.out.add('/x');
   o.live.listen(true);
@@ -325,7 +346,6 @@ test('Only a session the office may read is marked; left out later, all of it go
 
 test('A message of more parts than may wait still gets its end', async (t) => {
   const o = office(t);
-  o.live.alive([{ id: 'ao-1' }]);
   for (let index = 0; index < 450; index++) o.part({ index, delta: `${index}\n` });
   await runHook(
     JSON.stringify(event({ index: 450, final: true, delta: '끝' })),
@@ -340,14 +360,13 @@ test('A message of more parts than may wait still gets its end', async (t) => {
 
 test('A folder of records left out: its session is no longer listened to, whatever its folder', (t) => {
   const o = office(t);
-  o.live.alive([{ id: 'ao-1', cwd: '/x' }]);
   o.part({ transcript_path: '/other/y.jsonl', delta: 'a\n' });
   assert.equal(o.texts().length, 1);
   o.out.add('/other/y.jsonl');
   o.live.listen(true);
   assert.deepEqual(o.texts(), []);
   assert.deepEqual(readdirSync(o.dir), []);
-  o.live.alive([{ id: 'ao-1', cwd: '/x' }]);
+  o.live.alive([session('ao-1')]);
   assert.deepEqual(readdirSync(o.dir), []);
   // Read again: listened to again.
   o.out.clear();
@@ -420,86 +439,159 @@ test('Left out by the project the collector names: a subfolder, a worktree, work
   const places: LivePlaces = new LivePlaces(
     (list) => {
       asked++;
-      return service.call('projectsAt', [list]) as Promise<string[][]>;
+      return service.call('projectsAt', [list]) as Promise<LiveLocation[]>;
     },
     () => live.refresh(),
   );
   const live: LiveReplies = new LiveReplies({
     dir,
     adapters: [claudeLiveReplies],
-    allowed: ({ provider, cwd, nativeId }) => {
-      const projects = places.of({ provider, cwd: cwd!, nativeId });
-      return projects && !projects.includes('private-project');
-    },
+    allowed: (who) => mayTell(who, places.of, (project) => project !== 'private-project'),
   });
   live.listen(true);
   t.after(() => live.stop());
-  live.begin('ao-new', path.join(secret, 'src'));
-  live.begin('ao-resumed', open, 'moved');
-  live.alive([
-    { id: 'ao-sub', cwd: path.join(secret, 'src') },
-    { id: 'ao-tree', cwd: tree },
-    { id: 'ao-moved', cwd: open, nativeId: 'moved' },
-    { id: 'ao-open', cwd: path.join(open, 'src') },
-  ]);
+  live.begin('ao-new', path.join(secret, 'src'), session('', '').argv);
+  live.begin('ao-resumed', open, session('', '', 'moved').argv);
+  const all = [
+    session('ao-sub', path.join(secret, 'src')),
+    session('ao-tree', tree),
+    session('ao-moved', open, 'moved'),
+    session('ao-open', path.join(open, 'src')),
+    // Without our hook: a shell, another launch.
+    { id: 'ao-shell', cwd: open, argv: ['/bin/zsh', '-l'] },
+  ];
+  live.alive(all);
   // Not known yet: nobody writes.
   assert.deepEqual(readdirSync(dir), []);
   const until = async (ok: () => boolean) => {
-    for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
+    for (let i = 0; i < 400 && !ok(); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      live.alive(all);
+    }
     assert.ok(ok());
   };
   await until(() => readdirSync(dir).length > 0);
   assert.deepEqual(readdirSync(dir), ['ao-open.on']);
   assert.ok(asked > 0);
-  // Its last work was in the open project; it speaks from the other one now.
-  service.store.upsert(
-    [
-      {
-        ...moved,
-        id: 'claude:back',
-        nativeId: 'back',
-        project: 'open-project',
-        workingLocation: { path: open, at: Date.now(), source: 'file-edit' },
-      },
-    ],
-    'claude',
-  );
-  const back = { provider: 'claude' as const, cwd: secret, nativeId: 'back' };
-  assert.deepEqual(await service.projectsAt([back]), [['private-project', 'open-project']]);
-  // The one that may write goes on from a subfolder of the other: read by nobody, gone.
-  writeFileSync(
-    path.join(dir, 'ao-open.1'),
-    JSON.stringify(event({ cwd: path.join(secret, 'src'), delta: 'no\n' })),
-  );
+  // It tells from a subfolder of the other: no mark from then on, nothing kept.
+  const say = (n: number, cwd: string) =>
+    writeFileSync(
+      path.join(dir, `ao-open.${n}`),
+      JSON.stringify(event({ message_id: `m${n}`, cwd, delta: 'x\n' })),
+    );
+  say(1, path.join(open, 'src'));
   live.scan();
-  await until(() => !readdirSync(dir).includes('ao-open.1'));
-  assert.deepEqual(live.of('claude', SID), []);
+  assert.equal(live.of('claude', SID).length, 1);
+  say(2, path.join(secret, 'src'));
+  say(3, path.join(secret, 'src'));
+  live.scan();
+  assert.deepEqual([readdirSync(dir), live.of('claude', SID)], [[], []]);
+  await until(() => !!places.of({ provider: 'claude', cwd: path.join(secret, 'src') }));
+  live.alive(all);
+  assert.deepEqual(readdirSync(dir), []);
+  // Its record goes on, first still there, then back in the open one: listened to again.
+  const recorded = (cwd: string, project: string) =>
+    service.store.upsert(
+      [
+        {
+          ...moved,
+          id: `claude:${SID}`,
+          nativeId: SID,
+          cwd,
+          project,
+          workingLocation: undefined,
+          updatedAt: Date.now() + 1000,
+          revision: cwd,
+        },
+      ],
+      'claude',
+    );
+  recorded(path.join(secret, 'src'), 'private-project');
+  await until(
+    () => places.of({ provider: 'claude', nativeId: SID })?.projects[0] === 'private-project',
+  );
+  assert.deepEqual(readdirSync(dir), []);
+  recorded(open, 'open-project');
+  await until(() => readdirSync(dir).length > 0);
+  assert.deepEqual(readdirSync(dir), ['ao-open.on']);
+  // Read from the catalog, not the stored conversation; what is staged comes first.
+  service.store.db.exec(
+    "UPDATE session_catalog SET summary=json_set(summary,'$.project','from-catalog') WHERE id='claude:moved'",
+  );
+  assert.equal(service.store.placeOf('claude:moved')?.project, 'from-catalog');
+  service.store.stage([{ ...moved, project: 'staged', revision: 'next' }], 'claude');
+  assert.equal(service.store.placeOf('claude:moved')?.project, 'staged');
 });
 
-test('A project known late: nothing is written before, a part that came waits', async (t) => {
+test('May tell: only while every known location is resolved and open', () => {
+  const known: Record<string, LiveLocation> = {
+    '/open': { projects: ['open'] },
+    '/secret': { projects: ['secret'] },
+    talk: { projects: ['open'], cwd: '/open', at: 100 },
+    fresh: { projects: [] },
+    moved: { projects: ['open', 'secret'], cwd: '/open', at: 100 },
+    inside: { projects: ['open'], cwd: '/secret', at: 100 },
+  };
+  const may = (who: Partial<Source>) =>
+    mayTell(
+      { provider: 'claude', launch: '/open', ...who },
+      (p) => known[p.cwd ?? p.nativeId!] ?? null,
+      (project) => project !== 'secret',
+    );
+  assert.equal(may({}), true);
+  assert.equal(may({ nativeIds: ['talk'], reported: { cwd: '/open', at: 200 } }), true);
+  assert.equal(may({ nativeIds: ['fresh'] }), true);
+  // One of them left out, or not known.
+  assert.equal(may({ launch: '/secret' }), false);
+  assert.equal(may({ launch: '/new' }), false);
+  assert.equal(may({ launch: undefined }), false);
+  for (const id of ['moved', 'inside', 'unknown']) {
+    assert.equal(may({ nativeIds: [id] }), false);
+    assert.equal(may({ nativeIds: ['talk', id] }), false);
+  }
+  // What it told counts until the record goes on.
+  for (const cwd of ['/secret', '/new']) {
+    assert.equal(may({ nativeIds: ['talk'], reported: { cwd, at: 200 } }), false);
+    assert.equal(may({ nativeIds: ['fresh'], reported: { cwd, at: 200 } }), false);
+    assert.equal(may({ nativeIds: ['talk'], reported: { cwd, at: 50 } }), true);
+  }
+});
+
+test('Allowed, left out, allowed again; not known yet is as left out', async (t) => {
   const o = office(t);
-  o.pending.add('/x');
-  o.live.alive([{ id: 'ao-1', cwd: '/x' }]);
-  assert.deepEqual(readdirSync(o.dir), []);
-  o.pending.clear();
-  o.live.refresh();
-  assert.deepEqual(readdirSync(o.dir), ['ao-1.on']);
-  // It moves to a folder not known yet; told to be fine, then the next one told not to be.
-  o.pending.add('/y').add('/z');
-  o.part({ cwd: '/y', delta: 'a\n' });
-  assert.deepEqual([o.texts(), o.parts().length], [[], 1]);
-  o.pending.delete('/y');
-  o.live.refresh();
-  assert.deepEqual(o.texts(), ['writing:a\n']);
-  o.part({ cwd: '/z', index: 1, delta: 'no\n' });
-  o.out.add('/z');
-  o.pending.clear();
-  o.live.refresh();
-  assert.deepEqual(o.texts(), ['writing:a\n']);
-  assert.equal(o.parts().length, 1);
+  const marked = () => readdirSync(o.dir).includes('ao-1.on');
+  const tell = async (cwd: string, id: string) => {
+    o.clock.now = Date.now();
+    await runHook(
+      JSON.stringify(event({ message_id: id, cwd, delta: 'x\n' })),
+      o.live.target('ao-1'),
+    );
+    o.live.scan();
+  };
+  for (const [closed, id] of [
+    [o.out, 'a'],
+    [o.pending, 'b'],
+  ] as const) {
+    assert.equal(marked(), true);
+    await tell('/x', `${id}1`);
+    assert.equal(o.texts().length, 1);
+    closed.add('/y');
+    // The first one from there is written (the hook knows no folders): read, and the last.
+    await tell('/y', `${id}2`);
+    assert.deepEqual([o.texts(), readdirSync(o.dir)], [[], []]);
+    await tell('/y', `${id}3`);
+    assert.deepEqual(readdirSync(o.dir), []);
+    o.live.alive([session('ao-1')]);
+    assert.equal(marked(), false);
+    closed.clear();
+    o.live.refresh();
+    assert.equal(marked(), true);
+  }
+  await tell('/x', 'c1');
+  assert.deepEqual(o.texts(), ['writing:x\n']);
 });
 
-test('Places: asked once together, kept while the collector is away, given up when it never tells', async () => {
+test('Places: asked once together, kept while the collector is away', async () => {
   let now = 0;
   let away = false;
   let changes = 0;
@@ -508,28 +600,28 @@ test('Places: asked once together, kept while the collector is away, given up wh
     async (list) => {
       asked.push(list.length);
       if (away) throw new Error('away');
-      return list.map((p) => [p.cwd.slice(1)]);
+      return list.map((p) => ({ projects: [p.cwd!.slice(1)] }));
     },
     () => changes++,
     () => now,
   );
-  const at = (cwd: string) => places.of({ provider: 'claude', cwd });
+  const at = (cwd: string) => places.of({ provider: 'claude', cwd })?.projects[0] ?? null;
   const settle = () => new Promise((r) => setTimeout(r, 5));
   assert.deepEqual([at('/a'), at('/b')], [null, null]);
   await settle();
-  assert.deepEqual([asked, changes, at('/a'), at('/b')], [[2], 1, ['a'], ['b']]);
+  assert.deepEqual([asked, changes, at('/a'), at('/b')], [[2], 1, 'a', 'b']);
   away = true;
   now += 2000;
-  assert.deepEqual([at('/a'), at('/c')], [['a'], null]);
+  assert.deepEqual([at('/a'), at('/c')], ['a', null]);
   await settle();
-  now += PENDING_MS + 1;
-  assert.deepEqual([at('/a'), at('/c')], [['a'], false]);
+  now += 2000;
+  assert.deepEqual([at('/a'), at('/c')], ['a', null]);
   await settle();
   away = false;
   now += 2000;
   at('/c');
   await settle();
-  assert.deepEqual(at('/c'), ['c']);
+  assert.equal(at('/c'), 'c');
 });
 
 test('Places: slow answers are told as they come; one not used for a while is asked again first', async () => {
@@ -541,27 +633,27 @@ test('Places: slow answers are told as they come; one not used for a while is as
     async (list) => {
       asked++;
       now += 2000; // Slower than an answer stays fresh.
-      return list.map(() => [answer]);
+      return list.map(() => ({ projects: [answer] }));
     },
     () => changes++,
     () => now,
   );
-  const at = (i: number) => places.of({ provider: 'claude', cwd: `/${i}` });
+  const at = (i: number) => places.of({ provider: 'claude', cwd: `/${i}` })?.projects[0] ?? null;
   const settle = () => new Promise((r) => setTimeout(r, 5));
   for (let i = 0; i < 250; i++) at(i);
   await settle();
-  assert.deepEqual([asked, changes, at(0), at(249)], [2, 2, ['open'], ['open']]);
+  assert.deepEqual([asked, changes, at(0), at(249)], [2, 2, 'open', 'open']);
   await settle();
   answer = 'private';
   now += 60_000;
   assert.equal(at(0), null);
   await settle();
-  assert.deepEqual(at(0), ['private']);
+  assert.equal(at(0), 'private');
 });
 
 test('Another conversation in the same terminal is asked about for itself', (t) => {
   const o = office(t);
-  const run = (nativeId?: string) => o.live.alive([{ id: 'ao-1', cwd: '/x', nativeId }]);
+  const run = (nativeId?: string) => o.live.alive([{ ...session('ao-1'), nativeId }]);
   run(SID);
   o.part({ delta: 'a\n' });
   o.out.add(SID);
@@ -627,7 +719,8 @@ test('Many messages in a row: only those that may still be mixed up are kept', (
 test('A session being started is marked before it can say anything', async (t) => {
   const o = office(t);
   o.live.alive([]);
-  const target = o.live.begin('ao-1', '/x');
+  const { argv } = session('ao-1');
+  const target = o.live.begin('ao-1', '/x', argv);
   assert.equal(target, path.join(o.dir, 'ao-1'));
   // A list from just before it started takes nothing away; one long after without it does.
   o.live.alive([]);
@@ -636,7 +729,7 @@ test('A session being started is marked before it can say anything', async (t) =
   o.live.alive([]);
   assert.deepEqual(readdirSync(o.dir), []);
   o.out.add('/y');
-  o.live.begin('ao-2', '/y');
+  o.live.begin('ao-2', '/y', argv);
   assert.deepEqual(readdirSync(o.dir), []);
 });
 
@@ -644,7 +737,6 @@ test('After a lost part nothing piles up: the beginning stays, the end is still 
   const o = office(t);
   o.part({ index: 0, delta: 'a\n' });
   for (let index = 2; index < 200; index++) o.part({ index, delta: 'x'.repeat(1000) });
-  assert.ok(o.parts().length <= 70);
   o.part({ index: 200, final: true });
   const [reply] = o.live.of('claude', SID);
   assert.deepEqual([reply.state, reply.partial, reply.text], ['done', true, 'a\n']);
@@ -693,7 +785,7 @@ test('Not the reply: a subagent’s words, another event, a broken file, a path 
   assert.equal(existsSync(file), true);
   o.clock.now += 60_000;
   o.live.scan();
-  assert.deepEqual(readdirSync(o.dir), []);
+  assert.deepEqual(o.parts(), []);
   assert.throws(() => o.live.target('../x'));
 });
 
@@ -796,6 +888,53 @@ test('A stopped reply never takes the next turn’s message, however alike', () 
   // Nor the turn's before: its own request lies between.
   const quick = said('u', '또', 9_000 - 400, { kind: 'user' });
   assert.deepEqual(drawn([b], [said('e0', '네', 9_000 - 800), quick]), ['네']);
+});
+
+test('Clocks apart: the first one’s record may come after the next one began', () => {
+  const a = live('m1', '첫 답변입니다.', 1000, { state: 'done', updatedAt: T + 1300 });
+  const b = live('m2', '둘째 답변', 1400, { updatedAt: T + 1500 });
+  const e1 = said('e1', '첫 답변입니다.', 1450);
+  const e2 = said('e2', '둘째 답변입니다.', 1750);
+  const both = reconcileLive([a, b], [e1, e2]);
+  assert.deepEqual(
+    [both.bubbles, [...both.keys]],
+    [
+      [],
+      [
+        ['e1', 'live:m1'],
+        ['e2', 'live:m2'],
+      ],
+    ],
+  );
+  assert.deepEqual(drawn([a, b], [e1]), ['둘째 답변']);
+  // In the same words, still in order.
+  const [x, y] = [a, b].map((m) => ({ ...m, text: '네', state: 'done' as const }));
+  const same = [e1, e2].map((e) => ({ ...e, text: '네' }));
+  assert.deepEqual([...reconcileLive([x, y], same).keys.values()], ['live:m1', 'live:m2']);
+  assert.deepEqual(drawn([x, y], same.slice(0, 1)), ['네']);
+  // The next one's is never taken for a first one the record has in other words.
+  assert.equal(reconcileLive([a, b], [e2]).keys.get('e2'), 'live:m2');
+  // One that was stopped has none to wait for.
+  assert.equal(
+    reconcileLive([{ ...x, state: 'dropped' }, y], same.slice(1)).keys.get('e2'),
+    'live:m2',
+  );
+});
+
+test('The hook’s launches are told apart, with the conversations they name', () => {
+  const hook = ['/bin/claude', '--settings', CLAUDE_BUILTIN_SETTINGS];
+  assert.deepEqual(claudeLiveReplies.launched(hook), []);
+  assert.deepEqual(claudeLiveReplies.launched([...hook, '--session-id', 'a']), ['a']);
+  assert.deepEqual(
+    claudeLiveReplies.launched([...hook, '--session-id', 'a', '--fork-session', '--resume', 'b']),
+    ['a', 'b'],
+  );
+  for (const argv of [
+    ['/bin/zsh', '-l'],
+    ['/bin/codex'],
+    ['/bin/claude', '--settings', CLAUDE_SIGNAL_SETTINGS, '--resume', 'b'],
+  ])
+    assert.equal(claudeLiveReplies.launched(argv), null);
 });
 
 test('One live message the record splits in two: only the rest still shows', () => {

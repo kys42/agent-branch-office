@@ -1,4 +1,4 @@
-import type { OfficeEvent } from './types';
+import type { OfficeEvent, Provider } from './types';
 
 /**
  * A reply an agent is writing now, told by the session itself before its record has it. Only for
@@ -44,6 +44,21 @@ export const LIVE_TEXT_MAX = 6000;
 const EARLY_MS = 2000;
 /** How far the record's time of a message and its last part may lie apart. */
 const NEAR_MS = 1000;
+/** The record's time of a message may be this much after the next one's first part was read. */
+const OVERLAP_MS = 1000;
+
+/** A folder, or a conversation, whose projects are asked for (`OfficeService.projectsAt`). */
+export interface LivePlace {
+  provider: Provider;
+  cwd?: string;
+  nativeId?: string;
+}
+/** Its projects; a collected conversation's last folder and when that was recorded. */
+export interface LiveLocation {
+  projects: string[];
+  cwd?: string;
+  at?: number;
+}
 
 /** Without white space: how lines were joined or trimmed is no difference. */
 const squash = (text: string) => text.replace(/\s+/g, '');
@@ -58,6 +73,12 @@ const sameCut = (a: string, b: string, cut: boolean) => {
   if (!cut) return false;
   const n = Math.min(a.length, b.length) - 200;
   return n > 0 && a.slice(0, n) === b.slice(0, n);
+};
+
+/** One begins as the other does. */
+const alike = (a: string, b: string) => {
+  const [x, y] = [squash(a), squash(b)];
+  return x.startsWith(y) || y.startsWith(x);
 };
 
 const NONE: Reconciled = { bubbles: [], keys: new Map() };
@@ -89,9 +110,14 @@ export function reconcileLive(
     const stop = recent.find(
       (e) => (e.kind === 'user' || e.lifecycle === 'aborted') && e.at > reply.startedAt,
     )?.at;
-    // Its message of the record lies before that, and before the next live one began; and after
-    // the request it answers.
-    const until = Math.min(stop ?? Infinity, live[i + 1]?.startedAt ?? Infinity);
+    // Its message of the record lies before that, and before the next live one began: a finished
+    // one's also a little after, as the two clocks are not one (in order, so it takes its own
+    // before the next one looks). And after the request it answers.
+    const next = live[i + 1];
+    const until = Math.min(
+      stop ?? Infinity,
+      next ? next.startedAt + (reply.state === 'done' ? OVERLAP_MS : 0) : Infinity,
+    );
     const from = recent.reduce(
       (at, e) =>
         (e.kind === 'user' || e.lifecycle === 'aborted') && e.at <= reply.startedAt
@@ -132,7 +158,12 @@ export function reconcileLive(
     if (reply.state === 'dropped' || stop !== undefined || !rest.trim()) continue;
     if (reply.state === 'done') {
       const near = said.find(
-        (e) => mayBe(e) && e.at >= reply.startedAt && e.at >= reply.updatedAt - NEAR_MS,
+        (e) =>
+          mayBe(e) &&
+          e.at >= reply.startedAt &&
+          e.at >= reply.updatedAt - NEAR_MS &&
+          // Not the next one's, by its words.
+          !(next && e.at > next.startedAt && alike(next.text, e.text)),
       );
       if (near) take(near);
       if (near || recent.some((e) => e.at > reply.updatedAt + NEAR_MS)) continue;

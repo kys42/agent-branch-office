@@ -1,57 +1,69 @@
-import type { Provider } from '../../src/shared/types.js';
+import type { LiveLocation, LivePlace } from '../../src/shared/live-reply.js';
+import type { Source } from '../live-replies.js';
 
-/** Where something is written: a folder, and its conversation when known. */
-export interface Place {
-  provider: Provider;
-  cwd: string;
-  nativeId?: string;
-}
-
-/** Not answered for this long: treated as not to be read (still asked again). */
-export const PENDING_MS = 5_000;
 /** An answer is asked for again after this long, and forgotten when unused for `UNUSED_MS`. */
 const FRESH_MS = 1_400;
 const UNUSED_MS = 10_000;
 const ASK_MAX = 200;
 
 interface Entry {
-  place: Place;
+  place: LivePlace;
   /** Null until first answered. */
-  projects: string[] | null;
-  since: number;
+  location: LiveLocation | null;
   askedAt: number;
   usedAt: number;
 }
 
 /**
- * The collector's projects of the places replies come from (`OfficeService.projectsAt`): asked in
+ * Whether a session may tell what it writes: only while every location known for it is resolved
+ * and open. Those are the folder it was launched in, where its conversations work by the
+ * collector (and the folder of their last record), and the folder it reported itself, until the
+ * record goes on after that report. Anything not resolved yet counts as closed.
+ */
+export function mayTell(
+  { provider, launch, nativeIds = [], reported }: Source,
+  locate: (place: LivePlace) => LiveLocation | null,
+  open: (project: string) => boolean,
+): boolean {
+  const conversations = nativeIds.map((nativeId) => locate({ provider, nativeId }));
+  const outdated = !!reported && conversations.some((c) => c?.at && c.at > reported.at);
+  const folders = [
+    launch,
+    ...(reported && !outdated ? [reported.cwd] : []),
+    ...conversations.flatMap((c) => c?.cwd ?? []),
+  ].map((cwd) => (cwd ? locate({ provider, cwd }) : null));
+  return [...conversations, ...folders].every((l) => l !== null && l.projects.every(open));
+}
+
+/**
+ * The collector's projects of the places replies come from (`OfficeService.locationAt`): asked in
  * the background, answered here at once from what is known.
  */
 export class LivePlaces {
   private readonly entries = new Map<string, Entry>();
   private asking = false;
   constructor(
-    private readonly ask: (places: Place[]) => Promise<string[][]>,
+    private readonly ask: (places: LivePlace[]) => Promise<LiveLocation[]>,
     /** An answer came or changed. */
     private readonly changed: () => void,
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Null: not known yet; false: it could not be told in time. */
-  of({ provider, cwd, nativeId }: Place): string[] | null | false {
+  /** Null: not known yet. */
+  readonly of = ({ provider, cwd, nativeId }: LivePlace): LiveLocation | null => {
     const key = JSON.stringify([provider, cwd, nativeId]);
     const now = this.now();
     let entry = this.entries.get(key);
     // Not looked at for a while: what was true then is asked again before it counts.
     if (!entry || now - entry.usedAt > UNUSED_MS) {
-      const place = { provider, cwd, ...(nativeId && { nativeId }) };
-      entry = { place, projects: null, since: now, askedAt: -Infinity, usedAt: now };
+      const place = { provider, ...(cwd && { cwd }), ...(nativeId && { nativeId }) };
+      entry = { place, location: null, askedAt: -Infinity, usedAt: now };
       this.entries.set(key, entry);
     }
     entry.usedAt = now;
     if (now - entry.askedAt > FRESH_MS) void this.look();
-    return entry.projects ?? (now - entry.since > PENDING_MS ? false : null);
-  }
+    return entry.location;
+  };
 
   private async look() {
     if (this.asking) return;
@@ -77,8 +89,8 @@ export class LivePlaces {
         let told = false;
         due.forEach((e, i) => {
           e.askedAt = this.now();
-          if (JSON.stringify(e.projects) === JSON.stringify(answers[i])) return;
-          e.projects = answers[i];
+          if (JSON.stringify(e.location) === JSON.stringify(answers[i])) return;
+          e.location = answers[i];
           told = true;
         });
         if (told) this.changed();
