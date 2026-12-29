@@ -637,6 +637,9 @@ export class TerminalInputError extends Error {}
 export class UnconfirmedSendError extends TerminalInputError {
   readonly maybeSent = true;
 }
+/** A known failure, and not one of those that may have gone in all the same. */
+export const surelyNotSent = (error: unknown): error is TerminalInputError =>
+  error instanceof TerminalInputError && !(error instanceof UnconfirmedSendError);
 /**
  * A failed send as it is reported: a known one in its own words; anything else (no answer, a
  * process that died) may have delivered it, `unconfirmed` says so.
@@ -1590,7 +1593,7 @@ async function deliver(
     if (!saved) throw error;
     const reason =
       error instanceof TerminalInputError ? error.message : t.unconfirmed(hostName(host));
-    const sure = error instanceof TerminalInputError && !(error instanceof UnconfirmedSendError);
+    const sure = surelyNotSent(error);
     throw new (sure ? TerminalInputError : UnconfirmedSendError)(
       reason === t.backupFailed || reason === t.backupFailedLater || reason.includes(backupNotice)
         ? reason

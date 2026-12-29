@@ -240,6 +240,7 @@ import {
   terminalTarget,
   TerminalInputError,
   sendFailure,
+  surelyNotSent,
   type LiveTerminal,
   type TerminalHost,
   type TerminalLookup,
@@ -3917,7 +3918,10 @@ function setupIPC() {
     },
     /** Another device's authority, or what stops a notification's reply (#575): asked again last. */
     authorized?: () => Promise<void>,
-    /** The other device's request ended (#535): a wake under way sends nothing after it. */
+    /**
+     * The other device's request ended (#535), or the app is quitting (#575): a wake under way
+     * sends nothing after it.
+     */
     signal?: AbortSignal,
   ): Promise<SendResult> => {
     if (typeof text !== 'string' || text.length > 20000) throw new Error(m().desktop.badRequest);
@@ -4163,7 +4167,7 @@ function setupIPC() {
     locked: () => screenLocked || powerMonitor.getSystemIdleState(60) === 'locked',
     sendEnabled: terminalSendEnabled,
     target: async (id) => (await sendTargets([id], false))[id] ?? null,
-    send: (id, text, authorized) => sendMessage(id, text, undefined, authorized),
+    send: (id, text, authorized, signal) => sendMessage(id, text, undefined, authorized, signal),
     read: (id) => bridge.call('readReplies', [id, Date.now()]),
     shelf: replyShelf,
     kept: repliesKept,
@@ -4416,7 +4420,7 @@ function setupIPC() {
       if (!target) throw new TerminalInputError(t.noTarget);
       return await answerRequest(adapter, open, target, choice);
     } catch (error) {
-      if (error instanceof TerminalInputError || !target) throw error;
+      if (surelyNotSent(error) || !target) throw error;
       // Keys may already be in the terminal; never invite a blind retry.
       throw new Error(t.unconfirmed(target.where));
     } finally {

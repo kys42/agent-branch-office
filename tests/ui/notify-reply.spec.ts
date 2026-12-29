@@ -69,10 +69,12 @@ async function desktop(
           ),
         send: async (id: string, text: string) => {
           w.sends.push({ id, text });
-          if (w.deferSend) await new Promise<void>((resolve) => (w.finishSend = resolve));
+          if (w.deferSend)
+            await new Promise<void>((resolve) => (w.finishSend ??= []).push(resolve));
           return { status: 'sent', message: 'Sent' };
         },
         onCard: (cb: any) => {
+          w.showCard = (id: string) => cb({ id });
           setTimeout(() => cb({ id: 'demo:0' }), 20);
           return () => {};
         },
@@ -206,7 +208,7 @@ test('a message on its way leaves the box alone: a reply added meanwhile does no
   await expect(field(page)).toHaveValue(`X 메시지\n\n${KEPT.text}`);
   await page.evaluate(() => {
     (window as any).deferSend = false;
-    (window as any).finishSend();
+    (window as any).finishSend.shift()();
   });
   // Only the reply is left, and one more Enter sends only that.
   await expect(field(page)).toHaveValue(KEPT.text);
@@ -215,6 +217,35 @@ test('a message on its way leaves the box alone: a reply added meanwhile does no
   expect(await page.evaluate(() => (window as any).sends.map((s: any) => s.text))).toEqual([
     'X 메시지',
     KEPT.text,
+  ]);
+});
+
+test('all of it sent while the first is still on its way: nothing stays to be sent again', async ({
+  page,
+}) => {
+  await desktop(page);
+  await page.goto('/#card');
+  await page.evaluate(() => ((window as any).deferSend = true));
+  await field(page).fill('X 메시지');
+  await field(page).press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sends.length)).toBe(1);
+  await page.evaluate((r) => (window as any).keep(r), KEPT);
+  const whole = `X 메시지\n\n${KEPT.text}`;
+  await expect(field(page)).toHaveValue(whole);
+  // Another colleague's card and back: this one no longer shows that a send is under way.
+  await page.evaluate(() => (window as any).showCard('demo:1'));
+  await expect(field(page)).toHaveValue('');
+  await page.evaluate(() => (window as any).showCard('demo:0'));
+  await expect(field(page)).toHaveValue(whole);
+  await field(page).press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sends.length)).toBe(2);
+  await page.evaluate(() => (window as any).finishSend.shift()());
+  await expect(field(page)).toHaveValue(KEPT.text);
+  await page.evaluate(() => (window as any).finishSend.shift()());
+  await expect(field(page)).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).sends.map((s: any) => s.text))).toEqual([
+    'X 메시지',
+    whole,
   ]);
 });
 

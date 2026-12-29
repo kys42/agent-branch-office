@@ -37,32 +37,49 @@ function put(key: string, value: string) {
  */
 const joinedKey = (key: string) =>
   key.replace(/^office:reply-draft:/, 'office:reply-draft-joined:');
-function joined(key: string): string[] {
+/**
+ * What `clearSentDraft` took off the front of a box, part by part, since the person last changed
+ * it: a send of the whole that began before that (two under way at once) then takes the rest too.
+ */
+const cutKey = (key: string) => key.replace(/^office:reply-draft:/, 'office:reply-draft-cut:');
+
+function list(key: string): string[] {
   try {
-    const befores: unknown = JSON.parse(read(joinedKey(key)) || '[]');
-    return Array.isArray(befores) ? befores.filter((b) => typeof b === 'string') : [];
+    const rows: unknown = JSON.parse(read(key) || '[]');
+    return Array.isArray(rows) ? rows.filter((r) => typeof r === 'string') : [];
   } catch {
     return [];
   }
 }
-/** The box is about to hold `value`: `before` was put first in it, by the app and not typed. */
+function putList(key: string, rows: string[]) {
+  if (rows.length || read(key)) put(key, rows.length ? JSON.stringify(rows) : '');
+}
+
+/** Something is about to be put after `before`, by the app and not typed. */
 function join(key: string, before: string) {
-  if (before.trim()) put(joinedKey(key), JSON.stringify([...joined(key), before]));
+  if (before.trim()) putList(joinedKey(key), [...list(joinedKey(key)), before]);
 }
 
 function write(key: string, value: string) {
   put(key, value);
   // Edited since so that it no longer begins with it: typed again later, it is something new.
-  const held = joined(key);
+  const held = list(joinedKey(key));
   const still = held.filter((before) => value.startsWith(draftHead(before)));
-  if (still.length < held.length) put(joinedKey(key), still.length ? JSON.stringify(still) : '');
+  if (still.length < held.length) putList(joinedKey(key), still);
+  if (!value) putList(cutKey(key), []);
   for (const listener of listeners) listener();
+}
+
+/** The person changed the box: what it holds now is new, whatever went out before. */
+function edit(key: string, value: string) {
+  if (value !== read(key)) putList(cutKey(key), []);
+  write(key, value);
 }
 
 /** What the chat box of this run holds, and holds from now on (every edit). */
 export const composerDraft = (draftKey: string) => read(storageKey(draftKey));
 export const setComposerDraft = (draftKey: string, value: string) =>
-  write(storageKey(draftKey), value);
+  edit(storageKey(draftKey), value);
 
 /**
  * `sent` went out: it leaves the box. The rest of the box stays when something was put after it
@@ -70,11 +87,28 @@ export const setComposerDraft = (draftKey: string, value: string) =>
  * person made of the box since is theirs, and stays as it is.
  */
 export function clearSentDraft(draftKey: string, sent: string) {
-  const now = composerDraft(draftKey);
-  const head = draftHead(sent);
-  if (now === sent) setComposerDraft(draftKey, '');
-  else if (now.startsWith(head) && joined(storageKey(draftKey)).includes(sent))
-    setComposerDraft(draftKey, now.slice(head.length));
+  const key = storageKey(draftKey);
+  const now = read(key);
+  const cuts = list(cutKey(key));
+  // As it was sent, and as what is left of it here once its first parts were taken off.
+  const texts = [
+    sent,
+    ...cuts
+      .map((_, i) => cuts.slice(i).join(''))
+      .filter((head) => sent.startsWith(head))
+      .map((head) => sent.slice(head.length)),
+  ];
+  if (texts.includes(now)) return write(key, '');
+  const befores = list(joinedKey(key));
+  const text = texts.find((t) => befores.includes(t) && now.startsWith(draftHead(t)));
+  if (text === undefined) return;
+  const head = draftHead(text);
+  putList(cutKey(key), [...cuts, head]);
+  putList(
+    joinedKey(key),
+    befores.filter((b) => b.startsWith(head)).map((b) => b.slice(head.length)),
+  );
+  write(key, now.slice(head.length));
 }
 
 /**
@@ -170,7 +204,7 @@ export function useComposerDraft(draftKey?: string) {
   const [, edited] = useState(0);
   const setText = (value: string) => {
     if (key) {
-      write(key, value);
+      edit(key, value);
       edited((n) => n + 1);
     } else {
       local.current = value;

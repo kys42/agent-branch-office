@@ -12,6 +12,8 @@ import {
   replyAtLaunch,
   replyNotificationId,
 } from '../desktop/notify-reply.js';
+import type { SleptSession } from '../desktop/term-sleep.js';
+import { wakeAndSend, type WakeSendDeps } from '../desktop/wake-send.js';
 import { ReplyShelf, SHELF_KEEP_MS, SHELF_LEASE_MS } from '../desktop/reply-shelf.js';
 import { sleepFile } from '../desktop/term-sleep.js';
 import { TerminalInputError, UnconfirmedSendError } from '../desktop/terminals.js';
@@ -400,7 +402,11 @@ function replies(options: {
   sendEnabled?: boolean;
   target?: Partial<TerminalTarget> | null;
   /** What the card's send does once `authorized` was asked; it may ask again (before Enter). */
-  send?: (text: string, authorized: () => Promise<void>) => Promise<SendResult>;
+  send?: (
+    text: string,
+    authorized: () => Promise<void>,
+    signal: AbortSignal,
+  ) => Promise<SendResult>;
   /** What an earlier run left. */
   file?: ReturnType<typeof memoryFile>;
 }) {
@@ -417,12 +423,12 @@ function replies(options: {
     locked: options.locked ?? (() => false),
     sendEnabled: async () => options.sendEnabled ?? true,
     target: async () => (options.target === undefined ? { canSend: true } : options.target) as any,
-    send: async (_id, text, authorized) => {
+    send: async (_id, text, authorized, signal) => {
       onDisk = file.text ?? '';
       await authorized();
       sends.push(text);
       return options.send
-        ? options.send(text, authorized)
+        ? options.send(text, authorized, signal)
         : { status: 'sent', message: '보냈어요' };
     },
     read: async (id) => read.push(id),
@@ -755,6 +761,54 @@ test('While quitting nothing more is typed, and the next run tells how it went',
   await late.flow.answer(ID, '이어서');
   assert.deepEqual([late.sends, late.said], [[], []]);
   assert.deepEqual(told(late.file.text), [replyNotSent]);
+});
+
+test('Quitting gives up on waking an asleep colleague: nothing was sent, and nothing starts', async () => {
+  const asleep = { id: 'ao-1', nativeId: 'n', cwd: '/work/app' } as unknown as SleptSession;
+  let started = 0;
+  /** The app's own wake-and-send, with an agent that never takes input. */
+  const waking = (wake: WakeSendDeps['wake']) =>
+    replies({
+      send: (_text, authorized, signal) =>
+        wakeAndSend(asleep, {
+          hidden: () => false,
+          enabled: () => true,
+          cancelled: () => signal.aborted,
+          stillAsleep: () => true,
+          coming: () => true,
+          wake,
+          ready: async () => false,
+          deliver: async () => {
+            await authorized();
+            throw new Error('typed after all');
+          },
+          wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+        }),
+    });
+  let start = () => {};
+  const cases: WakeSendDeps['wake'][] = [
+    // Woken, its agent not ready yet.
+    async () => 'ao-9',
+    // Still queued behind another launch, which ends after the person pressed quit.
+    (_record, stillWanted) =>
+      new Promise((done) => {
+        start = () => {
+          if (stillWanted()) started++;
+          done(null);
+        };
+      }),
+  ];
+  for (const wake of cases) {
+    const r = waking(wake);
+    void r.flow.answer(ID, '이어서');
+    await tick();
+    const began = Date.now();
+    await r.flow.close(5_000);
+    assert.ok(Date.now() - began < 4_000, 'given up, not waited out');
+    assert.equal(JSON.parse(r.file.text!)[0].tell, 'not');
+  }
+  start();
+  assert.equal(started, 0);
 });
 
 test('The window with the colleague’s card open takes its reply, the focused one first', async () => {

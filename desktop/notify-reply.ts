@@ -46,9 +46,15 @@ export interface NotifyReplyDeps {
   target(sessionId: string): Promise<TerminalTarget | null>;
   /**
    * The card's own send. `authorized` is looked at again right before typing and before Enter;
-   * with it nothing is asked on screen (an asleep session is woken unattended).
+   * with it nothing is asked on screen (an asleep session is woken unattended). `signal`: the
+   * app is quitting, and what waits before typing is given up.
    */
-  send(sessionId: string, text: string, authorized: () => Promise<void>): Promise<SendResult>;
+  send(
+    sessionId: string,
+    text: string,
+    authorized: () => Promise<void>,
+    signal: AbortSignal,
+  ): Promise<SendResult>;
   /** Marks the conversation's results read, as a card's send does. */
   read(sessionId: string): Promise<unknown>;
   shelf: ReplyShelf;
@@ -71,6 +77,8 @@ export class NotifyReplies {
   private running = new Map<string, Promise<void>>();
   /** The app is quitting: nothing more is typed, and outcomes are left to the next run to tell. */
   private closing = false;
+  /** Gives up what waits before typing (an asleep session being woken, or queued to be). */
+  private quit = new AbortController();
 
   constructor(private readonly deps: NotifyReplyDeps) {}
 
@@ -105,6 +113,7 @@ export class NotifyReplies {
    */
   async close(ms = NOTIFY_REPLY_QUIT_MS): Promise<void> {
     this.closing = true;
+    this.quit.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       Promise.allSettled(this.running.values()),
@@ -128,11 +137,12 @@ export class NotifyReplies {
         m().desktop.terminal.tooLong(REPLY_MAX.toLocaleString(intlLocale())),
       );
     try {
-      const result = await this.deps.send(sessionId, typed, async () => {
+      const lastLook = async () => {
         const why = stopped();
         const words = why ? stopWords(why) : this.closing && m().desktop.notify.replyStop.closed;
         if (words) throw Object.assign(new TerminalInputError(words), { nothingSent: true });
-      });
+      };
+      const result = await this.deps.send(sessionId, typed, lastLook, this.quit.signal);
       // The agent's own box holds text: only the card can ask what to do with it.
       if (result.status !== 'sent')
         return this.back(key, sessionId, m().desktop.terminal.draft, { inside: true });

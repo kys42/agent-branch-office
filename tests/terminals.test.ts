@@ -33,6 +33,7 @@ import {
   terminalTarget,
   TerminalInputError,
   sendFailure,
+  surelyNotSent,
   UnconfirmedSendError,
   type LiveTerminal,
   type RunOptions,
@@ -1538,6 +1539,12 @@ test('An Orca answer that does not say whether it took the input is never "not s
     );
     assert.ok(!sent(stopped.calls));
   });
+});
+
+test('Only a known failure is surely not sent: an answer says of the rest that it is not known (#575)', () => {
+  assert.equal(surelyNotSent(new TerminalInputError('거절')), true);
+  assert.equal(surelyNotSent(new UnconfirmedSendError('Orca 응답 없음')), false);
+  assert.equal(surelyNotSent(new Error('socket hang up')), false);
 });
 
 test('A failed send keeps its own words when known; anything else may have gone out (#575)', () => {

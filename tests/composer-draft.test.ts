@@ -20,6 +20,8 @@ beforeEach(() => {
   };
 });
 
+/** What is remembered of a box, beside the draft itself. */
+const ofBox = (key: string) => /^office:reply-draft-(joined|cut):/.test(key);
 /** What may be put after a message on its way: bubbles handed over (#377), a kept reply (#575). */
 const putters: [string, (text: string) => unknown][] = [
   ['handed bubbles', (text) => addToComposerDraft(BOX, text)],
@@ -38,10 +40,7 @@ for (const [name, putAfter] of putters) {
     // The next send takes the rest, and leaves nothing: no text, no bookkeeping.
     clearSentDraft(BOX, '뒤에 붙은 글\n\n또 하나');
     assert.equal(composerDraft(BOX), '');
-    assert.deepEqual(
-      [...items.keys()].filter((key) => key.startsWith('office:reply-draft-joined:')),
-      [],
-    );
+    assert.deepEqual([...items.keys()].filter(ofBox), []);
   });
 
   test(`${name}: words that did not go out are never taken off`, () => {
@@ -70,6 +69,55 @@ for (const [name, putAfter] of putters) {
     setComposerDraft(BOX, 'Y\n\n붙은 글 하나, 더 쓴 말');
     clearSentDraft(BOX, 'Y');
     assert.equal(composerDraft(BOX), '붙은 글 하나, 더 쓴 말');
+  });
+}
+
+for (const [name, putAfter] of putters) {
+  test(`${name}, sent with the message still on its way: nothing is left to send again`, () => {
+    // X is on its way; N comes; all of it is sent too; then X ends, and then the whole.
+    setComposerDraft(BOX, 'X');
+    putAfter('N');
+    clearSentDraft(BOX, 'X');
+    assert.equal(composerDraft(BOX), 'N');
+    clearSentDraft(BOX, 'X\n\nN');
+    assert.equal(composerDraft(BOX), '');
+    assert.deepEqual([...items.keys()].filter(ofBox), [], 'and nothing is remembered');
+    // One more put there meanwhile did not go out with either.
+    setComposerDraft(BOX, 'X');
+    putAfter('N1');
+    clearSentDraft(BOX, 'X');
+    putAfter('M1');
+    clearSentDraft(BOX, 'X\n\nN1');
+    assert.equal(composerDraft(BOX), 'M1');
+    // Three at once, the third begun when the first had ended.
+    setComposerDraft(BOX, 'X');
+    putAfter('N2');
+    putAfter('M2');
+    clearSentDraft(BOX, 'X');
+    clearSentDraft(BOX, 'X\n\nN2');
+    assert.equal(composerDraft(BOX), 'M2');
+    clearSentDraft(BOX, 'N2\n\nM2');
+    assert.equal(composerDraft(BOX), '');
+  });
+
+  test(`${name}: once the person changed what was left, it is theirs`, () => {
+    const left = () => {
+      setComposerDraft(BOX, 'X');
+      items.delete('office:reply-draft-applied:v1');
+      putAfter('N');
+      clearSentDraft(BOX, 'X');
+    };
+    left();
+    setComposerDraft(BOX, 'N 고침');
+    clearSentDraft(BOX, 'X\n\nN');
+    assert.equal(composerDraft(BOX), 'N 고침');
+    // Erased and typed again: a new message, whatever it says.
+    setComposerDraft(BOX, '');
+    left();
+    setComposerDraft(BOX, 'N!');
+    setComposerDraft(BOX, 'N');
+    clearSentDraft(BOX, 'X\n\nN');
+    assert.equal(composerDraft(BOX), 'N');
   });
 }
 
