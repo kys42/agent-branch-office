@@ -21,6 +21,8 @@ async function desktop(
     blocked?: 'drafts' | 'note';
     locale?: 'ko' | 'en';
     finals?: boolean;
+    /** '터미널로 보내기' (on by default). */
+    send?: boolean;
   } = {},
 ) {
   const snapshot = demoSnapshot();
@@ -60,13 +62,14 @@ async function desktop(
         },
         artifacts: async () => [],
         subscribe: () => () => {},
-        terminalSend: async () => true,
+        terminalSend: async () => options.send !== false,
         terminals: async (ids: string[]) =>
           Object.fromEntries(
             ids.map((id) => [id, { kind: 'tmux', status: 'idle', canSend: true }]),
           ),
         send: async (id: string, text: string) => {
           w.sends.push({ id, text });
+          if (w.deferSend) await new Promise<void>((resolve) => (w.finishSend = resolve));
           return { status: 'sent', message: 'Sent' };
         },
         onCard: (cb: any) => {
@@ -110,7 +113,7 @@ test.describe('on a Mac', () => {
     await expect(section).toContainText('질문·권한 확인·오류 알림에는 붙지 않아요');
     // Final reply notifications are off by default: said, so the missing field is no riddle.
     const none = section.getByText('답장 칸이 보이지 않아요', { exact: false });
-    await expect(none).toBeVisible();
+    await expect(none).toContainText('지금은 ‘최종 응답’ 알림이 꺼져 있어서');
     await section.getByRole('switch', { name: '최종 응답' }).click();
     await expect(none).toHaveCount(0);
     await row(page).click();
@@ -119,6 +122,18 @@ test.describe('on a Mac', () => {
       { notifications: { finals: true, calls: true, sound: false, reply: true } },
       { notifications: { finals: true, calls: true, sound: false, reply: false } },
     ]);
+  });
+
+  test('with sending to the terminal off there is no field either: said, alone or with the other', async ({
+    page,
+  }) => {
+    await desktop(page, { send: false });
+    await page.goto('/?lang=ko#settings=notifications');
+    const section = page.locator('[data-guide-section="notifications"]');
+    await expect(section).toContainText('‘최종 응답’ 알림과 ‘터미널로 보내기’가 꺼져 있어서');
+    await section.getByRole('switch', { name: '최종 응답' }).click();
+    await expect(section).toContainText('지금은 ‘터미널로 보내기’가 꺼져 있어서');
+    await expect(section).not.toContainText('‘최종 응답’ 알림');
   });
 
   test('the setting reads in English and fits a narrow settings window', async ({ page }) => {
@@ -176,6 +191,31 @@ test('the big office takes one with no card open, however long', async ({ page }
   await page.goto('/?lang=ko');
   await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key())).toBe(long);
   expect(await page.evaluate(() => (window as any).done)).toEqual(['k1']);
+});
+
+test('a message on its way leaves the box alone: a reply added meanwhile does not send it again', async ({
+  page,
+}) => {
+  await desktop(page);
+  await page.goto('/#card');
+  await page.evaluate(() => ((window as any).deferSend = true));
+  await field(page).fill('X 메시지');
+  await field(page).press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sends.length)).toBe(1);
+  await page.evaluate((r) => (window as any).keep(r), KEPT);
+  await expect(field(page)).toHaveValue(`X 메시지\n\n${KEPT.text}`);
+  await page.evaluate(() => {
+    (window as any).deferSend = false;
+    (window as any).finishSend();
+  });
+  // Only the reply is left, and one more Enter sends only that.
+  await expect(field(page)).toHaveValue(KEPT.text);
+  await field(page).press('Enter');
+  await expect(field(page)).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).sends.map((s: any) => s.text))).toEqual([
+    'X 메시지',
+    KEPT.text,
+  ]);
 });
 
 test('one the app never heard was kept, handed out again, is not added twice', async ({ page }) => {

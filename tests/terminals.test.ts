@@ -32,6 +32,7 @@ import {
   SUBMIT_SETTLE,
   terminalTarget,
   TerminalInputError,
+  sendFailure,
   UnconfirmedSendError,
   type LiveTerminal,
   type RunOptions,
@@ -1509,6 +1510,16 @@ test('An Orca answer that does not say whether it took the input is never "not s
         (e: Error) => uncertain(e) && /클립보드/.test(e.message),
       );
     }
+    // No answer at all (the key may have gone in), after a draft was cleared for it.
+    const silent = fakeDeps(dir, {
+      fail: (file, args) =>
+        file === '/bin/orca' && args.includes('--enter') ? new Error('timed out') : undefined,
+    });
+    await silent.deps.run('/bin/orca', ['terminal', 'send', '--text=쓰던 글']);
+    await assert.rejects(
+      sendToTerminal(orcaLive(), 'hi', silent.deps, { replaceDraft: '쓰던 글', backup: () => {} }),
+      (e: Error) => uncertain(e) && /클립보드/.test(e.message),
+    );
     // Said outright, or stopped before the key: as before.
     const refused = fakeDeps(dir, { enterRefused: true });
     await assert.rejects(
@@ -1527,6 +1538,16 @@ test('An Orca answer that does not say whether it took the input is never "not s
     );
     assert.ok(!sent(stopped.calls));
   });
+});
+
+test('A failed send keeps its own words when known; anything else may have gone out (#575)', () => {
+  const known = new TerminalInputError('거절');
+  assert.equal(sendFailure(known, '모름'), known);
+  const doubtful = new UnconfirmedSendError('Codex 응답 없음');
+  assert.equal(sendFailure(doubtful, '모름'), doubtful);
+  const other = sendFailure(new Error('socket hang up'), '모름');
+  assert.ok(other instanceof UnconfirmedSendError);
+  assert.equal(other.message, '모름');
 });
 
 test('A permission prompt opening right after Enter is reported, not hidden', async () => {

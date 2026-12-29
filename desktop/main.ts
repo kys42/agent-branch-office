@@ -239,7 +239,7 @@ import {
   submitTerminalDraft,
   terminalTarget,
   TerminalInputError,
-  UnconfirmedSendError,
+  sendFailure,
   type LiveTerminal,
   type TerminalHost,
   type TerminalLookup,
@@ -4034,10 +4034,9 @@ function setupIPC() {
             ...(!codexRecordsRequest(thread, text, images) && { unrecorded: true }),
           };
         } catch (error) {
-          if (error instanceof TerminalInputError) throw error;
           if ((error as NodeJS.ErrnoException).code === 'ENOENT')
             throw new Error(m().desktop.terminal.codexMissing);
-          throw new UnconfirmedSendError(m().desktop.terminal.codexUnconfirmed);
+          throw sendFailure(error, m().desktop.terminal.codexUnconfirmed);
         }
       const found = terminal!;
       try {
@@ -4053,9 +4052,8 @@ function setupIPC() {
           images,
         });
       } catch (error) {
-        if (error instanceof TerminalInputError) throw error;
         // The text may already be in the terminal; never invite a blind resend.
-        throw new UnconfirmedSendError(m().desktop.terminal.unconfirmed(hostName(found.host)));
+        throw sendFailure(error, m().desktop.terminal.unconfirmed(hostName(found.host)));
       } finally {
         forgetTerminal(found.process.sessionId);
       }
@@ -4179,7 +4177,15 @@ function setupIPC() {
     ) => notifyReplies!.answer(id, text);
   ipcMain.handle('office:kept-replies', (e) => {
     trusted(e);
-    return notifyReplies!.handOut();
+    // The big office shows the card it has open, in sight or not; a card window comes first.
+    const open = cards.openCards();
+    if (mainSelected && main && !main.isDestroyed())
+      open.push({
+        window: main.webContents.id,
+        card: mainSelected,
+        focused: main.isFocused(),
+      });
+    return notifyReplies!.handOut(e.sender.id, open);
   });
   ipcMain.handle('office:kept-reply-done', (e, key) => {
     trusted(e);
@@ -4554,7 +4560,8 @@ app.on('before-quit', (event) => {
   if (collectorClosing) return;
   collectorClosing = true;
   void (async () => {
-    await mobile?.close();
+    // A reply from a notification on its way gets a moment too (#575).
+    await Promise.all([notifyReplies?.close(), mobile?.close()]);
     await bridge.close();
     // The pinned cards written down on the way out (`CardWindows.dispose`) are on disk.
     await cards?.flushed();

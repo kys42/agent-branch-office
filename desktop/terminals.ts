@@ -637,6 +637,12 @@ export class TerminalInputError extends Error {}
 export class UnconfirmedSendError extends TerminalInputError {
   readonly maybeSent = true;
 }
+/**
+ * A failed send as it is reported: a known one in its own words; anything else (no answer, a
+ * process that died) may have delivered it, `unconfirmed` says so.
+ */
+export const sendFailure = (error: unknown, unconfirmed: string): TerminalInputError =>
+  error instanceof TerminalInputError ? error : new UnconfirmedSendError(unconfirmed);
 
 /** Read-only recovery after a send error: no key, paste, clipboard write or Enter. */
 export async function inspectTerminalDraft(

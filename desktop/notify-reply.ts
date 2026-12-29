@@ -6,7 +6,13 @@ import {
   notifyPreferences,
   type NotifyItem,
 } from '../src/shared/notify-plan.js';
-import { replyCard, replyStop, type ReplyStop } from '../src/shared/notify-reply.js';
+import {
+  replyCard,
+  replyStop,
+  takesKept,
+  type OpenCard,
+  type ReplyStop,
+} from '../src/shared/notify-reply.js';
 import type { SendResult, Snapshot, TerminalTarget } from '../src/shared/types.js';
 import type { ReplyShelf } from './reply-shelf.js';
 import { TerminalInputError } from './terminals.js';
@@ -56,10 +62,15 @@ export interface NotifyReplyDeps {
 const stopWords = (why: ReplyStop): string =>
   why === 'asking' ? m().desktop.terminal.notReady : m().desktop.notify.replyStop[why];
 
+/** How long quitting waits for a reply on its way: past it, the next run says it is not known. */
+export const NOTIFY_REPLY_QUIT_MS = 5000;
+
 /** Replies typed in notifications (#575): sent as the card sends, or kept for the card's box. */
 export class NotifyReplies {
-  /** Typed while the app was closed, not told yet: no office to say where they are. */
-  private untold: { key: string; sessionId: string }[] = [];
+  /** On their way in this run, by their shelf keys. */
+  private running = new Map<string, Promise<void>>();
+  /** The app is quitting: nothing more is typed, and outcomes are left to the next run to tell. */
+  private closing = false;
 
   constructor(private readonly deps: NotifyReplyDeps) {}
 
@@ -75,7 +86,34 @@ export class NotifyReplies {
    */
   async answer(sessionId: string, typed: string): Promise<void> {
     if (!typed.trim()) return;
-    const key = this.deps.shelf.hold(sessionId, typed);
+    // Written down as on its way before anything is tried: a run that ends meanwhile (a send can
+    // take many seconds) may have delivered it, and the next one says so.
+    const key = this.deps.shelf.hold(sessionId, typed, this.closing ? 'not' : 'maybe');
+    if (this.closing) return;
+    const run = this.send(key, sessionId, typed);
+    this.running.set(key, run);
+    try {
+      await run;
+    } finally {
+      this.running.delete(key);
+    }
+  }
+
+  /**
+   * The app is quitting: what is not typed yet is stopped, and one on its way gets a moment to
+   * end. The mark in the file covers what takes longer.
+   */
+  async close(ms = NOTIFY_REPLY_QUIT_MS): Promise<void> {
+    this.closing = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled(this.running.values()),
+      new Promise((done) => (timer = setTimeout(done, ms))),
+    ]);
+    clearTimeout(timer);
+  }
+
+  private async send(key: string, sessionId: string, typed: string): Promise<void> {
     const stopped = () => {
       const latest = this.deps.snapshot();
       const session = latest?.sessions.find((s) => s.id === sessionId);
@@ -92,7 +130,8 @@ export class NotifyReplies {
     try {
       const result = await this.deps.send(sessionId, typed, async () => {
         const why = stopped();
-        if (why) throw Object.assign(new TerminalInputError(stopWords(why)), { nothingSent: true });
+        const words = why ? stopWords(why) : this.closing && m().desktop.notify.replyStop.closed;
+        if (words) throw Object.assign(new TerminalInputError(words), { nothingSent: true });
       });
       // The agent's own box holds text: only the card can ask what to do with it.
       if (result.status !== 'sent')
@@ -110,33 +149,43 @@ export class NotifyReplies {
   /** A reply typed while the app was not running: never sent late, on its own. */
   missed(sessionId: string, typed: string) {
     if (!typed.trim()) return;
-    const key = this.deps.shelf.hold(sessionId, typed);
-    this.deps.shelf.keep(key);
-    this.untold.push({ key, sessionId });
-    if (this.deps.snapshot()) this.officeChanged();
+    // Told once the office is there to say where it is.
+    this.deps.shelf.hold(sessionId, typed, 'not');
+    this.officeChanged();
   }
 
   /**
-   * The replies a window may put in their cards' chat boxes now, handed to it. None while screen
+   * The replies `window` may put in their cards' chat boxes now, handed to it. None while screen
    * content is hidden (a chat box shows what it holds), nor one whose colleague is not in the
-   * office: both wait on the shelf.
+   * office: both wait on the shelf. `open`: the cards on screen, whose own window takes theirs.
    */
-  handOut(now = Date.now()): { key: string; id: string; text: string }[] {
+  handOut(
+    window: number,
+    open: readonly OpenCard[],
+    now = Date.now(),
+  ): { key: string; id: string; text: string }[] {
     const latest = this.deps.snapshot();
+    const cards = open.map((o) => ({ ...o, card: replyCard(latest, o.card) ?? o.card }));
+    const placeable = this.placeable(latest);
     return this.deps.shelf
-      .hand(this.placeable(latest), now)
+      .hand((r) => placeable(r) && takesKept(cards, window, replyCard(latest, r.sessionId)!), now)
       .map(({ key, sessionId, text }) => ({ key, id: replyCard(latest, sessionId)!, text }));
   }
 
   /**
    * The office changed (each snapshot): what waited for it, for a colleague to come back, for
-   * hiding to be turned off, or for a window that took it and never kept it, may go now.
+   * hiding to be turned off, or for a window that took it and never kept it, may go now. The
+   * first one also tells, once, of those a run that ended left: on their way, or not sent.
    */
   officeChanged(now = Date.now()) {
     const latest = this.deps.snapshot();
-    if (!latest) return;
-    for (const { key, sessionId } of this.untold.splice(0))
-      this.back(key, sessionId, m().desktop.notify.replyStop.closed);
+    if (!latest || this.closing) return;
+    const { closed, interrupted } = m().desktop.notify.replyStop;
+    for (const { key, sessionId, tell } of this.deps.shelf.untold())
+      if (!this.running.has(key))
+        this.back(key, sessionId, tell === 'maybe' ? interrupted : closed, {
+          maybe: tell === 'maybe',
+        });
     if (this.deps.shelf.due(this.placeable(latest), now).length) this.deps.kept();
   }
 
@@ -155,6 +204,8 @@ export class NotifyReplies {
     reason: string,
     { inside = false, maybe = false } = {},
   ) {
+    // Quitting: a notification now would go with the app. The next run tells of it.
+    if (this.closing) return this.deps.shelf.leave(key, maybe ? 'maybe' : 'not');
     this.deps.shelf.keep(key);
     const latest = this.deps.snapshot();
     const privacy = !!latest?.preferences.privacy;

@@ -45,7 +45,9 @@ export const desktop = {
       off: '‘Reply from notifications’ is off in Settings.',
       privacy: "Replies aren't sent from notifications while screen content is hidden.",
       gone: "This conversation isn't in the office right now.",
-      closed: 'It was written while the app was closed.',
+      closed: 'It was written while the app was closing or closed.',
+      interrupted:
+        'The app quit while it was being sent. Check the conversation before sending again.',
     },
   },
   untrustedWindow: 'This window is not allowed.',

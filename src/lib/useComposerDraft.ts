@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
-import { addToDraft } from '../shared/bubble-share';
+import { addToDraft, draftHead } from '../shared/bubble-share';
 
 const listeners = new Set<() => void>();
 const storageKey = (draftKey: string) => `office:reply-draft:v1:${draftKey}`;
@@ -20,7 +20,7 @@ function read(key: string) {
   }
 }
 
-function write(key: string, value: string) {
+function put(key: string, value: string) {
   try {
     if (value) localStorage.setItem(key, value);
     else localStorage.removeItem(key);
@@ -28,7 +28,53 @@ function write(key: string, value: string) {
   } catch {
     unsaved.set(key, value);
   }
+}
+
+/**
+ * What a box held each time something was put after it (`addToComposerDraft`,
+ * `keepInComposerDraft`), as long as it still begins with that: a send of it under way then
+ * clears its own words only (`clearSentDraft`). Beside the draft, as another window may add.
+ */
+const joinedKey = (key: string) =>
+  key.replace(/^office:reply-draft:/, 'office:reply-draft-joined:');
+function joined(key: string): string[] {
+  try {
+    const befores: unknown = JSON.parse(read(joinedKey(key)) || '[]');
+    return Array.isArray(befores) ? befores.filter((b) => typeof b === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+/** The box is about to hold `value`: `before` was put first in it, by the app and not typed. */
+function join(key: string, before: string) {
+  if (before.trim()) put(joinedKey(key), JSON.stringify([...joined(key), before]));
+}
+
+function write(key: string, value: string) {
+  put(key, value);
+  // Edited since so that it no longer begins with it: typed again later, it is something new.
+  const held = joined(key);
+  const still = held.filter((before) => value.startsWith(draftHead(before)));
+  if (still.length < held.length) put(joinedKey(key), still.length ? JSON.stringify(still) : '');
   for (const listener of listeners) listener();
+}
+
+/** What the chat box of this run holds, and holds from now on (every edit). */
+export const composerDraft = (draftKey: string) => read(storageKey(draftKey));
+export const setComposerDraft = (draftKey: string, value: string) =>
+  write(storageKey(draftKey), value);
+
+/**
+ * `sent` went out: it leaves the box. The rest of the box stays when something was put after it
+ * meanwhile (left whole, it would go out a second time with the next send). Anything else the
+ * person made of the box since is theirs, and stays as it is.
+ */
+export function clearSentDraft(draftKey: string, sent: string) {
+  const now = composerDraft(draftKey);
+  const head = draftHead(sent);
+  if (now === sent) setComposerDraft(draftKey, '');
+  else if (now.startsWith(head) && joined(storageKey(draftKey)).includes(sent))
+    setComposerDraft(draftKey, now.slice(head.length));
 }
 
 /**
@@ -38,8 +84,10 @@ function write(key: string, value: string) {
  */
 export function addToComposerDraft(draftKey: string, text: string) {
   const key = storageKey(draftKey);
-  const next = addToDraft(read(key), text);
+  const before = read(key);
+  const next = addToDraft(before, text);
   if (next === null) return false;
+  join(key, before);
   write(key, next);
   return true;
 }
@@ -72,7 +120,9 @@ export function keepInComposerDraft(draftKey: string, replyKey: string, text: st
     }
     if (done.includes(replyKey)) return true;
     const stored = localStorage.getItem(key);
-    localStorage.setItem(key, addToDraft(read(key), text, Infinity)!);
+    const before = read(key);
+    join(key, before);
+    localStorage.setItem(key, addToDraft(before, text, Infinity)!);
     try {
       localStorage.setItem(APPLIED_KEY, JSON.stringify([...done, replyKey].slice(-APPLIED_MAX)));
     } catch (error) {
@@ -133,8 +183,10 @@ export function useComposerDraft(draftKey?: string) {
     // Sending may finish after closing the popup or editing from another window.
     // Clear only the text that actually went out, using the captured destination key.
     clearText: (sent: string) => {
-      if ((key ? read(key) : local.current) !== sent) return;
-      setText('');
+      if (draftKey) {
+        clearSentDraft(draftKey, sent);
+        edited((n) => n + 1);
+      } else if (local.current === sent) setText('');
     },
   };
 }

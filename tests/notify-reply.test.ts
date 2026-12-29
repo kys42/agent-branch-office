@@ -7,6 +7,7 @@ import type { NotificationConstructorOptions } from 'electron';
 import { LIVE_MAX, Notifier, type NotificationReplies } from '../desktop/notify.js';
 import {
   isReplyNotification,
+  NOTIFY_REPLY_QUIT_MS,
   NotifyReplies,
   replyAtLaunch,
   replyNotificationId,
@@ -25,6 +26,7 @@ import {
   notifyReplySupported,
   replyCard,
   replyStop,
+  takesKept,
 } from '../src/shared/notify-reply.js';
 import type {
   OfficeNotice,
@@ -58,6 +60,23 @@ function office(
 const without = (id: string, prefs: Partial<Preferences> = {}): Snapshot => {
   const all = office(prefs);
   return { ...all, sessions: all.sessions.filter((s) => s.id !== id) };
+};
+/** One colleague with an earlier run of its own (`OLD`), whose card shows the current one. */
+const OLD = 'demo:0-before';
+const twoRuns = (): Snapshot => {
+  const all = office();
+  const actor = { id: 'one', name: '동료', source: 'test' };
+  return {
+    ...all,
+    sessions: all.sessions.flatMap((s) =>
+      s.id === ID
+        ? [
+            { ...s, actor },
+            { ...s, actor, id: OLD, nativeId: 'before', updatedAt: s.updatedAt - 60_000 },
+          ]
+        : [s],
+    ),
+  };
 };
 const item = (patch: Partial<NotifyItem> = {}): NotifyItem => ({
   key: 'final:e',
@@ -135,6 +154,14 @@ test('A reply belongs to its own colleague’s card, or to none while it is not 
   assert.equal(replyCard(office(), ID), ID);
   assert.equal(replyCard(without(ID), ID), null);
   assert.equal(replyCard(null, ID), null);
+  // An earlier run's goes to the card the colleague has now.
+  assert.equal(replyCard(twoRuns(), OLD), ID);
+});
+
+test('No field for another run’s conversation: the card sends to the one it shows', () => {
+  const snapshot = twoRuns();
+  assert.equal(mayReply(item(), snapshot), true);
+  assert.equal(mayReply(item({ sessionId: OLD }), snapshot), false);
 });
 
 test('The choice is saved with the other notification settings; older ones still save', async () => {
@@ -149,6 +176,8 @@ test('The choice is saved with the other notification settings; older ones still
   } finally {
     service.stop();
     rmSync(dir, { recursive: true, force: true });
+    // The service follows the machine's language: back to the one these tests read.
+    setLocale('ko');
   }
 });
 
@@ -370,10 +399,12 @@ function replies(options: {
   locked?: () => boolean;
   sendEnabled?: boolean;
   target?: Partial<TerminalTarget> | null;
-  /** What the card's send does once `authorized` was asked. */
-  send?: (text: string) => Promise<SendResult>;
+  /** What the card's send does once `authorized` was asked; it may ask again (before Enter). */
+  send?: (text: string, authorized: () => Promise<void>) => Promise<SendResult>;
+  /** What an earlier run left. */
+  file?: ReturnType<typeof memoryFile>;
 }) {
-  const file = memoryFile();
+  const file = options.file ?? memoryFile();
   const shelf = new ReplyShelf(file);
   const sends: string[] = [];
   const read: string[] = [];
@@ -390,7 +421,9 @@ function replies(options: {
       onDisk = file.text ?? '';
       await authorized();
       sends.push(text);
-      return options.send ? options.send(text) : { status: 'sent', message: '보냈어요' };
+      return options.send
+        ? options.send(text, authorized)
+        : { status: 'sent', message: '보냈어요' };
     },
     read: async (id) => read.push(id),
     shelf,
@@ -399,6 +432,8 @@ function replies(options: {
   });
   return { flow, shelf, file, sends, read, said, kept: () => kept, onDisk: () => onDisk };
 }
+/** Any window, no card open. */
+const ANY = [1, []] as const;
 const waiting = (shelf: ReplyShelf) => shelf.hand(() => true).map((r) => [r.sessionId, r.text]);
 /** What the outcome notification says first: how it went, and where the words are. */
 const notSent = (place: 'card' | 'hidden' | 'gone') =>
@@ -551,7 +586,7 @@ test('A reply that started the app is told once the office is there to say where
     // Written down at once, and nothing said or handed out before that.
     assert.match(r.file.text!, /이어서/);
     r.flow.officeChanged();
-    assert.deepEqual([r.said, r.flow.handOut()], [[], []]);
+    assert.deepEqual([r.said, r.flow.handOut(...ANY)], [[], []]);
     snapshot = latest;
     r.flow.officeChanged();
     r.flow.officeChanged();
@@ -579,12 +614,12 @@ test('A colleague no longer in the office gets nothing, though its terminal is s
       [[m().desktop.notify.summaryTitle, `${notSent('gone')}\n${gone}`, undefined]],
     );
     // In no one's box meanwhile, and not lost: in its own once it is back.
-    assert.deepEqual([r.flow.handOut(), r.kept()], [[], 0]);
+    assert.deepEqual([r.flow.handOut(...ANY), r.kept()], [[], 0]);
     back = true;
     r.flow.officeChanged();
     assert.equal(r.kept(), 1);
     assert.deepEqual(
-      r.flow.handOut().map((x) => [x.id, x.text]),
+      r.flow.handOut(...ANY).map((x) => [x.id, x.text]),
       [[ID, '이어서']],
     );
   }
@@ -602,12 +637,12 @@ test('While screen content is hidden the words stay out of every chat box, until
   await r.flow.answer(ID, '비밀 답장');
   assert.equal(r.said[0].body, `${notSent('hidden')}\n${m().desktop.notify.replyStop.privacy}`);
   r.flow.officeChanged();
-  assert.deepEqual([r.flow.handOut(), r.kept()], [[], 0]);
+  assert.deepEqual([r.flow.handOut(...ANY), r.kept()], [[], 0]);
   privacy = false;
   r.flow.officeChanged();
   assert.equal(r.kept(), 1, 'windows are told again');
   assert.deepEqual(
-    r.flow.handOut().map((x) => [x.id, x.text]),
+    r.flow.handOut(...ANY).map((x) => [x.id, x.text]),
     [[ID, '비밀 답장']],
   );
 });
@@ -616,7 +651,7 @@ test('A window that took a reply is left to it for a while, then the windows are
   const r = replies({ locked: () => true });
   await r.flow.answer(ID, '이어서');
   const now = Date.now();
-  assert.equal(r.flow.handOut(now).length, 1);
+  assert.equal(r.flow.handOut(...ANY, now).length, 1);
   const told = r.kept();
   r.flow.officeChanged(now + SHELF_LEASE_MS - 1);
   assert.equal(r.kept(), told, 'not on every change of the office');
@@ -624,12 +659,131 @@ test('A window that took a reply is left to it for a while, then the windows are
   assert.equal(r.kept(), told + 1);
 });
 
+test('A run that ends while a reply is on its way: the next one says it may have gone, once', async () => {
+  const { replyMaybeSent, replyKept, replyStop: why } = m().desktop.notify;
+  // Quit or crashed in the middle of a send that never answered.
+  const first = replies({ send: () => new Promise(() => {}) });
+  void first.flow.answer(ID, '이어서');
+  await tick();
+  assert.equal(first.sends.length, 1);
+  first.flow.officeChanged();
+  assert.deepEqual([first.said, first.flow.handOut(...ANY)], [[], []], 'not while it is under way');
+  // The next run, once the office is there. In no chat box before it is said.
+  let snapshot: Snapshot | null = null;
+  const next = replies({ snapshot: () => snapshot, file: memoryFile(first.file.text) });
+  assert.deepEqual(waiting(next.shelf), []);
+  snapshot = office();
+  next.flow.officeChanged();
+  next.flow.officeChanged();
+  assert.deepEqual(
+    next.said.map((s) => [s.body, s.sessionId]),
+    [[`${replyMaybeSent} ${replyKept.card}\n${why.interrupted}`, ID]],
+  );
+  assert.deepEqual(next.sends, [], 'never sent again on its own');
+  assert.deepEqual(
+    next.flow.handOut(...ANY).map((x) => x.text),
+    ['이어서'],
+  );
+  // Said for good: the run after that has nothing to tell.
+  const after = replies({ file: memoryFile(next.file.text) });
+  after.flow.officeChanged();
+  assert.deepEqual(after.said, []);
+});
+
+test('Quitting waits for a reply on its way, but not for long', async () => {
+  // Ends in time: gone from the file, nothing to tell.
+  let end = (_: SendResult) => {};
+  const quick = replies({ send: () => new Promise((done) => (end = done)) });
+  void quick.flow.answer(ID, '이어서');
+  await tick();
+  let closed = false;
+  const closing = quick.flow.close(60_000).then(() => (closed = true));
+  await tick();
+  assert.equal(closed, false);
+  end({ status: 'sent', message: '보냈어요' });
+  await closing;
+  assert.deepEqual([quick.file.text, quick.read], ['[]', [ID]]);
+  // Takes longer: quitting goes on, and the file still says it may have gone.
+  const slow = replies({ send: () => new Promise(() => {}) });
+  void slow.flow.answer(ID, '이어서');
+  await tick();
+  await slow.flow.close(5);
+  assert.equal(JSON.parse(slow.file.text!)[0].tell, 'maybe');
+  assert.ok(NOTIFY_REPLY_QUIT_MS <= 10_000);
+  // Nothing on its way: at once.
+  await replies({}).flow.close(60_000);
+});
+
+test('While quitting nothing more is typed, and the next run tells how it went', async () => {
+  const { replyMaybeSent, replyNotSent } = m().desktop.notify;
+  const told = (text: string | null) => {
+    const next = replies({ file: memoryFile(text) });
+    next.flow.officeChanged();
+    return next.said.map((s) => s.body.split(' 쓴 글은')[0]);
+  };
+  // Not typed yet (a session being woken): the send's last word stops it.
+  let go = () => {};
+  let typed = false;
+  const waking = replies({
+    send: async (_text, authorized) => {
+      await new Promise<void>((done) => (go = done));
+      await authorized();
+      typed = true;
+      return { status: 'sent', message: '보냈어요' };
+    },
+  });
+  void waking.flow.answer(ID, '이어서');
+  await tick();
+  const closing = waking.flow.close(60_000);
+  go();
+  await closing;
+  assert.equal(typed, false);
+  assert.deepEqual(waking.said, [], 'a notification now would go with the app');
+  assert.deepEqual(told(waking.file.text), [replyNotSent]);
+  // Not known.
+  let fail = (_: Error) => {};
+  const unknown = replies({ send: () => new Promise((_ok, no) => (fail = no)) });
+  void unknown.flow.answer(ID, '이어서');
+  await tick();
+  const ending = unknown.flow.close(60_000);
+  fail(new UnconfirmedSendError('모름'));
+  await ending;
+  assert.deepEqual(told(unknown.file.text), [replyMaybeSent]);
+  // Typed after quitting began: never tried.
+  const late = replies({});
+  await late.flow.close();
+  await late.flow.answer(ID, '이어서');
+  assert.deepEqual([late.sends, late.said], [[], []]);
+  assert.deepEqual(told(late.file.text), [replyNotSent]);
+});
+
+test('The window with the colleague’s card open takes its reply, the focused one first', async () => {
+  const at = (window: number, card: string, focused = false) => ({ window, card, focused });
+  // No card open: any window. Another colleague's card does not count.
+  assert.equal(takesKept([], 1, ID), true);
+  assert.equal(takesKept([at(2, 'demo:1', true)], 1, ID), true);
+  // The hidden big office (1) leaves it to the card window (2).
+  assert.equal(takesKept([at(2, ID)], 1, ID), false);
+  assert.equal(takesKept([at(2, ID)], 2, ID), true);
+  // Both show it: the one being typed in, else the first named (a card window).
+  assert.equal(takesKept([at(2, ID), at(1, ID, true)], 1, ID), true);
+  assert.equal(takesKept([at(2, ID), at(1, ID, true)], 2, ID), false);
+  assert.equal(takesKept([at(2, ID), at(1, ID)], 2, ID), true);
+  // Asked by the wrong window, it is not taken out of the right one's reach.
+  const r = replies({ locked: () => true, snapshot: () => twoRuns() });
+  await r.flow.answer(ID, '이어서');
+  // The card was opened at an earlier run of the same colleague.
+  const open = [at(2, OLD, true)];
+  assert.deepEqual(r.flow.handOut(1, open), []);
+  assert.equal(r.flow.handOut(2, open).length, 1);
+});
+
 // --- The shelf ------------------------------------------------------------------------------
 
 test('A kept reply goes to one window at a time, until that window has it', () => {
   const shelf = new ReplyShelf(memoryFile());
   const any = () => true;
-  const key = shelf.hold(ID, '하나');
+  const key = shelf.hold(ID, '하나', 'maybe');
   assert.deepEqual(shelf.hand(any, 0), [], 'still being sent');
   shelf.keep(key);
   // One that may not go yet is not taken by the window that asked.
@@ -651,14 +805,23 @@ test('A quit or a crash in the middle of a send leaves the words for the next ru
   try {
     const name = 'notification-replies.json';
     const before = new ReplyShelf(sleepFile(dir, name));
-    before.hold(ID, '보내던 글');
-    const sent = before.hold(ID, '보낸 글');
+    before.hold(ID, '보내던 글', 'maybe');
+    const sent = before.hold(ID, '보낸 글', 'maybe');
     before.drop(sent);
     assert.deepEqual(readdirSync(dir), [name]);
     // Only this user reads what was typed.
     if (process.platform !== 'win32')
       assert.equal(statSync(path.join(dir, name)).mode & 0o777, 0o600);
-    assert.deepEqual(waiting(new ReplyShelf(sleepFile(dir, name))), [[ID, '보내던 글']]);
+    // In no chat box until it was told about: there it would look like any draft.
+    const next = new ReplyShelf(sleepFile(dir, name));
+    assert.deepEqual(waiting(next), []);
+    assert.deepEqual(
+      next.untold().map((x) => [x.sessionId, x.text, x.tell]),
+      [[ID, '보내던 글', 'maybe']],
+    );
+    next.keep(next.untold()[0].key);
+    const later = new ReplyShelf(sleepFile(dir, name));
+    assert.deepEqual([later.untold(), waiting(later)], [[], [[ID, '보내던 글']]]);
     // A damaged file starts empty, and other shapes are left out.
     writeFileSync(path.join(dir, name), '{"half":');
     assert.deepEqual(waiting(new ReplyShelf(sleepFile(dir, name))), []);
@@ -680,7 +843,7 @@ test('A shelf that cannot be written still holds the words for the card', () => 
         throw new Error('ENOSPC');
       },
     });
-    shelf.keep(shelf.hold(ID, '하나'));
+    shelf.keep(shelf.hold(ID, '하나', 'maybe'));
     assert.deepEqual(waiting(shelf), [[ID, '하나']]);
   } finally {
     console.error = error;

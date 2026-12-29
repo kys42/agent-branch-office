@@ -505,6 +505,8 @@ export function Settings({
             ] as const
           ).map(([key, Icon]) => {
             const want = notifyPreferences(p);
+            // A reply is sent to a terminal: both must be on for a field to show.
+            const needs = [!want.finals, terminalSend === false] as const;
             return (
               <div className="setting-row" key={key}>
                 <Icon size={18} />
@@ -512,7 +514,9 @@ export function Settings({
                   <b>{s.notifications[key]}</b>
                   <p>
                     {s.notifications[`${key}Hint`]}
-                    {key === 'reply' && !want.finals && ` ${s.notifications.replyNeedsFinals}`}
+                    {key === 'reply' &&
+                      needs.includes(true) &&
+                      ` ${s.notifications.replyNeeds(...needs)}`}
                   </p>
                 </div>
                 <Toggle

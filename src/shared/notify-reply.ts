@@ -57,6 +57,25 @@ export function replyCard(
   return buildOfficeModel(snapshot, now).view(sessionId)?.session.id ?? sessionId;
 }
 
+/** A colleague's card on screen in a window: its chat box may be being typed in. */
+export interface OpenCard {
+  window: number;
+  card: string;
+  focused: boolean;
+}
+
+/**
+ * Whether `window` is the one to put a kept reply in this card's chat box: the window showing
+ * the card, the focused one first, else any. Drafts are saved whole, so two windows writing one
+ * box at the same moment would each lose what the other wrote; the one being typed in never
+ * meets another's writing.
+ */
+export function takesKept(open: readonly OpenCard[], window: number, card: string): boolean {
+  const showing = open.filter((o) => o.card === card);
+  const one = showing.find((o) => o.focused) ?? showing[0];
+  return !one || one.window === window;
+}
+
 /**
  * Whether this notification may have a reply field at all; its terminal is looked at after this
  * (the card's own check). Final replies only: every call the office raises is a dialog in the
