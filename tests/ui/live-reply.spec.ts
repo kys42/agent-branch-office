@@ -210,7 +210,14 @@ test('unfinished markdown renders; tools between, then the next message', async 
   });
   await write(page, first, second);
   await expect(writing(page)).toHaveCount(1);
-  await expect(page.locator('.conversation-message', { hasText: '확인했습니다.' })).toHaveCount(2);
+  const said = page.locator('.conversation-message', { hasText: '확인했습니다.' });
+  await expect(said).toHaveCount(2);
+  // Recorded a second after the first, in the same words: still two.
+  await record(page, { id: 'n2', phase: 'commentary', text: '확인했습니다.', at: START + 950 });
+  await expect(writing(page)).toHaveCount(0);
+  await expect(said).toHaveCount(2);
+  await write(page);
+  await expect(said).toHaveCount(2);
 });
 
 test('stopped by the person, or ended without a word: it goes', async ({ page }) => {

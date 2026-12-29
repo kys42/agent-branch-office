@@ -65,7 +65,7 @@ const NONE: Reconciled = { bubbles: [], keys: new Map() };
 /**
  * What of `live` (one conversation's, oldest first) the record's `events` do not show yet. The two
  * share no id, so they are matched by order, time and text, each event taken by one live reply
- * only: identical short messages stay two. One live reply may be several events (a message the
+ * only, of its own time and turn: identical short messages stay two. One live reply may be several events (a message the
  * record splits), and an event may hold more than was read live (the record came first).
  *
  * Where the text cannot tell (the record keeps it otherwise), the record wins: a finished reply
@@ -82,7 +82,17 @@ export function reconcileLive(
   const said = recent.filter((e) => e.kind === 'assistant' && !e.excerpt);
   const keys = new Map<string, string>();
   const bubbles: LiveBubble[] = [];
-  for (const reply of live) {
+  for (const [i, reply] of live.entries()) {
+    // Where it ended for the record: stopped, or the person spoke again.
+    const stop = recent.find(
+      (e) =>
+        (e.kind === 'user' && e.at > reply.updatedAt) ||
+        (e.lifecycle === 'aborted' && e.at > reply.startedAt && e.at >= reply.updatedAt - NEAR_MS),
+    )?.at;
+    // Its message of the record lies before that, and before the next live one began.
+    const until = Math.min(stop ?? Infinity, live[i + 1]?.startedAt ?? Infinity);
+    const mayBe = (e: OfficeEvent) =>
+      !keys.has(e.id) && e.at >= reply.startedAt - EARLY_MS && e.at <= until;
     let rest = reply.text;
     let part = 0;
     const key = () => `live:${reply.id}${part ? `:${part}` : ''}`;
@@ -91,7 +101,7 @@ export function reconcileLive(
       part++;
     };
     for (const e of said) {
-      if (keys.has(e.id) || e.at < reply.startedAt - EARLY_MS) continue;
+      if (!mayBe(e)) continue;
       const mine = squash(rest);
       if (!mine) break;
       const theirs = squash(e.text);
@@ -114,20 +124,11 @@ export function reconcileLive(
     if (reply.state === 'dropped' || !rest.trim()) continue;
     if (reply.state === 'done') {
       const near = said.find(
-        (e) => !keys.has(e.id) && e.at >= reply.startedAt && e.at >= reply.updatedAt - NEAR_MS,
+        (e) => mayBe(e) && e.at >= reply.startedAt && e.at >= reply.updatedAt - NEAR_MS,
       );
       if (near) take(near);
       if (near || recent.some((e) => e.at > reply.updatedAt + NEAR_MS)) continue;
-    } else if (
-      recent.some(
-        (e) =>
-          (e.kind === 'user' && e.at > reply.updatedAt) ||
-          (e.lifecycle === 'aborted' &&
-            e.at > reply.startedAt &&
-            e.at >= reply.updatedAt - NEAR_MS),
-      )
-    )
-      continue;
+    } else if (stop !== undefined) continue;
     bubbles.push({ key: key(), text: rest, at: reply.startedAt });
   }
   return { bubbles, keys };

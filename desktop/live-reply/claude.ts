@@ -10,10 +10,11 @@
  *
  * - `$AGENT_OFFICE_LIVE_REPLY` names `<folder>/<session>`; the event goes to `<that>.<pid>`, the
  *   owner's alone (`umask 077` in a 0700 folder).
- * - The folder is there only while the app listens (running, setting on, screen not hidden):
- *   without it the hook reads the event and writes nothing.
- * - An app that died without taking the folder away leaves at most `FILES` files of `BLOCKS`
- *   blocks each per session. `ulimit -f` holds a file to that; the signal it would send is
+ * - `<folder>/<session>.on` is there only while the app listens to that session (running, setting
+ *   on, screen not hidden, its project not left out): without it the hook reads the event and
+ *   writes nothing.
+ * - An app that died without taking it away leaves at most `FILES` unread files of `BLOCKS`
+ *   blocks each per session (those it read are renamed, and do not count). `ulimit -f` holds a file to that; the signal it would send is
  *   ignored, so `cat` just fails and the rest of the event is still read.
  * - It prints nothing and exits 0 whatever happens: Claude Code then draws its own text.
  *
@@ -33,8 +34,8 @@ const BLOCKS = 512;
 
 const COMMAND =
   `{ umask 077; f="$${LIVE_REPLY_ENV}"; ` +
-  // No folder: nobody listens. The rest is the shell's own doing, no process.
-  `if [ -n "$f" ] && [ -d "\${f%/*}" ] && set -- "$f".* && [ $# -lt ${FILES} ]; then ` +
+  // Not marked: nobody listens. The rest is the shell's own doing, no process.
+  `if [ -n "$f" ] && [ -e "$f.on" ] && set -- "$f".* && [ $# -lt ${FILES} ]; then ` +
   `trap '' XFSZ; ulimit -f ${BLOCKS}; cat > "$f.$$" || cat >/dev/null; ` +
   `else cat >/dev/null; fi; } 2>/dev/null; exit 0`;
 
@@ -69,6 +70,13 @@ export const claudeLiveReplies: LiveReplyAdapter = {
       typeof delta !== 'string'
     )
       return 'ignored';
-    return { nativeId, message, index, final: final === true, text: delta };
+    return {
+      nativeId,
+      message,
+      index,
+      final: final === true,
+      text: delta,
+      ...(typeof event.cwd === 'string' && { cwd: event.cwd }),
+    };
   },
 };

@@ -5,10 +5,12 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmdirSync,
   statSync,
   unlinkSync,
   watch,
+  writeFileSync,
   type FSWatcher,
 } from 'node:fs';
 import path from 'node:path';
@@ -24,9 +26,11 @@ import type { LiveReplyAdapter } from './live-reply/types.js';
  * here, in the main process only, and handed to the windows that show that conversation. The
  * collector, the store, notifications and other offices never see them.
  *
- * The folder is the switch: it exists only while someone listens, so with the app closed, the
- * setting off or the screen hidden, a session writes nothing. A message's files go when it ends;
- * until then they stay, so an app that died and started again reads the message from its start.
+ * A session writes only while its mark (`<terminal session>.on`) is there: not with the app
+ * closed, the setting off, the screen hidden, or its agent or project left out of the office. A
+ * message's files go when it ends; until then they stay, so an app that died and started again
+ * reads the message from its start. A file read is renamed (`+…`), so what the hook counts is
+ * only what waits.
  */
 
 /** Unmatched, a finished reply stays this long: the record has it long before. */
@@ -42,12 +46,15 @@ const RAW_MAX = LIVE_TEXT_MAX * 4;
 /** Files come in bursts: looked at together after this short wait. */
 const SETTLE_MS = 25;
 
-const FILE = /^([\w-]{1,64})\.(\d{1,10})$/;
+const FILE = /^\+?([\w-]{1,64})\.(\d{1,10})$/;
+const MARK = /^([\w-]{1,64})\.on$/;
 const OPEN_KEY = /-----BEGIN [\w ]*PRIVATE KEY-----(?![\s\S]*-----END [\w ]*PRIVATE KEY-----)/;
 
 interface Message {
   id: string;
   terminal: string;
+  /** The folder it was last written from. */
+  cwd?: string;
   /** Parts by index, until joined into `raw`. */
   parts: Map<number, string>;
   raw: string;
@@ -65,6 +72,8 @@ export interface LiveRepliesOptions {
   /** The folder, made and taken away here. */
   dir: string;
   adapters: readonly LiveReplyAdapter[];
+  /** Whether the office may read this agent in this folder now (asked again on every change). */
+  allowed?: (who: { provider: Provider; cwd?: string }) => boolean;
   now?: () => number;
 }
 
@@ -73,6 +82,8 @@ export class LiveReplies {
   onChange?: (provider: Provider, nativeId: string) => void;
   /** By `<provider>:<native id>`, each oldest first. */
   private readonly talks = new Map<string, Message[]>();
+  /** The terminal sessions that run, once known. */
+  private terminals: readonly { id: string; cwd?: string }[] | null = null;
   /** Files read already (kept on disk until their message ends). */
   private readonly read = new Set<string>();
   private watcher: FSWatcher | null = null;
@@ -91,13 +102,16 @@ export class LiveReplies {
     return path.join(this.options.dir, sessionId);
   }
 
-  /** Starts or stops listening. Stopping removes every file and the folder. Never throws. */
+  /**
+   * Starts or stops listening; while listening, follows what may be read. Stopping takes the marks
+   * away first, then every file. Never throws.
+   */
   listen(on: boolean) {
     if (!on) {
       if (this.listening !== false || existsSync(this.options.dir)) this.stop();
       return;
     }
-    if (this.listening) return;
+    if (this.listening) return this.gate();
     try {
       mkdirSync(this.options.dir, { recursive: true, mode: 0o700 });
       if (!lstatSync(this.options.dir).isDirectory()) return;
@@ -106,6 +120,7 @@ export class LiveReplies {
       return; // Tried again on the next call.
     }
     this.listening = true;
+    this.gate();
     this.scan();
   }
 
@@ -116,14 +131,12 @@ export class LiveReplies {
     this.watcher = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    // Again when a hook wrote between the two.
-    for (let i = 0; i < 3 && existsSync(this.options.dir); i++) {
-      for (const name of this.names()) this.remove(name);
-      try {
-        rmdirSync(this.options.dir);
-      } catch {
-        // Not empty yet; `listen(false)` tries again too.
-      }
+    for (const name of this.names(MARK)) this.remove(name);
+    for (const name of this.names()) this.remove(name);
+    try {
+      rmdirSync(this.options.dir);
+    } catch {
+      // Something else in it, or a part written just now: `listen(false)` looks again.
     }
     const keys = [...this.talks.keys()];
     this.talks.clear();
@@ -151,18 +164,52 @@ export class LiveReplies {
    * Terminal sessions that still run (null: not known now): what the others were writing goes at
    * once. Also looks at the folder again, should its watch have missed something.
    */
-  alive(sessions: ReadonlySet<string> | null) {
+  alive(sessions: readonly { id: string; cwd?: string }[] | null) {
+    if (sessions) this.terminals = sessions;
     if (!this.listening) return;
-    if (sessions) {
-      for (const name of this.names()) if (!sessions.has(FILE.exec(name)![1])) this.remove(name);
-      for (const [key, list] of this.talks) {
-        const kept = list.filter((m) => sessions.has(m.terminal));
-        if (kept.length === list.length) continue;
-        this.put(key, kept);
-        this.tell(key);
-      }
-    }
+    this.gate();
     this.scan();
+  }
+
+  private allowed(who: { provider: Provider; cwd?: string }) {
+    return this.options.allowed?.(who) ?? true;
+  }
+
+  /** Marks the sessions that may tell, and lets go of everything of the others. */
+  private gate() {
+    if (this.terminals) {
+      const may = new Set(
+        this.terminals
+          .filter(({ cwd }) =>
+            this.options.adapters.some(({ provider }) => this.allowed({ provider, cwd })),
+          )
+          .map((s) => s.id),
+      );
+      const marked = new Set(this.names(MARK).map((name) => MARK.exec(name)![1]));
+      for (const id of marked) if (!may.has(id)) this.remove(`${id}.on`);
+      for (const name of this.names()) if (!may.has(FILE.exec(name)![1])) this.remove(name);
+      for (const id of may)
+        if (!marked.has(id) && /^[\w-]{1,64}$/.test(id))
+          try {
+            writeFileSync(path.join(this.options.dir, `${id}.on`), '', { mode: 0o600 });
+          } catch {
+            // Tried again on the next look.
+          }
+      this.keep((m) => may.has(m.terminal));
+    }
+    this.keep((m, provider) => this.allowed({ provider, cwd: m.cwd }));
+  }
+
+  /** Lets go at once of every message that does not pass, its files too. */
+  private keep(pass: (m: Message, provider: Provider) => boolean) {
+    for (const [key, list] of this.talks) {
+      const provider = key.slice(0, key.indexOf(':')) as Provider;
+      const kept = list.filter((m) => pass(m, provider));
+      if (kept.length === list.length) continue;
+      for (const m of list) if (!kept.includes(m)) for (const name of m.files) this.remove(name);
+      this.put(key, kept);
+      this.tell(key);
+    }
   }
 
   /** Reads what is new in the folder, then lets go of what ended. */
@@ -205,7 +252,7 @@ export class LiveReplies {
     for (const { provider, parse } of this.options.adapters) {
       const batch = parse(text);
       if (!batch) continue;
-      if (batch === 'ignored') {
+      if (batch === 'ignored' || !this.allowed({ provider, cwd: batch.cwd })) {
         this.remove(name);
         return '';
       }
@@ -227,8 +274,14 @@ export class LiveReplies {
         };
         list.push(m);
       }
-      this.read.add(name);
-      m.files.add(name);
+      m.cwd = batch.cwd;
+      // Past what can show: its place in the order is all that is needed of it.
+      if (m.raw.length >= RAW_MAX) this.remove(name);
+      else {
+        const kept = this.acknowledge(name);
+        this.read.add(kept);
+        m.files.add(kept);
+      }
       if (batch.index >= m.next) m.parts.set(batch.index, batch.text);
       for (let part = m.parts.get(m.next); part !== undefined; part = m.parts.get(m.next)) {
         m.parts.delete(m.next++);
@@ -283,9 +336,20 @@ export class LiveReplies {
     this.onChange?.(key.slice(0, at) as Provider, key.slice(at + 1));
   }
 
-  private names(): string[] {
+  /** Out of the hook's count: a long message never keeps its own end from being written. */
+  private acknowledge(name: string): string {
+    if (name.startsWith('+')) return name;
     try {
-      return readdirSync(this.options.dir).filter((name) => FILE.test(name));
+      renameSync(path.join(this.options.dir, name), path.join(this.options.dir, `+${name}`));
+      return `+${name}`;
+    } catch {
+      return name;
+    }
+  }
+
+  private names(kind = FILE): string[] {
+    try {
+      return readdirSync(this.options.dir).filter((name) => kind.test(name));
     } catch {
       return [];
     }

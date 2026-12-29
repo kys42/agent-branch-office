@@ -81,6 +81,7 @@ test('The hook leaves each part whole: quotes, newlines, Korean, shell words, a 
   const dir = temp(t);
   mkdirSync(dir, { mode: 0o700 });
   const target = path.join(dir, 'ao-1');
+  writeFileSync(`${target}.on`, '');
   const texts = [
     '그는 "안녕"이라고 말했다.\n두 번째 줄\\n 아님\n',
     `$(touch pwned) \`id\` 'single' "double" %s \\ $HOME ; exit 3\n`,
@@ -89,7 +90,7 @@ test('The hook leaves each part whole: quotes, newlines, Korean, shell words, a 
   ];
   for (const [index, delta] of texts.entries())
     await runHook(JSON.stringify(event({ index, delta })), target);
-  const files = readdirSync(dir);
+  const files = readdirSync(dir).filter((f) => f !== 'ao-1.on');
   assert.equal(files.length, texts.length);
   const parts = files.map((f) => {
     assert.match(f, /^ao-1\.\d+$/);
@@ -107,29 +108,34 @@ test('The hook leaves each part whole: quotes, newlines, Korean, shell words, a 
 test('The hook writes nothing where nobody listens, and is bounded where nobody reads', async (t) => {
   const dir = temp(t);
   const one = JSON.stringify(event({ delta: 'x\n' }));
-  // Not a session of ours; the app closed (no folder); a folder it may not write.
+  // Not a session of ours; the app closed; the folder left, but no mark; one it may not write.
   await runHook(one);
   await runHook(one, path.join(dir, 'ao-1'));
   assert.equal(existsSync(dir), false);
-  mkdirSync(dir, { mode: 0o500 });
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, '.DS_Store'), '');
+  await runHook(one, path.join(dir, 'ao-1'));
+  for (const id of ['ao-1', 'ao-2']) writeFileSync(path.join(dir, `${id}.on`), '');
+  chmodSync(dir, 0o500);
   await runHook(one, path.join(dir, 'ao-1'));
   chmodSync(dir, 0o700);
-  assert.deepEqual(readdirSync(dir), []);
+  const parts = () => readdirSync(dir).filter((f) => /\.\d+$/.test(f));
+  assert.deepEqual(parts(), []);
   // A part past the size limit: cut there, the rest still read, and never taken as a part.
   await runHook(
     JSON.stringify(event({ delta: 'x'.repeat(3 * 1024 * 1024) })),
     path.join(dir, 'ao-1'),
   );
-  const [cut] = readdirSync(dir);
+  const [cut] = parts();
   assert.ok(statSync(path.join(dir, cut)).size <= 512 * 1024);
   assert.equal(claudeLiveReplies.parse(readFileSync(path.join(dir, cut), 'utf8')), null);
   // Full (an app that died left the folder): this session adds none, another one may.
   for (let i = 0; i < 400; i++) writeFileSync(path.join(dir, `ao-1.${900000 + i}`), '');
-  const before = readdirSync(dir).length;
+  const before = parts().length;
   await runHook(one, path.join(dir, 'ao-1'));
-  assert.equal(readdirSync(dir).length, before);
+  assert.equal(parts().length, before);
   await runHook(one, path.join(dir, 'ao-2'));
-  assert.equal(readdirSync(dir).length, before + 1);
+  assert.equal(parts().length, before + 1);
 });
 
 test('A launch gets the signals as they were and the live replies, in one value', async () => {
@@ -176,7 +182,14 @@ test('A launch gets the signals as they were and the live replies, in one value'
 /** A listener over made-up files, with its own clock. */
 function office(t: { after(f: () => void): void }, dir = temp(t)) {
   const clock = { now: 1_800_000_000_000 };
-  const make = () => new LiveReplies({ dir, adapters: [claudeLiveReplies], now: () => clock.now });
+  const out = new Set<string>();
+  const make = () =>
+    new LiveReplies({
+      dir,
+      adapters: [claudeLiveReplies],
+      now: () => clock.now,
+      allowed: ({ cwd }) => !out.has(cwd ?? ''),
+    });
   let live = make();
   live.listen(true);
   t.after(() => live.stop());
@@ -184,6 +197,9 @@ function office(t: { after(f: () => void): void }, dir = temp(t)) {
   return {
     dir,
     clock,
+    /** Folders left out of the office. */
+    out,
+    parts: () => readdirSync(dir).filter((f) => /\.\d+$/.test(f)),
     get live() {
       return live;
     },
@@ -210,7 +226,7 @@ test('Parts grow one message; its files go when it ends, itself a little later',
   o.part({ index: 1, delta: '둘째 줄\n' });
   assert.deepEqual(o.texts(), ['writing:첫 줄\n둘째 줄\n']);
   // Kept until its end, so an app that starts again has it from its start.
-  assert.equal(readdirSync(o.dir).length, 2);
+  assert.equal(o.parts().length, 2);
   o.part({ index: 2, final: true, delta: '' });
   assert.deepEqual(o.texts(), ['done:첫 줄\n둘째 줄\n']);
   assert.deepEqual(readdirSync(o.dir), []);
@@ -249,9 +265,9 @@ test('A message without its end stops: a newer one, a long silence, its terminal
   // Not known whether it runs: nothing changes. Known gone: everything of it at once.
   o.live.alive(null);
   assert.equal(o.texts().at(-1), 'writing:b\nc\n');
-  o.live.alive(new Set(['ao-2']));
+  o.live.alive([{ id: 'ao-2' }]);
   assert.deepEqual(o.texts(), []);
-  assert.deepEqual(readdirSync(o.dir), []);
+  assert.deepEqual(readdirSync(o.dir), ['ao-2.on']);
 });
 
 test('An app that starts again mid-reply reads it from its start; old ones are cleaned', (t) => {
@@ -264,6 +280,54 @@ test('An app that starts again mid-reply reads it from its start; old ones are c
   assert.equal(readdirSync(o.dir).length, 1);
   o.part({ index: 1, delta: 'b\n' });
   assert.deepEqual(o.texts(), ['writing:a\nb\n']);
+});
+
+test('Only a session the office may read is marked; left out later, all of it goes', async (t) => {
+  const o = office(t);
+  o.clock.now = Date.now(); // The hook's own files carry the real time.
+  const sessions = [
+    { id: 'ao-1', cwd: '/x' },
+    { id: 'ao-2', cwd: '/secret' },
+  ];
+  o.out.add('/secret');
+  o.live.alive(sessions);
+  assert.deepEqual(readdirSync(o.dir), ['ao-1.on']);
+  await runHook(JSON.stringify(event({ delta: 'no\n' })), o.live.target('ao-2'));
+  assert.deepEqual(o.parts(), []);
+  // The real hook to the text; then the session moves into a folder left out.
+  await runHook(JSON.stringify(event({ delta: 'yes\n' })), o.live.target('ao-1'));
+  o.live.scan();
+  assert.equal(o.texts().length, 1);
+  o.part({ message_id: 'm2', cwd: '/secret', delta: 'no\n' });
+  assert.equal(o.texts().length, 1);
+  assert.equal(o.parts().length, 1);
+  // Its own folder left out while it writes.
+  o.out.add('/x');
+  o.live.listen(true);
+  assert.deepEqual(o.texts(), []);
+  assert.deepEqual(readdirSync(o.dir), []);
+  // Something else in the folder never keeps the marks there.
+  o.out.clear();
+  o.live.listen(true);
+  assert.equal(readdirSync(o.dir).length, 2);
+  writeFileSync(path.join(o.dir, '.DS_Store'), '');
+  o.live.listen(false);
+  assert.deepEqual(readdirSync(o.dir), ['.DS_Store']);
+});
+
+test('A message of more parts than may wait still gets its end', async (t) => {
+  const o = office(t);
+  o.live.alive([{ id: 'ao-1' }]);
+  for (let index = 0; index < 450; index++) o.part({ index, delta: `${index}\n` });
+  await runHook(
+    JSON.stringify(event({ index: 450, final: true, delta: '끝' })),
+    o.live.target('ao-1'),
+  );
+  o.live.scan();
+  const [reply] = o.live.of('claude', SID);
+  assert.deepEqual([reply.state, reply.partial], ['done', undefined]);
+  assert.ok(reply.text.endsWith('449\n끝'));
+  assert.deepEqual(o.parts(), []);
 });
 
 test('Not listening: no folder, no file, nothing held — also what a dead app left', (t) => {
@@ -386,6 +450,15 @@ test('Several messages, identical short ones, tools between: one of the record e
     [...reconcileLive([a, b], [e1, tool, e2]).keys.values()],
     ['live:m1', 'live:m2'],
   );
+});
+
+test('A stopped reply never takes the next turn’s message, however alike', () => {
+  const a = live('m1', '네', 0, { state: 'dropped', updatedAt: T + 100 });
+  const b = live('m2', '네', 9000, { updatedAt: T + 9000 });
+  const ask = said('u', '다시', 4000, { kind: 'user' });
+  const r = reconcileLive([a, b], [ask, said('e', '네', 9100)]);
+  assert.deepEqual([r.bubbles.length, [...r.keys]], [0, [['e', 'live:m2']]]);
+  assert.deepEqual([...reconcileLive([a], [ask, said('e', '네', 9100)]).keys], []);
 });
 
 test('One live message the record splits in two: only the rest still shows', () => {

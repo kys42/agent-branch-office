@@ -11,6 +11,8 @@ export interface LiveBatch {
   /** The message's last part. */
   final: boolean;
   text: string;
+  /** The folder it works in then: what the person leaves out of the office is by folder. */
+  cwd?: string;
 }
 
 /**

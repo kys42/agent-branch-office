@@ -694,6 +694,15 @@ function buildTray(prefs = delivery.latest?.preferences) {
   );
 }
 const delivery = new SnapshotDelivery();
+/** Excluded from the office now (its project, its agent turned off); null: not known yet. */
+const excludedFromOffice = (e: Pick<SleptSession, 'provider' | 'officeProject'>) => {
+  const p = delivery.latest?.preferences;
+  if (!p) return null;
+  if (!p.enabledProviders.includes(e.provider as Provider)) return true;
+  if (e.officeProject === undefined) return false;
+  const project = canonicalProject(e.officeProject);
+  return p.excludedProjects.some((x) => canonicalProject(x) === project);
+};
 const defaultClaudeDir = () => process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude');
 /** The extra Claude config folders in the settings (src/shared/claude-dirs.ts). */
 const extraClaudeDirs = () => claudeExtraDirs(delivery.latest?.preferences, defaultClaudeDir());
@@ -1993,15 +2002,6 @@ function setupBuiltinViews(
     }
     return out;
   };
-  /** Excluded from the office now (its project, its agent turned off); null: not known yet. */
-  const excludedFromOffice = (e: Pick<SleptSession, 'provider' | 'officeProject'>) => {
-    const p = delivery.latest?.preferences;
-    if (!p) return null;
-    if (!p.enabledProviders.includes(e.provider as Provider)) return true;
-    if (e.officeProject === undefined) return false;
-    const project = canonicalProject(e.officeProject);
-    return p.excludedProjects.some((x) => canonicalProject(x) === project);
-  };
   asleepSends = {
     // As listed (a restored one excluded from the office now is not offered, #494).
     recordFor: (officeId) => asleepFor(shownAsleep(sleeper.asleep(), excludedFromOffice), officeId),
@@ -3019,10 +3019,13 @@ function setupIPC() {
       .catch(() => undefined);
   }, 60_000).unref();
   // What its sessions are writing now, before their record has it: kept in this process and given
-  // only to the windows showing that conversation. The folder is there while this app listens.
+  // only to the windows showing that conversation. A session tells it only
+  // while this app listens (its mark is there).
   const liveReplies = new LiveReplies({
     dir: path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'term-live'),
     adapters: LIVE_REPLY_ADAPTERS,
+    allowed: ({ provider, cwd }) =>
+      excludedFromOffice({ provider, officeProject: cwd && path.basename(cwd) }) === false,
   });
   app.on('will-quit', () => liveReplies.stop());
   // Its sessions keep running in the daemon: only this app's connection ends.
@@ -4227,7 +4230,7 @@ function setupIPC() {
   const liveTimer = setInterval(() => {
     followLive();
     void builtinTerminals.sessions().then(
-      (list) => liveReplies.alive(new Set(list?.sessions.map((s) => s.id))),
+      (list) => liveReplies.alive(list?.sessions ?? []),
       () => liveReplies.alive(null),
     );
   }, 1500);
