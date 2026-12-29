@@ -326,10 +326,15 @@ export const settings = {
     "On, the terminal manager and a session's own window float above other windows and on every desktop when the window they were opened from floats. Off, they open as ordinary windows other windows can cover, on the current desktop only, so opening one over a full-screen app may switch desktops. The window's own Keep on top toggle still works.",
   builtinPreview: 'Terminal manager preview',
   builtinPreviewHint:
-    'What shows under the sessions you are not looking at. The latest message shows the latest reply of the conversation there, or a few rows of its screen when none is linked.',
+    "What shows under the sessions you are not looking at. The latest message shows the agent's latest reply, or a few rows of the screen for a terminal with no agent.",
   builtinPreviewMessage: 'Latest message',
   builtinPreviewScreen: 'Terminal screen',
   builtinPreviewOff: 'Off',
+  builtinRowLine: 'Terminal manager row details',
+  builtinRowLineHint:
+    'The line under each session name. Simple shows the program and its branch (or folder name); hover a row for its path and memory. Detailed shows the path, background state and memory in the line too.',
+  builtinRowLineSimple: 'Simple',
+  builtinRowLineDetail: 'Detailed',
   builtinFoldAsleep: 'Fold asleep sessions',
   builtinFoldAsleepHint:
     "In the terminal manager's list, each project's asleep sessions fold into one ‘Asleep N’ line at its bottom. Press it to open them; each project remembers whether it is open. The selected session, one waking up and ended ones are never folded.",

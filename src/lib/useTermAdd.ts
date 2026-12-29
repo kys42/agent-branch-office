@@ -14,7 +14,7 @@ import {
   type TermAgentEntry,
 } from '../shared/term-add';
 import { m } from '../shared/i18n';
-import type { TermGroup } from '../shared/term-list';
+import { newestRunning, type TermGroup } from '../shared/term-list';
 import type { OfficeZone, Session } from '../shared/types';
 
 /** What the office answered for one opening of the menu (an agent session's projects). */
@@ -257,11 +257,13 @@ export function useTermAdd({
     shell,
     onReturn,
     closeSheet,
-    /** A group's scope: its project, and its rows' folders (its newest first). */
+    /** A group's scope: its project, and its rows' folders (its newest running session's first). */
     groupScope: (group: TermGroup): TermAddScope => ({
       at: 'group',
       key: group.key,
-      cwds: [...new Set(group.rows.map((r) => r.cwd).filter(Boolean))],
+      cwds: [
+        ...new Set([...newestRunning(group.rows), ...group.rows].map((r) => r.cwd).filter(Boolean)),
+      ],
     }),
   };
 }

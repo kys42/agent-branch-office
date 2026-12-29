@@ -452,6 +452,58 @@ body.shell-mode {
   background: #34c759;
   opacity: 1;
 }
+/* What waits for the person (#572): red for a call, the accent of every unread dot for a new
+   result. The terminal palette's own red and accent, so they read on each terminal theme. */
+.term-manager-list {
+  --news-calling: var(--term-danger, #ff453a);
+  --news-result: var(--accent);
+}
+li[data-news='calling'] .term-manager-dot {
+  background: var(--news-calling);
+  opacity: 1;
+}
+li[data-news='result'] .term-manager-dot {
+  background: var(--news-result);
+  opacity: 1;
+}
+.term-manager-news,
+.term-manager-calls,
+.term-manager-group-calls {
+  flex-shrink: 0;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+.term-manager-news[data-news='calling'],
+.term-manager-calls,
+.term-manager-group-calls {
+  color: color-mix(in srgb, var(--news-calling) 62%, var(--text));
+  background: color-mix(in srgb, var(--news-calling) 18%, transparent);
+}
+.term-manager-news[data-news='result'] {
+  color: color-mix(in srgb, var(--news-result) 62%, var(--text));
+  background: color-mix(in srgb, var(--news-result) 18%, transparent);
+}
+.term-manager-calls {
+  margin-left: auto;
+  padding: 1px 7px;
+  font-family: inherit;
+  border: 0;
+  cursor: pointer;
+}
+.term-manager-calls:hover {
+  background: color-mix(in srgb, var(--news-calling) 30%, transparent);
+}
+.term-manager-calls:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.term-manager-group-calls {
+  letter-spacing: 0;
+}
 .term-manager-row[aria-disabled='true'] {
   cursor: default;
 }
@@ -462,6 +514,10 @@ li[data-state='ended'] .term-manager-row {
 li[data-state='asleep'] .term-manager-row {
   color: var(--text-3);
   opacity: 0.7;
+}
+/* Its news is not dimmed with it. */
+li[data-state='asleep'][data-news] .term-manager-row {
+  opacity: 1;
 }
 li[data-state='asleep'] .term-asleep-badge {
   display: inline-flex;
@@ -548,6 +604,26 @@ li[data-state='asleep'] .term-asleep-badge[data-restored='true'] {
 }
 .term-manager-meta > span {
   flex-shrink: 0;
+}
+/* Nothing to say under the name (screen content hidden). */
+.term-manager-meta:empty {
+  display: none;
+}
+.term-manager-meta .term-manager-place {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.term-manager-place > svg {
+  flex-shrink: 0;
+}
+.term-manager-place > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .term-manager-meta .term-manager-path {
   flex-shrink: 1;

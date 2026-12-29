@@ -315,10 +315,15 @@ export const settings: Messages['settings'] = {
     '켜면 관리 창·개별 창을 연 창이 다른 창 위에 떠 있을 때 터미널 창도 그 창처럼 다른 창 위에, 모든 데스크탑에 떠요. 끄면 보통 창으로 열려 다른 창에 가려질 수 있고 지금 데스크탑에만 있어요. 그래서 전체 화면 앱 위에서 열면 macOS가 다른 데스크탑으로 넘어갈 수 있어요. 창 머리줄의 ‘맨 위에 두기’는 그대로 쓸 수 있어요.',
   builtinPreview: '관리 창 미리보기',
   builtinPreviewHint:
-    '보고 있지 않은 세션 아래에 보여줄 내용이에요. 마지막 메시지는 대화가 연결된 세션의 최근 답을, 연결된 대화가 없으면 화면 몇 줄을 보여줘요.',
+    '보고 있지 않은 세션 아래에 보여줄 내용이에요. 마지막 메시지는 에이전트의 최근 답을 보여주고, 에이전트가 없는 터미널은 화면 몇 줄을 보여줘요.',
   builtinPreviewMessage: '마지막 메시지',
   builtinPreviewScreen: '터미널 화면',
   builtinPreviewOff: '끄기',
+  builtinRowLine: '관리 창 줄 정보',
+  builtinRowLineHint:
+    '세션 이름 아래 한 줄이에요. 간단히는 프로그램과 브랜치(없으면 폴더 이름)만 보여주고, 경로와 메모리는 줄에 마우스를 올리면 나와요. 자세히는 경로·뒤에서 실행 중인지·메모리까지 줄에 보여줘요.',
+  builtinRowLineSimple: '간단히',
+  builtinRowLineDetail: '자세히',
   builtinFoldAsleep: '잠든 세션 접기',
   builtinFoldAsleepHint:
     '관리 창 목록에서 프로젝트마다 잠든 세션을 맨 아래 ‘잠듦 N’ 한 줄로 접어 둬요. 누르면 펼쳐지고, 펼친 상태는 프로젝트별로 기억해요. 고른 세션·깨우는 중인 세션·끝난 세션은 접지 않아요.',

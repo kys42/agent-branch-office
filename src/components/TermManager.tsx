@@ -3,6 +3,7 @@ import {
   AppWindow,
   ChevronRight,
   EyeOff,
+  GitBranch,
   Moon,
   Plus,
   Power,
@@ -23,17 +24,29 @@ import { TermAddMenu } from './TermAddMenu';
 import { LaunchSheet } from './LaunchSheet';
 import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
+import { usePageFocus } from '../lib/usePageFocus';
+import { useReadOnOpen } from '../lib/useReadOnOpen';
+import { keepProjectOrder, readProjectOrder } from '../lib/termOrder';
+import type { ReceiptAction } from '../lib/useOffice';
+import type { NoticeReceipt } from '../shared/types';
+import { arrangeGroups, projectsOf } from '../shared/term-order';
 import {
   BUILTIN_LIST_REFRESH_MS,
   anySession,
+  firstSelection,
   foldGroups,
   formatBytes,
   groupRows,
   managerKey,
   managerRows,
+  newsCounts,
+  nextCalling,
   outputMoved,
   parseOpenFolds,
   previewTargets,
+  rowBranch,
+  rowNews,
+  rowPlace,
   rowPreview,
   stepSelection,
   nextSelection,
@@ -44,8 +57,8 @@ import {
   type BuiltinListing,
   type BuiltinSessionAction,
   type BuiltinSessionRow,
-  rowRunning,
   rowSleepable,
+  type TermNews,
   type TermPreview,
 } from '../shared/term-list';
 import type { TermTarget } from '../shared/term-view';
@@ -73,8 +86,12 @@ const readOpenFolds = () => {
  * Light by design: only the selected session has a live view (TermPanel, keyed by session, so
  * switching detaches one and attaches the next from the daemon's screen). The others show the
  * latest message of the conversation running there, from the list (Settings › 관리 창 미리보기);
- * a row with none shows a few rows of its visible screen, read every few seconds while the
+ * a plain shell shows a few rows of its visible screen, read every few seconds while the
  * window is seen and never while it is hidden. Ended sessions: only the latest few.
+ *
+ * The list stands still (#572): projects keep the place they first took, and in one the oldest
+ * session is first. What waits for the person is told where it is, never moved. The session
+ * shown is looked at, so its new result is read here as a work card reads it.
  */
 export function TermManagerWindow() {
   const { t } = useI18n();
@@ -95,6 +112,8 @@ export function TermManagerWindow() {
   /** The session asked for last: a slower answer for an earlier one is dropped. */
   const wanted = useRef<string | null>(null);
   const previous = useRef(new Map<string, BuiltinSessionRow>());
+  /** The projects' fixed order (#572), kept on this computer. */
+  const [order, setOrder] = useState(readProjectOrder);
   /** The selected session as some list has had it (only then can it be said to have left). */
   const seenSelected = useRef<string | null>(null);
   const hidden = !!listing?.hidden;
@@ -102,6 +121,7 @@ export function TermManagerWindow() {
   const sleepOn = !!listing?.sleep;
   const wakeOff = !!listing?.wakeOff;
   const foldOn = !!listing?.foldAsleep;
+  const detailed = listing?.rowLine === 'detail';
   /** Projects whose 잠듦 N line is open (#569): remembered per project, closed by default. */
   const [openFolds, setOpenFolds] = useState(readOpenFolds);
   const toggleFold = (key: string) =>
@@ -116,16 +136,16 @@ export function TermManagerWindow() {
     });
   /** The asleep session being woken: kept out of the fold while it wakes. */
   const waking = acting.endsWith(':wake') ? acting.slice(0, -':wake'.length) : null;
-  // Under project headings, each one's asleep rows folded into 잠듦 N (#569); ⌘1…9 and
-  // stepping follow the rows drawn.
+  // Under project headings in their fixed order (#572), each one's asleep rows folded into
+  // 잠듦 N (#569); ⌘1…9 and stepping follow the rows drawn.
   const groups = useMemo(
     () =>
-      foldGroups(groupRows(managerRows(listing, target?.session)), {
+      foldGroups(arrangeGroups(groupRows(managerRows(listing, target?.session)), order), {
         fold: foldOn,
         keep: [target?.session, waking],
         open: openFolds,
       }),
-    [listing, target?.session, foldOn, waking, openFolds],
+    [listing, target?.session, order, foldOn, waking, openFolds],
   );
   const rows = useMemo(() => visibleOrder(groups), [groups]);
   const rowsRef = useRef(rows);
@@ -141,6 +161,7 @@ export function TermManagerWindow() {
       const moved: Record<string, boolean> = {};
       for (const row of next.sessions)
         moved[row.id] = outputMoved(previous.current.get(row.id), row);
+      setOrder(keepProjectOrder(next, projectsOf([...previous.current.values()])));
       previous.current = new Map(next.sessions.map((r) => [r.id, r]));
       setBusy(moved);
       setListing(next);
@@ -175,6 +196,45 @@ export function TermManagerWindow() {
       }
     },
     [service],
+  );
+
+  // The session shown is being looked at (#572): its unread results are read as a work card reads
+  // them (the same hook, delay and receipt), only while this window is seen and has the
+  // keyboard. Never its calls, and nothing while screen content is hidden (no row names any).
+  const focused = usePageFocus();
+  const shownRow = useMemo(
+    () =>
+      hidden ? undefined : listing?.sessions.find((r) => r.id === target?.session && !r.asleep),
+    [hidden, listing, target?.session],
+  );
+  const looking = useMemo(
+    () => ({
+      members: shownRow?.agents.map((a) => a.id) ?? [],
+      replies: shownRow?.agents.flatMap((a) => a.replies ?? []) ?? [],
+    }),
+    [shownRow],
+  );
+  const markRead = useCallback(
+    async (receipts: NoticeReceipt[], action: ReceiptAction) => {
+      try {
+        await api.notices(receipts, action);
+      } catch (e) {
+        setNote((e as Error).message);
+        return false;
+      }
+      // Its mark goes now, not with the next look at the list.
+      void refresh();
+      return true;
+    },
+    [refresh],
+  );
+  useReadOnOpen(
+    selected ?? '',
+    looking.replies,
+    looking.members,
+    markRead,
+    focused && !!shownRow && !!listing?.reading?.enabled,
+    listing?.reading?.dwellMs,
   );
 
   // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
@@ -242,7 +302,7 @@ export function TermManagerWindow() {
 
   // Nothing chosen yet: the newest session.
   useEffect(() => {
-    const first = rows.find(rowRunning) ?? rows.find((r) => !r.asleep);
+    const first = firstSelection(rows);
     if (!wanted.current && !hidden && first) void choose(first.id);
   }, [rows, hidden, choose]);
 
@@ -430,6 +490,43 @@ export function TermManagerWindow() {
   const reopenRef = useRef(reopenSelected);
   reopenRef.current = reopenSelected;
 
+  /** What waits for the person, over every session listed (folded ones too). */
+  const counts = useMemo(() => newsCounts(groups.flatMap((g) => g.rows)), [groups]);
+  const sidebar = useRef<HTMLElement>(null);
+  /** The row the list head's 응답 필요 N went to last, and what was selected then. */
+  const lastCall = useRef<{ id: string; selected: string | null } | null>(null);
+  /** A row to bring into sight once drawn (`focus`: and give the keyboard, to act on it). */
+  const [reveal, setReveal] = useState<{ id: string; focus: boolean } | null>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    const row = sidebar.current?.querySelector(`li[data-term-session="${reveal.id}"]`);
+    row?.scrollIntoView({ block: 'nearest' });
+    if (reveal.focus) row?.querySelector<HTMLElement>('.term-manager-row')?.focus();
+    setReveal(null);
+  }, [reveal]);
+  /**
+   * The next session waiting for the person (응답 필요 N pressed). An asleep one is only shown,
+   * its fold opened: waking stays the person's choice.
+   */
+  const toCalling = () => {
+    const from = lastCall.current?.selected === selected ? lastCall.current.id : selected;
+    const row = nextCalling(groups, from);
+    if (!row) return;
+    const asleep = !!row.asleep && !row.exit;
+    lastCall.current = { id: row.id, selected: asleep ? selected : row.id };
+    if (asleep) {
+      const group = groups.find((g) => g.folded.includes(row));
+      if (group && !group.open) toggleFold(group.key);
+    } else void choose(row.id);
+    setReveal({ id: row.id, focus: asleep });
+  };
+  /** 응답 필요 / 새 결과 in words, so it is never told by the dot's colour alone. */
+  const newsBadge = (news: TermNews, text: string) => (
+    <span className="term-manager-news" data-news={news}>
+      {text}
+    </span>
+  );
+
   /**
    * One session of the list. `folded`: an asleep row shown under its open 잠듦 N line, drawn on
    * one line (name and when it fell asleep); the same button either way, so a row moving out of
@@ -448,12 +545,24 @@ export function TermManagerWindow() {
         ? null
         : rowPreview(row, previews[row.id], previewMode);
     const isBusy = !ended && !asleep && !!busy[row.id];
+    const news = hidden ? null : rowNews(row);
+    const badge = news && newsBadge(news, news === 'calling' ? s.calling : s.result);
+    const place = detailed || hidden ? null : rowPlace(row, title.source);
+    const branch = hidden ? '' : rowBranch(row);
+    // All of it in the tooltip, whatever the line says.
+    const tip = [
+      asleep && (row.asleep?.restored ? t.shell.term.restoredTitle : t.shell.term.asleepTitle),
+      cwd,
+      branch && s.branchTip(branch),
+      !hidden && !asleep && row.rss !== undefined && s.memoryTip(formatBytes(row.rss)),
+    ].filter(Boolean);
     return (
       <li
         key={row.id}
         data-term-session={row.id}
         data-state={state}
         data-folded={folded ? 'true' : undefined}
+        data-news={news ?? undefined}
         aria-current={row.id === selected ? 'true' : undefined}
       >
         <button
@@ -464,13 +573,7 @@ export function TermManagerWindow() {
           // press meanwhile does nothing (one action at a time).
           aria-disabled={(asleep && !!acting) || undefined}
           aria-busy={waking === row.id || !!row.asleep?.waking || undefined}
-          title={
-            asleep
-              ? row.asleep?.restored
-                ? t.shell.term.restoredTitle
-                : t.shell.term.asleepTitle
-              : cwd || undefined
-          }
+          title={tip.join('\n') || undefined}
         >
           <span className="term-manager-name">
             <span
@@ -479,6 +582,7 @@ export function TermManagerWindow() {
               aria-label={ended ? s.ended : asleep ? s.asleep : isBusy ? s.busy : s.idle}
             />
             <b data-title-source={title.source}>{title.text}</b>
+            {folded && badge}
             {folded && row.asleep && (
               <span className="term-manager-when">{ago(row.asleep.at)}</span>
             )}
@@ -486,8 +590,15 @@ export function TermManagerWindow() {
           </span>
           {!folded && (
             <span className="term-manager-meta">
+              {badge}
               {program && <span className="term-manager-program">{program}</span>}
-              {cwd && title.source !== 'path' && (
+              {place && (
+                <span className="term-manager-place" data-place={place.kind}>
+                  {place.kind === 'branch' && <GitBranch size={9} aria-hidden />}
+                  <span>{place.text}</span>
+                </span>
+              )}
+              {detailed && cwd && title.source !== 'path' && (
                 <span className="term-manager-path">{shortPath(cwd)}</span>
               )}
               {asleep ? (
@@ -499,9 +610,12 @@ export function TermManagerWindow() {
                   {row.asleep?.restored ? `${s.asleep} · ${s.restored}` : s.asleep}
                 </span>
               ) : (
-                <span className="term-manager-state">
-                  {ended ? s.ended : row.windowOpen ? s.windowOpen : s.background}
-                </span>
+                // Running in the background is the usual: the simple line says only an open window.
+                (ended || row.windowOpen || detailed) && (
+                  <span className="term-manager-state">
+                    {ended ? s.ended : row.windowOpen ? s.windowOpen : s.background}
+                  </span>
+                )
               )}
               {ended && row.failed && (
                 <span className="term-failed-badge" data-failed={row.failed}>
@@ -511,7 +625,7 @@ export function TermManagerWindow() {
               {ended && row.restart && !row.failed && (
                 <span className="term-restart-badge">{t.termDaemon.ended.restart}</span>
               )}
-              {!asleep && row.rss !== undefined && <span>{formatBytes(row.rss)}</span>}
+              {detailed && !asleep && row.rss !== undefined && <span>{formatBytes(row.rss)}</span>}
             </span>
           )}
           {preview && (
@@ -673,9 +787,20 @@ export function TermManagerWindow() {
       </header>
       <TermDaemonStatus health={listing?.health} variant="banner" onDone={() => void refresh()} />
       <div className="term-manager-body">
-        <nav className="term-manager-list" aria-label={s.list}>
+        <nav className="term-manager-list" aria-label={s.list} ref={sidebar}>
           <div className="term-manager-list-head">
             <span>{t.shell.managerAdd.sessions}</span>
+            {counts.calling > 0 && (
+              <button
+                type="button"
+                className="term-manager-calls"
+                aria-label={`${s.callingCount(counts.calling)}: ${s.callingNext}`}
+                title={s.callingNext}
+                onClick={toCalling}
+              >
+                {s.callingCount(counts.calling)}
+              </button>
+            )}
             <button
               type="button"
               ref={add.headerButton}
@@ -693,76 +818,96 @@ export function TermManagerWindow() {
           {hidden && <p className="term-manager-hint">{s.hidden}</p>}
           {empty && <p className="term-manager-hint">{empty}</p>}
           <ul>
-            {groups.map((group) => (
-              <li
-                key={group.key || '-'}
-                className="term-manager-group"
-                data-term-project={group.key}
-              >
-                {group.name && (
-                  <div
-                    className="term-manager-group-head"
-                    title={group.key}
-                    aria-label={s.group(group.name, group.rows.length)}
-                  >
-                    <span>{group.name}</span>
-                    <span className="term-manager-group-count">{group.rows.length}</span>
-                    <button
-                      type="button"
-                      className="mini-shell-btn icon term-manager-add"
-                      aria-label={t.shell.managerAdd.addIn(group.name)}
-                      title={t.shell.managerAdd.addIn(group.name)}
-                      aria-haspopup="menu"
-                      aria-expanded={
-                        (add.menu?.scope.at === 'group' && add.menu.scope.key === group.key) ||
-                        undefined
-                      }
-                      disabled={add.busy}
-                      onClick={(e) => add.toggle(add.groupScope(group), e.currentTarget)}
+            {groups.map((group) => {
+              const calls = newsCounts(group.rows).calling;
+              const inside = newsCounts(group.folded);
+              const foldName = hidden ? '' : group.name;
+              const foldLabel = [
+                group.open
+                  ? s.foldClose(group.folded.length, foldName)
+                  : s.foldOpen(group.folded.length, foldName),
+                inside.calling > 0 && s.callingCount(inside.calling),
+                inside.result > 0 && s.resultCount(inside.result),
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              return (
+                <li
+                  key={group.key || '-'}
+                  className="term-manager-group"
+                  data-term-project={group.key}
+                >
+                  {group.name && (
+                    <div
+                      className="term-manager-group-head"
+                      title={group.key}
+                      aria-label={s.group(group.name, group.rows.length)}
                     >
-                      <Plus size={11} />
-                    </button>
-                  </div>
-                )}
-                <ul>
-                  {/* One keyed list (rows, line, folded rows): a row moving out of the fold is
-                      moved, not drawn anew, so it keeps its focus. */}
-                  {[
-                    ...group.shown.map((row) => drawRow(row, false)),
-                    group.folded.length > 0 && (
-                      <li key="fold" className="term-manager-fold" data-term-fold={group.key}>
-                        <button
-                          type="button"
-                          className="term-manager-fold-line"
-                          aria-expanded={group.open}
-                          // Names its project (none while screen content is hidden: no name).
-                          aria-label={
-                            group.open
-                              ? s.foldClose(group.folded.length, hidden ? '' : group.name)
-                              : s.foldOpen(group.folded.length, hidden ? '' : group.name)
-                          }
-                          title={
-                            group.open
-                              ? s.foldClose(group.folded.length, hidden ? '' : group.name)
-                              : s.foldOpen(group.folded.length, hidden ? '' : group.name)
-                          }
-                          onClick={() => toggleFold(group.key)}
+                      <span>{group.name}</span>
+                      <span className="term-manager-group-count">{group.rows.length}</span>
+                      {calls > 0 && (
+                        <span
+                          className="term-manager-group-calls"
+                          role="img"
+                          aria-label={s.callingCount(calls)}
+                          title={s.callingCount(calls)}
                         >
-                          <ChevronRight
-                            size={11}
-                            className="term-manager-fold-chevron"
-                            aria-hidden
-                          />
-                          <Moon size={10} aria-hidden />
-                          <span>{s.folded(group.folded.length)}</span>
-                        </button>
-                      </li>
-                    ),
-                    ...(group.open ? group.folded.map((row) => drawRow(row, true)) : []),
-                  ]}
-                </ul>
-              </li>
-            ))}
+                          {calls}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="mini-shell-btn icon term-manager-add"
+                        aria-label={t.shell.managerAdd.addIn(group.name)}
+                        title={t.shell.managerAdd.addIn(group.name)}
+                        aria-haspopup="menu"
+                        aria-expanded={
+                          (add.menu?.scope.at === 'group' && add.menu.scope.key === group.key) ||
+                          undefined
+                        }
+                        disabled={add.busy}
+                        onClick={(e) => add.toggle(add.groupScope(group), e.currentTarget)}
+                      >
+                        <Plus size={11} />
+                      </button>
+                    </div>
+                  )}
+                  <ul>
+                    {/* One keyed list (rows, line, folded rows): a row moving out of the fold is
+                        moved, not drawn anew, so it keeps its focus. */}
+                    {[
+                      ...group.shown.map((row) => drawRow(row, false)),
+                      group.folded.length > 0 && (
+                        <li key="fold" className="term-manager-fold" data-term-fold={group.key}>
+                          <button
+                            type="button"
+                            className="term-manager-fold-line"
+                            aria-expanded={group.open}
+                            // Names its project (none while screen content is hidden: no name).
+                            aria-label={foldLabel}
+                            title={foldLabel}
+                            onClick={() => toggleFold(group.key)}
+                          >
+                            <ChevronRight
+                              size={11}
+                              className="term-manager-fold-chevron"
+                              aria-hidden
+                            />
+                            <Moon size={10} aria-hidden />
+                            <span>{s.folded(group.folded.length)}</span>
+                            {/* Folding never hides news (#572). */}
+                            {inside.calling > 0 &&
+                              newsBadge('calling', s.callingCount(inside.calling))}
+                            {inside.result > 0 && newsBadge('result', s.resultCount(inside.result))}
+                          </button>
+                        </li>
+                      ),
+                      ...(group.open ? group.folded.map((row) => drawRow(row, true)) : []),
+                    ]}
+                  </ul>
+                </li>
+              );
+            })}
           </ul>
         </nav>
         <main className="term-manager-view">

@@ -53,6 +53,7 @@ import {
   conversationSaid,
   folderProject,
   psRss,
+  withOfficeNews,
   type TerminalLocator,
 } from './term-list.js';
 import {
@@ -60,8 +61,10 @@ import {
   builtinSleepOn,
   builtinFoldAsleep,
   parseBuiltinAction,
+  termRowLine,
   type BuiltinSessionAgent,
 } from '../src/shared/term-list.js';
+import { cardReadSettings } from '../src/shared/card-reads.js';
 import {
   asleepRow,
   sleepFile,
@@ -2256,6 +2259,8 @@ function setupBuiltinViews(
           delivery.latest?.preferences?.zoneRules ?? [],
         ),
       preview: () => delivery.latest?.preferences?.builtinTerminalPreview,
+      rowLine: () => termRowLine(delivery.latest?.preferences?.builtinTerminalRowLine),
+      reading: () => cardReadSettings(delivery.latest?.preferences),
       asleep: () => {
         const office = new Map((delivery.latest?.sessions ?? []).map((c) => [c.id, c]));
         // A restored one whose conversation is excluded from the office now could never wake:
@@ -2326,6 +2331,13 @@ function setupBuiltinViews(
     // What this list found running in each session reaches the restore's snapshot now (#494);
     // the latest list seen is used, so a newer one is never overwritten by this one.
     if (!result.hidden) restorer.refresh();
+    // Who waits for the person and whose result is unread (#572), as the office says it now.
+    // Last, so an ended row's conversation (`ranIn`) is told anew too.
+    if (!result.hidden)
+      result.sessions = withOfficeNews(result.sessions, {
+        sessions: delivery.latest?.sessions ?? [],
+        notices: delivery.latest?.notices ?? [],
+      });
     return result;
   };
   ipcMain.handle(

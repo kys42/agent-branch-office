@@ -92,6 +92,13 @@ export const shell: Messages['shell'] = {
     sleepNow: '지금 재우기',
     forget: '지우기',
     group: (name, count) => `${name}: 세션 ${count}개`,
+    calling: '응답 필요',
+    result: '새 결과',
+    callingCount: (count) => `응답 필요 ${count}`,
+    resultCount: (count) => `새 결과 ${count}`,
+    callingNext: '응답이 필요한 다음 세션으로 가기',
+    branchTip: (branch) => `브랜치 ${branch}`,
+    memoryTip: (size) => `메모리 ${size}`,
     folded: (count) => `잠듦 ${count}`,
     foldOpen: (count, project) =>
       `${project ? `${project}의 ` : ''}잠든 세션 ${count}개 펼치기 (깨우지 않아요)`,

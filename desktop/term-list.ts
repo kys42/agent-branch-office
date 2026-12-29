@@ -7,10 +7,20 @@ import type {
   TermPreview,
   TermPreviewMode,
   TermProject,
+  TermRowLine,
 } from '../src/shared/term-list.js';
-import type { Activity, OfficeEvent, Session, ZoneRule } from '../src/shared/types.js';
+import type {
+  Activity,
+  OfficeEvent,
+  OfficeNotice,
+  Session,
+  ZoneRule,
+} from '../src/shared/types.js';
 import { messageExcerpt } from '../src/shared/activity.js';
+import { branchName } from '../src/shared/branch.js';
+import { isFinalNotice, isInboxNotice, type ReadableNotice } from '../src/shared/notices.js';
 import { projectKey } from '../src/shared/office.js';
+import { triageGroup } from '../src/shared/triage.js';
 import { applyZone, zoneLabel } from '../src/shared/zones.js';
 import {
   parseManagerSession,
@@ -20,6 +30,7 @@ import {
   TERM_MANAGER_PREVIEW_COLS,
 } from '../src/shared/term-list.js';
 import type { TermTarget } from '../src/shared/term-view.js';
+import { anyAgentCli } from './launch/agents.js';
 import type { ListResult, ScreenRead, SessionStats } from './term-host/protocol.js';
 
 /**
@@ -45,6 +56,10 @@ export interface TermListDeps {
   project?(cwd: string): TermProject | null;
   /** What the manager shows under a row (`preferences.builtinTerminalPreview`). */
   preview?(): TermPreviewMode | undefined;
+  /** How much a row's line says (`termRowLine`, #572). */
+  rowLine?(): TermRowLine;
+  /** The person's reading preferences (`cardReadSettings`), for the session the manager shows. */
+  reading?(): BuiltinListing['reading'];
   /** The asleep sessions' rows (desktop/term-sleep.ts `asleepRow`), newest first. */
   asleep?(): BuiltinSessionRow[];
   /** Sleeping idle sessions is on. */
@@ -62,18 +77,29 @@ const maskAsleep = (row: BuiltinSessionRow, hidden: boolean): BuiltinSessionRow 
 /** The rank of a row in the list: running, then asleep, then ended. */
 const rank = (r: BuiltinSessionRow) => (r.exit ? 2 : r.asleep ? 1 : 0);
 
+/** The person's choices the list carries for its views (missing ones left out). */
+function listOptions(deps: TermListDeps) {
+  const preview = deps.preview?.();
+  const rowLine = deps.rowLine?.();
+  const reading = deps.reading?.();
+  return {
+    ...(preview && { preview }),
+    ...(rowLine && { rowLine }),
+    ...(reading && { reading }),
+    ...(deps.sleeping?.() && { sleep: true }),
+    ...(deps.foldAsleep?.() && { foldAsleep: true }),
+    ...(deps.wakeable?.() === false && { wakeOff: true }),
+  };
+}
+
 export async function builtinListing(deps: TermListDeps, fresh = true): Promise<BuiltinListing> {
   const hiddenAtStart = deps.hidden();
-  const preview = deps.preview?.();
   const empty: BuiltinListing = {
     supported: deps.supported,
     daemon: null,
     sessions: [],
     hidden: hiddenAtStart,
-    ...(preview && { preview }),
-    ...(deps.sleeping?.() && { sleep: true }),
-    ...(deps.foldAsleep?.() && { foldAsleep: true }),
-    ...(deps.wakeable?.() === false && { wakeOff: true }),
+    ...listOptions(deps),
   };
   if (!deps.supported) return empty;
   // Read once the daemon answered: that very answer may have added asleep records (sessions
@@ -127,6 +153,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
       return {
         id: s.id,
         program: hidden ? '' : path.basename(s.argv[0] ?? ''),
+        ...(!hidden && anyAgentCli(s.argv[0] ?? '') && { agent: true }),
         cwd: hidden ? '' : s.cwd,
         agents: hidden ? [] : found,
         ...(!hidden && { project: rowProject(s.cwd, found, deps) }),
@@ -154,10 +181,7 @@ export async function builtinListing(deps: TermListDeps, fresh = true): Promise<
   return {
     supported: true,
     hidden,
-    ...(preview && { preview }),
-    ...(deps.sleeping?.() && { sleep: true }),
-    ...(deps.foldAsleep?.() && { foldAsleep: true }),
-    ...(deps.wakeable?.() === false && { wakeOff: true }),
+    ...listOptions(deps),
     daemon: {
       pid: list.daemon.pid,
       startedAt: list.daemon.startedAt,
@@ -350,6 +374,71 @@ export async function officeAgentsIn(
     found.set(session, list);
   }
   return found;
+}
+
+/** A notice without its text. */
+const readable = (n: OfficeNotice): ReadableNotice => ({
+  id: n.id,
+  sessionId: n.sessionId,
+  version: n.version,
+  kind: n.kind,
+  phase: n.phase,
+  background: n.background,
+  seenAt: n.seenAt,
+  resolvedAt: n.resolvedAt,
+});
+
+/** Final replies a conversation's row carries at most: the unread ones first, then the newest. */
+export const TERM_REPLIES_MAX = 100;
+
+/**
+ * The rows with what the office knows now of the conversations in them (#572): whether each
+ * waits for the person or has an unread result, by the office's own rule (`triageGroup` over the
+ * snapshot's sessions and notices), its branch, its latest message, and the final replies that
+ * looking at its terminal reads. The same for running, asleep and ended rows: an ended one keeps
+ * its conversation from when it ran, not its state from then. Rows whose conversations are left
+ * out (screen content hidden) get nothing.
+ */
+export function withOfficeNews(
+  rows: BuiltinSessionRow[],
+  office: { sessions: Session[]; notices: OfficeNotice[] },
+  now = Date.now(),
+): BuiltinSessionRow[] {
+  const ids = new Set(rows.flatMap((r) => r.agents.map((a) => a.id)));
+  const sessions = new Map(
+    office.sessions.filter((s) => ids.has(s.id) && !s.remote).map((s) => [s.id, s]),
+  );
+  const notices = new Map<string, OfficeNotice[]>();
+  for (const n of office.notices) {
+    if (!sessions.has(n.sessionId)) continue;
+    const own = notices.get(n.sessionId);
+    if (own) own.push(n);
+    else notices.set(n.sessionId, [n]);
+  }
+  const told = (agent: BuiltinSessionAgent): BuiltinSessionAgent => {
+    // What was told in an earlier list (kept for an ended row) is not told again.
+    const { news: _news, branch: _branch, replies: _replies, ...known } = agent;
+    const s = sessions.get(agent.id);
+    if (!s) return known;
+    const own = notices.get(s.id) ?? [];
+    const group = triageGroup(s, own, now);
+    const branch = branchName(s);
+    const said = conversationSaid(s);
+    const replies = own
+      .filter((n) => isFinalNotice(n) && isInboxNotice(n))
+      .sort((a, b) => Number(!!a.seenAt) - Number(!!b.seenAt) || b.at - a.at)
+      .slice(0, TERM_REPLIES_MAX)
+      .map(readable);
+    return {
+      ...known,
+      ...(said && { said }),
+      ...(branch && { branch }),
+      ...(group === 'attention' && { news: 'calling' as const }),
+      ...(group === 'results' && { news: 'result' as const }),
+      ...(replies.length && { replies }),
+    };
+  };
+  return rows.map((r) => (r.agents.length ? { ...r, agents: r.agents.map(told) } : r));
 }
 
 /** `ps -o pid=,rss=` output (rss in KB) as bytes by pid. */
