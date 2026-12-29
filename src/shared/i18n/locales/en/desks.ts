@@ -63,9 +63,6 @@ export const desks = {
   saving: 'Saving…',
   save: 'Save this desk',
   saveError: "Couldn't save. Please try again.",
-  settingsTitle: 'Our desks',
-  settingsHint:
-    'Pick a top, monitor, chair and a few things for every desk. A project, or one colleague from their work card, can have its own.',
   open: 'Decorate desks',
   tooMany: 'Too many desk looks',
   topLabel: (name: string) => `Top ${name}`,

@@ -20,7 +20,7 @@ export function PrivacyPage() {
         />
         <SwitchRow id="pause" checked={p.paused} onChange={() => onPrefs({ paused: !p.paused })} />
       </Group>
-      <Group title={g.exclude} className="scope-settings">
+      <Group className="scope-settings">
         <Row
           id="exclude"
           below={

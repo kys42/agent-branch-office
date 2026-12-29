@@ -184,7 +184,7 @@ export class CardWindows {
       companion?: () => boolean;
       /**
        * macOS: the glass the card sits on. `under-window` is nearly solid grey; with the
-       * person's own glass level (Settings › Look) cards take the clearer `popover` glass,
+       * person's own glass level (Settings › 글자와 색) cards take the clearer `popover` glass,
        * which lets the colours behind bleed through as the window moves.
        */
       material?: () => CardMaterial;

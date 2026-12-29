@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { demoSnapshot } from '../../src/lib/demo';
 import './korean';
 
-// The built-in terminal's daemon (#458): its status line and banner (Settings › 터미널, the
+// The built-in terminal's daemon (#458): its status line and banner (Settings › 내장 터미널, the
 // terminal manager), the "failed to start" badge and the failure card of a session that ended
 // right after it started. The desktop API is stubbed: no daemon, no PTY, no dialog.
 

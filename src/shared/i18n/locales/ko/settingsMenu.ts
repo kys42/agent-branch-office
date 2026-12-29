@@ -84,10 +84,7 @@ export const settingsMenu: Messages['settingsMenu'] = {
     records: '기록',
     storage: '저장 공간',
     screen: '화면과 수집',
-    exclude: '제외할 프로젝트',
-    language: '언어',
     updates: '업데이트',
-    about: '앱 정보와 권한',
   },
   pages: {
     brief: {

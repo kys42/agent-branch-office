@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { clampFontSize, TERM_FONT } from '../shared/term-keys';
 
 /**
- * The terminal windows' text size (Settings › Terminal, ⌘= / ⌘- / ⌘0 in a terminal). A per-viewer
+ * The terminal windows' text size (Settings › Built-in terminal, ⌘= / ⌘- / ⌘0 in a terminal). A per-viewer
  * convenience kept in this computer's storage: every window of the app shares it, and the
  * `storage` event carries a change to the other open terminal windows at once.
  */

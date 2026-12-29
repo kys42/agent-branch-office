@@ -27,7 +27,6 @@ export const palette: Messages['palette'] = {
     placeholder: '동료 이름, 프로젝트, 기억하는 단어, 설정…',
     settingTitle: '빠른 세션 전환 단축키',
     keysHint: (inside) => `어느 앱에서든 열려요. 데스크나 카드 안에서는 ${inside}로도 열려요.`,
-    toggle: '빠른 세션 전환 단축키',
     record: '바꾸기',
     recording: '새 키를 누르세요…',
     recordHint: (modifiers) => `${modifiers} 중 하나 이상을 함께 누르세요. Esc는 취소예요.`,

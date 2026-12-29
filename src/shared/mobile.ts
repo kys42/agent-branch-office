@@ -33,7 +33,7 @@ export interface MobileSnapshot {
   sendEnabled: boolean;
   at: number;
   lastSync: number | null;
-  /** The office's accent (Settings › 강조 색); missing from an older office: blue. */
+  /** The office's accent (Settings › 글자와 색); missing from an older office: blue. */
   accent?: AccentColor;
 }
 export interface MobileDetail {

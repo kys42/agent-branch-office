@@ -49,7 +49,7 @@ export const shell = {
     hide: 'Hide',
     hideTitle: (key: string) =>
       `Hide this window${key ? ` (${key})` : ''}. The agent keeps running in the background; Settings › Built-in terminal opens it again.`,
-    /** Sleeping idle sessions (Settings › Terminal). */
+    /** Sleeping idle sessions (Settings › Built-in terminal). */
     asleep: 'Asleep',
     asleepTitle: 'Its agent was ended to free memory. Open it to continue the same conversation.',
     restoredTitle:
@@ -70,8 +70,8 @@ export const shell = {
     sleepGone: 'That session is no longer here.',
     waking: 'Waking it already…',
     sleepActive: 'It just did something, so it was left awake.',
-    sleepOff: 'Turn on Put idle sessions to sleep in Settings › Terminal first.',
-    wakeOff: 'Turn on the built-in terminal in Settings › Terminal to wake it.',
+    sleepOff: 'Turn on Put idle sessions to sleep in Settings › Built-in terminal first.',
+    wakeOff: 'Turn on the built-in terminal in Settings › Built-in terminal to wake it.',
   },
   /** The terminal manager: every built-in session in one window, one shown at a time. */
   manager: {
@@ -110,7 +110,7 @@ export const shell = {
     settings: 'Terminal settings',
     settingsTitle: "Change the built-in terminal's settings right here",
     settingsLoading: 'Reading the settings…',
-    settingsOff: 'The built-in terminal is off. Turn it on in Settings › Terminal.',
+    settingsOff: 'The built-in terminal is off. Turn it on in Settings › Built-in terminal.',
     settingsAll: 'All terminal settings…',
   },
   /** The manager's "+" (#496): a new agent session (the launch sheet) or a plain shell. */

@@ -65,8 +65,8 @@ export const shell: Messages['shell'] = {
     sleepGone: '그 세션이 더 이상 없어요.',
     waking: '이미 깨우는 중이에요…',
     sleepActive: '방금 활동이 있어 재우지 않았어요.',
-    sleepOff: '설정 › 터미널에서 ‘쉬는 세션 재우기’를 먼저 켜 주세요.',
-    wakeOff: '설정 › 터미널에서 내장 터미널을 켜야 깨울 수 있어요.',
+    sleepOff: '설정 › 내장 터미널에서 ‘쉬는 세션 재우기’를 먼저 켜 주세요.',
+    wakeOff: '설정 › 내장 터미널에서 내장 터미널을 켜야 깨울 수 있어요.',
   },
   manager: {
     title: '터미널',
@@ -101,7 +101,7 @@ export const shell: Messages['shell'] = {
     settings: '터미널 설정',
     settingsTitle: '내장 터미널 설정을 여기서 바로 바꿔요',
     settingsLoading: '설정을 읽는 중…',
-    settingsOff: '내장 터미널이 꺼져 있어요. 설정 › 터미널에서 켤 수 있어요.',
+    settingsOff: '내장 터미널이 꺼져 있어요. 설정 › 내장 터미널에서 켤 수 있어요.',
     settingsAll: '설정에서 모두 보기',
   },
   managerAdd: {

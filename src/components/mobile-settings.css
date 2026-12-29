@@ -12,9 +12,13 @@
   color: var(--text);
   font-weight: 600;
 }
+.mobile-help > summary {
+  padding: 13px 14px;
+  font-size: calc(13px * var(--read-scale));
+}
 .mobile-help ol {
-  margin: 8px 0;
-  padding-inline-start: 22px;
+  padding-inline-start: 20px;
+  list-style: decimal;
 }
 .mobile-help li + li {
   margin-top: 6px;

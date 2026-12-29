@@ -59,10 +59,10 @@ export function Row({
               <span>{text.warn}</span>
             </p>
           )}
-          {text.more && <More label={text.label}>{text.more}</More>}
         </div>
         {children}
       </div>
+      {text.more && <More label={text.label}>{text.more}</More>}
       {below}
     </div>
   );

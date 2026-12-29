@@ -15,9 +15,9 @@ export interface ProjectPanelTools {
   onVeil: (ids: string[], on: boolean) => void;
   /** Desk looks of this zone (the desk customizer on its project layer). */
   onDesks?: (zone: DeskZone) => void;
-  /** Settings › 구역, for a user-defined zone. */
+  /** Settings › 자리와 퇴근, for a user-defined zone. */
   onZones?: () => void;
-  /** Settings › 기록에서 제외할 프로젝트: excluding is by name app-wide, so it is chosen there. */
+  /** Settings › 개인정보, 제외할 프로젝트: excluding is by name app-wide, so it is chosen there. */
   onExcludes?: () => void;
 }
 

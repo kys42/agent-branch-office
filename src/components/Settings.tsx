@@ -8,9 +8,8 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { ChevronLeft } from 'lucide-react';
-import { api, isDesktop } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { isWindows } from '../lib/platform';
+import { settingsEnv } from '../lib/settings-env';
 import {
   pageOffered,
   parseRoute,
@@ -93,23 +92,7 @@ export function Settings(props: SettingsProps) {
   const prefs = snapshot.preferences;
   const send = terminalSend !== undefined && !!onTerminalSend;
   const asks = !!answers && !!onAnswers;
-  const env = useMemo<SettingsEnv>(
-    () => ({
-      desktop: isDesktop,
-      app: isDesktop && !demo,
-      live: !demo,
-      send,
-      answers: asks,
-      builtin: send && !isWindows,
-      builtinList: send && !isWindows && !!api.builtinTerminals,
-      terminalManager: isDesktop && !!api.builtinTerminals?.manager,
-      phone: !demo && !!api.mobile,
-      federation: !demo && !!api.federation,
-      storage: !demo && !!api.storage,
-      appHealth: !demo && !!api.appHealth,
-    }),
-    [demo, send, asks],
-  );
+  const env = useMemo(() => settingsEnv({ demo, send, answers: asks }), [demo, send, asks]);
   const brief = useBriefSwitch(prefs.sessionBrief, onPrefs);
   const release = useReleaseCheck(prefs.updatePreviewChannel === true);
   const go = useRef<(route: SettingsRoute) => void>(() => {});
@@ -397,7 +380,7 @@ function reveal(pane: HTMLElement, target: PickedSetting, top: () => void): () =
   const find = (id: string | undefined, attribute: string) => {
     const el = id && pane.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`);
     if (!el) return null;
-    for (let up = el.parentElement; up && up !== pane; up = up.parentElement)
+    for (let up: HTMLElement | null = el; up && up !== pane; up = up.parentElement)
       if (up instanceof HTMLDetailsElement) up.open = true;
     return inSight(el) ? el : null;
   };

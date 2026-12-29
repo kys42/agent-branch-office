@@ -1218,7 +1218,7 @@ test('the outdated notice promises an update by itself only when it will happen'
       bodies[0],
       auto
         ? 'It updates by itself once every session is quiet.'
-        : 'Open Settings › Terminal, or the terminal manager, to update it.',
+        : 'Open Settings › Built-in terminal, or the terminal manager, to update it.',
     );
   }
 });

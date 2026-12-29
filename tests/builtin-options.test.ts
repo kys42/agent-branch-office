@@ -8,7 +8,7 @@ import {
 } from '../src/shared/builtin-options.js';
 import { builtinFoldAsleep, builtinSleepChosen, builtinSleepOn } from '../src/shared/term-list.js';
 
-// #535: sleeping idle built-in sessions is on by default; Settings › 터미널 and the terminal
+// #535: sleeping idle built-in sessions is on by default; Settings › 내장 터미널 and the terminal
 // manager's ⚙ panel draw one list of options from the same preferences.
 
 test('sleeping idle sessions: missing is on, an explicit false stays off', () => {

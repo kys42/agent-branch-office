@@ -6,7 +6,7 @@ import { useI18n } from '../lib/i18n';
 const dismissed = 'office:dismissed-release';
 
 /**
- * `enabled`: Settings › General › Updates. Off asks nothing and hides a notice already shown.
+ * `enabled`: Settings › App. Off asks nothing and hides a notice already shown.
  * `preview`: the preview channel (#525). Switching it asks again and shows that channel's answer.
  */
 export function ReleaseNotice({ enabled, preview }: { enabled: boolean; preview: boolean }) {

@@ -2,7 +2,6 @@ import type { Messages } from '../en';
 
 export const settings: Messages['settings'] = {
   appHealth: {
-    title: '앱 정보와 권한',
     loading: '설치된 앱을 확인하고 있어요…',
     failed: '설치 정보를 읽지 못했어요.',
     retry: '다시 확인',
@@ -45,29 +44,9 @@ export const settings: Messages['settings'] = {
   },
   windowsSupport:
     'Windows 미리보기에서는 세션 조회·검색·메모·데스크 펫을 사용할 수 있어요. 이 컴퓨터의 터미널 이동·전송·질문 응답은 아직 지원하지 않아요. 원격 사무실은 해당 컴퓨터의 지원 기능과 권한을 따라요.',
-  title: '연결과 설정',
-  subtitle: '어떤 동료를 만나고, 어떤 기록을 남길지 직접 정하세요.',
   projectHidden: '프로젝트',
-  categoriesAria: '설정 분류',
-  categories: {
-    general: { label: '일반', hint: '언어, 내용 숨기기, 앱이 대신 해도 되는 일을 정해요.' },
-    appearance: { label: '모습', hint: '동료들의 생김새와 움직임, 글자 모양을 골라요.' },
-    office: { label: '사무실', hint: '동료가 대기 중 → 퇴근 → 보관으로 옮겨 가는 시점을 정해요.' },
-    spaces: { label: '공간', hint: '직접 나눈 사무실 구역을 살펴보고 고쳐요.' },
-    connections: { label: '연결', hint: '도구, 다른 사무실, 휴대폰 연결을 관리해요.' },
-    records: { label: '기록', hint: '불러올 기록과 뺄 프로젝트, MCP를 정해요.' },
-    terminal: {
-      label: '터미널',
-      hint: '내장 터미널과 터미널로 답장 보내기, 질문 답하기를 정해요.',
-    },
-  },
   window: { title: '설정', opening: '설정을 여는 중…' },
-  language: {
-    title: '언어',
-    hint: '지원하지 않는 시스템 언어는 영어로 표시돼요.',
-  },
   connectors: {
-    title: '우리 사무실에 연결된 도구',
     refresh: '연결 새로고침',
     count: (n) => `${n}개`,
     connected: '기록 연결됨',
@@ -81,49 +60,22 @@ export const settings: Messages['settings'] = {
     readOnly: '원본 수정 없음',
   },
   office: {
-    extras: '재미 기능',
-    title: '사무실 설정',
-    body: '모든 시점은 마지막 활동부터 계산해요. 일을 마치면 대기 중 → 쉬는 중 → 퇴근 순으로 바뀌어요. 고정한 동료는 자리를 지켜요.',
-    autoArchive: '보관 공간 자동 이동',
-    autoArchiveHint: '끄면 대기 라운지에 머물러요. 직접 보관하는 기능은 그대로예요.',
-    bubble: '말풍선 유지',
-    bubbleAria: '말풍선 유지 시간',
     hours: (h) => `${h}시간`,
-    ready: '일을 마친 뒤 대기 중',
-    readyAria: '대기 중으로 보여 줄 시간',
     forMinutes: (min) => `${min}분 동안`,
-    standby: '퇴근 · 대기 라운지로',
-    standbyAria: '퇴근까지 시간',
     after: (duration) => `${duration} 뒤`,
-    archive: '보관 공간으로',
-    archiveAria: '보관까지 기간',
     afterDays: (d) => `${d}일 뒤`,
     schedule: (schedule) => `마지막 활동 → ${schedule}`,
-    helperNote:
-      '보조 동료는 결과를 남겨두고 메인의 다음 요청이 시작되면 자리에서 빠져요. 아직 일하거나 확인을 기다리면 남아 있어요. 메인이 퇴근하면 이전 작업 기록으로 접어둬요.',
   },
   dock: {
-    title: '독',
-    tinyNames: '쪼꼬미 이름표 보이기',
-    tinyNamesHint: '쪼꼬미 책상마다 작은 이름표를 붙여요. 끄면 마우스를 올릴 때만 이름이 보여요.',
-    tinyFinalDot: '쪼꼬미 점에 최종 응답도 표시',
-    tinyFinalDotHint: '끄면 호출과 오류에만 점을 찍어요.',
-    pill: '독 버튼 모음(pill)',
-    pillHint: '독 버튼이 모인 알약 모양 막대가 평소에 어떻게 보일지 정해요.',
     pillChoices: {
       always: '항상 또렷하게',
       subdued: '평소 흐리게',
       hover: '마우스 올릴 때만',
     },
-    pillReset: 'pill 위치 초기화',
-    pillResetHint: '옮겨 둔 pill을 독 오른쪽 끝으로 되돌려요.',
     pillResetDone: '독 pill을 오른쪽 끝으로 되돌렸어요.',
     resetButton: '초기화',
   },
   views: {
-    title: '화면별 표시',
-    hint: '화면마다 무엇을 그릴지 골라요. 그대로 두면 지금 모습이고, 더 고르려면 자세히를 펼쳐요.',
-    more: '자세히',
     preview: (mode: string) => `${mode} 미리보기`,
     demo: '동료가 오기 전까지는 예시 동료로 보여 줘요.',
     modes: {
@@ -133,99 +85,26 @@ export const settings: Messages['settings'] = {
       office: { title: '큰 사무실', hint: '큰 창의 사무실 지도예요.' },
     },
     pet: {
-      tally: '숫자 알약',
-      tallyHint:
-        '기다리는 동료, 확인할 결과, 일하는 중, 대기 중을 숫자로 세요. 끄면 한 줄 요약만 보여요.',
-      groups: '셀 항목 (모든 알약)',
-      groupsHint:
-        '숫자 알약이 셀 묶음이에요. 펫·줄·바닥·쪼꼬미 알약이 함께 쓰고, 펫 화살표도 이 동료들만 넘겨요.',
-      name: '이름표',
-      nameHint: '펫 아래 이름이 보이는 때예요.',
       names: { speaking: '말할 때', always: '항상', never: '안 보임' },
-      turnEffect: '넘김 효과',
-      turnEffectHint: '다른 동료로 넘길 때 미끄러지며 퐁 하고 바뀌어요.',
-      petting: '쓰다듬기',
-      pettingHint: '펫을 문지르면 좋아해요. 끄면 손 모양 커서도 사라져요.',
-    },
-    desk: {
-      branch: '브랜치 이름표',
-      branchHint: '책상 아래에 git 브랜치를 붙여요.',
-      tally: '숫자 알약',
-      tallyHint:
-        '펫처럼 묶음별로 색 점과 숫자를 보여요. 숫자에 마우스를 올리면 누구인지 나와요. 끄면 "N명 · 기다려요 N" 요약이에요. 셀 항목은 데스크 펫의 자세히에서 골라요.',
-      tinyTallyHint:
-        '펫처럼 묶음별로 색 점과 숫자를 작게 보여요. 숫자에 마우스를 올리면 누구인지 나와요. 끄면 인원 숫자만 보여요.',
-      hideRead: '읽은 답변 말풍선 접기',
-      hideReadHint: '읽은 최종 응답은 말풍선을 내려요. 마우스를 올리면 다시 보여요.',
-      papers: '서류 더미',
-      papersHint: '일이 쌓이면 책상에 서류가 쌓여요.',
-      beacon: '작업 중 표시',
-      beaconHint: '일하는 책상 위에 불이 들어와요.',
-      focus: '집중 효과',
-      focusHint: '오래 몰두하면 불꽃과 열기가 피어올라요.',
-      effects: '책상 효과',
-      effectsHint: '쪼꼬미 책상에도 집중 효과와 서류 더미를 그려요.',
-      cardOutputs: '업무 카드의 산출물',
-      cardOutputsHint: '업무 카드에 산출물 탭을 두고 이 동료가 새로 만든 문서·페이지를 보여요.',
-      chatOutputs: '대화 속 산출물',
-      chatOutputsHint:
-        '대화에서 파일을 만든 메시지 아래에 작은 칩을 둬요. 누르면 미리보기나 기본 앱으로 열려요.',
-      latestOpen: '최근 메시지 펼쳐 보기',
-      latestOpenHint:
-        '카드 대화에서 가장 최근 메시지는 길지 않으면 펼쳐서 보여요. 이전 메시지는 그대로 접혀 있고, 아주 긴 메시지는 더 긴 미리보기까지만 펼쳐요.',
-      liveReply: '쓰는 중인 답변 보기',
-      liveReplyHint:
-        '답변이 끝나기 전에 쓰는 대로 대화에 보여요. 이 앱의 내장 터미널에서 시작한 Claude에서만 돼요.',
-      terminalButton: '터미널 관리 버튼',
-      terminalButtonHint:
-        '쪼꼬미·데스크 줄의 알약에 터미널 아이콘을 둬요. 누르면 터미널 관리 창이 열려요.',
-      returnButton: '돌아가기 버튼',
-      returnButtonHint: '사무실 아래쪽에 큰 버튼을 띄워, 두고 온 데스크 모양으로 바로 돌아가요.',
     },
   },
   reading: {
-    title: '읽음 처리',
-    restorePinned: '고정한 카드 다시 열기',
-    restorePinnedHint:
-      '앱을 다시 켜면 고정해 둔 업무 카드가 있던 자리에 다시 떠요. 대기 라운지·보관으로 간 동료도 열리고, 기록이 사라진 동료는 건너뛰어요.',
-    readOnOpen: '카드를 열면 최종 응답 읽음 처리',
-    readOnOpenHint:
-      '동료의 업무 카드를 열어 두면 그 동료의 최종 응답을 읽음으로 바꿔요. 끄면 직접 읽음 처리하거나 말을 걸거나 터미널로 갈 때까지 안 읽음으로 남아요.',
-    dwell: '읽음 처리까지 머무는 시간',
-    dwellAria: '카드를 열고 읽음 처리까지 기다릴 시간',
     now: '바로',
     nowHint: 'J/K로 동료를 넘겨 볼 때도 카드가 열리는 즉시 읽음 처리돼요.',
     seconds: (n) => `${n}초`,
   },
   helpers: {
-    title: '보조 책상',
-    show: '보조 책상 보이기',
-    showHint:
-      '보조 동료가 메인 동료 옆 작은 책상에 앉아요. 꺼도 메인 동료 카드의 작업 정보 › 연결된 보조·분기 작업에서 볼 수 있어요.',
-    stackAt: '묶음(×N) 기준 인원',
-    stackAtAria: '보조 책상을 하나로 묶는 인원',
     people: (n) => `${n}명부터`,
-    retain: '끝나지 않은 보조 유지',
-    retainAria: '조용하지만 끝나지 않은 보조가 자리를 지키는 시간',
     minutes: (min) => `${min}분`,
   },
   text: {
-    title: '글자',
-    size: '글자 크기',
-    sizeHint:
-      '업무 카드(대화·작업 정보·메모), 말풍선, 명단, 기억 서랍·책갈피, 명령 팔레트, 설정 화면의 글자예요. 탭 이름, 책상·쪼꼬미 장면과 이름표, 독 창 크기는 그대로이고, 독의 말풍선은 창 높이에 맞춰 크게까지만 커져요.',
     sizes: { small: '작게', normal: '보통', large: '크게', larger: '더 크게' },
-    font: '글꼴',
-    fontHint:
-      '같은 읽는 글의 글꼴이에요. 이름표·배지의 픽셀 글꼴과 코드의 고정폭 글꼴은 그대로예요.',
     fonts: { system: '시스템 기본', pretendard: 'Pretendard', mono: '고정폭' },
     preview: '미리 보기',
     previewText: '끝났어요. 로그인 흐름의 테스트 3개를 고쳤고 npm test가 통과해요.',
   },
   accent: {
     title: '강조 색',
-    label: '테마 색',
-    hint: '내 말풍선, 주요 버튼, 고른 탭·목록, 포커스 테두리, 링크의 색이에요. 업무 카드 팝업, 큰 사무실, 독, 미니 터미널, 모바일 화면에 함께 적용돼요. 상태 색(작업 중·완료 등)과 픽셀 사무실은 그대로예요.',
     names: {
       blue: '파랑(기본)',
       green: '초록',
@@ -237,47 +116,20 @@ export const settings: Messages['settings'] = {
     previewText: '로그인 테스트 고쳐 줘.',
   },
   glass: {
-    title: '창 유리',
-    level: '투명도',
-    hint: '업무 카드 팝업과 큰 사무실의 왼쪽 메뉴·오른쪽 칸을 반투명 유리처럼 보이게 해요. 높을수록 뒤의 흐린 화면이 더 비쳐요.',
-    platformHint:
-      '맥의 흐림 유리 재질 위에 색을 덜 칠하고 가장자리에 빛을 더해요. 윈도우는 흐림 재질이 없어 지금 모습 그대로예요.',
     value: (n: number) => `${n}%`,
     off: '기본',
     reset: '기본 모습으로',
     resetHint: '설정하기 전의 모습으로 돌아가요.',
   },
   panels: {
-    title: '패널 폭',
-    reset: '패널 폭 초기화',
-    resetHint: '큰 사무실의 왼쪽 메뉴와 오른쪽 칸을 기본 폭으로 되돌려요.',
     resetDone: '패널 폭을 기본으로 되돌렸어요.',
   },
-  terminalTitle: '터미널과 답하기',
-  builtinTitle: '내장 터미널',
   builtinUnsupported: '내장 터미널은 아직 macOS·Linux에서만 써요.',
   terminalDesktopOnly: '내장 터미널은 데스크톱 앱에서 쓸 수 있어요.',
-  builtinSleep: '쉬는 세션 재우기',
-  builtinSleepHint:
-    '출력도 입력도 없고, 창으로 보고 있지 않고, 대화가 일하거나 답을 기다리지 않는 내장 터미널 세션은 에이전트를 끝내 메모리를 돌려주고 목록에 ‘잠듦’으로 남겨요. 열면 같은 폴더에서 같은 대화를 이어서 띄우고, 카드에서 글을 보내면 깨워서 전달해요. 셸이나 사무실이 이어서 열 수 없는 세션은 재우지 않아요. 기본으로 켜져 있어요.',
-  builtinSleepMinutes: '재우기까지',
-  builtinSleepMinutesHint: '세션이 이만큼 조용하면 재워요.',
   builtinSleepAfter: (minutes) => (minutes >= 60 ? `${minutes / 60}시간` : `${minutes}분`),
-  builtinRestore: '데몬이 다시 켜지면 열려 있던 세션 복원',
-  builtinRestoreHint:
-    '맥을 다시 켜거나 터미널 데몬이 꺼졌다 다시 켜지면, 그 전에 열려 있던 세션 중 이어서 열 수 있는 것을 목록에 ‘잠듦’(재시작 전)으로 다시 보여 줘요. 저절로 다시 띄우지는 않고, 누르면 같은 폴더에서 그 대화를 이어서 열어요. 직접 종료했거나 스스로 끝난 세션은 복원하지 않아요.',
-  builtinRestoreResume: '재시작 뒤 이어 열기',
-  builtinRestoreResumeHint:
-    '재시작 전에 열려 있던 세션이 ‘잠듦’으로 돌아오면, 모두 이어서 열지 한 번 묻거나, 묻지 않고 차례대로 모두 이어 열거나, 잠듦으로만 둬요.',
   builtinRestoreResumeAsk: '묻기',
   builtinRestoreResumeAlways: '항상 모두 이어 열기',
   builtinRestoreResumeNever: '잠듦으로만 두기',
-  builtinTerminal: '내장 터미널(실험)',
-  builtinTerminalHint:
-    '세션을 시작할 때 tmux·Orca 없이 앱 안의 터미널을 고를 수 있어요. 그곳에서 띄운 대화는 창을 닫아도 계속 실행되고, 카드에서 쓴 답장도 tmux처럼 그 터미널로 가요. macOS·Linux에서 써요.',
-  builtinTerminalWindow: '시작할 때 터미널 창 열기',
-  builtinTerminalWindowHint:
-    '내장 터미널에서 세션을 시작하면 바로 그 창을 띄워요. 끄면 창 없이 뒤에서 실행되고, 아래 목록이나 ‘터미널로 이동’으로 열 수 있어요.',
   builtinList: {
     title: '실행 중인 내장 터미널',
     hint: '앱이 뒤에서 붙잡고 있는 세션이에요. 창을 숨겨도 세션은 계속 돌고, 종료하면 에이전트가 멈춰요.',
@@ -305,29 +157,11 @@ export const settings: Messages['settings'] = {
     restored: '재시작 전',
     restoredAt: (when) => `${when} 복원`,
   },
-  builtinOpenIn: '터미널로 이동 시',
-  builtinOpenInHint:
-    '관리 창은 창 하나에서 보고 있는 세션만 그려 가벼워요. 개별 창은 세션마다 창을 하나씩 띄워요.',
   builtinOpenInManager: '관리 창에서',
   builtinOpenInWindow: '개별 창으로',
-  builtinOnTop: '터미널 창을 다른 창 위에 띄우기',
-  builtinOnTopHint:
-    '켜면 관리 창·개별 창을 연 창이 다른 창 위에 떠 있을 때 터미널 창도 그 창처럼 다른 창 위에, 모든 데스크탑에 떠요. 끄면 보통 창으로 열려 다른 창에 가려질 수 있고 지금 데스크탑에만 있어요. 그래서 전체 화면 앱 위에서 열면 macOS가 다른 데스크탑으로 넘어갈 수 있어요. 창 머리줄의 ‘맨 위에 두기’는 그대로 쓸 수 있어요.',
-  builtinPreview: '관리 창 미리보기',
-  builtinPreviewHint:
-    '보고 있지 않은 세션 아래에 보여줄 내용이에요. 마지막 메시지는 대화가 연결된 세션의 최근 답을, 연결된 대화가 없으면 화면 몇 줄을 보여줘요.',
   builtinPreviewMessage: '마지막 메시지',
   builtinPreviewScreen: '터미널 화면',
   builtinPreviewOff: '끄기',
-  builtinFoldAsleep: '잠든 세션 접기',
-  builtinFoldAsleepHint:
-    '관리 창 목록에서 프로젝트마다 잠든 세션을 맨 아래 ‘잠듦 N’ 한 줄로 접어 둬요. 누르면 펼쳐지고, 펼친 상태는 프로젝트별로 기억해요. 고른 세션·깨우는 중인 세션·끝난 세션은 접지 않아요.',
-  termFontSize: '터미널 글자 크기',
-  termFontSizeHint:
-    '미니 터미널·내장 터미널 창의 글자 크기예요. 터미널에서 ⌘= / ⌘- 로도 바꿀 수 있고, ⌘0 을 누르면 기본 크기(12px)로 돌아와요. 이 컴퓨터에만 저장돼요.',
-  termTheme: '터미널 테마',
-  termThemeHint:
-    '미니 터미널·내장 터미널 창과 터미널 관리 창의 색이에요. 터미널과 옆 목록·위 막대가 한 테마로 같이 바뀌고, 강조 색은 설정 › 모습의 강조 색을 따라요. 이 컴퓨터에만 저장돼요.',
   termThemes: {
     system: '시스템 따라가기',
     dark: '어두운(기본)',
@@ -336,19 +170,7 @@ export const settings: Messages['settings'] = {
     'solarized-light': '솔라라이즈드 밝은',
   },
   termThemePreview: '터미널 테마 미리 보기',
-  tmuxSkip: '권한 확인 없이 터미널에 띄우기',
-  tmuxSkipHint:
-    '세션 시작 창에서 새 세션·이어가기·복제를 띄울 때(Orca·tmux·터미널 앱·명령 복사) Claude Code는 --dangerously-skip-permissions, Codex는 --dangerously-bypass-approvals-and-sandbox(--yolo)를 붙여 실행해요. 명령과 파일 수정을 묻지 않고 실행하니 믿는 프로젝트에서만 켜세요. 이미 떠 있는 터미널에는 다음 실행부터 적용돼요.',
   updates: {
-    title: '업데이트',
-    startupCheck: '시작할 때 새 버전 확인',
-    startupCheckHint:
-      '설치한 앱을 열 때 GitHub에 새 버전이 나왔는지 한 번 물어봐요. 사무실 정보는 보내지 않고, 끄면 아무 요청도 하지 않아요.',
-    preview: '미리보기 업데이트도 받기',
-    previewHint:
-      '정식 버전 사이에 나오는 미리보기 빌드도 알려 줘요. 새 기능을 먼저 써 볼 수 있지만 덜 다듬어졌을 수 있어요.',
-    checkNow: '업데이트 확인',
-    checkNowHint: '시작할 때 확인을 꺼 둬도 지금 한 번 물어봐요. 사무실 정보는 보내지 않아요.',
     checkButton: '지금 확인',
     checking: '확인하는 중…',
     upToDate: '최신 버전이에요.',
@@ -360,40 +182,14 @@ export const settings: Messages['settings'] = {
       '이 빌드에서는 업데이트를 확인할 수 없어요(개발용 빌드이거나 이 컴퓨터용 설치 파일이 게시되지 않아요).',
   },
   notifications: {
-    title: '알림',
-    finals: '최종 응답',
-    finalsHint: '동료가 일을 마치고 최종 응답을 보내면 알려요.',
-    calls: '호출과 오류',
-    callsHint: '동료가 질문·권한 확인을 기다리거나 오류가 나면 알려요.',
-    sound: '소리 내기',
-    soundHint:
-      '시스템 알림 소리를 써요. 지금 보고 있는 동료의 카드는 알리지 않고, 화면 내용 숨기기 중에는 이름과 내용 없이 알려요.',
     historyNote:
       '화면 내용 숨기기를 켜기 전에 온 알림의 내용은 OS 알림 기록에 남아 있을 수 있어요.',
   },
-  rhythm: {
-    title: '내 작업 리듬에 맞게',
-    pause: '수집 잠시 쉬기',
-    pauseAria: '수집 일시정지',
-    pauseHint: '기존 기록은 그대로 볼 수 있어요.',
-    motion: '움직임 줄이기',
-    motionHint: '동료들이 자리에서 조용히 함께해요.',
-    privacy: '화면의 내용 숨기기',
-    privacyAria: '화면 내용 숨기기',
-    privacyHint: '제목·프로젝트·대화 내용을 가려요.',
-    terminal: '터미널로 보내기',
-    terminalHint:
-      'Orca·tmux에서 쉬고 있는 Claude Code 세션에 업무 카드에서 바로 이어서 말해요. 그 터미널에 직접 친 것과 같아서, 권한 확인 없이 띄운 세션이면 그대로 실행돼요. 입력창에 이미 글이 있으면 먼저 보여 주고, 지우고 보낼 수 있어요(지운 글은 클립보드로). 이 데스크탑 앱에서만 쓸 수 있어요. 기본으로 켜져 있고 여기서 끌 수 있어요. 다시 켤 때는 한 번 더 확인해요.',
-  },
   records: {
-    title: '도구마다 불러올 최근 기록',
-    body: '최근 파일은 자주 확인하고 과거 파일은 순차 수집합니다. 수집 한도를 줄여도 저장한 기록은 유지돼요. 큰 파일은 일부만 읽을 수 있어요.',
     aria: '도구별 수집할 세션 수',
     recent: (n) => `최근 ${n}개`,
   },
   zones: {
-    title: '직접 나눈 사무실 구역',
-    body: '모노레포처럼 한 프로젝트에 동료가 몰릴 때 워크트리·폴더·브랜치별로 구역을 나눠요. 동료 업무 카드의 프로젝트 옆 ‘구역’에서 만들 수 있어요.',
     empty: '아직 나눈 구역이 없어요. 모두 프로젝트 기준으로 모여 있어요.',
     nameAria: (name) => `${name} 구역 이름`,
     projectRuleTitle: '자동 프로젝트 구역에 합류시킨 규칙이에요',
@@ -403,16 +199,7 @@ export const settings: Messages['settings'] = {
     hidden: '숨김',
     oneSession: '세션 1개',
   },
-  exclude: {
-    title: '기록에서 제외할 프로젝트',
-    body: '사무실·검색·인수인계·MCP에서 함께 숨겨져요.',
-  },
-  local: {
-    title: '이 컴퓨터 안에서만.',
-    body: '인증 파일을 가져오거나 모델을 호출하지 않아요. 로그 속 흔한 토큰 패턴은 가리고, 원본은 읽기만 해요. 내가 쓴 내용은 ‘터미널로 보내기’로 직접 보낼 때만 그 터미널에 입력하고(기본 켜짐, 끌 수 있어요), 질문·승인에는 답하기를 켠 뒤 내가 버튼을 누를 때만 답해요(기본 꺼짐). 내용 숨기기는 화면 표시만 바꾸며 OS의 캡처 차단 기능은 아니에요.',
-  },
   mcp: {
-    title: 'MCP로 기억을 꺼내요',
     bodyBefore: '앱과 같은 로컬 저장소에서 목록·검색·근거·인수인계를 읽어요. 개발 저장소의 ',
     bodyAfter: '로 연결할 수 있어요.',
     footnote: '읽기 전용 · 자동 설치 없음 · 앱을 먼저 실행해 주세요',

@@ -54,28 +54,18 @@ export const brief = {
     openQuestions: ['Should the old setting stay as a fallback?'],
   },
   settings: {
-    title: 'Session brief (beta)',
-    body: 'A light model keeps a short brief of each recently active session beside its conversation: goal, status, decisions, next steps and what waits for you.',
-    toggle: 'Session brief',
-    toggleHint: 'Off by default. Off, nothing runs and nothing is sent.',
     noticeTitle: 'Conversation text leaves this computer',
     noticeBody: (engine: string) =>
       `With the brief on, recent messages of your sessions are sent to ${engine}'s provider with your existing CLI login, to write each brief. Tool output is never sent. Hooks your organization manages for Claude Code still run and may see it. Each run counts toward that account's usage.`,
     noticeAccept: 'Turn on',
     noticeCancel: 'Cancel',
     engine: 'Summarizer',
-    engineHint: 'Uses the CLI you are already logged in to. No API key.',
     model: 'Model',
     modelHint: (fallback: string) =>
       fallback ? `Empty uses ${fallback}.` : "Empty uses the CLI's own default model.",
     modelInvalid: 'Letters, numbers and . : / @ - _ only.',
-    triggers: 'When it updates',
-    triggersHint:
-      'When the agent finishes an answer, and when you send a message (then goal, scope and questions first). Events within 30 seconds share one update.',
     display: 'What the panel shows',
-    startCollapsed: 'Start folded',
     usage: 'Usage',
-    usageHint: 'Recorded from each run. Claude reports its cost; Codex reports tokens only.',
     today: 'Today',
     week: 'Last 7 days',
     all: 'All time',

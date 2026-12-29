@@ -1661,7 +1661,7 @@ body.is-windows .settings-window-bar {
 body.dock-mode .accent-swatch {
   --swatch: var(--swatch-dark);
 }
-/* Settings › 터미널 테마: a few cells of the chosen theme beside its menu. */
+/* Settings › 내장 터미널 › 터미널 테마: a few cells of the chosen theme beside its menu. */
 .term-theme-pick {
   display: flex;
   align-items: center;

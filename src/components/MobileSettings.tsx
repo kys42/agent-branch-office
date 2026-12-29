@@ -248,21 +248,16 @@ export function MobileSettings({ privacy }: { privacy: boolean }) {
             }
           />
         )}
-        <Row
-          id="mobile-help"
-          below={
-            <details className="mobile-help">
-              <summary>{t.mobile.connectionHelp}</summary>
-              <ol>
-                <li>{t.mobile.helpNetwork}</li>
-                <li>{address === '127.0.0.1' ? t.mobile.helpLoopback : t.mobile.helpAddress}</li>
-                <li>{t.mobile.helpAwake}</li>
-                <li>{t.mobile.helpCode}</li>
-              </ol>
-              <p>{t.mobile.helpBoundary}</p>
-            </details>
-          }
-        />
+        <details className="setting-item mobile-help" data-setting="mobile-help" tabIndex={-1}>
+          <summary>{t.mobile.connectionHelp}</summary>
+          <ol>
+            <li>{t.mobile.helpNetwork}</li>
+            <li>{address === '127.0.0.1' ? t.mobile.helpLoopback : t.mobile.helpAddress}</li>
+            <li>{t.mobile.helpAwake}</li>
+            <li>{t.mobile.helpCode}</li>
+          </ol>
+          <p>{t.mobile.helpBoundary}</p>
+        </details>
       </Group>
     </div>
   );

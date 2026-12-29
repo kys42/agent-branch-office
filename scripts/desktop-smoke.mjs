@@ -161,9 +161,8 @@ try {
     page.evaluate(() => window.office.settings.open('office')),
   ]);
   settings.on('pageerror', (e) => errors.push(e.message));
-  const tab = (category) => settings.locator(`[role=tab][data-category="${category}"]`);
   await settings.waitForSelector('.settings-popup [data-guide-section="office"]');
-  assert.equal(await tab('office').getAttribute('aria-selected'), 'true');
+  await settings.waitForSelector('.settings-page[data-page="rules"]');
   await assert.rejects(page.evaluate(() => window.office.settings.open('nope')));
   // DOM readiness can precede Electron's ready-to-show (especially from a cold DMG copy).
   // Exercise blur only after the native window has actually been presented.
@@ -180,10 +179,10 @@ try {
   // Opening again reuses the window at the asked section.
   await page.evaluate(() => window.office.settings.open('records'));
   await settings.waitForSelector('[data-guide-section="records"]');
-  assert.equal(await tab('records').getAttribute('aria-selected'), 'true');
+  await settings.waitForSelector('.settings-page[data-page="data"]');
   // A preference saved here reaches the big office through the shared snapshot.
-  await tab('appearance').click();
-  const motion = settings.locator('[data-guide-section="motion"] [role=switch]');
+  await page.evaluate(() => window.office.settings.open('motion'));
+  const motion = settings.locator('[data-setting="reduced-motion"] [role=switch]');
   await motion.click();
   await page.waitForSelector('.app.reduce-motion');
   // The settings window itself follows reduced motion live.
@@ -191,16 +190,16 @@ try {
   await motion.click();
   await page.waitForSelector('.app:not(.reduce-motion)');
   await settings.waitForSelector('.settings-window:not(.reduce-motion)');
-  await tab('general').click();
+  await page.evaluate(() => window.office.settings.open('answers'));
   // Desktop-only settings live outside the snapshot: a switch flipped in the settings window
   // reaches the big office through the desktop-settings broadcast.
   await page.locator('.source-icon.icon-settings').click();
-  await page.locator('.settings-nav [role=tab][data-category="general"]').click();
-  const sendSwitch = (p) => p.locator('[data-guide-section="answers"] [role=switch]').first();
+  await page.locator('[data-settings-page="reply"]').click();
+  const sendSwitch = (p) => p.locator('[data-setting="terminal-send"] [role=switch]');
   await sendSwitch(page).waitFor();
   assert.equal(await sendSwitch(page).getAttribute('aria-checked'), 'true');
   await sendSwitch(settings).click();
-  await page.waitForSelector('[data-guide-section="answers"] [role=switch][aria-checked=false]');
+  await page.waitForSelector('[data-setting="terminal-send"] [role=switch][aria-checked=false]');
   // Turning it back on confirms natively once; already on, it never asks again.
   await app.evaluate(({ dialog }) => {
     globalThis.__confirms = 0;
@@ -208,7 +207,7 @@ try {
     dialog.showMessageBox = async () => (globalThis.__confirms++, { response: 0 });
   });
   await sendSwitch(settings).click();
-  await page.waitForSelector('[data-guide-section="answers"] [role=switch][aria-checked=true]');
+  await page.waitForSelector('[data-setting="terminal-send"] [role=switch][aria-checked=true]');
   assert.equal(await page.evaluate(() => window.office.terminalSend(true)), true);
   assert.equal(await app.evaluate(() => globalThis.__confirms), 1, 'no second confirmation');
   await app.evaluate(({ dialog }) => {

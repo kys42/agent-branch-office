@@ -71,7 +71,7 @@ export const guide = {
     appearance: {
       title: 'Make your teammates yours',
       body: 'Choose from eight characters, six colors and accessories. Set defaults per tool, or customize one teammate on their card.',
-      where: 'Settings → Appearance → Little colleagues',
+      where: 'Settings → Characters & desks',
       action: 'Choose characters',
     },
     memory: {
@@ -89,7 +89,7 @@ export const guide = {
     terminal: {
       title: 'Follow up from the office',
       body: 'Continue or fork older local Claude or Codex conversations with Continue in a terminal on the work card: pick Orca, tmux, Terminal or a copied command, each saying why when it cannot. Jump to a matched Claude terminal in Orca or tmux. Send to terminal can type into an eligible idle Claude session or queue a reply for a live Codex CLI session; permission prompts stay in the original tool.',
-      where: 'Work card or bubble → reply · Settings → General',
+      where: 'Work card or bubble → reply · Settings → Reply from cards',
       action: 'View reply settings',
     },
     activity: {
@@ -101,13 +101,13 @@ export const guide = {
     space: {
       title: 'Keep the office tidy',
       body: 'Projects become zones. Use the desk tools to pin a teammate or hide them until the next chat. Quiet teammates move to the Lounge and Archive on your schedule.',
-      where: 'Desk hover tools · Settings → Office',
+      where: 'Desk hover tools · Settings → Desks & off duty',
       action: 'Adjust the office',
     },
     privacy: {
       title: 'Share your screen comfortably',
       body: 'Hide screen content from the top bar. Settings lets you exclude projects, pause collection, reduce motion and change language.',
-      where: 'Top bar → eye icon · Settings → General',
+      where: 'Top bar → eye icon · Settings → Privacy',
       action: 'Open Settings',
     },
     keys: {

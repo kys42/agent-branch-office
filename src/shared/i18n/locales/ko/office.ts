@@ -117,8 +117,6 @@ export const office: Messages['office'] = {
     restoreDone: '앱을 완전히 종료하고 다시 열면 복원됩니다.',
     rescanDone: '다시 수집 중입니다. 이전 파일은 순차 처리해요.',
     done: '완료했어요.',
-    title: '보관 데이터와 백업',
-    info: '하루 한 번 자동 백업하며 최근 7개를 유지합니다. 백업에는 대화와 설정이 포함됩니다.',
     check: '저장 공간 확인',
     exportFile: '백업 파일 만들기',
     rescan: '원본 다시 수집',

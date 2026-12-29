@@ -24,7 +24,7 @@ export function AppPage() {
     }[answer.state];
   return (
     <>
-      <Group title={g.language}>
+      <Group>
         <SelectRow<LocalePreference>
           id="language"
           value={p.locale ?? 'auto'}
@@ -78,7 +78,7 @@ export function AppPage() {
         </Group>
       )}
       {env.appHealth && (
-        <Group title={g.about}>
+        <Group>
           <Row id="app-health" below={<AppHealth active={active} notify={notify} />} />
         </Group>
       )}

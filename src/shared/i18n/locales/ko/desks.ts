@@ -64,9 +64,6 @@ export const desks: Messages['desks'] = {
   saving: '저장 중…',
   save: '이 책상으로 저장',
   saveError: '저장하지 못했어요. 다시 시도해 주세요.',
-  settingsTitle: '우리 사무실 책상',
-  settingsHint:
-    '상판·모니터·의자·소품을 골라 보세요. 프로젝트별로, 또는 업무 카드에서 동료 한 명만 따로 꾸밀 수도 있어요.',
   open: '책상 꾸미기',
   tooMany: '책상 꾸미기 항목이 너무 많아요',
   topLabel: (name: string) => `상판 ${name}`,

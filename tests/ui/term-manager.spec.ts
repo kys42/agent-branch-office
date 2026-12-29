@@ -546,7 +546,7 @@ test('⚙ changes the built-in terminal settings in place, saved as Settings sav
   const panel = page.getByRole('dialog', { name: '터미널 설정' });
   await expect(panel).toBeVisible();
   await expect(gear).toHaveAttribute('aria-expanded', 'true');
-  // Settings › 터미널's own rows, in its order.
+  // Settings › 내장 터미널's own rows, in its order.
   expect(
     await panel
       .locator('[data-setting]')
@@ -670,7 +670,7 @@ test('⚙ with the built-in terminal off: says so, only the text size and theme'
   ).toEqual(['term-font-size', 'term-theme']);
 });
 
-// Settings › 터미널 테마: the terminal and the list beside it take one theme together.
+// Settings › 내장 터미널 › 터미널 테마: the terminal and the list beside it take one theme together.
 const bg = (page: Page, selector: string) =>
   page
     .locator(selector)

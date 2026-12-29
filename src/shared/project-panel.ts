@@ -20,7 +20,7 @@ export interface ProjectPanelFacts {
   showIds: string[];
   /** How many of this project's desks showing again brings back. */
   hidden: number;
-  /** A user-defined area (custom zone, #6): its rules live in Settings › 구역. */
+  /** A user-defined area (custom zone, #6): its rules live in Settings › 자리와 퇴근. */
   custom: boolean;
   remote: boolean;
 }
@@ -66,7 +66,7 @@ export function projectPanelFacts(
  * The panel's items for these facts: zoom always; hide while anyone is shown; show again while
  * someone is hidden; desk looks, zone rules and excluded projects where the app can change them.
  * Excluding goes by project name across the whole app (other folders, other offices of that
- * name), more than one zone can say, so the panel only leads to Settings › 기록에서 제외할
+ * name), more than one zone can say, so the panel only leads to Settings › 개인정보, 제외할
  * 프로젝트 — not while the screen is shared, nor from another office's zone.
  */
 export function projectPanelActions(

@@ -43,7 +43,7 @@ export const tmux: Messages['tmux'] = {
   name: 'tmux 이름',
   folder: '프로젝트 폴더',
   skipPermissions:
-    '권한 확인 없이 실행해요(Claude: --dangerously-skip-permissions, Codex: --dangerously-bypass-approvals-and-sandbox). 설정 → 터미널과 답하기에서 끌 수 있어요.',
+    '권한 확인 없이 실행해요(Claude: --dangerously-skip-permissions, Codex: --dangerously-bypass-approvals-and-sandbox). 설정 › 내장 터미널에서 끌 수 있어요.',
   caution:
     '이 대화가 다른 곳에서 작업 중이라면 먼저 그 작업을 마쳐주세요. 같은 대화를 두 곳에서 동시에 진행할 수 있어요.',
   start: 'tmux로 따로 띄우기',

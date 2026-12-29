@@ -118,8 +118,6 @@ export const office = {
     restoreDone: 'Restore scheduled for the next app start.',
     rescanDone: 'Rescanning older records in batches.',
     done: 'Done.',
-    title: 'Archive data and backups',
-    info: 'Seven daily backups are retained. They include conversations and settings.',
     check: 'Check storage',
     exportFile: 'Export backup',
     rescan: 'Rescan sources',

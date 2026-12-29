@@ -27,6 +27,8 @@ export interface PaletteAction {
   keys?: string;
   icon: ReactNode;
   keywords?: string;
+  /** One of many (the settings' menus): listed only for a word that finds it, never by its hint. */
+  typedOnly?: boolean;
   run: () => void;
 }
 type Item =
@@ -147,7 +149,11 @@ export function CommandPalette({
         })),
       });
     const acts = paletteListsCommands(switching ? 'switch' : 'office', q)
-      ? actions.filter((a) => paletteCommandMatches(a, q))
+      ? actions.filter((a) =>
+          a.typedOnly
+            ? !!q && paletteCommandMatches({ label: a.label, keywords: a.keywords }, q)
+            : paletteCommandMatches(a, q),
+        )
       : [];
     // A matching command beats a full-text search; record search stays reachable below.
     if (acts.length)

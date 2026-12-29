@@ -11,7 +11,6 @@ export const usage: Messages['usage'] = {
   },
   ranking: {
     setting: '오늘의 열일 순위',
-    hint: '큰 사무실 창 오른쪽 위의 왕관에서 세션별 토큰과 추정 비용 순위를 열어요.',
     close: '열일 순위 닫기',
     title: '세션별 열일 순위',
     period: '집계 기간',
@@ -53,7 +52,7 @@ export const usage: Messages['usage'] = {
   recheck: '한도 새로 확인',
   loading: '연결된 계정에서 한도를 읽고 있어요.',
   error: '사용량에 연결하지 못했어요. 다시 확인해 주세요.',
-  empty: '연결과 설정에서 공급자를 켜 주세요.',
+  empty: '설정 › 도구와 기록에서 도구를 켜 주세요.',
   account: '계정 전체',
   failed: '조회 실패',
   unavailable: '정보 없음',

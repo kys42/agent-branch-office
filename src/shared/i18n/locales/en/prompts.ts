@@ -122,12 +122,4 @@ export const prompts = {
         "Your choice is entered in the Claude Code terminal (Orca or tmux) by pressing the prompt's own keys, only when the prompt on screen shows exactly this call. Only a one-time Yes or No is offered: choices that keep allowing stay in the terminal. Allowing lets that command or edit run right away. Nothing is ever allowed without you pressing a button.",
     },
   },
-  settings: {
-    questions: 'Answer questions & plans',
-    questionsHint:
-      'Answer Claude Code questions and plan approvals from the work card by pressing the prompt keys in its Orca or tmux terminal. Off until you agree: the first answer on a card (or turning it on here) asks once, even after you turned it off.',
-    permissions: 'Answer permission prompts',
-    permissionsHint:
-      'Allow once or deny Claude Code permission prompts from the work card the same way. Never automatic: only the button you press is sent, and choices that keep allowing stay in the terminal. Off until you agree: the first answer on a card asks once.',
-  },
 };

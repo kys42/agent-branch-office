@@ -328,7 +328,7 @@ test('hidden screen content masks names and folders even in an answer that still
   await expect(list(page)).not.toContainText('테스트 정리');
 });
 
-test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions saves its minutes', async ({
+test('Settings › 내장 터미널 holds the built-in terminal; sleeping idle sessions saves its minutes', async ({
   page,
 }) => {
   await setup(page);
@@ -458,7 +458,7 @@ test('지금 재우기 is offered only with both the built-in terminal and sleep
   await expect(list(page).getByRole('button', { name: '지금 재우기' })).toHaveCount(0);
 });
 
-test('Settings › 터미널 테마 picks a theme for every terminal window, kept on this computer', async ({
+test('Settings › 내장 터미널 › 터미널 테마 picks a theme for every terminal window, kept on this computer', async ({
   page,
 }) => {
   await setup(page);

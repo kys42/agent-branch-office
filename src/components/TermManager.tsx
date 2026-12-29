@@ -72,7 +72,7 @@ const readOpenFolds = () => {
  *
  * Light by design: only the selected session has a live view (TermPanel, keyed by session, so
  * switching detaches one and attaches the next from the daemon's screen). The others show the
- * latest message of the conversation running there, from the list (Settings › 관리 창 미리보기);
+ * latest message of the conversation running there, from the list (Settings › 내장 터미널 › 관리 창 미리보기);
  * a row with none shows a few rows of its visible screen, read every few seconds while the
  * window is seen and never while it is hidden. Ended sessions: only the latest few.
  */
