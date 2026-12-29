@@ -27,6 +27,8 @@ async function card(page: Page, count = 120, hidden = false) {
         snapshot: async () => structuredClone(snapshot),
         detail: async (id: string, p: { before?: string } = {}) => {
           w.pages.push(p.before ?? null);
+          // The newest page waits where a test holds it back (`gate`).
+          if (!p.before) await w.gate;
           const s = snapshot.sessions.find((s) => s.id === id)!;
           const end = p.before ? w.full.findIndex((e: any) => e.id === p.before) : w.full.length;
           if (p.before) await new Promise((r) => setTimeout(r, w.delay));
@@ -81,6 +83,51 @@ test('upward wheel input immediately after following a message keeps the reader 
   expect(
     await scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
   ).toBeGreaterThan(200);
+});
+
+test('a pixel’s shift told of only after the earlier messages are drawn does not leave the end', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.gate = new Promise((open) => (w.open = open));
+  });
+  const scroll = await card(page);
+  const gap = () => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const drawn = page.locator('[data-event-id]');
+  // The four messages of the snapshot, higher than the card: it is scrolled to their end.
+  await expect(drawn).toHaveCount(4);
+  await page.setViewportSize({ width: 480, height: 420 });
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(20);
+  await expect.poll(gap).toBeLessThan(2);
+  // On a slow machine (#582): the text settles a pixel shorter, the browser moves the position
+  // with it, and its scroll event comes once the earlier messages are in, before any observer.
+  await scroll.evaluate(
+    (el) =>
+      new Promise<void>((done) => {
+        new MutationObserver((_, watch) => {
+          if (el.querySelectorAll('[data-event-id]').length <= 4) return;
+          watch.disconnect();
+          el.scrollTop -= 2;
+          el.dispatchEvent(new Event('scroll'));
+          done();
+        }).observe(el, { childList: true, subtree: true });
+        (window as any).open();
+      }),
+  );
+  await expect(drawn).toHaveCount(24);
+  await expect.poll(gap).toBeLessThan(2);
+  await page.evaluate(() => (window as any).push());
+  await expect(page.locator('.conversation-message').last()).toContainText('새 대화');
+  await expect.poll(gap).toBeLessThan(2);
+  // The scroll bar (no wheel, no key) still leaves the end, also while something arrives.
+  await scroll.evaluate((el) => {
+    el.scrollTop -= 400;
+    (window as any).push();
+  });
+  await expect(page.locator('.conversation-message').last()).toContainText('새 대화 121');
+  await page.waitForTimeout(200);
+  expect(await gap()).toBeGreaterThan(300);
 });
 
 test('scrolling near earlier messages during the paging cooldown still loads without clicking', async ({

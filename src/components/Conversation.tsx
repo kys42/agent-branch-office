@@ -566,9 +566,11 @@ export function Conversation({
   // A delayed scroll event belongs to us only while it still matches the position we set.
   // Time-based grace periods also swallow the person's first wheel/keyboard input.
   const programmaticTop = useRef<number | null>(null);
+  const programmaticHeight = useRef(0);
   const moveScroll = (scroller: Element, top: number) => {
     scroller.scrollTop = top;
     programmaticTop.current = scroller.scrollTop;
+    programmaticHeight.current = scroller.scrollHeight;
   };
   const scrollBottom = () => {
     const scroller = root.current?.closest('.inspector-scroll');
@@ -702,6 +704,16 @@ export function Conversation({
     const onScroll = () => {
       const expected = programmaticTop.current;
       if (expected !== null && Math.abs(scroller.scrollTop - expected) < 1) return;
+      // At the end of what was there when we followed it, and more was drawn since: the observer
+      // below follows that next. A slow machine tells of a one-pixel shift only now, which is not
+      // the person leaving the end.
+      if (
+        following() &&
+        expected !== null &&
+        scroller.scrollHeight > programmaticHeight.current &&
+        programmaticHeight.current - scroller.scrollTop - scroller.clientHeight < 120
+      )
+        return;
       programmaticTop.current = null;
       // The person scrolls on their own: their position is theirs again.
       scrolledByPerson.current = true;
