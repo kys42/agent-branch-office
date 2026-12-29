@@ -198,7 +198,7 @@ test('reading gets its share of the time, whatever the window does in between', 
   const run = (other: (turn: number) => number) => {
     let clock = 0;
     let longest = 0;
-    let turns = 0;
+    let turn = 0;
     const index = new FindIndex(
       (text) => ((clock += 2), [text]),
       () => clock,
@@ -207,18 +207,20 @@ test('reading gets its share of the time, whatever the window does in between', 
       const from = clock;
       const done = index.readSome(entries, 8);
       longest = Math.max(longest, clock - from);
-      if (done) return { took: clock, longest, turns };
-      clock += other(turns++);
+      if (done) return { took: clock, longest };
+      clock += other(turn++);
     }
   };
   const reading = 400 * 2;
   // A quick machine: short turns, so that typing stays smooth.
   assert.ok(run(() => 1).longest <= 10);
-  // Marking and drawing take far longer than a turn: about half of the time is still reading.
-  for (const slow of [30, 100, 300]) {
+  // Marking and drawing take far longer than a turn: reading takes as long, up to a bound, so
+  // the turns grow with the messages and not with what comes between.
+  for (const slow of [30, 100, 300, 1000]) {
     const { took, longest } = run(() => slow);
-    assert.ok(took <= 2 * reading + 2 * slow, `${slow}: ${took}`);
-    assert.ok(longest <= slow + 2);
+    const turns = reading / Math.min(slow, READ_AT_MOST) + 2;
+    assert.ok(took <= reading + turns * slow, `${slow}: ${took}`);
+    assert.ok(longest <= Math.min(slow, READ_AT_MOST) + 2);
   }
   // Even then, and after the machine slept, the window is never held up for long.
   assert.ok(run(() => 5000).longest <= READ_AT_MOST + 2);

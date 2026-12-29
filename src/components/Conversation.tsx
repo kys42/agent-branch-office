@@ -900,24 +900,24 @@ export function Conversation({
    * (and the person's own toggle before that), a group of folded work. Toggled by the person
    * since, it is theirs.
    */
-  const opened = useRef<{ key: string; was: boolean | undefined } | null>(null);
+  const opened = useRef<{ key: string; was: boolean | undefined; el: Element } | null>(null);
   const openedGroup = useRef<HTMLDetailsElement | null>(null);
   const toggleByHand = (key: string, open: boolean) => {
     if (opened.current?.key === key) opened.current = null;
     toggleMessage(key, open);
   };
   /** Folds what was opened for the match before, opens `key`; the kept place stays. */
-  const openFor = (key: string, open: boolean) => {
+  const openFor = (key: string, el: Element | null) => {
     const left = opened.current?.key === key ? null : opened.current;
     const was = expanded.get(key);
     if (left) opened.current = null;
-    if (open) opened.current = { key, was };
+    if (el) opened.current = { key, was, el };
     refolding.current = true;
     setExpanded((old) => {
       const next = new Map(old);
       if (left?.was !== undefined) next.set(left.key, left.was);
       else if (left) next.delete(left.key);
-      if (open) next.set(key, true);
+      if (el) next.set(key, true);
       return next;
     });
   };
@@ -961,7 +961,7 @@ export function Conversation({
     const open = ((!!folded && !range) || cut) && !expanded.get(spot.key);
     if (open || (opened.current && opened.current.key !== spot.key)) {
       keep();
-      return openFor(spot.key, open);
+      return openFor(spot.key, open ? el : null);
     }
     landing.current = null;
     landed.current = want;
@@ -997,7 +997,7 @@ export function Conversation({
     const text = el?.querySelector('.message-text');
     if (!text || !el!.querySelector('.message-expand[aria-expanded="false"]')) return false;
     if (drawnMatches(text, words)[spot.n]) return false;
-    openFor(spot.key, true);
+    openFor(spot.key, el!);
     return true;
   };
   const hold = (spot: FindSpot | null) => {
@@ -1055,12 +1055,22 @@ export function Conversation({
       make(0);
       const at = current.current;
       release();
-      // Closed at its match, what is open there is being read; with no match left, it folds.
-      if (!at && opened.current) {
+      // Closed at its match, or with it still in sight, what finding opened is being read; out of
+      // sight and with no match left, it folds.
+      const view = scroller.getBoundingClientRect();
+      const left = (el?: Element | null) => {
+        const place = el?.getBoundingClientRect();
+        return !at && !!place && (place.bottom <= view.top || place.top >= view.bottom);
+      };
+      if (left(openedGroup.current)) {
         if (!following()) keepPosition();
-        openFor('', false);
+        openedGroup.current!.open = false;
+        restorePosition();
       }
-      if (!at && openedGroup.current) openedGroup.current.open = false;
+      if (left(opened.current?.el)) {
+        if (!following()) keepPosition();
+        openFor('', null);
+      }
       opened.current = null;
       openedGroup.current = null;
     };

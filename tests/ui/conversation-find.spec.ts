@@ -1218,6 +1218,30 @@ test('Enter that finishes a syllable does not step; the next one goes to the mat
   await expect(count(page)).toHaveText('1/3');
 });
 
+test('Enter before typing rests goes to the match counted already, not past it', async ({
+  page,
+}) => {
+  await card(page, talk(['바나나 하나', '바나나 둘', '바나나 셋']));
+  await page.keyboard.press('Meta+f');
+  await expect(box(page)).toBeFocused();
+  // The page's clock goes on only as told: well within the pause that composing waits for.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const ime = await composer(page);
+  await ime.compose('바나나');
+  await page.clock.runFor(200);
+  await expect(count(page)).toHaveText('3/3');
+  await box(page).dispatchEvent('keydown', { key: 'Enter', bubbles: true });
+  await page.waitForTimeout(100);
+  await expect(count(page)).toHaveText('3/3');
+  expect((await marks(page)).in).toBe('m2');
+  // Gone to by that: the pause passing changes nothing, and the next one goes on.
+  await page.clock.runFor(1000);
+  await expect(count(page)).toHaveText('3/3');
+  await box(page).dispatchEvent('keydown', { key: 'Enter', bubbles: true });
+  await expect(count(page)).toHaveText('1/3');
+});
+
 test('a message find opened folds again when it goes on; one the person toggled, or closed at, stays', async ({
   page,
 }) => {
@@ -1252,13 +1276,37 @@ test('a message find opened folds again when it goes on; one the person toggled,
   await page.keyboard.press('Escape');
   await expect(row(page)).toHaveCount(0);
   await expect.poll(open).toEqual(['true', 'true', 'false']);
-  // Closed with no match left, what find opened folds.
+  // Closed with no match left: what find opened is still in sight, so nothing moves.
   await find(page, '숨은 바나나 16', '1/1');
   await expect.poll(open).toEqual(['true', 'true', 'true']);
+  await expect.poll(() => inSight(page)).toBe(true);
+  for (const words of ['없는말', '']) {
+    await box(page).fill(words);
+    await expect(count(page)).toHaveText(words && '찾는 글자가 없어요');
+    await page.waitForTimeout(200);
+    const place = await topOf(page, 'm17');
+    await page.keyboard.press('Escape');
+    await expect(row(page)).toHaveCount(0);
+    await page.waitForTimeout(200);
+    await stays(page, 'm17', place);
+    expect(await open()).toEqual(['true', 'true', 'true']);
+    // Opened again on it, for the next round.
+    await toggleOf(page, 'm16').click();
+    await expect.poll(open).toEqual(['true', 'true', 'false']);
+    await find(page, '숨은 바나나 16', '1/1');
+    await expect.poll(open).toEqual(['true', 'true', 'true']);
+    await expect.poll(() => inSight(page)).toBe(true);
+  }
+  // Out of sight it folds, and what is read stays where it is.
   await box(page).fill('없는말');
   await expect(count(page)).toHaveText('찾는 글자가 없어요');
+  await scroller(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.waitForTimeout(200);
+  await expect(message(page, 'm16')).not.toBeInViewport();
+  const place = await topOf(page, 'm23');
   await page.keyboard.press('Escape');
   await expect.poll(open).toEqual(['true', 'true', 'false']);
+  await stays(page, 'm23', place);
 });
 
 test('earlier messages that cannot be read are told of, and can be tried again', async ({

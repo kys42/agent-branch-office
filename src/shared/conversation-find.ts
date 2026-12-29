@@ -77,8 +77,8 @@ export function findEntries(
   return [...out.values()];
 }
 
-/** A turn of reading never holds the window up for longer. */
-export const READ_AT_MOST = 500;
+/** A turn of reading never holds the window up for longer: a key pressed meanwhile is not late. */
+export const READ_AT_MOST = 100;
 
 /** A message holding the words, and how many times. */
 export interface FindHit {
@@ -106,7 +106,7 @@ export class FindIndex {
   /**
    * Reads what was not read yet for about `ms`, one at least; false while some of it is left.
    * Longer where more than that went by since the last turn: whatever else the window does in
-   * between (drawing on a slow machine), reading gets as much time, so it comes to its end.
+   * between (drawing on a slow machine), reading keeps a share of the time and comes to its end.
    */
   readSome(entries: readonly FindEntry[], ms: number): boolean {
     const from = this.now();
