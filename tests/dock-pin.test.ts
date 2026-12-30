@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { demoSnapshot } from '../src/lib/demo.js';
 import { sameColleague } from '../src/shared/notify-plan.js';
 import type { Session } from '../src/shared/types.js';
-import { mainTogether } from './main-source.js';
+import { mainOption, mainTogether } from './main-source.js';
 import {
   colleagueOpensIn,
   planWindows,
@@ -191,8 +191,15 @@ function desktop({
       readSpaces: async (_platform: string, fresh?: boolean) => {
         assert.equal(fresh, true, 'never a list read before the ask');
         reads++;
+        const space = went.space;
         await null;
         during();
+        // As the real one: a list of the desktop left since is none, and every window counts as
+        // away then.
+        if (went.space !== space) {
+          officeHere = false;
+          return null;
+        }
         return read === undefined ? null : new Set(read ? [1] : []);
       },
       onThisSpace: (_w: Win, listed: Set<number> | null) => (listed ? listed.has(1) : officeHere),
@@ -218,9 +225,14 @@ function desktop({
       void (during = () => what(went)),
     pin: (on?: unknown, from: Win = dock) => it.handler({ sender: from.webContents }, on),
     /** Where `id` opens. */
+    /** Where `id` opens; `left`: told that the person left instead. */
     place: async (id: string, fromOffice = false, byClick = false) => {
       let place = 'nowhere';
-      it.placeColleague(id, { fromOffice, byClick }, (p: string) => (place = p));
+      it.placeColleague(
+        id,
+        { fromOffice, byClick, left: () => (place = 'left') },
+        (p: string) => (place = p),
+      );
       await new Promise((done) => setImmediate(done));
       return place;
     },
@@ -319,18 +331,50 @@ test('the person leaves while it is read where the big office is: nothing follow
     for (const away of leave) {
       const it = desktop({ read, selected: 'a' });
       it.meanwhile(away);
-      assert.equal(await it.place('other', true), 'nowhere');
-      assert.equal(await it.place(it.a), 'nowhere');
+      assert.equal(await it.place('other', true), 'left');
+      assert.equal(await it.place(it.a), 'left');
     }
 });
 
 test('a clicked notification activating the app is not the person leaving', async () => {
+  // The click brings the app forward, and once its desktop: read again there.
+  const click = (read: boolean) => {
+    const it = desktop({ read, selected: 'a' });
+    let moved = false;
+    it.meanwhile((w) => {
+      if (moved) return;
+      moved = true;
+      w.foreground++;
+      w.space++;
+    });
+    return it;
+  };
+  const here = click(true);
+  assert.equal(await here.place(here.a, false, true), 'office');
+  assert.equal(here.reads(), 2);
+  const away = click(false);
+  assert.equal(await away.place(away.a, false, true), 'card');
+  // The desktop keeps changing: not read for ever.
   const it = desktop({ read: true, selected: 'a' });
-  // The click brings the app forward, and maybe its desktop.
-  it.meanwhile((w) => (w.foreground++, w.space++));
-  assert.equal(await it.place(it.a, false, true), 'office');
+  it.meanwhile((w) => void w.space++);
+  assert.equal(await it.place(it.a, false, true), 'card');
+  assert.equal(it.reads(), 2);
   it.meanwhile((w) => (w.foreground++, (w.active = false)));
-  assert.equal(await it.place(it.a, false, true), 'nowhere');
+  assert.equal(await it.place(it.a, false, true), 'left');
+});
+
+test('a choice the person left puts the switch window away and opens nothing', () => {
+  const did: string[] = [];
+  const choose = mainOption('QuickSwitchWindow', 'choose', {
+    main: null,
+    dock: {},
+    placeOf: () => ({}),
+    placeColleague: (_id: string, { left }: { left: () => void }) => left(),
+    showMain: () => did.push('office'),
+    cards: { reveal: () => did.push('card') },
+  });
+  choose('a', { wanted: () => true, handoff: () => did.push('handoff') }, null);
+  assert.deepEqual(did, ['handoff']);
 });
 
 test('the office model is read once for a choice, again only when the office changed', async () => {

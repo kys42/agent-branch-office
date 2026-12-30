@@ -382,7 +382,8 @@ else {
       handOffice: (w) => delivery.hand(viewer(w)),
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
       choose: (id, ask, from) =>
-        placeColleague(id, { fromOffice: !!from && from === main }, (place) => {
+        // Left meanwhile: nothing opens, and the switch window, on every desktop, does not wait on.
+        placeColleague(id, { fromOffice: !!from && from === main, left: ask.handoff }, (place) => {
           // Put away, or another one chosen, while it was read where the big office is.
           if (!ask.wanted()) return;
           if (place === 'card') cards.reveal({ id, compose: true }, placeOf(dock!), ask);
@@ -1279,11 +1280,15 @@ async function officeHere() {
  * big office is: only beside a pinned dock. While that is read the person may go to another app or
  * desktop: then nothing opens there (as the quick switch drops an open they left). `byClick`: a
  * clicked notification activates the app itself, which may change the desktop too — only another
- * app now in front means they left.
+ * app now in front means they left. `left` is told when they did.
  */
 function placeColleague(
   id: string,
-  { fromOffice = false, byClick = false }: { fromOffice?: boolean; byClick?: boolean },
+  {
+    fromOffice = false,
+    byClick = false,
+    left,
+  }: { fromOffice?: boolean; byClick?: boolean; left?: () => void },
   open: (place: 'card' | 'office') => void,
 ) {
   // Whose card the big office has open takes the whole office model: once, unless it changed.
@@ -1301,12 +1306,15 @@ function placeColleague(
   };
   if (!main || !onScreen(main) || place(true) === place(false)) return open(place(false));
   const mark = { foreground: foregroundChanges(), space: spaceGeneration() };
-  void officeHere().then((here) => {
+  void (async () => {
+    let here = await officeHere();
+    // The click changed the desktop: that reading told nothing of the one they are on now.
+    if (byClick && spaceGeneration() !== mark.space) here = await officeHere();
     const otherApp = foregroundChanges() !== mark.foreground;
     if (byClick ? otherApp && !app.isActive() : otherApp || spaceGeneration() !== mark.space)
-      return;
+      return left?.();
     open(place(here));
-  });
+  })();
 }
 /** Shows the dock without the focus: the window the person works in keeps the keys. */
 function raiseDock(mode: DockMode) {
