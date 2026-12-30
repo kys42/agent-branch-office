@@ -68,7 +68,9 @@ jobs:
           if ! node --input-type=module -e 'import { chromium } from "playwright"; await (await chromium.launch()).close()'; then
             npx playwright install-deps chromium
           fi
-      - run: npm run test:ui -- --shard=${{ matrix.shard }}/2
+      # Three at once on the runner's four cores (the default is two). A fourth saves little more:
+      # the cores are then full, and a test that clicks through long histories ran out of time.
+      - run: npm run test:ui -- --shard=${{ matrix.shard }}/2 --workers=3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
