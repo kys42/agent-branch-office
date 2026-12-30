@@ -9,6 +9,8 @@ export interface MobileSettings {
   addresses: string[];
   error: string | null;
 }
+/** Opens on this computer only: no phone gets in through it. */
+export const isLoopback = (address: string) => address === '127.0.0.1';
 export type MobileCommand =
   | { action: 'state' }
   | { action: 'configure'; enabled: boolean; address: string; port: number }
@@ -33,7 +35,7 @@ export interface MobileSnapshot {
   sendEnabled: boolean;
   at: number;
   lastSync: number | null;
-  /** The office's accent (Settings › 강조 색); missing from an older office: blue. */
+  /** The office's accent (Settings › 글자와 색); missing from an older office: blue. */
   accent?: AccentColor;
 }
 export interface MobileDetail {

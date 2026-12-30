@@ -1669,62 +1669,7 @@ body:has(.dock-card .modal-backdrop) .brief-side {
   color: var(--accent);
 }
 
-/* Settings › 기록 › 세션 브리핑 (#462) */
-.brief-settings .brief-row > div {
-  flex: 1;
-  min-width: 0;
-}
-.brief-settings .brief-row select,
-.brief-settings .brief-model {
-  min-width: 140px;
-}
-.brief-settings .brief-model[aria-invalid='true'] {
-  border-color: var(--st-error);
-}
-.brief-display {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin: 10px 0 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-.brief-display legend {
-  padding: 0 4px;
-  font-size: 12px;
-  color: var(--text-3);
-}
-.brief-display label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-}
-.brief-usage {
-  margin-top: 12px;
-}
-.brief-usage p {
-  margin: 2px 0 6px;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.brief-usage table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.brief-usage th,
-.brief-usage td {
-  padding: 4px 6px;
-  border-top: 1px solid var(--line);
-  text-align: left;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.brief-usage th {
-  color: var(--text-2);
-}
+/* Settings › 세션 브리핑 (#462) */
 .brief-notice p {
   margin: 0 0 14px;
   line-height: 1.5;

@@ -1138,7 +1138,6 @@ body.switch-mode .palette {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
   flex-wrap: wrap;
 }
 .quick-switch-keys kbd {
@@ -1148,7 +1147,6 @@ body.switch-mode .palette {
 .quick-switch-hint {
   margin-top: 6px;
 }
-.setting-row .quick-switch-warn {
+.setting-item .quick-switch-warn {
   margin-top: 6px;
-  color: var(--st-error);
 }

@@ -14,6 +14,7 @@ import { memory } from './memory';
 import { outputs } from './outputs';
 import { artifacts } from './artifacts';
 import { settings } from './settings';
+import { settingsMenu } from './settingsMenu';
 import { zoneEditor } from './zoneEditor';
 import { usage } from './usage';
 import { office } from './office';
@@ -49,6 +50,7 @@ export const en = {
   outputs,
   artifacts,
   settings,
+  settingsMenu,
   zoneEditor,
   usage,
   office,

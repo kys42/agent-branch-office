@@ -25,7 +25,7 @@ import {
   tallyGroups,
   viewPrefs,
 } from '../src/shared/view-prefs.js';
-import { isSettingsSection, settingsCategory } from '../src/shared/settings.js';
+import { isSettingsSection, routeKey, sectionTarget } from '../src/shared/settings.js';
 import type { OfficeNotice, Session, Snapshot } from '../src/shared/types.js';
 import { setLocale } from '../src/shared/i18n/index.js';
 process.env.AGENT_OFFICE_LOCALE = 'ko';
@@ -295,12 +295,12 @@ test('a reset stamp forgets only what was saved before it', () => {
 });
 
 test('the new settings sections deep-link into their categories', () => {
-  assert.equal(settingsCategory('dock'), 'appearance');
-  assert.equal(settingsCategory('panels'), 'appearance');
-  assert.equal(settingsCategory('reading'), 'general');
-  assert.equal(settingsCategory('helpers'), 'office');
+  assert.equal(routeKey(sectionTarget('dock').route), 'views/dock');
+  assert.equal(routeKey(sectionTarget('panels').route), 'look');
+  assert.equal(routeKey(sectionTarget('reading').route), 'notifications');
+  assert.equal(routeKey(sectionTarget('helpers').route), 'rules');
   assert.ok(isSettingsSection('dock'));
-  assert.equal(settingsCategory('views'), 'appearance');
+  assert.equal(routeKey(sectionTarget('views').route), 'views');
   assert.ok(isSettingsSection('views'));
 });
 

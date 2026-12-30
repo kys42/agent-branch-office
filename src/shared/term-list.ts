@@ -189,7 +189,7 @@ export const BUILTIN_SESSION_ACTIONS: readonly BuiltinSessionAction[] = [
   'dismiss',
 ];
 
-/** Minutes of quiet before an idle session is put to sleep (Settings › 터미널). */
+/** Minutes of quiet before an idle session is put to sleep (Settings › 내장 터미널). */
 export const BUILTIN_SLEEP_MINUTES = [15, 30, 60, 120] as const;
 export type BuiltinSleepMinutes = (typeof BUILTIN_SLEEP_MINUTES)[number];
 export const BUILTIN_SLEEP_DEFAULT_MINUTES: BuiltinSleepMinutes = 30;
@@ -200,7 +200,7 @@ export const builtinSleepMinutes = (value: unknown): BuiltinSleepMinutes =>
     : BUILTIN_SLEEP_DEFAULT_MINUTES;
 
 /**
- * Settings › 터미널 › 쉬는 세션 재우기 (#535): on unless the person turned it off (missing: on).
+ * Settings › 내장 터미널 › 쉬는 세션 재우기 (#535): on unless the person turned it off (missing: on).
  * Only the option itself; whether it runs also needs the built-in terminal (`builtinSleepOn`).
  */
 export const builtinSleepChosen = (prefs: { builtinTerminalSleep?: boolean } | undefined) =>
@@ -214,7 +214,7 @@ export const builtinSleepOn = (
 ) => prefs?.builtinTerminal === true && builtinSleepChosen(prefs);
 
 /**
- * Settings › 터미널 › 재시작 뒤 이어 열기 (#528): once sessions open before a restart are listed
+ * Settings › 내장 터미널 › 재시작 뒤 이어 열기 (#528): once sessions open before a restart are listed
  * again as asleep (#494), ask whether to resume them all, always resume them, or leave them
  * asleep. Missing or unknown: ask.
  */
@@ -695,7 +695,7 @@ export function nextSelection(
 // they fold into one 잠듦 N line at the bottom (closed by default), opened per project.
 
 /**
- * Settings › 터미널 › 잠든 세션 접기 (#569): on unless the person turned it off (missing: on).
+ * Settings › 내장 터미널 › 잠든 세션 접기 (#569): on unless the person turned it off (missing: on).
  * Every reader of the option goes through here, so its default is one.
  */
 export const builtinFoldAsleep = (prefs: { builtinTerminalFoldAsleep?: boolean } | undefined) =>

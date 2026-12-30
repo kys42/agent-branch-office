@@ -500,7 +500,7 @@ else {
       termManager.closeAll();
       readerWindows.closeAll();
     };
-    // Settings › 터미널 › 'Keep terminal windows above other windows' (#523): the open terminal
+    // Settings › 내장 터미널 › 'Keep terminal windows above other windows' (#523): the open terminal
     // windows and manager follow a change right away. Read after delivery holds the snapshot
     // (the windows' own `followsOpener` reads `delivery.latest`).
     let termOnTop = termFollowsOpener(null);
@@ -511,7 +511,7 @@ else {
       termWindows.relayer();
       termManager.relayer();
     };
-    // Settings › Look › Glass: cards on the clearer glass while the person set their own level.
+    // Settings › 글자와 색 › 창 투명도: cards on the clearer glass while the person set their own level.
     let material = cardMaterial(null);
     const followGlass = (s: Snapshot) => {
       const next = cardMaterial(s);
@@ -1772,7 +1772,7 @@ function setupBuiltinViews(
     return endAndForget(session);
   };
   /**
-   * Sleeping idle sessions (desktop/term-sleep.ts): with Settings › 터미널's option on, a quiet
+   * Sleeping idle sessions (desktop/term-sleep.ts): with Settings › 내장 터미널's option on, a quiet
    * session whose conversation can be resumed has its agent ended and stays listed as asleep;
    * opening it resumes the conversation in a new session. Asleep ones are kept in a file of the
    * app's data folder, so they stay listed after a restart.
@@ -2886,7 +2886,7 @@ function setupIPC() {
     if (typeof text !== 'string' || text.length > 200_000) throw new Error(m().desktop.badRequest);
     clipboard.writeText(text);
   });
-  // Settings › General › Updates (default on). Off: no request leaves the app. Before the first
+  // Settings › App (default on). Off: no request leaves the app. Before the first
   // pushed snapshot the collector is asked, so a launch never checks while the setting is off.
   // The preview channel (#525, default off) also offers pre-releases; switching it asks again.
   const releases = releaseChecker(
@@ -2976,7 +2976,7 @@ function setupIPC() {
     }
   });
   ipcMain.handle('office:settings', (e, section: unknown) => {
-    // The terminal manager's ⚙ panel (#535) links to Settings › 터미널 as well.
+    // The terminal manager's ⚙ panel (#535) links to Settings › 내장 터미널 as well.
     if (!fromManager(e)) trusted(e);
     if (section !== null && !isSettingsSection(section)) throw new Error(m().desktop.badRequest);
     showSettings(section);

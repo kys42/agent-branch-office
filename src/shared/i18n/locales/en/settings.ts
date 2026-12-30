@@ -1,6 +1,5 @@
 export const settings = {
   appHealth: {
-    title: 'App & permissions',
     loading: 'Checking this installation…',
     failed: 'Could not read this installation.',
     retry: 'Check again',
@@ -45,32 +44,9 @@ export const settings = {
   },
   windowsSupport:
     'Windows preview: session browsing, search, notes and desk pets are available. Local terminal focus, sending and prompt answers are not supported yet. A remote office has its own host capabilities and permissions.',
-  title: 'Connections & Settings',
-  subtitle: 'Choose which teammates you meet and which records you keep.',
   projectHidden: 'Project',
-  categoriesAria: 'Settings categories',
-  categories: {
-    general: { label: 'General', hint: 'Language, privacy and what the app may do for you.' },
-    appearance: {
-      label: 'Appearance',
-      hint: 'How your teammates look and move, and how text reads.',
-    },
-    office: { label: 'Office', hint: 'When teammates stand by, go off duty and get archived.' },
-    spaces: { label: 'Spaces', hint: 'Zones you split the office into.' },
-    connections: { label: 'Connections', hint: 'Tools, other offices and your phone.' },
-    records: { label: 'Records', hint: 'Which records come in, which stay out, and MCP.' },
-    terminal: {
-      label: 'Terminal',
-      hint: "The app's own terminal: how sessions open, and sleeping idle ones to free memory.",
-    },
-  },
   window: { title: 'Settings', opening: 'Opening settings…' },
-  language: {
-    title: 'Language',
-    hint: "System language falls back to English when it isn't supported.",
-  },
   connectors: {
-    title: 'Tools connected to the Office',
     refresh: 'Refresh connections',
     count: (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`,
     connected: 'Records connected',
@@ -84,157 +60,56 @@ export const settings = {
     readOnly: 'Source never modified',
   },
   office: {
-    extras: 'Optional extras',
-    title: 'Office settings',
-    body: 'Every timer counts from the last activity. Once work wraps up, teammates go from Standing by → Resting → Off duty. Pinned teammates keep their desks.',
-    autoArchive: 'Move to Archive automatically',
-    autoArchiveHint: 'When off, teammates stay in the Lounge. You can still archive them yourself.',
-    bubble: 'Keep speech bubbles',
-    bubbleAria: 'How long speech bubbles stay',
     hours: (h: number) => `${h} ${h === 1 ? 'hour' : 'hours'}`,
-    ready: 'Standing by after finishing',
-    readyAria: 'How long to show Standing by',
     forMinutes: (min: number) => `For ${min} min`,
-    standby: 'Off duty · to the Lounge',
-    standbyAria: 'Time until off duty',
     after: (duration: string) => `After ${duration}`,
-    archive: 'To the Archive',
-    archiveAria: 'Time until archive',
     afterDays: (d: number) => `After ${d} ${d === 1 ? 'day' : 'days'}`,
     schedule: (schedule: string) => `Last activity → ${schedule}`,
-    helperNote:
-      "Helpers leave their results and step away when the main teammate starts its next request. They stay if they're still working or waiting on you. When the main teammate goes off duty, they're folded into its earlier work.",
   },
   /** The desk dock (#228): tiny names and dots, the pill. Desktop only. */
   dock: {
-    title: 'Dock',
-    tinyNames: 'Names on tiny desks',
-    tinyNamesHint: 'Show a small name over each tiny desk. Off, the name shows on hover.',
-    tinyFinalDot: 'Final replies on tiny dots',
-    tinyFinalDotHint: 'Off, tiny desks only get a dot for calls and errors.',
-    pill: 'Dock controls',
-    pillHint: 'How the floating pill with the dock buttons shows at rest.',
     pillChoices: {
       always: 'Always clear',
       subdued: 'Faint until hovered',
       hover: 'Only when the mouse is near',
     },
-    pillReset: 'Reset pill position',
-    pillResetHint: 'Puts the pill back at the right end of the dock.',
     pillResetDone: 'The dock pill went back to the right end.',
     resetButton: 'Reset',
   },
   /** What each screen shows (#324): one card per mode, the rest under 'More'. */
   views: {
-    title: 'What each screen shows',
-    hint: 'Pick what each look draws. Left alone it stays as it is; open More for the finer details.',
-    more: 'More',
     preview: (mode: string) => `${mode} preview`,
     demo: 'Shown with sample teammates until yours arrive.',
     modes: {
-      pet: { title: 'Desk pet', hint: 'The small pet of the folded dock.' },
-      dock: { title: 'Office row & floor', hint: 'The desks along the bottom of the screen.' },
-      tiny: { title: 'Tiny', hint: 'The row and floor at helper-desk size.' },
-      office: { title: 'Big office', hint: 'The office map of the main window.' },
+      pet: { title: 'Desk pet', hint: 'The small pet of the folded dock' },
+      dock: { title: 'Office row & floor', hint: 'The desks along the bottom of the screen' },
+      tiny: { title: 'Tiny', hint: 'The row and floor at helper-desk size' },
+      office: { title: 'Big office', hint: 'The office map of the main window' },
     },
     pet: {
-      tally: 'Numbers pill',
-      tallyHint: 'Counts who waits, has results, works or stands by. Off, one short summary.',
-      groups: 'What it counts (every pill)',
-      groupsHint:
-        'The groups the numbers pills count, shared by the pet, row, floor and tiny pills. The pet arrows step through these teammates only.',
-      name: 'Name tag',
-      nameHint: 'When the name shows under the pet.',
       names: { speaking: 'When speaking', always: 'Always', never: 'Never' },
-      turnEffect: 'Turn effect',
-      turnEffectHint: 'A slide and a puff when the pet turns to someone else.',
-      petting: 'Petting',
-      pettingHint: 'Rub the pet to make it happy. Off, the hand cursor goes too.',
-    },
-    desk: {
-      branch: 'Branch tags',
-      branchHint: 'The git branch under each desk.',
-      tally: 'Numbers pill',
-      tallyHint:
-        'A coloured dot and a number per group, like the pet; hover a number to see who. Off, the "N teammates · N waiting" summary. Pick the groups under the desk pet\'s More.',
-      tinyTallyHint:
-        "The pet's coloured numbers, small; hover a number to see who. Off, just the headcount.",
-      hideRead: 'Fold read replies',
-      hideReadHint: 'A final reply you read leaves its bubble; hovering brings it back.',
-      papers: 'Paper piles',
-      papersHint: 'Papers stack up on a busy desk.',
-      beacon: 'Working light',
-      beaconHint: 'A light over each desk at work.',
-      focus: 'Focus effects',
-      focusHint: 'Sparks and heat around a teammate deep in work.',
-      effects: 'Desk effects',
-      effectsHint: 'Focus effects and paper piles on tiny desks too.',
-      cardOutputs: 'Outputs on the work card',
-      cardOutputsHint:
-        'The work card gets an Outputs tab listing the documents and pages this teammate created.',
-      chatOutputs: 'Outputs in the chat',
-      chatOutputsHint:
-        'A small chip under the message that made a file. Click to preview it or open it in its app.',
-      latestOpen: 'Open the latest message',
-      latestOpenHint:
-        "In the card's chat the newest message shows in full unless it is very long. Older messages stay folded, and a very long one folds at a longer preview.",
-      liveReply: 'Show replies as they are written',
-      liveReplyHint:
-        "The chat shows a reply before it is finished. Only for Claude sessions started in this app's built-in terminal.",
-      terminalButton: 'Terminal manager button',
-      terminalButtonHint:
-        'Puts a terminal icon on the pill of the tiny dock and desk rows. It opens the terminal manager window.',
-      returnButton: 'Back-to-dock button',
-      returnButtonHint:
-        'A large button floats at the bottom of the office to go back to the dock as you left it.',
     },
   },
   /** Reading final replies by opening a card (#228). */
   reading: {
-    title: 'Read on open',
-    restorePinned: 'Reopen pinned cards',
-    restorePinnedHint:
-      'When the app starts again, the work cards you pinned open where they were. Colleagues moved to the lounge or the archive open too; ones whose records are gone are skipped.',
-    readOnOpen: 'Opening a card marks replies read',
-    readOnOpenHint:
-      "Keeping a teammate's work card open, or its session in view in the terminal manager, marks its final replies read. Off, they stay unread until you mark them, message the teammate or jump to its terminal.",
-    dwell: 'Wait before marking read',
-    dwellAria: 'Time a card stays open before marking read',
     now: 'Right away',
-    nowHint: 'Browsing teammates with J/K marks each one read as soon as its card opens.',
+    nowHint: 'Replies are read as soon as the card opens, also when browsing with J/K.',
     seconds: (n: number) => `${n} ${n === 1 ? 'second' : 'seconds'}`,
   },
   /** Helper desks (#228). */
   helpers: {
-    title: 'Helper desks',
-    show: 'Show helper desks',
-    showHint:
-      "Helpers sit at small desks beside their teammate. Off, they're still in the teammate's card under Work details › Linked helpers and forks.",
-    stackAt: 'Stack helpers at',
-    stackAtAria: 'Number of helpers that share one stacked desk',
     people: (n: number) => `${n} or more`,
-    retain: 'Keep an unfinished helper',
-    retainAria: 'How long a quiet, unfinished helper keeps its desk',
     minutes: (min: number) => `${min} minutes`,
   },
   /** The big office's dragged column widths (#228). */
   text: {
-    title: 'Text',
-    size: 'Text size',
-    sizeHint:
-      'Work cards (conversation, info, notes), speech bubbles, the roster, the memory drawer and bookmarks, the command palette and settings. Tab names, desks, tiny desks, name plates and the dock window keep their size; dock bubbles grow up to Large to fit the window.',
     sizes: { small: 'Small', normal: 'Normal', large: 'Large', larger: 'Larger' },
-    font: 'Font',
-    fontHint:
-      'The font of the same reading text. Name plates and badges keep their pixel lettering; code stays monospaced.',
     fonts: { system: 'System default', pretendard: 'Pretendard', mono: 'Monospace' },
     preview: 'Preview',
     previewText: 'Done. I fixed 3 tests in the login flow — npm test passes.',
   },
   accent: {
     title: 'Accent colour',
-    label: 'Theme colour',
-    hint: 'Your chat bubbles, primary buttons, picked tabs and rows, focus rings and links. Applies to the work card popup, the big office, the dock, mini terminals and the mobile page. Status colours (working, done…) and the pixel office keep theirs.',
     names: {
       blue: 'Blue (default)',
       green: 'Green',
@@ -246,49 +121,21 @@ export const settings = {
     previewText: 'Please fix the login tests.',
   },
   glass: {
-    title: 'Window glass',
-    level: 'See-through',
-    hint: "Turns the work card popup and the big office's left menu and right column into frosted glass. Higher lets more of the blurred background through.",
-    platformHint:
-      "Lays less colour over the Mac's blurring glass material and adds a light rim. Windows has no blurring material, so it keeps its look.",
     value: (n: number) => `${n}%`,
     off: 'Default',
     reset: 'Back to default',
     resetHint: 'Returns to the look from before.',
   },
   panels: {
-    title: 'Panel widths',
-    reset: 'Reset panel widths',
-    resetHint:
-      "Puts the big office's left menu and right column, and the terminal manager's list, back to their default widths.",
     resetDone: 'Panel widths are back to their defaults.',
   },
-  terminalTitle: 'Terminal and answers',
-  builtinTitle: 'Built-in terminal',
   builtinUnsupported: 'The built-in terminal works on macOS and Linux for now.',
   terminalDesktopOnly: 'The built-in terminal is in the desktop app.',
-  builtinSleep: 'Put idle sessions to sleep',
-  builtinSleepHint:
-    "A built-in session left quiet (no output, no typing, no window on it, its conversation neither working nor waiting for you) has its agent ended to free memory, and stays listed as asleep. Opening it continues the same conversation in the same folder, and sending to it from a card wakes it and delivers. Shells and sessions the office can't continue never sleep. On by default.",
-  builtinSleepMinutes: 'Sleep after',
-  builtinSleepMinutesHint: 'How long a session stays quiet before it sleeps.',
   builtinSleepAfter: (minutes: number) =>
     minutes >= 60 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minutes`,
-  builtinRestore: 'Restore open sessions when the daemon restarts',
-  builtinRestoreHint:
-    'When the Mac restarts or the terminal daemon stops and starts again, the sessions open before it that can be continued are listed again as asleep (before restart). Nothing starts by itself: opening one continues the same conversation in the same folder. Sessions you ended, or that ended by themselves, are not restored.',
-  builtinRestoreResume: 'Resume after a restart',
-  builtinRestoreResumeHint:
-    'When sessions open before a restart come back as asleep: ask once whether to resume them all, always resume them one after another, or leave them asleep.',
   builtinRestoreResumeAsk: 'Ask',
   builtinRestoreResumeAlways: 'Always resume all',
   builtinRestoreResumeNever: 'Leave asleep',
-  builtinTerminal: 'Built-in terminal (experimental)',
-  builtinTerminalHint:
-    "Offers the app's own terminal when starting a session, without tmux or Orca. Conversations started there keep running when windows close, and replies from a card reach them like tmux. macOS and Linux.",
-  builtinTerminalWindow: 'Open the terminal window on start',
-  builtinTerminalWindowHint:
-    'A session started in the built-in terminal shows its window right away. Off, it starts hidden and runs in the background: open it from the list below or with Go to terminal.',
   builtinList: {
     title: 'Built-in terminals running',
     hint: 'Sessions the app keeps running in the background. Hiding a window keeps its session; ending stops the agent.',
@@ -317,34 +164,13 @@ export const settings = {
     restored: 'Before restart',
     restoredAt: (when: string) => `Restored ${when}`,
   },
-  builtinOpenIn: 'Go to terminal opens',
-  builtinOpenInHint:
-    'The terminal manager keeps one window and draws only the session you look at; its own window opens a window per session.',
   builtinOpenInManager: 'In the terminal manager',
   builtinOpenInWindow: 'In its own window',
-  builtinOnTop: 'Keep terminal windows above other windows',
-  builtinOnTopHint:
-    "On, the terminal manager and a session's own window float above other windows and on every desktop when the window they were opened from floats. Off, they open as ordinary windows other windows can cover, on the current desktop only, so opening one over a full-screen app may switch desktops. The window's own Keep on top toggle still works.",
-  builtinPreview: 'Terminal manager preview',
-  builtinPreviewHint:
-    "What shows under the sessions you are not looking at. The latest message shows the agent's latest reply, or a few rows of the screen for a terminal with no agent.",
   builtinPreviewMessage: 'Latest message',
   builtinPreviewScreen: 'Terminal screen',
   builtinPreviewOff: 'Off',
-  builtinRowLine: 'Terminal manager row details',
-  builtinRowLineHint:
-    'What each row says under the session name. Simple shows the program and its branch (or folder name); hover a row for its path and memory. Detailed shows the branch, path, background state and memory.',
   builtinRowLineSimple: 'Simple',
   builtinRowLineDetail: 'Detailed',
-  builtinFoldAsleep: 'Fold asleep sessions',
-  builtinFoldAsleepHint:
-    "In the terminal manager's list, each project's asleep sessions fold into one ‘Asleep N’ line at its bottom. Press it to open them; each project remembers whether it is open. The selected session, one waking up and ended ones are never folded.",
-  termFontSize: 'Terminal text size',
-  termFontSizeHint:
-    'Text size of the mini and built-in terminal windows. ⌘= / ⌘- in a terminal change it too, and ⌘0 brings back the default (12px). Kept on this computer.',
-  termTheme: 'Terminal theme',
-  termThemeHint:
-    'Colours of the mini and built-in terminal windows and the terminal manager. The terminal and the list and bar around it change together; highlights follow Settings › Look › Accent colour. Kept on this computer.',
   termThemes: {
     system: 'Match system',
     dark: 'Dark (default)',
@@ -353,21 +179,8 @@ export const settings = {
     'solarized-light': 'Solarized Light',
   },
   termThemePreview: 'Terminal theme preview',
-  tmuxSkip: 'Start terminals without permission prompts',
-  tmuxSkipHint:
-    'Starting a new session, continuing or forking one from the Start a session sheet (Orca, tmux, Terminal or a copied command) runs Claude Code with --dangerously-skip-permissions and Codex with --dangerously-bypass-approvals-and-sandbox (--yolo). Commands and file edits run without asking, so turn this on only for projects you trust. A terminal already running picks it up on its next start.',
   /** Desktop only (#369): the installed app's one launch-time look at GitHub releases. */
   updates: {
-    title: 'Updates',
-    startupCheck: 'Check for a new version on launch',
-    startupCheckHint:
-      'When the installed app opens, it asks GitHub once whether a newer release is out, without sending any office data. Turn this off and no request is made.',
-    preview: 'Also get preview updates',
-    previewHint:
-      'Also tells you about preview builds released between stable versions. You get new features sooner, but they may be less polished.',
-    checkNow: 'Check for updates',
-    checkNowHint:
-      'Asks GitHub once right now, even with the launch check off. No office data is sent.',
     checkButton: 'Check now',
     checking: 'Checking…',
     upToDate: "You're up to date.",
@@ -380,14 +193,6 @@ export const settings = {
   },
   /** Desktop only (#229). */
   notifications: {
-    title: 'Notifications',
-    finals: 'Final replies',
-    finalsHint: 'Notify when a teammate finishes and sends its final reply.',
-    calls: 'Calls and errors',
-    callsHint: 'Notify when a teammate waits on a question or permission, or runs into an error.',
-    reply: 'Reply from notifications',
-    replyHint:
-      "Final reply notifications get a reply field when the teammate can take a message right now. It goes out just as it would from the card, and what couldn't be sent stays in the card's message box. Questions, permissions and errors never get one.",
     /** What is off that a reply field needs: at least one of them. */
     replyNeeds: (finals: boolean, send: boolean) =>
       `No reply field shows right now: ${[
@@ -396,35 +201,14 @@ export const settings = {
       ]
         .filter(Boolean)
         .join(' and ')} ${finals ? 'are' : 'is'} off.`,
-    sound: 'Play a sound',
-    soundHint:
-      "Uses the system notification sound. Nothing shows for a teammate whose card you're looking at, and hidden screen content keeps notifications free of names and messages.",
     historyNote:
       'Excerpts from notifications shown before you turned on hidden screen content may remain in the system notification history.',
   },
-  rhythm: {
-    title: 'Fit your work rhythm',
-    pause: 'Pause collecting',
-    pauseAria: 'Pause collecting',
-    pauseHint: 'Existing records stay viewable.',
-    motion: 'Reduce motion',
-    motionHint: 'Teammates keep you company quietly at their desks.',
-    privacy: 'Hide screen content',
-    privacyAria: 'Hide screen content',
-    privacyHint: 'Masks titles, projects and conversations.',
-    terminal: 'Send to terminal',
-    terminalHint:
-      "Keep talking to a resting Claude Code session in Orca or tmux, right from its work card. It's just like typing into that terminal yourself, so a session started without permission prompts runs it as-is. If its input box already has text, you'll see it first and can clear it (it goes to your clipboard) before sending. Only available in this desktop app. On by default — turn it off here; turning it back on asks you to confirm.",
-  },
   records: {
-    title: 'Recent records per tool',
-    body: 'Recent files are checked frequently. Older files are imported in batches and kept when this limit changes. Large files may be partial.',
     aria: 'Sessions to collect per tool',
     recent: (n: number) => `Latest ${n}`,
   },
   zones: {
-    title: 'Custom office zones',
-    body: "When teammates crowd into one project, like a monorepo, split them into zones by worktree, folder or branch. Create one from “Zone” next to the project on a teammate's work card.",
     empty: 'No zones yet. Everyone is grouped by project.',
     nameAria: (name: string) => `${name} zone name`,
     projectRuleTitle: 'A rule that joins an automatic project zone',
@@ -434,16 +218,7 @@ export const settings = {
     hidden: 'Hidden',
     oneSession: '1 session',
   },
-  exclude: {
-    title: 'Projects excluded from records',
-    body: 'Also hidden from the Office, search, handoffs and MCP.',
-  },
-  local: {
-    title: 'Only on this computer.',
-    body: "No auth files are imported and no models are called. Common token patterns in logs are masked, and sources are only ever read. What you write is typed into a terminal only when you send it with ‘Send to terminal’ (on by default, and you can turn it off), and a prompt is answered only when you press its button after turning answering on (off by default). Hide screen content only changes the display; it doesn't block OS screen capture.",
-  },
   mcp: {
-    title: 'Bring back memories with MCP',
     bodyBefore:
       "Reads lists, search, evidence and handoffs from the app's local store. Connect it with ",
     bodyAfter: ' in the dev repository.',

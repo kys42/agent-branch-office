@@ -1,5 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
 import './korean';
+import { officeSettings } from './settings-office';
 
 /**
  * WCAG contrast of an element's text against what is drawn under it: its own background (when
@@ -38,8 +39,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   test(`the pet customizer preview reads in the ${colorScheme} appearance`, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
     await page.goto('/?demo');
-    await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-    await page.getByRole('tab', { name: '모습' }).click();
+    await officeSettings(page, 'character');
     await page.getByRole('button', { name: 'Claude 캐릭터 꾸미기' }).click();
     const dialog = page.getByRole('dialog', { name: 'Claude 기본 캐릭터' });
     const stage = dialog.locator('.pet-preview');

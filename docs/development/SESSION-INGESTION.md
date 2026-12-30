@@ -76,7 +76,7 @@ Claude-Mem, AgentPet은 비교 조사만 했고 현재 수집 런타임에 포�
 
 ### 추가로 읽을 Claude 설정 폴더
 
-설정 › 연결의 `Preferences.claudeExtraDirs`(기본 비어 있음)에 넣은 폴더는 기본 Claude 폴더 다음 루트로 같은 어댑터가 읽는다(`src/shared/claude-dirs.ts`, `server/service.ts` `sourceRoots`). `projects` 기록과 `sessions/<pid>.json` 실행 기록을 모두 읽고, 그 폴더는 작업 위치 증거에서 뺀다. 세션 id는 그대로 `claude:<sessionId>`이고 루트끼리 `discover` 방문 기록을 공유해 연결된 폴더는 한 번만 읽는다. 그 폴더 세션의 이어가기·포크는 `CLAUDE_CONFIG_DIR=<폴더>`로 시작한다(`LaunchTarget.home`).
+설정 › 도구와 기록 › 고급의 `Preferences.claudeExtraDirs`(기본 비어 있음)에 넣은 폴더는 기본 Claude 폴더 다음 루트로 같은 어댑터가 읽는다(`src/shared/claude-dirs.ts`, `server/service.ts` `sourceRoots`). `projects` 기록과 `sessions/<pid>.json` 실행 기록을 모두 읽고, 그 폴더는 작업 위치 증거에서 뺀다. 세션 id는 그대로 `claude:<sessionId>`이고 루트끼리 `discover` 방문 기록을 공유해 연결된 폴더는 한 번만 읽는다. 그 폴더 세션의 이어가기·포크는 `CLAUDE_CONFIG_DIR=<폴더>`로 시작한다(`LaunchTarget.home`).
 
 ### 외장 디스크·연결 폴더의 JSONL 탐색
 

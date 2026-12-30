@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
+import { officeSettings, unfold } from './settings-office';
 
 test('Usage dock preserves office, shows demo limits, closes and masks account data', async ({
   page,
@@ -150,8 +151,8 @@ test('Session ranking is on by default, shows shares for the selected provider a
   await crown.click();
   await expect(page.getByRole('complementary', { name: '사용량과 잔여 한도' })).toHaveCount(0);
   await page.getByRole('button', { name: '열일 순위 닫기' }).click();
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page.getByRole('tab', { name: '사무실', exact: true }).click();
+  await officeSettings(page, 'rules');
+  await unfold(page);
   const toggle = page.getByRole('switch', { name: '오늘의 열일 순위' });
   await expect(toggle).toBeChecked();
   await crown.click();

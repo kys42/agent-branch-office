@@ -53,7 +53,7 @@ export const termOptions = (scrollback: number): ITerminalOptions => ({
   macOptionClickForcesSelection: true,
   // Unicode 11 widths (Korean, emoji) and search highlights use xterm's proposed API.
   allowProposedApi: true,
-  // Settings › 터미널 테마; bind() follows a change live.
+  // Settings › 내장 터미널 › 터미널 테마; bind() follows a change live.
   theme: { ...activeTermPalette().xterm },
 });
 

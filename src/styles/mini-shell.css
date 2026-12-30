@@ -1,6 +1,6 @@
 /* Mini terminal: its own frameless window (ShellWindow.tsx, desktop/shell-windows.ts), the
    terminal filling it. The terminal and its chrome (bar, the manager's list, find bar, menus)
-   take one theme together, Settings › 터미널 테마 (term-theme.css sets the --term-* and app
+   take one theme together, Settings › 내장 터미널 › 터미널 테마 (term-theme.css sets the --term-* and app
    tokens on body.shell-mode); the fallbacks below are the dark one. The bar moves the window. */
 body.shell-mode {
   overflow: hidden;
@@ -894,7 +894,7 @@ body.shell-mode:has(.term-manager) {
   outline-offset: -2px;
 }
 
-/* The manager's ⚙ panel (#535, TermManagerSettings.tsx): Settings › 터미널's own rows
+/* The manager's ⚙ panel (#535, TermManagerSettings.tsx): Settings › 내장 터미널's own rows
    (BuiltinTerminalOptions) under the header, in the terminal palette's surface. */
 .term-manager-settings {
   position: fixed;

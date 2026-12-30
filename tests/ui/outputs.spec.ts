@@ -2,6 +2,7 @@ import { test, expect, type Page, type Request } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { SessionOutput } from '../../src/shared/types';
+import { officeSettings } from './settings-office';
 
 const SHOTS = process.env.OUTPUT_SHOTS;
 
@@ -688,12 +689,9 @@ test('Settings can leave the Outputs tab off the work card', async ({ page }) =>
     'aria-selected',
     'true',
   );
-  // The switch lives under the big office's 'More' in What each screen shows.
-  await page.getByRole('button', { name: '연결과 설정' }).click();
-  await page.getByRole('tablist', { name: '설정 분류' }).getByRole('tab', { name: '모습' }).click();
-  const views = page.locator('[data-guide-section="views"]');
-  await views.getByText('자세히').last().click();
-  await expect(views.getByRole('switch', { name: '업무 카드의 산출물' })).toHaveAttribute(
+  // The switch is with the conversation card's.
+  await officeSettings(page, 'chat');
+  await expect(page.getByRole('switch', { name: '산출물 탭' })).toHaveAttribute(
     'aria-checked',
     'false',
   );

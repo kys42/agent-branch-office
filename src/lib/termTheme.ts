@@ -9,7 +9,7 @@ import {
 } from '../shared/term-theme';
 
 /**
- * The terminal windows' theme (Settings › 터미널 테마). Like the terminal text size (termFont.ts)
+ * The terminal windows' theme (Settings › 내장 터미널 › 터미널 테마). Like the terminal text size (termFont.ts)
  * it is a per-viewer convenience in this computer's storage: every window of the app shares it,
  * and the `storage` event carries a change to the other open terminal windows at once — they
  * have no office snapshot to carry it.

@@ -72,6 +72,10 @@ import { Memory } from './components/Memory';
 import { OutputsPage } from './components/Outputs';
 import type { BookmarkFocus } from './shared/bookmarks';
 import { Settings, type SettingsSection } from './components/Settings';
+import { PAGE_ICONS } from './components/settings/icons';
+import { menuText } from './shared/settings-text';
+import { settingsEnv } from './lib/settings-env';
+import { pageOffered, SETTINGS_PAGES } from './shared/settings';
 import { isAttentionNotice } from './shared/notices';
 import type { OfficeZone } from './shared/types';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
@@ -549,7 +553,7 @@ export default function App() {
             : action === 'privacy'
               ? action
               : action === 'terminal'
-                ? // The guide's reply settings: 일반 › 터미널과 답하기.
+                ? // The guide's reply settings: 카드에서 답하기.
                   'answers'
                 : 'connections';
       openSettings(section);
@@ -597,6 +601,22 @@ export default function App() {
     const how = commandRuns[command.id];
     return how ? [{ ...command, ...how }] : [];
   });
+  // The settings' menus, from their own list, once a word finds one (#578).
+  const menuEnv = settingsEnv({ demo, send: terminalSendAvailable, answers: answers.available });
+  for (const page of SETTINGS_PAGES) {
+    if (!pageOffered(page, menuEnv)) continue;
+    const Icon = PAGE_ICONS[page];
+    const { label, hint, keywords } = menuText(page, t.settingsMenu, menuEnv);
+    actions.push({
+      id: `settings-${page}`,
+      label,
+      hint: t.settingsMenu.title,
+      keywords: `${hint} ${keywords}`,
+      icon: <Icon size={15} />,
+      typedOnly: true,
+      run: () => openSettings(page),
+    });
+  }
   const showRanking = rankingEnabled && officePanel === 'ranking';
   const showUsage = officePanel === 'usage';
   const docked = !!current || showUsage || showRanking;

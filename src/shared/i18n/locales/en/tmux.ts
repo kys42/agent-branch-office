@@ -46,7 +46,7 @@ export const tmux = {
   name: 'tmux session',
   folder: 'Project folder',
   skipPermissions:
-    'Runs without permission prompts (Claude: --dangerously-skip-permissions, Codex: --dangerously-bypass-approvals-and-sandbox). Turn it off in Settings → Terminal and answers.',
+    'Runs without permission prompts (Claude: --dangerously-skip-permissions, Codex: --dangerously-bypass-approvals-and-sandbox). Turn it off in Settings › Built-in terminal.',
   caution:
     'If this conversation is already running elsewhere, finish that run first to avoid working on it in two places.',
   start: 'Start in tmux',

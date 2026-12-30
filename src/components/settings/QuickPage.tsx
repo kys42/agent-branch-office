@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Keyboard, ListTodo } from 'lucide-react';
-import type { SettingsSection } from '../shared/settings';
-import type { OfficeAPI, Preferences } from '../shared/types';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type { OfficeAPI } from '../../shared/types';
 import {
   acceleratorFromKeys,
   acceleratorLabel,
@@ -13,55 +11,42 @@ import {
   sameKeys,
   shortcutState,
   type ShortcutSetting,
-} from '../shared/quick-switch';
-import { api } from '../lib/api';
-import { isMac } from '../lib/platform';
-import { useI18n } from '../lib/i18n';
-import { useShortcutStatus } from '../lib/useShortcutStatus';
+} from '../../shared/quick-switch';
+import { api } from '../../lib/api';
+import { isMac } from '../../lib/platform';
+import { useI18n } from '../../lib/i18n';
+import { useShortcutStatus } from '../../lib/useShortcutStatus';
+import { useSettings } from './context';
+import { Group, Row, SwitchRow } from './rows';
 
 /**
- * Settings: the app's global shortcuts, desktop only — the dock's quick switch (#466) and next
- * to-do (#574), each on or off with its own keys. The two never share the same keys.
+ * The app's global shortcuts, desktop only: the dock's quick switch (#466) and next to-do (#574),
+ * each on or off with its own keys. The two never share the same keys.
  */
-export function ShortcutSettings({
-  prefs,
-  onPrefs,
-}: {
-  prefs: Preferences | undefined;
-  onPrefs: (p: Partial<Preferences>) => Promise<boolean>;
-}) {
+export function QuickPage() {
   const { t } = useI18n();
+  const items = t.settingsMenu.items;
+  const { prefs, onPrefs } = useSettings();
   const quick = quickSwitchSetting(prefs);
   const next = nextTodoSetting(prefs);
-  const p = t.palette;
   return (
     <>
-      <ShortcutRow
+      <Shortcut
         id="quick-switch"
-        icon={<Keyboard size={18} />}
-        title={p.quickSwitch.settingTitle}
-        hint={p.quickSwitch.settingHint(
-          acceleratorLabel(quick.keys, isMac),
-          isMac ? '⌘K' : 'Ctrl+K',
-        )}
-        toggle={p.quickSwitch.toggle}
+        hint={t.palette.quickSwitch.keysHint(isMac ? '⌘K' : 'Ctrl+K')}
         setting={quick}
         defaultKeys={QUICK_SWITCH_DEFAULT}
         source={api.quickSwitch}
-        other={{ ...next, title: p.nextTodo.settingTitle }}
+        other={{ ...next, title: items['next-todo-keys'].label }}
         onToggle={(quickSwitch) => void onPrefs({ quickSwitch })}
         onKeys={(quickSwitchKeys) => void onPrefs({ quickSwitchKeys })}
       />
-      <ShortcutRow
+      <Shortcut
         id="next-todo"
-        icon={<ListTodo size={18} />}
-        title={p.nextTodo.settingTitle}
-        hint={p.nextTodo.settingHint(acceleratorLabel(next.keys, isMac))}
-        toggle={p.nextTodo.toggle}
         setting={next}
         defaultKeys={NEXT_TODO_DEFAULT}
         source={api.nextTodo}
-        other={{ ...quick, title: p.quickSwitch.settingTitle }}
+        other={{ ...quick, title: items['quick-switch-keys'].label }}
         clashes={nextTodoClashes(next, quick, isMac)}
         onToggle={(nextTodoShortcut) => void onPrefs({ nextTodoShortcut })}
         onKeys={(nextTodoKeys) => void onPrefs({ nextTodoKeys })}
@@ -75,12 +60,9 @@ export function ShortcutSettings({
  * (leaving it stops recording). Keys the app's other shortcut has are not taken, and say so; one
  * turned off has none (`nextTodoClashes`: turned on again with the same keys, the warning shows).
  */
-function ShortcutRow({
+function Shortcut({
   id,
-  icon,
-  title,
   hint,
-  toggle,
   setting,
   defaultKeys,
   source,
@@ -89,12 +71,9 @@ function ShortcutRow({
   onToggle,
   onKeys,
 }: {
-  /** Its place for `openSettings` too (src/shared/settings.ts): wherever the row is drawn. */
-  id: SettingsSection;
-  icon: ReactNode;
-  title: string;
-  hint: string;
-  toggle: string;
+  id: 'quick-switch' | 'next-todo';
+  /** In place of the catalog's line for the keys. */
+  hint?: string;
   setting: ShortcutSetting;
   defaultKeys: string;
   /** Whether the system took the keys. */
@@ -113,7 +92,6 @@ function ShortcutRow({
   const status = useShortcutStatus(source, setting);
   /** The keys last asked for were the other shortcut's: not saved. */
   const [refused, setRefused] = useState<string | null>(null);
-  // Recording ends when the setting is turned off, or the control is hidden (another tab).
   useEffect(() => {
     if (!setting.enabled) setRecording(false);
   }, [setting.enabled]);
@@ -154,24 +132,38 @@ function ShortcutRow({
         ? q.taken(label)
         : null;
   return (
-    <div
-      className="setting-row"
-      data-testid={`${id}-setting`}
-      data-guide-section={id}
-      tabIndex={-1}
-    >
-      {icon}
-      <div>
-        <b>{title}</b>
-        <p>{hint}</p>
+    <Group note={!setting.enabled && t.settingsMenu.offNote}>
+      <SwitchRow id={id} checked={setting.enabled} onChange={() => onToggle(!setting.enabled)} />
+      <Row
+        id={`${id}-keys`}
+        wide
+        hint={hint}
+        below={
+          <>
+            {recording && (
+              <p className="quick-switch-hint" role="status">
+                {q.recordHint(isMac ? '⌘·⌃·⌥' : 'Ctrl·Alt')}
+              </p>
+            )}
+            {warning && (
+              <p className="quick-switch-warn setting-warn" role="alert">
+                {warning}
+              </p>
+            )}
+          </>
+        }
+      >
         <div className="quick-switch-keys">
           <kbd aria-label={q.keysLabel(label)}>{recording ? q.recording : label}</kbd>
-          <div className="segmented" role="group" aria-label={title}>
+          <div
+            className="segmented"
+            role="group"
+            aria-label={t.settingsMenu.items[`${id}-keys`].label}
+          >
             <button
               ref={recorder}
               type="button"
               aria-pressed={recording}
-              disabled={!setting.enabled}
               onClick={() => {
                 setRefused(null);
                 setRecording((on) => !on);
@@ -183,31 +175,14 @@ function ShortcutRow({
             </button>
             <button
               type="button"
-              disabled={!setting.enabled || setting.keys === defaultKeys}
+              disabled={setting.keys === defaultKeys}
               onClick={() => save(defaultKeys)}
             >
               {q.reset}
             </button>
           </div>
         </div>
-        {recording && (
-          <p className="quick-switch-hint">{q.recordHint(isMac ? '⌘·⌃·⌥' : 'Ctrl·Alt')}</p>
-        )}
-        {warning && (
-          <p className="quick-switch-warn" role="alert">
-            {warning}
-          </p>
-        )}
-      </div>
-      <button
-        className={`toggle ${setting.enabled ? 'on' : ''}`}
-        role="switch"
-        aria-checked={setting.enabled}
-        aria-label={toggle}
-        onClick={() => onToggle(!setting.enabled)}
-      >
-        <span />
-      </button>
-    </div>
+      </Row>
+    </Group>
   );
 }

@@ -58,7 +58,7 @@ npm run peer -- --serve --config-dir /private/path/office-peer \
 
 `--all-visible`은 모든 가시 프로젝트를 명시적으로 공유한다. `--conversation`은 최근 대화 상세 조회를 허용한다. `--allow-send`를 초기화에 명시하면 조회 token과 다른 sendToken을 발급한다. 기존 연결에 채팅을 추가할 때는 export.json의 allowSend와 새 독립 sendToken을 설정하고 connection.json에도 그 sendToken을 반영해 다시 가져온다. 토큰을 셸 인수나 로그에 넣지 않는다. `--allow-send`에는 기존 앱의 terminal-send.json이 있는 정확한 `--profile-dir` 지정이 필수다. 데이터 경로와 프로필 경로가 다를 수 있으므로 추정하지 않는다. 이 옵션이 없어도 스냅샷에는 제목·활동·최근 4개 발췌가 들어간다. 상세 미허용 서버의 카드는 발췌만 표시한다. 공유 권한을 축소하면 열린 카드의 상세도 발췌로 초기화한다. 전체 대화 허용과 공유 프로젝트 범위를 먼저 선택한다. 초기화는 기존 export.json을 덮어쓰지 않는다.
 
-수신할 컴퓨터에서 같은 앱의 설정 → 여러 사무실 연결 베타 켜기 → 전달받은 `connection.json` 가져오기를 누른다. 이름·태그·프로젝트 대응표는 로컬 연결 설정에 저장된다. 재등록하면 endpoint/token/인증서를 교체할 수 있다.
+수신할 컴퓨터에서 같은 앱의 설정 › 다른 컴퓨터 연결 → 여러 사무실 연결 켜기 → 전달받은 `connection.json` 가져오기를 누른다. 이름·태그·프로젝트 대응표는 로컬 연결 설정에 저장된다. 재등록하면 endpoint/token/인증서를 교체할 수 있다.
 
 개발 중 기존 앱 데이터를 보존하려면 별도 worktree에서:
 

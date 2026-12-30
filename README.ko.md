@@ -177,7 +177,7 @@ open "release/Agent Office-darwin-arm64/Agent Office.app"
 
 서명 승인과 패키지 검증 절차는 [macOS 배포 가이드](docs/development/MACOS-RELEASE.md)에 있습니다.
 
-설치한 앱을 열면 GitHub의 새 정식 버전을 확인합니다. 사무실 상단의 **새 버전 보기**로 릴리스 페이지를 열거나 **이 버전 건너뛰기**로 해당 버전의 알림을 끌 수 있습니다. 설치 파일은 직접 받아 적용합니다. 확인 자체를 끄려면 **설정 › 일반 › 업데이트 › 시작할 때 새 버전 확인**을 끄세요. 꺼 두면 GitHub에 아무 요청도 보내지 않습니다.
+설치한 앱을 열면 GitHub의 새 정식 버전을 확인합니다. 사무실 상단의 **새 버전 보기**로 릴리스 페이지를 열거나 **이 버전 건너뛰기**로 해당 버전의 알림을 끌 수 있습니다. 설치 파일은 직접 받아 적용합니다. 확인 자체를 끄려면 **설정 › 앱 › 시작할 때 새 버전 확인**을 끄세요. 꺼 두면 GitHub에 아무 요청도 보내지 않습니다.
 
 둘러보기만 하려면 수집기 없이 **합성 데모 데이터**로 UI만 실행하세요.
 
@@ -230,7 +230,7 @@ MCP 서버를 연결하면 에이전트가 같은 색인에서 세션과 북마�
 
 | 환경 변수 | 기본값 | 용도 |
 | --- | --- | --- |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 세션 (`/projects`), 다른 폴더는 설정 › 연결에서 추가 |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 세션 (`/projects`), 다른 폴더는 설정 › 도구와 기록 › 고급에서 추가 |
 | `CODEX_HOME` | `~/.codex` | Codex 세션 (`/sessions`)과 threads DB |
 | `OPENCLAW_STATE_DIR` | `~/.openclaw` | OpenClaw 에이전트 (`/agents`) |
 | `AGENT_OFFICE_DATA_DIR` | `~/Library/Application Support/Agent Office` | 앱 데이터베이스 |
@@ -281,7 +281,7 @@ tailscale serve --bg --https=4319 http://127.0.0.1:4319
 
 ## 🌐 언어
 
-기본·대체 언어는 영어이고 한국어를 완전히 지원해요. 기본 설정인 **시스템 언어**는 OS 언어를 따르며, **설정 → 언어**에서 언제든 바꿀 수 있어요. 미리보기 URL에 `?lang=ko` / `?lang=en`을 붙이면 언어를 고정해요.
+기본·대체 언어는 영어이고 한국어를 완전히 지원해요. 기본 설정인 **시스템 언어**는 OS 언어를 따르며, **설정 › 앱 › 언어**에서 언제든 바꿀 수 있어요. 미리보기 URL에 `?lang=ko` / `?lang=en`을 붙이면 언어를 고정해요.
 
 모든 문구는 [`src/shared/i18n/locales`](src/shared/i18n/locales)의 타입 있는 카탈로그에 있어요. 영어가 기준이고, 다른 언어는 키가 정확히 같아야 타입체크를 통과해요. 새 언어는 폴더 하나와 [`src/shared/i18n/index.ts`](src/shared/i18n/index.ts) 한 줄이면 추가돼요.
 

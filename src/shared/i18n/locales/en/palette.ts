@@ -24,10 +24,9 @@ export const palette = {
     dialog: 'Quick switch',
     search: 'Search sessions to switch to',
     placeholder: 'Teammate, project, a word you remember, settings…',
-    settingTitle: 'Quick switch shortcut',
-    settingHint: (keys: string, inside: string) =>
-      `While the desk pet, desk row or floor is shown, ${keys} opens a session switcher from any app. Inside the dock or a card, ${inside} opens it too.`,
-    toggle: 'Quick switch shortcut',
+    /** Under the shortcut in Settings. */
+    keysHint: (inside: string) =>
+      `The keys that open the session switcher. Inside the dock or a card, ${inside} opens it too.`,
     record: 'Change',
     recording: 'Press the new keys…',
     recordHint: (modifiers: string) => `Use at least one of ${modifiers}. Esc cancels.`,
@@ -37,12 +36,6 @@ export const palette = {
       `${keys} could not be registered: another app may use it. Record another one.`,
     nobody: 'No one is waiting for you now.',
     away: 'Only teammates you hid or archived are waiting.',
-  },
-  nextTodo: {
-    settingTitle: 'Next up shortcut',
-    settingHint: (keys: string) =>
-      `From any app, ${keys} opens the card of a teammate waiting for you: replies first, then new results. Press it again for the next one.`,
-    toggle: 'Next up shortcut',
   },
   shortcutUsed: (keys: string, other: string) =>
     `${keys} is already used for “${other}”. The two shortcuts need different keys.`,
@@ -63,7 +56,7 @@ export const palette = {
     outputsKeywords: 'outputs files documents markdown html pdf artifacts deliverables',
     activity: 'Activity',
     activityKeywords: 'timeline history log',
-    settings: 'Connections & Settings',
+    settings: 'Settings',
     settingsKeywords: 'off duty archive collection connections preferences',
     settingsWindow: 'Open settings window',
     settingsWindowHint: 'A window that stays open beside your work',

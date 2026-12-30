@@ -10,10 +10,14 @@ async function shots(page: Page, name: string) {
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await page.waitForTimeout(300);
-    await page.getByTestId('next-todo-setting').scrollIntoViewIfNeeded();
+    await shortcut(page, 'next-todo').scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${SHOTS}/${name}-${colorScheme}.png` });
   }
 }
+
+/** One shortcut in Settings › 빠른 전환: its switch, and its keys while it is on. */
+const shortcut = (page: Page, id: 'quick-switch' | 'next-todo') =>
+  page.locator('.settings-group').filter({ has: page.locator(`[data-setting="${id}"]`) });
 
 /** The settings window with a desktop bridge: what it saves, and shortcuts held or refused. */
 async function open(
@@ -75,10 +79,10 @@ async function open(
     },
     { s: snapshot, status },
   );
-  await page.goto('/#settings=reading');
-  const row = page.getByTestId('next-todo-setting');
+  await page.goto('/#settings=quick');
+  const row = shortcut(page, 'next-todo');
   await expect(row).toBeVisible();
-  return { row, quick: page.getByTestId('quick-switch-setting') };
+  return { row, quick: shortcut(page, 'quick-switch') };
 }
 const saved = (page: Page) => page.evaluate(() => (window as any).saved);
 /** ⌥⇧⌘ on a Mac, Ctrl+Alt+Shift elsewhere, as the page reads this browser. */
@@ -91,7 +95,7 @@ test('The next to-do shortcut is on, switched and recorded beside the quick swit
   const { row, quick } = await open(page);
   const mac = await onMac(page);
   const main = mac ? 'Meta' : 'Control';
-  const toggle = row.getByRole('switch', { name: '다음 할 일 단축키' });
+  const toggle = row.getByRole('switch', { name: '다음 할 일 사용' });
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expect(row.locator('kbd')).toHaveText(mac ? '⌥⇧⌘K' : 'Ctrl+Alt+Shift+K');
   await expect(quick.locator('kbd')).toHaveText(mac ? '⌥⌘K' : 'Ctrl+Alt+K');
@@ -106,7 +110,9 @@ test('The next to-do shortcut is on, switched and recorded beside the quick swit
   await row.getByRole('button', { name: '기본값' }).click();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect(record).toBeDisabled();
+  // Off, it has no keys to set.
+  await expect(record).toHaveCount(0);
+  await expect(row.locator('kbd')).toHaveCount(0);
   expect(await saved(page)).toEqual([
     { nextTodoKeys: 'Alt+CommandOrControl+J' },
     { nextTodoKeys: 'Alt+Shift+CommandOrControl+K' },
@@ -120,7 +126,7 @@ test('Neither shortcut takes the keys of the other, and says so', async ({ page 
   const main = mac ? 'Meta' : 'Control';
   await row.getByRole('button', { name: '바꾸기' }).click();
   await page.keyboard.press(`Alt+${main}+k`);
-  await expect(row.getByRole('alert')).toContainText('‘빠른 세션 전환 단축키’에서 쓰는 키예요');
+  await expect(row.getByRole('alert')).toContainText('‘빠른 전환 단축키’에서 쓰는 키예요');
   await expect(row.locator('kbd')).toHaveText(mac ? '⌥⇧⌘K' : 'Ctrl+Alt+Shift+K');
   await shots(page, 'settings-same');
   await quick.getByRole('button', { name: '바꾸기' }).click();
@@ -136,7 +142,7 @@ test('Neither shortcut takes the keys of the other, and says so', async ({ page 
 
 test('Keys the quick switch had before next to-do came are told apart', async ({ page }) => {
   const { row, quick } = await open(page, { quickSwitchKeys: 'Alt+Shift+CommandOrControl+K' });
-  await expect(row.getByRole('alert')).toContainText('‘빠른 세션 전환 단축키’에서 쓰는 키예요');
+  await expect(row.getByRole('alert')).toContainText('‘빠른 전환 단축키’에서 쓰는 키예요');
   await expect(quick.getByRole('alert')).toHaveCount(0);
 });
 
@@ -167,8 +173,8 @@ test('The keys of a shortcut turned off are free; turned on again it says they a
   await expect(quick.locator('kbd')).toHaveText(mac ? '⌥⇧⌘K' : 'Ctrl+Alt+Shift+K');
   await expect(quick.getByRole('alert')).toHaveCount(0);
   await expect(row.getByRole('alert')).toHaveCount(0);
-  await row.getByRole('switch', { name: '다음 할 일 단축키' }).click();
-  await expect(row.getByRole('alert')).toContainText('‘빠른 세션 전환 단축키’에서 쓰는 키예요');
+  await row.getByRole('switch', { name: '다음 할 일 사용' }).click();
+  await expect(row.getByRole('alert')).toContainText('‘빠른 전환 단축키’에서 쓰는 키예요');
   await expect(quick.getByRole('alert')).toHaveCount(0);
   expect(await saved(page)).toEqual([
     { quickSwitchKeys: 'Alt+Shift+CommandOrControl+K' },
@@ -185,8 +191,8 @@ test('The next to-do takes the keys of a quick switch turned off, and gives way 
   await page.keyboard.press(`Alt+${mac ? 'Meta' : 'Control'}+k`);
   await expect(row.locator('kbd')).toHaveText(mac ? '⌥⌘K' : 'Ctrl+Alt+K');
   await expect(row.getByRole('alert')).toHaveCount(0);
-  await quick.getByRole('switch', { name: '빠른 세션 전환 단축키' }).click();
-  await expect(row.getByRole('alert')).toContainText('‘빠른 세션 전환 단축키’에서 쓰는 키예요');
+  await quick.getByRole('switch', { name: '빠른 전환 사용' }).click();
+  await expect(row.getByRole('alert')).toContainText('‘빠른 전환 단축키’에서 쓰는 키예요');
 });
 
 test("The big office tells its list's sort, at once and after a reload", async ({ page }) => {

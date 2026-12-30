@@ -286,7 +286,7 @@ const block = (selector: string, tokens: Record<string, string>) =>
 /**
  * The rules of styles/term-theme.css (tests/term-theme.test.ts keeps the file equal to this;
  * regenerate it from here when a palette changes). Each palette sets the chrome tokens on a
- * terminal window's body; the accent (Settings › 강조 색) follows the palette's tone, so a dark
+ * terminal window's body; the accent (Settings › 글자와 색) follows the palette's tone, so a dark
  * terminal window on a light Mac still uses the accent's dark tone.
  */
 export function termThemeStylesheet(): string {
