@@ -17,8 +17,8 @@ interface Use {
 
 /**
  * The app's global shortcuts and when each is held: the quick switch's while it is on and the dock
- * shown (#466), the next to-do's whenever it is on (#574), once the settings are known. None while
- * Settings records new keys.
+ * shown (#466), the next to-do's whenever it is on (#574). Neither before the settings are known (a
+ * pinned dock is on screen by then, #593), nor while Settings records new keys.
  */
 export class AppShortcuts {
   readonly quickSwitch: GlobalShortcut;
@@ -57,7 +57,7 @@ export class AppShortcuts {
       {
         shortcut: this.quickSwitch,
         setting: quick,
-        want: free && quickSwitchWanted(quick, now().dockShown),
+        want: free && !!prefs && quickSwitchWanted(quick, now().dockShown),
       },
       {
         shortcut: this.nextTodo,

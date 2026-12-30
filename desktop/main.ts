@@ -96,7 +96,8 @@ import {
   WOKEN_HOLD_MS,
 } from './wake-send.js';
 import { agentTimers } from './agent-timers.js';
-import { notifyPreferences } from '../src/shared/notify-plan.js';
+import { notifyPreferences, sameColleague } from '../src/shared/notify-plan.js';
+import { onThisSpace, readSpaces, recentSpaces } from './spaces.js';
 import { helperResponded } from '../src/shared/residents.js';
 import { isWorking } from '../src/shared/presentation.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
@@ -316,6 +317,8 @@ let dockMode: DockMode = 'pet',
   dockTiny = false,
   // The dock stays beside the big office (src/shared/dock-pin.ts); remembered as well.
   dockPinned = false,
+  // Unpinned with the big office out of sight: the dock steps aside once that is back.
+  dockYields = false,
   drag: ReturnType<typeof setInterval> | null = null;
 const root = path.join(__dirname, '..');
 const index = path.join(root, 'dist', 'index.html');
@@ -378,14 +381,16 @@ else {
       watch,
       handOffice: (w) => delivery.hand(viewer(w)),
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
-      choose: (id, ask, from) => {
-        if (opensIn(id, !!from && from === main) === 'card')
-          cards.reveal({ id, compose: true }, placeOf(dock!), ask);
-        else {
-          showMain(id);
-          ask.handoff();
-        }
-      },
+      choose: (id, ask, from) =>
+        placeColleague(id, !!from && from === main, (place) => {
+          // Put away, or another one chosen, while it was read where the big office is.
+          if (!ask.wanted()) return;
+          if (place === 'card') cards.reveal({ id, compose: true }, placeOf(dock!), ask);
+          else {
+            showMain(id);
+            ask.handoff();
+          }
+        }),
       command: runSwitchCommand,
       context: () => ({
         ...dockLook(),
@@ -891,6 +896,11 @@ function createMain() {
       arrangeWindows('close-office');
     }
   });
+  // However it came back: the taskbar and the Dock restore a window without asking the app.
+  const here = () => arrangeWindows('office-here');
+  main.on('restore', here);
+  main.on('show', here);
+  main.on('focus', here);
 }
 /**
  * Opened from another window (the desk pet, the row, a card), the big office comes to that
@@ -959,11 +969,17 @@ function showMain(
  * Not `fromOffice`: a clicked notification may activate the app, and focus the big office, first.
  */
 function openColleague(id: string | undefined, from?: Rect) {
-  const docked = dockShown();
-  if (id && opensIn(id, false) === 'card') cards.reveal({ id }, placeOf(dock!));
-  // Beside a pinned dock with that card open already: brought forward where it is.
-  else if (id && docked) showMain(id);
-  else showMain(id, { keepDock: docked, from: docked ? placeOf(dock!) : from });
+  const beside = () => {
+    const docked = dockShown();
+    showMain(id, { keepDock: docked, from: docked ? placeOf(dock!) : from });
+  };
+  if (!id) return beside();
+  placeColleague(id, false, (place) => {
+    if (place === 'card') cards.reveal({ id }, placeOf(dock!));
+    // Beside a pinned dock with that card open already: brought forward where it is.
+    else if (dockShown()) showMain(id);
+    else beside();
+  });
 }
 /**
  * The settings window (#87): the same Settings as the big office's page, as top tabs. Unlike
@@ -1222,10 +1238,11 @@ function arrangeWindows(ask: WindowAsk, mode: DockMode = dockMode) {
   const plan = planWindows(ask, {
     pinned: dockPinned,
     wanted: petEnabled,
+    yields: dockYields,
     dock: dockShown(),
-    office: officeShown(),
   });
   petEnabled = plan.wanted;
+  dockYields = plan.yields;
   if (dockPinned !== plan.pinned) {
     dockPinned = plan.pinned;
     void saveDockPrefs();
@@ -1239,16 +1256,32 @@ function arrangeWindows(ask: WindowAsk, mode: DockMode = dockMode) {
   }
   if (plan.office === 'hide') main?.hide();
 }
-const officeShown = () => !!main && onScreen(main);
-/** A colleague asked for opens as a card by the dock, or in the big office (`colleagueOpensIn`). */
-const opensIn = (id: string, fromOffice: boolean) =>
-  colleagueOpensIn({
-    pinned: dockPinned,
-    dock: dockShown(),
-    office: officeShown(),
-    fromOffice,
-    openInOffice: mainSelected === id,
-  });
+/**
+ * Whether the big office is on screen on the desktop (Space) the person is on. macOS shows a window
+ * left on another one as visible, and it may still be the focused one: the window server is asked,
+ * unless it just was; unread, what is known since the last change of Space counts.
+ */
+async function officeHere() {
+  if (!main || !onScreen(main)) return false;
+  const listed = recentSpaces() ?? (await readSpaces());
+  return !!main && onScreen(main) && onThisSpace(main, listed);
+}
+/**
+ * Where a colleague asked for opens (`colleagueOpensIn`), told at once unless it hangs on where the
+ * big office is: only beside a pinned dock.
+ */
+function placeColleague(id: string, fromOffice: boolean, open: (place: 'card' | 'office') => void) {
+  const place = (office: boolean) =>
+    colleagueOpensIn({
+      pinned: dockPinned,
+      dock: dockShown(),
+      office,
+      fromOffice,
+      openInOffice: !!mainSelected && sameColleague(delivery.latest, id, mainSelected),
+    });
+  if (place(true) === place(false)) return open(place(false));
+  void officeHere().then((here) => open(place(here)));
+}
 /** Shows the dock without the focus: the window the person works in keeps the keys. */
 function raiseDock(mode: DockMode) {
   if (!dock || dock.isDestroyed()) {
@@ -2993,6 +3026,11 @@ function setupIPC() {
     if (on === undefined) return dockPinned;
     if (typeof on !== 'boolean') throw new Error(m().desktop.badRequest);
     arrangeWindows(on ? 'pin' : 'unpin');
+    // Off, the dock steps aside for a big office in sight (pressed there, it is); one on another
+    // desktop leaves the dock here until the person goes to it.
+    if (on) return;
+    if (e.sender === main?.webContents) arrangeWindows('office-here');
+    else return officeHere().then((here) => void (here && arrangeWindows('office-here')));
   });
   ipcMain.handle('office:dock', (e, action: DockAction) => {
     trusted(e);

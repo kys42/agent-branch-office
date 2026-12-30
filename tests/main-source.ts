@@ -71,3 +71,40 @@ export function mainFunction(name: string, uses: Record<string, unknown>) {
   if (!found) throw new Error(`main.ts has no function ${name}`);
   return run(`(${found})`, uses) as (...args: unknown[]) => unknown;
 }
+
+/**
+ * Functions declared in main.ts together, over the variables they share there (`state`, which
+ * `read` tells as they are now), with the handler of `channel` when given.
+ */
+export function mainTogether(
+  names: string[],
+  state: Record<string, unknown>,
+  uses: Record<string, unknown>,
+  channel?: string,
+) {
+  const parts = names.map((name) => {
+    const found = first((node) =>
+      ts.isFunctionDeclaration(node) && node.name?.text === name ? node.getText() : undefined,
+    );
+    if (!found) throw new Error(`main.ts has no function ${name}`);
+    return found;
+  });
+  const handler = first((node) =>
+    ts.isCallExpression(node) &&
+    node.expression.getText() === 'ipcMain.handle' &&
+    ts.isStringLiteral(node.arguments[0]) &&
+    node.arguments[0].text === channel
+      ? node.arguments[1].getText()
+      : undefined,
+  );
+  const vars = Object.keys(state);
+  return run(
+    `(() => {
+      ${vars.map((v) => `let ${v} = state.${v};`).join('\n')}
+      ${parts.join('\n')}
+      return { ${names.join(', ')}, handler: ${handler ?? 'undefined'},
+        read: () => ({ ${vars.join(', ')} }) };
+    })()`,
+    { ...uses, state },
+  ) as unknown as Record<string, (...args: any[]) => any>;
+}

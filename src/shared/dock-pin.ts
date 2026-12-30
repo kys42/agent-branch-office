@@ -9,9 +9,14 @@ export interface OfficeWindows {
   pinned: boolean;
   /** The person uses the dock: it comes back when the big office closes. Its hide button ends it. */
   wanted: boolean;
-  /** On screen now (a minimized window is not). */
+  /**
+   * The pin was taken off and the two are to take turns again: the dock steps aside as soon as
+   * the big office is in front of the person — at once, or when it comes back from the taskbar
+   * or another desktop (Space), however it does.
+   */
+  yields: boolean;
+  /** The dock is on screen now. */
   dock: boolean;
-  office: boolean;
 }
 export type WindowAsk =
   /** The app started, its big office on screen. */
@@ -28,10 +33,13 @@ export type WindowAsk =
   /** The dock's own hide button. */
   | 'hide-dock'
   | 'pin'
-  | 'unpin';
+  | 'unpin'
+  /** The big office is on the screen the person looks at, brought there by them or the system. */
+  | 'office-here';
 export interface WindowPlan {
   pinned: boolean;
   wanted: boolean;
+  yields: boolean;
   dock: 'show' | 'hide' | 'keep';
   /** Never `show`: whoever opens the big office shows (and focuses) it. */
   office: 'hide' | 'keep';
@@ -39,7 +47,7 @@ export interface WindowPlan {
 
 export function planWindows(ask: WindowAsk, now: OfficeWindows): WindowPlan {
   const { pinned, wanted } = now;
-  const still: WindowPlan = { pinned, wanted, dock: 'keep', office: 'keep' };
+  const still: WindowPlan = { pinned, wanted, yields: false, dock: 'keep', office: 'keep' };
   // Already on screen, the dock is left alone: showing it again would reset its mouse handling.
   const beside: WindowPlan = { ...still, wanted: true, dock: now.dock ? 'keep' : 'show' };
   switch (ask) {
@@ -57,12 +65,13 @@ export function planWindows(ask: WindowAsk, now: OfficeWindows): WindowPlan {
       return { ...still, wanted: true, dock: 'show', office: pinned ? 'keep' : 'hide' };
     case 'hide-dock':
       // A pin left on would bring back, at the next open, the dock the person just put away.
-      return { pinned: false, wanted: false, dock: 'hide', office: 'keep' };
+      return { ...still, pinned: false, wanted: false, dock: 'hide' };
     case 'pin':
       return { ...beside, pinned: true };
     case 'unpin':
-      // Back to taking turns: with the big office on screen it is the dock that steps aside.
-      return { ...still, pinned: false, dock: now.office ? 'hide' : 'keep' };
+      return { ...still, pinned: false, yields: true };
+    case 'office-here':
+      return { ...still, dock: now.yields ? 'hide' : 'keep' };
   }
 }
 
@@ -70,11 +79,13 @@ export function planWindows(ask: WindowAsk, now: OfficeWindows): WindowPlan {
  * Where a colleague asked for by a shortcut, the quick switch or a notification opens: a card by
  * the dock when the dock is on screen, else the big office. With the dock pinned beside the big
  * office, the office takes it when the person asked from there, or when that colleague's card is
- * already open in it — never the same card twice.
+ * already open in it — never the same card twice. Only an office on this desktop (Space): the
+ * person is never taken to another one, where the card by the dock opens right here.
  */
 export function colleagueOpensIn(at: {
   pinned: boolean;
   dock: boolean;
+  /** The big office is on screen, on this desktop. */
   office: boolean;
   /** The big office had the keys when it was asked for. */
   fromOffice: boolean;

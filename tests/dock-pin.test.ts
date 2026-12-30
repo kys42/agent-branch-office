@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mainFunction, mainHandler } from './main-source.js';
+import { EventEmitter } from 'node:events';
+import { demoSnapshot } from '../src/lib/demo.js';
+import { sameColleague } from '../src/shared/notify-plan.js';
+import type { Session } from '../src/shared/types.js';
+import { mainTogether } from './main-source.js';
 import {
   colleagueOpensIn,
   planWindows,
@@ -8,20 +12,23 @@ import {
   type WindowAsk,
 } from '../src/shared/dock-pin.js';
 
+/** Both windows, the big office as well (`planWindows` never needs to know of it). */
+type Both = OfficeWindows & { office: boolean };
 /** Both windows after `ask`, as desktop/main.ts carries the plan out. */
-function after(ask: WindowAsk, now: OfficeWindows): OfficeWindows {
+function after(ask: WindowAsk, now: Both): Both {
   const plan = planWindows(ask, now);
   const opens = ask === 'open-office' || ask === 'open-office-beside';
   return {
     pinned: plan.pinned,
     wanted: plan.wanted,
+    yields: plan.yields,
     dock: plan.dock === 'keep' ? now.dock : plan.dock === 'show',
     office: opens || (now.office && plan.office !== 'hide'),
   };
 }
-const office: OfficeWindows = { pinned: false, wanted: false, dock: false, office: true };
-const dock: OfficeWindows = { pinned: false, wanted: true, dock: true, office: false };
-const both: OfficeWindows = { pinned: true, wanted: true, dock: true, office: true };
+const office: Both = { pinned: false, wanted: false, yields: false, dock: false, office: true };
+const dock: Both = { pinned: false, wanted: true, yields: false, dock: true, office: false };
+const both: Both = { pinned: true, wanted: true, yields: false, dock: true, office: true };
 
 test('unpinned, the dock and the big office take turns as before', () => {
   assert.deepEqual(after('start', office), office, 'only the big office at the start');
@@ -55,12 +62,24 @@ test('pinned, only leaving the big office hides it; choosing a look does not', (
 
 test('the pin brings the dock beside the big office, and off puts only the dock away', () => {
   assert.deepEqual(after('pin', office), both);
-  assert.deepEqual(after('unpin', both), { ...both, pinned: false, dock: false });
+  const off = after('unpin', both);
+  assert.deepEqual(after('office-here', off), { ...both, pinned: false, dock: false });
   // Closing the big office then brings the dock back, as ever.
-  assert.deepEqual(after('close-office', after('unpin', both)), dock);
-  // From the dock alone (or the big office minimized) nothing moves.
+  assert.deepEqual(after('close-office', after('office-here', off)), dock);
   assert.deepEqual(after('pin', dock), { ...dock, pinned: true });
-  assert.deepEqual(after('unpin', { ...dock, pinned: true }), dock);
+});
+
+test('unpinned with the big office out of sight, the dock stays until it is back', () => {
+  const off = after('unpin', { ...both, office: false });
+  assert.equal(off.dock, true, 'nothing vanishes in front of the person');
+  assert.equal(after('office-here', off).dock, false);
+  // Settled otherwise meanwhile: the big office coming back moves nothing.
+  for (const ask of ['pin', 'back-to-dock', 'close-office', 'open-office-beside'] as const)
+    assert.equal(after('office-here', after(ask, off)).dock, true, ask);
+  // And never without the pin just taken off, a summary's big office beside the dock included.
+  const beside = { ...dock, office: true };
+  assert.deepEqual(after('office-here', beside), beside);
+  assert.deepEqual(after('office-here', both), both);
 });
 
 test('a pinned dock is back at the start; hiding the dock takes the pin off', () => {
@@ -86,60 +105,187 @@ test('a colleague asked for opens once: by the dock, or in the big office it was
     }
 });
 
-test('main tells both windows of the pin, and shows the dock without touching the big office', () => {
-  const did: string[] = [];
-  const window = (name: string) => ({
-    isDestroyed: () => false,
-    hide: () => did.push(`hide ${name}`),
-    webContents: { send: (channel: string, on: boolean) => did.push(`${name} ${channel} ${on}`) },
-  });
-  const arrange = (pinned: boolean, dock: boolean) =>
-    mainFunction('arrangeWindows', {
-      planWindows,
-      dockPinned: pinned,
-      petEnabled: dock,
-      dockMode: 'row',
-      dockShown: () => dock,
-      officeShown: () => true,
-      saveDockPrefs: () => did.push('save'),
-      raiseDock: (mode: string) => did.push(`show dock ${mode}`),
-      stopDrag: () => {},
-      main: window('office'),
-      dock: window('dock'),
-    });
-  const told = (on: boolean) => [
-    'save',
-    `office office:dock-pin ${on}`,
-    `dock office:dock-pin ${on}`,
+/** A window of the app, with what desktop/main.ts asks of one. */
+class Win extends EventEmitter {
+  shown = true;
+  minimized = false;
+  sent: string[] = [];
+  webContents = {
+    id: this,
+    send: (channel: string, value: unknown) => void this.sent.push(`${channel} ${value}`),
+  };
+  isDestroyed = () => false;
+  hide = () => void (this.shown = false);
+}
+/**
+ * main's own code over both windows. `officeHere`: the big office is known to be on this desktop
+ * (Space); `read`: what the window server says of it, undefined when it cannot be asked.
+ */
+function desktop({
+  pinned = true,
+  officeHere = true,
+  read = undefined as boolean | undefined,
+  selected = null as string | null,
+} = {}) {
+  const office = new Win();
+  const dock = new Win();
+  const saved: boolean[] = [];
+  const shown = (w: Win) => w.shown && !w.minimized;
+  const snapshot = demoSnapshot();
+  const [a] = snapshot.sessions;
+  const resident = { key: 'r', name: '동료', sessionIds: [a.id, 'run-b'] } as Session['resident'];
+  snapshot.sessions = [
+    { ...a, resident },
+    { ...a, id: 'other', nativeId: 'other' },
   ];
-  arrange(false, false)('pin');
-  assert.deepEqual(did.splice(0), [...told(true), 'show dock row']);
-  arrange(true, true)('unpin');
-  assert.deepEqual(did.splice(0), [...told(false), 'hide dock']);
-  arrange(true, true)('open-office');
-  assert.deepEqual(did.splice(0), []);
-  arrange(true, true)('show-dock', 'floor');
-  assert.deepEqual(did.splice(0), ['show dock floor']);
-  arrange(true, true)('back-to-dock');
-  assert.deepEqual(did.splice(0), ['show dock row', 'hide office']);
+  let reads = 0;
+  const it = mainTogether(
+    ['createMain', 'arrangeWindows', 'officeHere', 'placeColleague'],
+    {
+      main: null,
+      dock,
+      dockPinned: pinned,
+      dockYields: false,
+      petEnabled: true,
+      dockMode: 'row',
+      mainSelected: selected === 'a' ? a.id : selected,
+      quitting: false,
+    },
+    {
+      // createMain's window is the office here.
+      BrowserWindow: function () {
+        return office;
+      },
+      MAIN_MIN: {},
+      path: { join: () => '' },
+      root: '',
+      index: '',
+      __dirname: '',
+      quiet: false,
+      process: { platform: 'darwin' },
+      windowStyle: () => ({}),
+      nativeTheme: {},
+      ...Object.fromEntries(
+        ['dropAppMenu', 'tagWindow', 'secure', 'watch'].map((n) => [n, () => {}]),
+      ),
+      planWindows,
+      colleagueOpensIn,
+      sameColleague,
+      delivery: { latest: snapshot },
+      dockShown: () => shown(dock),
+      onScreen: shown,
+      raiseDock: () => void (dock.shown = true),
+      stopDrag: () => {},
+      saveDockPrefs: () => void saved.push(true),
+      recentSpaces: () => null,
+      readSpaces: async () => (reads++, read === undefined ? null : new Set(read ? [1] : [])),
+      onThisSpace: (_w: Win, listed: Set<number> | null) => (listed ? listed.has(1) : officeHere),
+      trusted: () => {},
+      m: () => ({ desktop: { untrustedWindow: 'untrusted', badRequest: 'bad' } }),
+    },
+    'office:dock-pin',
+  );
+  Object.assign(office, { loadFile: async () => {} });
+  it.createMain();
+  return {
+    it,
+    office,
+    dock,
+    saved,
+    a: a.id,
+    reads: () => reads,
+    pin: (on?: unknown, from: Win = dock) => it.handler({ sender: from.webContents }, on),
+    /** Where `id` opens. */
+    place: (id: string, fromOffice = false) =>
+      new Promise<string>((done) => it.placeColleague(id, fromOffice, done)),
+  };
+}
+
+test('main keeps one pin for both windows and moves only the dock', async () => {
+  const { office, dock, saved, pin } = desktop({ pinned: false });
+  dock.hide();
+  await pin(true, office);
+  assert.deepEqual([dock.shown, office.shown], [true, true]);
+  assert.equal(await pin(), true);
+  // Pressed in the big office, which is in sight then: at once, nothing read.
+  void pin(false, office);
+  assert.deepEqual([dock.shown, office.shown], [false, true]);
+  for (const w of [office, dock])
+    assert.deepEqual(w.sent, ['office:dock-pin true', 'office:dock-pin false']);
+  assert.equal(saved.length, 2);
+  await pin(true, dock);
+  await pin(false, dock);
+  assert.deepEqual([dock.shown, office.shown], [false, true]);
+});
+
+test('a big office restored by the system takes the place of a dock unpinned meanwhile', async () => {
+  for (const back of ['restore', 'show', 'focus']) {
+    const { office, dock, pin } = desktop();
+    office.minimized = true;
+    await pin(false);
+    assert.equal(dock.shown, true);
+    office.minimized = false;
+    office.emit(back);
+    assert.equal(dock.shown, false, back);
+  }
+  // Still pinned: both stay.
+  const { office, dock } = desktop();
+  office.emit('restore');
+  assert.equal(dock.shown, true);
+});
+
+test('unpinned while the big office is on another desktop, the dock stays until it is in front', async () => {
+  for (const away of [{ read: false }, { officeHere: false }]) {
+    const { office, dock, pin } = desktop(away);
+    await pin(false);
+    assert.equal(dock.shown, true);
+    assert.equal(await pin(), false);
+    office.emit('focus');
+    assert.equal(dock.shown, false);
+  }
+  // Pinned again while it is read where the big office is: it stays.
+  const { dock, pin } = desktop({ read: true });
+  const off = pin(false);
+  await pin(true);
+  await off;
+  assert.equal(dock.shown, true);
+});
+
+test('a colleague is never opened on another desktop: a card by the dock instead', async () => {
+  const here = desktop({ read: true, selected: 'a' });
+  assert.equal(await here.place('other', true), 'office');
+  assert.equal(await here.place(here.a), 'office');
+  // Known to be here, but the window server says it was moved away.
+  const moved = desktop({ read: false, selected: 'a' });
+  assert.equal(await moved.place('other', true), 'card');
+  assert.equal(await moved.place(moved.a), 'card');
+  // It cannot be read: what is known since the last change of desktop.
+  assert.equal(await desktop({ officeHere: false }).place('other', true), 'card');
+  assert.equal(await desktop().place('other', true), 'office');
+});
+
+test('where the big office is matters beside a pinned dock only: else it opens at once', () => {
+  for (const [it, want] of [
+    [desktop({ pinned: false, selected: 'a' }), 'card'],
+    [desktop(), 'card'],
+  ] as const) {
+    const places: string[] = [];
+    it.it.placeColleague(it.a, false, (p: string) => places.push(p));
+    assert.deepEqual(places, [want]);
+    assert.equal(it.reads(), 0);
+  }
+});
+
+test('another run of the colleague open in the big office is the same card', async () => {
+  const it = desktop({ read: true, selected: 'a' });
+  assert.equal(await it.place('run-b'), 'office');
+  assert.equal(await desktop({ read: true, selected: 'run-b' }).place(it.a), 'office');
+  assert.equal(await it.place('other'), 'card');
 });
 
 test('only the dock and the big office read or set the pin', () => {
-  const asked: string[] = [];
-  const [main, dock, card] = ['main', 'dock', 'card'].map((id) => ({ webContents: { id } }));
-  const pin = mainHandler('office:dock-pin', {
-    trusted: () => {},
-    main,
-    dock,
-    dockPinned: true,
-    arrangeWindows: (ask: string) => asked.push(ask),
-    m: () => ({ desktop: { untrustedWindow: 'untrusted', badRequest: 'bad' } }),
-  });
-  assert.equal(pin({ sender: main.webContents }), true);
-  void pin({ sender: main.webContents }, true);
-  void pin({ sender: dock.webContents }, false);
-  assert.deepEqual(asked, ['pin', 'unpin']);
-  assert.throws(() => void pin({ sender: card.webContents }, true), /untrusted/);
-  assert.throws(() => void pin({ sender: dock.webContents }, 'on'), /bad/);
-  assert.equal(asked.length, 2);
+  const { it, pin } = desktop();
+  assert.throws(() => pin(true, new Win()), /untrusted/);
+  assert.throws(() => pin('on'), /bad/);
+  assert.equal(it.read().dockPinned, true);
 });
