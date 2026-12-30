@@ -6,6 +6,22 @@ import { devPorts } from './server/dev-ports.ts';
 // files instead of the dev server's hundreds of modules. The app's own build (vite.config.ts)
 // knows nothing of this file.
 
+// Its collector starts right after this build (npm run dev:ui-tests). Started by hand, without the
+// folders playwright.config.ts gives it, it would open the person's own office and conversations.
+const missing = [
+  'AGENT_OFFICE_DATA_DIR',
+  'CLAUDE_CONFIG_DIR',
+  'CODEX_HOME',
+  'OPENCLAW_STATE_DIR',
+  'AGENT_OFFICE_GEMINI_DIR',
+].filter((name) => !process.env[name]?.trim());
+if (missing.length)
+  throw new Error(
+    `The UI test page is started by Playwright (npm run test:ui), on test folders only. Not set: ${missing.join(', ')}`,
+  );
+
+const { ui } = devPorts();
+
 // React's development build, as on the dev server: specs read its warnings (invalid nesting in
 // bubble-markdown, repeated keys in live-reply), and the production build never gives them.
 process.env.NODE_ENV = 'development';
@@ -32,9 +48,10 @@ export default mergeConfig(
   base,
   defineConfig({
     plugins: [testPage],
-    preview: { port: devPorts().ui },
+    preview: { port: ui },
     build: {
-      outDir: '.local/ui-tests/site',
+      // One per port: a second run beside this one must not empty the folder it serves.
+      outDir: `.local/ui-tests/site-${ui}`,
       emptyOutDir: true,
       // Smaller to parse on every load, with the names a failure's stack shows kept.
       minify: 'oxc',

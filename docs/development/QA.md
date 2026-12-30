@@ -1,10 +1,10 @@
 # 화면 테스트는 빌드한 화면으로 · 2026-12-30 (Issue #595)
 
-- `npm run test:ui`는 시작할 때마다 `vite.ui-tests.config.ts`로 화면을 새로 빌드하고(1~2초) `vite preview`로 띄운다. 결과는 `.local/ui-tests/site`에만 남고, 예전 빌드를 테스트하는 일은 없다. 제품 빌드(`npm run build`)는 이 설정을 모른다.
+- `npm run test:ui`는 시작할 때마다 `vite.ui-tests.config.ts`로 화면을 새로 빌드하고(1~2초) `vite preview`로 띄운다. 결과는 `.local/ui-tests/site-<UI 포트>`에만 남아 포트를 달리한 두 실행이 서로 지우지 않고, 예전 빌드를 테스트하는 일은 없다. 제품 빌드(`npm run build`)는 이 설정을 모른다. `npm run dev:ui-tests`를 직접 실행하면 격리 폴더 변수가 없어 빌드 전에 멈춘다(실제 기록을 열지 않게).
 - React는 개발판으로 묶는다. `bubble-markdown.spec.ts`(잘못된 중첩)와 `live-reply.spec.ts`(같은 key)가 React의 경고를 읽는데, 제품용 React는 경고를 내지 않아 검사가 늘 통과해 버린다. 제품용으로 묶이면 빌드가 멈춘다.
 - 화면이 쓰는 모듈을 테스트에서 직접 불러야 하면 `/src/...ts` 주소로 `import()`하고, 그 모듈을 `vite.ui-tests.config.ts`의 `MODULES`에 더한다. 빌드한 화면과 개발 서버 모두에서 화면과 같은 인스턴스를 받는다.
 - 앱을 고치며 한 스펙만 되풀이할 때는 `AGENT_OFFICE_UI_DEV=1`로 개발 서버를 쓸 수 있다. CI는 늘 빌드한 화면이다.
-- 터미널 관리 창 fixture(`term-manager-fixture.ts`)는 제품의 목록 타이머를 3초 대신 0.6초로 흐르게 한다. 제품의 주기가 필요한 테스트는 `listMs`를 준다. 정해진 시간이 지나야 끝나는 연출은 `page.clock`으로 넘긴다.
+- 터미널 관리 창 fixture(`term-manager-fixture.ts`)는 제품의 목록 타이머를 3초 대신 0.6초로 흐르게 한다. 제품의 주기가 필요한 테스트는 `listMs`를 준다. 정해진 시간이 지나야 끝나는 연출은 요청이 온 시각을 기준으로 `page.clock.pauseAt`으로 넘긴다. 화면이 늦게 떠도 결과가 같다.
 - CI는 한 대에서 worker 3개로 돈다. 같은 실행기에서 3개는 2개보다 약 20% 빨랐다. 4개는 6~10%만 더 줄고 `conversation-scroll.spec.ts`의 긴 기록 테스트가 시간 초과로 실패했다.
 - 두 대는 스펙 이름순으로 나눈다. 개수로 반씩 나누면 앞쪽이 같은 CPU에서 25~33% 더 걸려서 `PWTEST_SHARD_WEIGHTS=44:56`으로 앞쪽을 줄였다. 두 대의 시간이 크게 벌어지면 이 비율을 고친다. 실행기마다 CPU가 달라 한 번의 차이로 판단하지 않는다.
 - 화면이 빨리 떠서 들어오는 움직임이 끝나기 전에 위치를 재는 테스트가 드러날 수 있다. 자리 잡을 때까지 기다린 뒤 잰다(예: `dock-tiny.spec.ts`의 `settled`).
