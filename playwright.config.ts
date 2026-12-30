@@ -27,7 +27,9 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'npm run dev',
+    // Built anew at every start, so never an old page. AGENT_OFFICE_UI_DEV=1 serves the sources
+    // instead (npm run dev), to edit the app while running one spec again and again.
+    command: process.env.AGENT_OFFICE_UI_DEV === '1' ? 'npm run dev' : 'npm run dev:ui-tests',
     url: origin,
     reuseExistingServer: false,
     env: {

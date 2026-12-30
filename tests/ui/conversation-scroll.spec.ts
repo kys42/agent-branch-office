@@ -239,17 +239,22 @@ test('Reading a thousand messages keeps a bounded window, holds it through new w
   const scroll = await card(page, 1000);
   const older = page.locator('.older-messages');
   await expect(older).toBeVisible();
+  const oldest = () => page.locator('.conversation-message').first().getAttribute('data-event-id');
+  let clicks = 0;
   for (let i = 0; i < 90 && (await older.count()); i++) {
+    const before = await oldest();
     try {
       await older.click({ timeout: 2000 });
+      clicks++;
     } catch (error) {
-      // Scrolling the button into view may auto-load the final page before the click lands.
-      // That is successful navigation, not a button that should reappear for 120 seconds.
-      if (!(await page.locator('[data-event-id="e0"]').count())) throw error;
-      break;
+      // Scrolling the button into view may auto-load a page before the click lands: the button
+      // moves up with it, or goes with the last one. That is successful navigation. A button that
+      // brings nothing older is not.
+      if (before !== 'e0' && (await oldest()) === before) throw error;
     }
     await expect.poll(() => page.locator('.conversation-message').count()).toBeLessThanOrEqual(400);
   }
+  expect(clicks).toBeGreaterThan(0);
   await expect(page.locator('[data-event-id="e0"]')).toBeAttached();
   await expect(older).toHaveCount(0);
   await page.evaluate(() => (window as any).push());

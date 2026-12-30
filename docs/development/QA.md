@@ -1,3 +1,16 @@
+# 화면 테스트는 빌드한 화면으로 · 2026-12-30 (Issue #595)
+
+- `npm run test:ui`는 시작할 때마다 `vite.ui-tests.config.ts`로 화면을 새로 빌드하고(1~2초) `vite preview`로 띄운다. 결과는 `.local/ui-tests/site-<UI 포트>`에만 남아 포트를 달리한 두 실행이 서로 지우지 않고, 예전 빌드를 테스트하는 일은 없다. 제품 빌드(`npm run build`)는 이 설정을 모른다. `npm run dev:ui-tests`를 직접 실행하면 격리 폴더 변수가 없어 빌드 전에 멈춘다(실제 기록을 열지 않게).
+- React는 개발판으로 묶는다. `bubble-markdown.spec.ts`(잘못된 중첩)와 `live-reply.spec.ts`(같은 key)가 React의 경고를 읽는데, 제품용 React는 경고를 내지 않아 검사가 늘 통과해 버린다. 제품용으로 묶이면 빌드가 멈춘다.
+- 화면이 쓰는 모듈을 테스트에서 직접 불러야 하면 `/src/...ts` 주소로 `import()`하고, 그 모듈을 `vite.ui-tests.config.ts`의 `MODULES`에 더한다. 빌드한 화면과 개발 서버 모두에서 화면과 같은 인스턴스를 받는다.
+- 앱을 고치며 한 스펙만 되풀이할 때는 `AGENT_OFFICE_UI_DEV=1`로 개발 서버를 쓸 수 있다. CI는 늘 빌드한 화면이다.
+- 터미널 관리 창 fixture(`term-manager-fixture.ts`)는 제품의 목록 타이머를 3초 대신 0.6초로 흐르게 한다. 제품의 주기가 필요한 테스트는 `listMs`를 준다. 정해진 시간이 지나야 끝나는 연출은 요청이 온 시각을 기준으로 `page.clock.pauseAt`으로 넘긴다. 화면이 늦게 떠도 결과가 같다.
+- CI는 한 대에서 worker 3개로 돈다. 같은 실행기에서 3개는 2개보다 약 20% 빨랐다. 4개는 6~10%만 더 줄고 `conversation-scroll.spec.ts`의 긴 기록 테스트가 시간 초과로 실패했다.
+- 두 대는 스펙 이름순으로 나눈다. 개수로 반씩 나누면 앞쪽이 같은 CPU에서 25~33% 더 걸려서 `PWTEST_SHARD_WEIGHTS=44:56`으로 앞쪽을 줄였다. 두 대의 시간이 크게 벌어지면 이 비율을 고친다. 실행기마다 CPU가 달라 한 번의 차이로 판단하지 않는다.
+- 화면이 빨리 떠서 들어오는 움직임이 끝나기 전에 위치를 재는 테스트가 드러날 수 있다. 자리 잡을 때까지 기다린 뒤 잰다(예: `dock-tiny.spec.ts`의 `settled`).
+
+---
+
 # 데스크 핀 · 2026-12-30 (Issue #593)
 
 - 자동 확인: 창 표시 규칙과 동료를 여는 곳은 `tests/dock-pin.test.ts`, 저장은 `tests/dock-geometry.test.ts`, 빠른 전환을 부른 창은 `tests/quick-switch-window.test.ts`, 버튼은 `tests/ui/dock-pin.spec.ts`가 본다. 실제 두 창의 표시와 포커스는 Windows CI의 `scripts/windows-smoke.mjs`가 본다.
@@ -38,11 +51,13 @@
 
 # 화면 테스트를 다른 포트로 돌리기 (Issue #54)
 
-`npm run test:ui`는 이 작업 폴더의 `npm run dev`를 새로 띄운다(`reuseExistingServer: false`). 기본 포트는 UI 5173·수집기 4318이다. 다른 작업 폴더가 이 포트를 쓰고 있으면 Playwright가 "already used"로 멈추므로, 두 포트를 환경변수로 옮겨서 돌린다.
+`npm run test:ui`는 이 작업 폴더의 화면을 새로 빌드해 띄운다(`npm run dev:ui-tests`, `reuseExistingServer: false`). 기본 포트는 UI 5173·수집기 4318이다. 다른 작업 폴더가 이 포트를 쓰고 있으면 Playwright가 "already used"로 멈추므로, 두 포트를 환경변수로 옮겨서 돌린다.
 
 ```bash
 AGENT_OFFICE_UI_PORT=5212 AGENT_OFFICE_API_PORT=4412 npm run test:ui
 AGENT_OFFICE_UI_PORT=5212 AGENT_OFFICE_API_PORT=4412 npx playwright test tests/ui/office.spec.ts
+# 빌드 없이 소스를 그대로(개발 서버)
+AGENT_OFFICE_UI_DEV=1 AGENT_OFFICE_UI_PORT=5212 AGENT_OFFICE_API_PORT=4412 npx playwright test tests/ui/office.spec.ts
 ```
 
 - 같은 값이 `playwright.config.ts`(baseURL·storageState origin·webServer url/env), `vite.config.ts`(dev 포트·`/api` 프록시·dev 페이지 CSP의 HMR 소켓), `server/dev.ts`(수집기 포트·허용 Host/Origin)에 함께 적용된다(`server/dev-ports.ts`). `npm run dev`만 다른 포트로 띄울 때도 같은 변수를 쓴다.

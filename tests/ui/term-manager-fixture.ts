@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { Preferences } from '../../src/shared/types';
+import { BUILTIN_LIST_REFRESH_MS } from '../../src/shared/term-list';
 
 // A stubbed terminal manager (#572): the desktop API with synthetic rows, shared by the specs of
 // its list. No daemon, no PTY, no agent.
@@ -24,15 +25,26 @@ export interface Options {
   prefs?: Partial<Preferences>;
   /** The app's global shortcuts and Settings are there too, as in the real app (#577). */
   shortcuts?: boolean;
+  /** How often the window looks at its list (`LIST_MS`). */
+  listMs?: number;
 }
 
 export const DWELL = 400;
+/**
+ * The window looks at its list by its own timer, only sooner than the app's three seconds: most of
+ * these specs change what main lists and wait for that. Longer than DWELL, as in the app, where a
+ * list comes later than a reply takes to be read.
+ */
+const LIST_MS = 600;
 
 export async function setup(page: Page, options: Options = {}) {
   await page.setViewportSize({ width: 900, height: 700 });
   await page.addInitScript(
-    ({ options, now, DWELL }) => {
+    ({ options, now, DWELL, LIST_MS, APP_LIST_MS }) => {
       const w = window as any;
+      const every = window.setInterval.bind(window) as (...a: any[]) => number;
+      w.setInterval = (run: () => void, ms?: number, ...rest: any[]) =>
+        every(run, ms === APP_LIST_MS ? (options.listMs ?? LIST_MS) : ms, ...rest);
       w.selects = [];
       w.acts = [];
       w.saved = [];
@@ -282,7 +294,7 @@ export async function setup(page: Page, options: Options = {}) {
         w.office.nextTodo = shortcut('nextTodo');
       }
     },
-    { options, now: Date.now(), DWELL },
+    { options, now: Date.now(), DWELL, LIST_MS, APP_LIST_MS: BUILTIN_LIST_REFRESH_MS },
   );
   await page.goto(options.lang === 'en' ? '/?lang=en#terms' : '/#terms');
 }
@@ -312,7 +324,7 @@ const lists = (page: Page) => page.evaluate(() => (window as any).lists as numbe
 /** Two more looks at the list (a change main tells is drawn by the second). */
 export const refreshed = async (page: Page) => {
   const before = await lists(page);
-  await expect.poll(() => lists(page), { timeout: 10_000 }).toBeGreaterThan(before + 1);
+  await page.waitForFunction((n) => (window as any).lists > n, before + 1, { timeout: 10_000 });
 };
 
 /** Each row's ⌘ number in the order drawn, '' for none. */

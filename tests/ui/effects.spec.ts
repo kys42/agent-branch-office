@@ -143,15 +143,22 @@ test('Reduced motion keeps the picture but stops every effect animation', async 
 test('The row drops the arrival on time, and screen sharing hides the request words', async ({
   page,
 }) => {
-  await serve(page, 1000, { privacy: true });
+  const request = await serve(page, 1000, { privacy: true });
+  await page.clock.install();
   await page.goto('/#mini=row');
+  const arrived = request.resend();
   await page.reload();
   const desk = page.locator('.desk-station[data-station-id="demo:0"]');
   await expect(desk.locator('.arrival-burst')).toBeVisible();
   await expect(desk.locator('.speech-bubble')).toBeVisible();
   await expect(desk.locator('.speech-bubble')).not.toContainText('서류 더미 위로');
   // The dock's model clock is coarse; the arrival still ends at 15 seconds.
-  await expect(desk.locator('.arrival-burst')).toHaveCount(0, { timeout: 16_000 });
+  // By the request's own time, however long the page took to open.
+  await page.clock.pauseAt(arrived + 13_000);
+  await page.waitForTimeout(200);
+  await expect(desk.locator('.arrival-burst')).toBeVisible();
+  await page.clock.pauseAt(arrived + 15_500);
+  await expect(desk.locator('.arrival-burst')).toHaveCount(0, { timeout: 1_500 });
   await expect(desk.locator('.office-pet')).not.toHaveClass(/work-arrival/, { timeout: 2_000 });
 });
 

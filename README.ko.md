@@ -291,7 +291,7 @@ tailscale serve --bg --https=4319 http://127.0.0.1:4319
 npm test                         # 파서·상태·사용량·정책·저장·다국어
 npm run typecheck
 npx playwright install chromium
-npm run test:ui                  # Playwright (필요하면 npm run dev 자동 실행)
+npm run test:ui                  # Playwright (화면을 새로 빌드해 띄움)
 npm run test:mcp                 # build 후 MCP stdio 계약
 node scripts/screenshots.mjs     # 데모 데이터로 README 캡처 재생성, 영/한 (npm run dev 필요)
 node scripts/readme-hero.mjs ko  # 큰 사무실 투어 GIF (npm run dev + ffmpeg 필요)

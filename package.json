@@ -13,6 +13,7 @@
   },
   "scripts": {
     "dev": "concurrently -k -n collector,ui \"tsx server/dev.ts\" \"vite --host 127.0.0.1\"",
+    "dev:ui-tests": "vite build -c vite.ui-tests.config.ts --logLevel warn && concurrently -k -n collector,ui \"tsx server/dev.ts\" \"vite preview -c vite.ui-tests.config.ts\"",
     "preview": "concurrently -k -n collector,ui \"tsx server/dev.ts\" \"vite preview\"",
     "build": "tsc --noEmit && vite build && node scripts/build.mjs",
     "build:desktop": "node scripts/build.mjs",
