@@ -279,7 +279,7 @@ export interface KnownConversations {
 
 export interface TermRestorerDeps {
   /**
-   * Settings › 터미널's option, with the built-in terminal on
+   * Settings › 내장 터미널's option, with the built-in terminal on
    * (`builtinTerminalRestoreAfterRestart`). null: the settings are not read yet (the app just
    * started): nothing is changed then.
    */

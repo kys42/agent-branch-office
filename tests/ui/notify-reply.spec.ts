@@ -111,7 +111,9 @@ test.describe('on a Mac', () => {
     await page.goto('/?lang=ko#settings=notifications');
     const section = page.locator('[data-guide-section="notifications"]');
     await expect(row(page)).toHaveAttribute('aria-checked', 'true');
-    await expect(section).toContainText('최종 응답 알림에 답장 칸이 붙어요');
+    await expect(section.getByText('답장 칸이 붙어요')).toBeHidden();
+    await section.getByRole('button', { name: '알림에서 답장 더 알아보기' }).click();
+    await expect(section.getByText('답장 칸이 붙어요')).toBeVisible();
     await expect(section).toContainText('질문·권한 확인·오류 알림에는 붙지 않아요');
     // Final reply notifications are off by default: said, so the missing field is no riddle.
     const none = section.getByText('답장 칸이 보이지 않아요', { exact: false });
@@ -145,6 +147,7 @@ test.describe('on a Mac', () => {
     const section = page.locator('[data-guide-section="notifications"]');
     const reply = section.getByRole('switch', { name: 'Reply from notifications', exact: true });
     await expect(reply).toBeVisible();
+    await section.getByRole('button', { name: 'Learn more: Reply from notifications' }).click();
     await expect(section).toContainText("what couldn't be sent stays in the card's message box");
     expect(await section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   });

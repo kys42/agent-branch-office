@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { OfficeNotice } from '../../src/shared/types';
+import { unfold } from './settings-office';
 
 test('Roster is a to-do list: waiting, results, working — and tiles jump to rows', async ({
   page,
@@ -499,8 +500,6 @@ test('A colleague can be sent to a custom office area and returned to its projec
   await expect(mark).toContainText('2명');
 
   await page.getByRole('button', { name: '사무실 설정 열기' }).click();
-  // Zones live under 공간 since the categories (#87).
-  await page.getByRole('tab', { name: '공간' }).click();
   const zones = page.locator('.zone-settings');
   await expect(zones.getByLabel('리서치 구역 이름')).toHaveValue('리서치');
   await expect(zones.getByRole('button', { name: /이 세션만/ })).toHaveCount(2);
@@ -570,7 +569,8 @@ test('Just-finished colleagues stand by before resting; the lounge says they wen
   await expect(page.locator('.roster-group[data-group="standby"]')).toContainText('집사');
   // Settings: how long to stand by, read in order with going home and archiving.
   await page.getByRole('button', { name: '사무실 설정 열기' }).click();
-  const ready = page.getByLabel('대기 중으로 보여 줄 시간');
+  await unfold(page);
+  const ready = page.getByRole('combobox', { name: '대기 중으로 보일 시간' });
   await expect(ready).toHaveValue('30');
   await ready.selectOption('10');
   await expect(page.locator('.office-schedule-preview')).toHaveText(
@@ -581,10 +581,10 @@ test('Just-finished colleagues stand by before resting; the lounge says they wen
   await expect(page.locator('.office-schedule-preview')).toHaveText(
     '마지막 활동 → 60분 대기 · 4시간 후 퇴근 · 7일 후 보관',
   );
-  await page.getByLabel('퇴근까지 시간').selectOption('1');
+  await page.getByRole('combobox', { name: '퇴근까지' }).selectOption('1');
   await expect(ready).toHaveValue('30');
   await expect(ready.locator('option[value="60"]')).toHaveJSProperty('disabled', true);
-  await page.getByLabel('퇴근까지 시간').selectOption('4');
+  await page.getByRole('combobox', { name: '퇴근까지' }).selectOption('4');
   await page.getByRole('button', { name: '우리 사무실', exact: true }).click();
   await page.getByRole('tab', { name: /대기 라운지/ }).click();
   await expect(page.locator('.session-room')).toContainText('퇴근');

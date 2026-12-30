@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { goPage } from './settings-office';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -93,10 +94,10 @@ test('Dialogs opened inside a page cover the whole window', async ({ page }) => 
   await page.goto('/?demo&lang=ko');
   await page
     .getByRole('complementary', { name: '주 메뉴' })
-    .getByRole('button', { name: '연결과 설정' })
+    .getByRole('button', { name: '설정', exact: true })
     .click();
   // The pet customizer is a Modal rendered inside the settings page.
-  await page.getByRole('tab', { name: '모습' }).click();
+  await goPage(page, 'character');
   await page.locator('.settings-page button[aria-label*="Claude"]').first().click();
   const backdrop = (await page.locator('.modal-backdrop').boundingBox())!;
   const viewport = page.viewportSize()!;

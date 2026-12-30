@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { demoSnapshot } from '../../src/lib/demo';
 import './korean';
+import { unfold } from './settings-office';
 
-// The built-in terminal's daemon (#458): its status line and banner (Settings › 터미널, the
+// The built-in terminal's daemon (#458): its status line and banner (Settings › 내장 터미널, the
 // terminal manager), the "failed to start" badge and the failure card of a session that ended
 // right after it started. The desktop API is stubbed: no daemon, no PTY, no dialog.
 
@@ -169,6 +170,7 @@ test('Settings: up to date, restart only; the update mode is a preference', asyn
   await expect(row.getByRole('button', { name: '업데이트' })).toHaveCount(0);
   await expect(row.getByRole('button', { name: '다시 시작' })).toBeEnabled();
   await expect(page.locator('[data-daemon-banner]')).toHaveCount(0);
+  await unfold(page);
   const mode = page.locator('[data-setting="builtin-terminal-daemon-update"] select');
   await expect(mode).toHaveValue('auto');
   await mode.selectOption('ask');

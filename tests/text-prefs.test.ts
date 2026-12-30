@@ -10,7 +10,7 @@ import {
   TEXT_SIZE_CHOICES,
   textPrefs,
 } from '../src/shared/text-prefs.js';
-import { isSettingsSection, settingsCategory } from '../src/shared/settings.js';
+import { isSettingsSection, sectionTarget } from '../src/shared/settings.js';
 import { OfficeService } from '../server/service.js';
 import type { Snapshot } from '../src/shared/types.js';
 
@@ -48,7 +48,7 @@ test('each choice has its scale and font stack; nonsense falls back', () => {
 
 test('the text section deep-links into Appearance', () => {
   assert.ok(isSettingsSection('text'));
-  assert.equal(settingsCategory('text'), 'appearance');
+  assert.equal(sectionTarget('text').route.page, 'look');
 });
 
 test('the text preferences save, round-trip, and refuse unknown values', async () => {

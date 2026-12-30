@@ -143,7 +143,7 @@ test("The panel decorates the zone's desks and leads to excluded projects in Set
   const panel = panelOf(page, 'api-server');
   await panel.getByRole('button', { name: /설정에서 제외 관리/ }).click();
   await expect(panel).toHaveCount(0);
-  const section = page.locator('[data-guide-section="exclude"]');
+  const section = page.locator('[data-setting="exclude"]');
   await expect(section).toBeInViewport();
   await expect(section).toBeFocused();
   expect(prefs).toEqual([]);

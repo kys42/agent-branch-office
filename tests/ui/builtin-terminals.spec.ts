@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { demoSnapshot } from '../../src/lib/demo';
+import { pane, unfold } from './settings-office';
 
 // Settings › 내장 터미널: the sessions the built-in terminal keeps running in the background, as
 // main lists them, with 열기 · 숨기기 · 종료. The desktop API is stubbed: no daemon, no window.
@@ -286,7 +287,7 @@ test('a new session opens its window by default; off, it starts hidden', async (
   await setup(page);
   const toggle = page
     .locator('[data-setting="builtin-terminal-window"]')
-    .getByRole('switch', { name: '시작할 때 터미널 창 열기' });
+    .getByRole('switch', { name: '시작할 때 창 열기' });
   await expect(toggle).toBeChecked();
   await toggle.click();
   await expect(toggle).not.toBeChecked();
@@ -299,9 +300,10 @@ test('terminal windows are ordinary windows by default; the setting keeps them a
   page,
 }) => {
   await setup(page);
+  await unfold(page);
   const toggle = page
     .locator('[data-setting="builtin-terminal-on-top"]')
-    .getByRole('switch', { name: '터미널 창을 다른 창 위에 띄우기' });
+    .getByRole('switch', { name: '다른 창 위에 띄우기' });
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   await expect(toggle).toBeChecked();
@@ -314,6 +316,7 @@ test('the terminal manager preview is a display setting: the latest message by d
   page,
 }) => {
   await setup(page);
+  await unfold(page);
   const select = page
     .locator('[data-setting="builtin-terminal-preview"]')
     .getByRole('combobox', { name: '관리 창 미리보기' });
@@ -363,17 +366,14 @@ test('hidden screen content masks names and folders even in an answer that still
   await expect(list(page)).not.toContainText('테스트 정리');
 });
 
-test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions saves its minutes', async ({
+test('Settings › 내장 터미널 holds the built-in terminal; sleeping idle sessions saves its minutes', async ({
   page,
 }) => {
   await setup(page);
-  const tabs = page.getByRole('tablist', { name: '설정 분류' });
-  await expect(tabs.getByRole('tab', { name: '터미널', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  const section = page.locator('[data-guide-section="builtin"]');
-  await expect(section.getByRole('heading', { name: '내장 터미널' })).toBeVisible();
+  await expect(page.locator('.settings-page')).toHaveAttribute('data-page', 'terminal');
+  const section = pane(page);
+  await expect(section.getByRole('heading', { name: '내장 터미널', level: 1 })).toBeVisible();
+  await unfold(page);
   for (const setting of [
     'builtin-terminal',
     'builtin-terminal-window',
@@ -398,7 +398,7 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
   await expect(section.locator('[data-setting="builtin-terminal-sleep-minutes"]')).toHaveCount(0);
   await toggle.click();
   await expect(toggle).toBeChecked();
-  const minutes = section.getByLabel('재우기까지');
+  const minutes = section.getByRole('combobox', { name: '재우기까지' });
   await expect(minutes).toHaveValue('30');
   await expect(minutes.locator('option')).toHaveText(['15분', '30분', '1시간', '2시간']);
   await minutes.selectOption('60');
@@ -406,8 +406,6 @@ test('Settings › 터미널 holds the built-in terminal; sleeping idle sessions
   expect(saved).toContainEqual({ builtinTerminalSleep: false });
   expect(saved).toContainEqual({ builtinTerminalSleep: true });
   expect(saved).toContainEqual({ builtinTerminalSleepMinutes: 60 });
-  // The answers section stays in 일반.
-  await expect(page.locator('[data-guide-section="answers"]')).toBeHidden();
   await section.screenshot({ path: '.local/settings-terminal.png' });
 });
 
@@ -455,7 +453,8 @@ test('a session open before the daemon restarted is listed asleep, marked, and w
   await back.getByRole('button', { name: '깨우기' }).click();
   expect(await page.evaluate(() => (window as any).acts)).toEqual(['wake:ao-7']);
   // Below it (#528): ask by default, the three choices, saved as chosen.
-  const resume = page.getByLabel('재시작 뒤 이어 열기');
+  await unfold(page);
+  const resume = page.getByRole('combobox', { name: '복원한 세션 이어 열기' });
   await expect(resume).toHaveValue('ask');
   await expect(resume.locator('option')).toHaveText([
     '묻기',
@@ -467,7 +466,7 @@ test('a session open before the daemon restarted is listed asleep, marked, and w
     builtinTerminalRestoreResume: 'always',
   });
   // The option is on by default (missing) and saves off explicitly.
-  const toggle = page.getByRole('switch', { name: '데몬이 다시 켜지면 열려 있던 세션 복원' });
+  const toggle = page.getByRole('switch', { name: '재시작 뒤 세션 복원' });
   await expect(toggle).toBeChecked();
   await toggle.click();
   expect(await page.evaluate(() => (window as any).saved)).toContainEqual({
@@ -494,7 +493,7 @@ test('지금 재우기 is offered only with both the built-in terminal and sleep
   await expect(list(page).getByRole('button', { name: '지금 재우기' })).toHaveCount(0);
 });
 
-test('Settings › 터미널 테마 picks a theme for every terminal window, kept on this computer', async ({
+test('Settings › 내장 터미널 › 터미널 테마 picks a theme for every terminal window, kept on this computer', async ({
   page,
 }) => {
   await setup(page);

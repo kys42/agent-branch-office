@@ -72,10 +72,6 @@ export const pets = {
   cancel: 'Cancel',
   saving: 'Saving…',
   save: 'Save this look',
-  settingsTitle: 'Your little colleagues',
-  newFriends: '9 new friends',
-  settingsHint:
-    'Pick a default character for each tool. Customize one teammate from their work card.',
   changeCharacter: 'Change character',
   tooMany: 'Too many customization entries',
   providerTitle: (name: string) => `${name} default character`,

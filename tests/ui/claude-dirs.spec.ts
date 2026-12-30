@@ -1,9 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
+import { officeSettings, setting, unfold } from './settings-office';
 
 /*
- * Extra Claude config folders (Settings › 연결): a folder list, one added by its path. The
+ * Extra Claude config folders (Settings › 도구와 기록): a folder list, one added by its path. The
  * desktop bridge is a stub that saves preferences like the service; no real folder is read.
  */
 
@@ -35,15 +36,15 @@ async function office(page: Page) {
   }, s);
 }
 
-test('Settings › 연결 lists extra Claude folders: added by path, removed, hidden when private', async ({
+test('Settings › 도구와 기록 lists extra Claude folders: added by path, removed, hidden when private', async ({
   page,
 }, info) => {
   await office(page);
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page.getByRole('tablist', { name: '설정 분류' }).getByRole('tab', { name: '연결' }).click();
-  const box = page.locator('.claude-dirs');
-  await expect(box.getByRole('heading', { name: '추가로 읽을 Claude 설정 폴더' })).toBeVisible();
+  await officeSettings(page, 'data');
+  await unfold(page);
+  const box = setting(page, 'claude-dirs');
+  await expect(box.getByText('추가로 읽을 Claude 폴더', { exact: true })).toBeVisible();
   await expect(box.getByText('없음: 기본 Claude 폴더만 읽어요.')).toBeVisible();
 
   const input = box.getByLabel('폴더(절대 경로)');

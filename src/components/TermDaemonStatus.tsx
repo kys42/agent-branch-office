@@ -7,7 +7,7 @@ import type { DaemonAction, DaemonHealth } from '../shared/term-daemon';
 
 /**
  * The built-in terminal's daemon (#458), as main reports it with the session list: a status line
- * (Settings › 터미널) or a banner when it needs the person (an earlier version, no answer:
+ * (Settings › 내장 터미널) or a banner when it needs the person (an earlier version, no answer:
  * Settings and the terminal manager). It only draws; every action goes to main, which asks in
  * its own dialog before anything ends.
  */

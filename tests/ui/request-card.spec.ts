@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { InputRequest, PromptView } from '../../src/shared/types';
+import { officeSettings } from './settings-office';
 
 const QUESTION: InputRequest = {
   kind: 'question',
@@ -472,7 +473,7 @@ test('Settings: both answering switches start off and turn on through the app', 
   page,
 }) => {
   await desktop(page, BASH);
-  await page.getByRole('button', { name: /설정/ }).first().click();
+  await officeSettings(page, 'reply');
   const questions = page.getByRole('switch', { name: '질문·플랜에 답하기' });
   const permissions = page.getByRole('switch', { name: '권한 확인에 답하기' });
   await expect(questions).toHaveAttribute('aria-checked', 'false');

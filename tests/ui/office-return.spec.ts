@@ -1,9 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
+import { officeSettings, pane } from './settings-office';
 
 // The big office's floating way back to the desktop dock: a large translucent pill at the
-// bottom of the office, named after the look the dock was left in. Settings › 모습 › 큰 사무실
+// bottom of the office, named after the look the dock was left in. Settings › 화면별 표시 › 큰 사무실
 // can switch it off.
 
 /** The desktop bridge: the dock was left as the tiny row; preferences merge views like the service. */
@@ -198,18 +199,14 @@ test('a long lounge list scrolls its last row clear of the pill', async ({ page 
   expect(b.y + b.height).toBeLessThanOrEqual(a.y);
 });
 
-test('Settings › 모습 › 큰 사무실 switches the pill off', async ({ page }) => {
+test('Settings › 화면별 표시 › 큰 사무실 switches the pill off', async ({ page }) => {
   await bridge(page);
   await page.goto('/?lang=ko');
   await expect(pill(page)).toBeVisible();
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: '모습', exact: true })
-    .click();
-  const big = page.getByRole('article', { name: '큰 사무실', exact: true });
+  await officeSettings(page, 'views/office');
+  const big = pane(page);
   const toggle = big.getByRole('switch', { name: '돌아가기 버튼' });
-  // A main choice, not under 자세히; on by default.
+  // A main choice, not under 고급; on by default.
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   // The settings preview of the office never draws it.

@@ -169,7 +169,7 @@ export class Notifier {
   }
 
   /**
-   * An app notice: shown like an error (Settings › 알림 › calls and errors), at most once per
+   * An app notice: shown like an error (Settings › 알림과 읽음 › calls and errors), at most once per
    * key in a while. It carries no screen content: callers say what happened, never what a
    * terminal showed. Answers whether it was shown (off in Settings, said a moment ago, or no
    * notifications on this system: not).

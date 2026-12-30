@@ -4,6 +4,7 @@ import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { Snapshot } from '../../src/shared/types';
 import { applyBriefPatch, emptyBrief, type SessionBrief } from '../../src/shared/brief';
+import { officeSettings, pane } from './settings-office';
 
 /**
  * Session brief beta (#462), headless: a fake desktop bridge serves the office and a fixed
@@ -259,14 +260,10 @@ test('settings: turning the beta on asks once (engine first); updates follow eve
 }) => {
   await bridge(page, demoSnapshot());
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: '기록', exact: true })
-    .click();
-  const section = page.locator('[data-guide-section="brief"]');
-  await expect(section.getByRole('heading', { name: '세션 브리핑 (베타)' })).toBeVisible();
-  const toggle = section.getByRole('switch', { name: '세션 브리핑' });
+  await officeSettings(page, 'brief');
+  const section = pane(page);
+  await expect(section.getByRole('heading', { name: '세션 브리핑', level: 1 })).toBeVisible();
+  const toggle = section.getByRole('switch', { name: '세션 브리핑 사용' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
   const dialog = page.getByRole('dialog', { name: '대화 내용이 이 컴퓨터 밖으로 나가요' });
@@ -284,7 +281,7 @@ test('settings: turning the beta on asks once (engine first); updates follow eve
     sessionBrief: { enabled: true, engine: 'claude', noticeSeen: true },
   });
   // Events, not a clock: no interval or concurrency to set.
-  await expect(section).toContainText('에이전트가 답을 마쳤을 때, 그리고 내가 메시지를 보냈을 때');
+  await expect(section).toContainText('에이전트가 답을 마치거나 내가 메시지를 보내면');
   await expect(section.getByRole('combobox')).toHaveCount(1);
   const usage = section.locator('.brief-usage');
   await expect(usage.getByRole('row', { name: /오늘/ })).toContainText('$0.0084');

@@ -6,7 +6,7 @@ import { agentRefusal, agentRuns, agentSkips, anyAgentCli } from './launch/agent
 import type { ListResult, SessionStats } from './term-host/protocol.js';
 
 /**
- * Sleeping idle built-in sessions (Settings › 터미널 › 쉬는 세션 재우기, TERM-HOST.md): a
+ * Sleeping idle built-in sessions (Settings › 내장 터미널 › 쉬는 세션 재우기, TERM-HOST.md): a
  * session left quiet for a while has its agent ended to give back its memory (Claude Code holds
  * a few hundred MB), and stays listed as asleep (잠듦). Opening it again resumes the very
  * conversation in a new session through the built-in launch destination, in the same folder.

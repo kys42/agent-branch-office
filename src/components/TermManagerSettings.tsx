@@ -7,7 +7,7 @@ import { BuiltinTerminalOptions } from './BuiltinTerminalOptions';
 
 /**
  * The terminal manager's ⚙ panel (#535): the built-in terminal's options, changed in place.
- * The same rows, values and save as Settings › 터미널 (`BuiltinTerminalOptions`, the shared
+ * The same rows, values and save as Settings › 내장 터미널 (`BuiltinTerminalOptions`, the shared
  * preferences); this only places them under the manager's header. Esc, ✕ or a press outside
  * close it.
  */

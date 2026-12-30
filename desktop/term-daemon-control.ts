@@ -76,7 +76,7 @@ export interface ControlDeps {
   ending?: { forget(session: string): void; keep(session: string): void };
   /** A notification (no screen content). */
   notify(notice: { key: string; title: string; body: string; click?: () => void }): void;
-  /** Settings › 터미널. */
+  /** Settings › 내장 터미널. */
   openSettings(): void;
   /** Shows a session, ended ones too (the terminal manager): a failure's notification. */
   show(session: string): Promise<unknown>;

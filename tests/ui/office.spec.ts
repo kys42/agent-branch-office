@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import { chooseView } from './dock-view';
+import { goPage, officeSettings } from './settings-office';
 
 test('Public progress leads office, roster and inspector while tool names stay secondary', async ({
   page,
@@ -156,16 +157,16 @@ test('Settings can pause collection and reduce motion without mutating real sett
   page,
 }) => {
   await page.goto('/?demo');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page.getByRole('switch', { name: '수집 일시정지' }).click();
-  await expect(page.getByRole('switch', { name: '수집 일시정지' })).toHaveAttribute(
+  await officeSettings(page, 'privacy');
+  await page.getByRole('switch', { name: '수집 잠시 쉬기' }).click();
+  await expect(page.getByRole('switch', { name: '수집 잠시 쉬기' })).toHaveAttribute(
     'aria-checked',
     'true',
   );
-  await page.getByRole('tab', { name: '모습' }).click();
+  await goPage(page, 'character');
   await page.getByRole('switch', { name: '움직임 줄이기' }).click();
   await expect(page.locator('.app')).toHaveClass(/reduce-motion/);
-  await page.getByRole('tab', { name: '연결' }).click();
+  await goPage(page, 'data');
   await expect(page.locator('.connector-card')).toHaveCount(3);
 });
 test('Desktop viewport fits the room and narrow viewport does not overflow', async ({ page }) => {

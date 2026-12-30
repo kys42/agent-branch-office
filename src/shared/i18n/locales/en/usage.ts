@@ -9,7 +9,6 @@ export const usage = {
   },
   ranking: {
     setting: "Today's hardest-working sessions",
-    hint: 'Show a crown in the main office window to rank sessions by tokens or estimated cost.',
     close: 'Close session ranking',
     title: 'Session usage ranking',
     period: 'Usage period',
@@ -51,7 +50,7 @@ export const usage = {
   recheck: 'Check limits again',
   loading: 'Reading limits from your connected accounts.',
   error: "Couldn't reach usage. Please try again.",
-  empty: 'Turn on a provider in Settings.',
+  empty: 'Turn on a tool in Settings › Tools & records.',
   account: 'Whole account',
   failed: 'Lookup failed',
   unavailable: 'No data',

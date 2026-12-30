@@ -83,7 +83,7 @@ export const desktop = {
     wakeHidden:
       "It's asleep, and asleep sessions aren't woken while screen content is hidden. Nothing was sent; your text is still here.",
     wakeOff:
-      "It's asleep in the built-in terminal, which is off. Turn it on in Settings › Terminal to wake it. Nothing was sent; your text is still here.",
+      "It's asleep in the built-in terminal, which is off. Turn it on in Settings › Built-in terminal to wake it. Nothing was sent; your text is still here.",
     wakeNotReady:
       "Woke it, but it didn't get ready for input in time, so nothing was sent. Your text is still here; send again in a moment.",
     wakeFailed: (reason: string) =>

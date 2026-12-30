@@ -743,7 +743,7 @@ body.card-mode:not(.is-mac) .dock-card {
   background: color-mix(in srgb, var(--grouped) 90%, transparent);
   backdrop-filter: blur(28px) saturate(1.6);
 }
-/* Settings › Look › Glass: frosted glass in the manner of Liquid Glass. On macOS the card and
+/* Settings › 글자와 색 › 창 투명도: frosted glass in the manner of Liquid Glass. On macOS the card and
    the big office sit on the system's blurring material; the slider sets how much colour lies
    over it (less colour, more of the blurred desktop), and a light rim and sheen catch the edge.
    A Windows window has no blurring material, so its card keeps its look. */

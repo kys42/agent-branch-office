@@ -73,10 +73,6 @@ export const pets: Messages['pets'] = {
   cancel: '취소',
   saving: '저장 중…',
   save: '이 모습으로 저장',
-  settingsTitle: '우리 동료들의 모습',
-  newFriends: '새 친구 9종',
-  settingsHint:
-    '도구마다 좋아하는 캐릭터를 골라 주세요. 동료의 업무 카드에서는 한 명만 따로 꾸밀 수 있어요.',
   changeCharacter: '캐릭터 바꾸기',
   tooMany: '꾸미기 항목이 너무 많아요',
   providerTitle: (name: string) => `${name} 기본 캐릭터`,

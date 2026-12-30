@@ -237,7 +237,7 @@ test('components that read modifier keys themselves are known', () => {
   const known: Record<string, string> = {
     'src/components/DeskPet.tsx': '←/→ without a modifier: deskStep',
     'src/components/SessionActionsMenu.tsx': 'typing in a menu',
-    'src/components/ShortcutSettings.tsx': 'recording a shortcut',
+    'src/components/settings/QuickPage.tsx': 'recording a shortcut',
     'src/components/TermManager.tsx': 'Enter without a modifier: termReopen',
     'src/components/TerminalSend.tsx': 'Enter: cardSend (⌘Enter: a box no screen draws now)',
     'src/components/termLinks.ts': '⌘-click, not a key',
@@ -245,7 +245,7 @@ test('components that read modifier keys themselves are known', () => {
     'src/lib/useRowPlacement.ts': 'arrows on a focused zone sign',
   };
   const files = ['src/App.tsx'];
-  for (const dir of ['src/components', 'src/lib'])
+  for (const dir of ['src/components', 'src/components/settings', 'src/lib'])
     for (const name of fs.readdirSync(dir)) files.push(path.posix.join(dir, name));
   const readers = files.filter(
     (f) =>

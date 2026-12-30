@@ -157,9 +157,12 @@ try {
     await window.office.federation({ action: 'enable', enabled: true });
     await window.office.federation({ action: 'add', peer });
   }, peer);
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page.getByRole('tab', { name: '연결', exact: true }).click();
-  assert.equal(await page.locator('select[name=codexHostId]').inputValue(), '');
+  await page.getByRole('button', { name: '설정', exact: true }).click();
+  await page.locator('[data-settings-page="federation"]').click();
+  // The office added above, and nothing to choose for its Codex: the owning office sends (#482).
+  const office = page.locator(`.federation-settings form[data-office="${officeId}"]`);
+  await office.waitFor();
+  assert.equal(await office.locator('input[name=label]').inputValue(), peer.label);
   await page.waitForFunction(async () =>
     (await window.office.snapshot()).sessions.some((s) => s.remote),
   );

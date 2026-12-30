@@ -90,6 +90,7 @@ async function office(
         subscribe: () => () => {},
         preferences: async () => structuredClone(s),
         send: async () => ({ status: 'sent' }),
+        terminalSend: async () => false,
         quickSwitch: shortcut(failed.quickSwitch),
         nextTodo: shortcut(failed.nextTodo),
         termManager: {},
@@ -142,8 +143,12 @@ test.describe('on a Mac', () => {
     await page.getByRole('button', { name: '다음 할 일: 설정에서 바꾸기' }).click();
     await expect(help(page)).toHaveCount(0);
     // The row itself, not the top of its section.
-    await expect(page.getByTestId('next-todo-setting')).toBeFocused();
-    await expect(page.getByTestId('next-todo-setting')).toBeInViewport({ ratio: 1 });
+    await expect(
+      page.locator('.settings-pane:not([hidden]) [data-setting="next-todo"]'),
+    ).toBeFocused();
+    await expect(
+      page.locator('.settings-pane:not([hidden]) [data-setting="next-todo"]'),
+    ).toBeInViewport({ ratio: 1 });
     await shots(page, 'settings-row');
   });
 
@@ -165,7 +170,10 @@ test.describe('on a Mac', () => {
     await expect(part(page, 'terminal')).toContainText('내장 터미널이 꺼져 있어요.');
     await part(page, 'terminal').getByRole('button', { name: '설정에서 켜기' }).click();
     await expect(help(page)).toHaveCount(0);
-    await expect(page.locator('.settings-category[data-category="terminal"]')).toBeVisible();
+    await expect(page.locator('.settings-page')).toHaveAttribute('data-page', 'terminal');
+    await expect(
+      page.locator('.settings-pane:not([hidden]) [data-setting="builtin-terminal"]'),
+    ).toBeInViewport({ ratio: 1 });
   });
 
   test('a browser office has no global shortcuts and no terminal window', async ({ page }) => {

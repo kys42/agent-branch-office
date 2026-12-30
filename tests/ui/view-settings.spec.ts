@@ -2,9 +2,10 @@ import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { OfficeNotice, Preferences, Snapshot, ViewSettings } from '../../src/shared/types';
+import { goPage, officeSettings, pane, unfold } from './settings-office';
 
-// #324: Settings › 모습 › 화면별 표시 — one card per screen with a live preview, the main choices
-// up front and the rest under '자세히'. Every choice defaults to the look from before.
+// #324: Settings › 화면별 표시 — one page per screen with a live preview, the main choices
+// up front and the rest under 고급. Every choice defaults to the look from before.
 
 /**
  * Three colleagues of one person: run-0 works on `feat/login` with an unread final reply, run-1
@@ -123,129 +124,120 @@ async function bridge(page: Page, snapshot: Snapshot, width = 1440) {
 }
 
 const saved = (page: Page) => page.evaluate(() => (window as any).saved as Partial<Preferences>[]);
-const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true });
+/** Each screen has its own page: the name of the page, and its preview. */
+const MODES = {
+  '데스크 펫': 'pet',
+  '사무실 줄·바닥': 'dock',
+  쪼꼬미: 'tiny',
+  '큰 사무실': 'office',
+};
 const preview = (page: Page, name: string) =>
-  card(page, name).getByRole('img', { name: `${name} 미리보기` });
+  pane(page).getByRole('img', { name: `${name} 미리보기` });
+const toggle = (page: Page, name: string) => pane(page).getByRole('switch', { name, exact: true });
 
 async function openLook(page: Page) {
   await page.goto('/?lang=ko');
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: '모습', exact: true })
-    .click();
+  await officeSettings(page, 'views');
 }
 
-test('four cards, each with a preview and its main choices; 자세히 unfolds the rest', async ({
+test('four screens, each with a page: a preview, the main choices, the rest under 고급', async ({
   page,
 }) => {
   await bridge(page, office());
   await openLook(page);
-  const section = page.locator('[data-guide-section="views"]');
-  await expect(section.getByRole('heading', { name: '화면별 표시', exact: true })).toBeVisible();
-  await expect(section.getByRole('article')).toHaveCount(4);
-  for (const name of ['데스크 펫', '사무실 줄·바닥', '쪼꼬미', '큰 사무실'])
+  await expect(pane(page).locator('[data-settings-page]')).toHaveCount(4);
+  const drawn = {
+    pet: '.desk-pet',
+    dock: '.desk-row:not(.is-tiny)',
+    tiny: '.desk-row.is-tiny',
+    office: '.office-card',
+  } as const;
+  const parts = {
+    pet: ['숫자 알약', '쓰다듬기'],
+    dock: ['읽은 답변 말풍선 접기', '브랜치 이름표'],
+    tiny: ['쪼꼬미 이름표 보이기', '책상 효과'],
+    office: ['브랜치 이름표', '서류 더미'],
+  } as const;
+  for (const [name, mode] of Object.entries(MODES) as [string, keyof typeof drawn][]) {
+    await goPage(page, `views/${mode}`);
+    // The preview draws the real screen, from the person's own colleagues.
     await expect(preview(page, name)).toBeVisible();
-  // The previews draw the real screens, from the person's own colleagues.
-  await expect(preview(page, '데스크 펫').locator('.desk-pet')).toHaveCount(1);
-  await expect(preview(page, '사무실 줄·바닥').locator('.desk-row:not(.is-tiny)')).toHaveCount(1);
-  await expect(preview(page, '쪼꼬미').locator('.desk-row.is-tiny')).toHaveCount(1);
-  await expect(preview(page, '큰 사무실').locator('.office-card')).toHaveCount(1);
+    await expect(preview(page, name).locator(drawn[mode])).toHaveCount(1);
+    // Nothing in a preview takes focus or clicks.
+    await expect(preview(page, name).locator('[inert]')).toHaveCount(1);
+    const [main, fine] = parts[mode];
+    await expect(toggle(page, main)).toBeVisible();
+    await expect(toggle(page, fine)).toBeHidden();
+    await unfold(page);
+    await expect(toggle(page, fine)).toBeVisible();
+    // Every switch starts on: the look from before.
+    for (const sw of await pane(page).getByRole('switch').all())
+      await expect(sw).toHaveAttribute('aria-checked', 'true');
+  }
+  await goPage(page, 'views/dock');
   await expect(preview(page, '사무실 줄·바닥').getByText('동료 0')).toHaveCount(1);
-  // Nothing in a preview takes focus or clicks.
-  await expect(preview(page, '사무실 줄·바닥').locator('[inert]')).toHaveCount(1);
-
-  // A clean first look: the main choices show, the finer ones wait under 자세히.
-  const pet = card(page, '데스크 펫');
-  await expect(pet.getByRole('switch', { name: '숫자 알약' })).toBeVisible();
-  await expect(pet.getByRole('group', { name: '이름표' })).toBeVisible();
-  await expect(pet.getByRole('switch', { name: '쓰다듬기' })).toBeHidden();
-  await pet.getByText('자세히', { exact: true }).click();
-  await expect(pet.getByRole('switch', { name: '쓰다듬기' })).toBeVisible();
-  await expect(pet.getByRole('group', { name: '셀 항목' }).getByRole('button')).toHaveText([
-    '나를 기다려요',
-    '확인할 결과',
-    '일하는 중',
-    '대기 중',
-  ]);
-  const dock = card(page, '사무실 줄·바닥');
-  await expect(dock.getByLabel('독 버튼 모음(pill)')).toBeVisible();
-  await expect(dock.getByRole('switch', { name: '읽은 답변 말풍선 접기' })).toBeVisible();
-  await expect(dock.getByRole('switch', { name: '브랜치 이름표' })).toBeHidden();
-  const tiny = card(page, '쪼꼬미');
-  await expect(tiny.getByRole('switch', { name: '쪼꼬미 이름표 보이기' })).toBeVisible();
-  await expect(tiny.getByRole('switch', { name: '책상 효과' })).toBeHidden();
-  const big = card(page, '큰 사무실');
-  await expect(big.getByRole('switch', { name: '브랜치 이름표' })).toBeVisible();
-  await expect(big.getByRole('switch', { name: '서류 더미' })).toBeHidden();
-  // Every switch starts on: the look from before.
-  for (const sw of await page.locator('[data-guide-section="views"] [role="switch"]').all())
-    await expect(sw).toHaveAttribute('aria-checked', 'true');
-  await page
-    .locator('[data-guide-section="views"]')
-    .screenshot({ path: '.local/view-settings.png' });
+  await goPage(page, 'views/pet');
+  await expect(
+    pane(page).getByRole('group', { name: '셀 항목' }).locator('button[aria-pressed]'),
+  ).toHaveText(['나를 기다려요', '확인할 결과', '일하는 중', '대기 중']);
   expect(await saved(page)).toEqual([]);
 });
 
 test('a choice saves, and the preview follows it at once', async ({ page }) => {
   await bridge(page, office());
   await openLook(page);
-  const big = card(page, '큰 사무실');
+  await goPage(page, 'views/office');
   await expect(preview(page, '큰 사무실').locator('.desk-branch')).toHaveCount(3);
-  await big.getByRole('switch', { name: '브랜치 이름표' }).click();
+  await toggle(page, '브랜치 이름표').click();
   await expect(preview(page, '큰 사무실').locator('.desk-branch')).toHaveCount(0);
-  await expect(big.getByRole('switch', { name: '브랜치 이름표' })).toHaveAttribute(
-    'aria-checked',
-    'false',
-  );
+  await expect(toggle(page, '브랜치 이름표')).toHaveAttribute('aria-checked', 'false');
 
-  const dock = card(page, '사무실 줄·바닥');
+  // The row keeps its own choice.
+  await goPage(page, 'views/dock');
+  await unfold(page);
   await expect(preview(page, '사무실 줄·바닥').locator('.desk-branch')).toHaveCount(3);
-  await dock.getByText('자세히', { exact: true }).click();
-  await dock.getByRole('switch', { name: '브랜치 이름표' }).click();
+  await toggle(page, '브랜치 이름표').click();
   await expect(preview(page, '사무실 줄·바닥').locator('.desk-branch')).toHaveCount(0);
-  // The big office keeps its own choice.
-  await expect(preview(page, '큰 사무실').locator('.desk-branch')).toHaveCount(0);
 
-  const pet = card(page, '데스크 펫');
+  await goPage(page, 'views/pet');
+  await unfold(page);
   const petBox = preview(page, '데스크 펫');
   await expect(petBox.locator('.dock-pet-tally')).toHaveCount(1);
-  await pet.getByRole('switch', { name: '숫자 알약' }).click();
+  await toggle(page, '숫자 알약').click();
   await expect(petBox.locator('.dock-pet-tally')).toHaveCount(0);
   await expect(petBox.locator('.dock-pet-pill')).toHaveCount(1);
-  await pet.getByRole('switch', { name: '숫자 알약' }).click();
+  await toggle(page, '숫자 알약').click();
   await expect(petBox.locator('.dock-pet-tally .tally-working')).toHaveCount(1);
-  await pet.getByText('자세히', { exact: true }).click();
-  await pet
+  await pane(page)
     .getByRole('group', { name: '셀 항목' })
     .getByRole('button', { name: '일하는 중' })
     .click();
   await expect(petBox.locator('.dock-pet-tally .tally-working')).toHaveCount(0);
   await expect(petBox.locator('.dock-pet-tally .tally-attention')).toHaveCount(1);
-  await pet.getByRole('group', { name: '이름표' }).getByRole('button', { name: '항상' }).click();
+  await pane(page).getByRole('button', { name: '항상', exact: true }).click();
   await expect(petBox.locator('.dock-pet-name')).toHaveCount(1);
-  await pet.getByRole('switch', { name: '쓰다듬기' }).click();
+  await toggle(page, '쓰다듬기').click();
   await expect(petBox.locator('.desk-pet.no-petting')).toHaveCount(1);
-
-  const tiny = card(page, '쪼꼬미');
-  await tiny.getByText('자세히', { exact: true }).click();
-  await tiny.getByRole('switch', { name: '책상 효과' }).click();
 
   // The row's and tiny's pills count like the pet, the pet's groups included (one choice for
   // every pill: '일하는 중' was just left out); off, the old summary comes back.
+  await goPage(page, 'views/dock');
   const dockBox = preview(page, '사무실 줄·바닥');
   await expect(dockBox.locator('.dock-pill .tally-attention')).toHaveCount(1);
   await expect(dockBox.locator('.dock-pill .tally-working')).toHaveCount(0);
-  await dock.getByRole('switch', { name: '숫자 알약' }).click();
+  await toggle(page, '숫자 알약').click();
   await expect(dockBox.locator('.dock-pill .tally-pill')).toHaveCount(0);
   await expect(dockBox.locator('.desk-row-summary')).toContainText('3명');
+  await goPage(page, 'views/tiny');
+  await unfold(page);
+  await toggle(page, '책상 효과').click();
   const tinyBox = preview(page, '쪼꼬미');
   await expect(tinyBox.locator('.dock-pill .tally-attention')).toHaveCount(1);
-  await tiny.getByRole('switch', { name: '숫자 알약' }).click();
+  await toggle(page, '숫자 알약').click();
   await expect(tinyBox.locator('.dock-pill .tally-pill')).toHaveCount(0);
   await expect(tinyBox.locator('.desk-row-summary')).toContainText('3');
 
-  // Each click saved its card's whole choice, so what is stored is everything just picked.
+  // Each click saved its screen's whole choice, so what is stored is everything just picked.
   expect(await saved(page)).toHaveLength(10);
   expect(await page.evaluate(() => (window as any).fixture.preferences.views)).toEqual({
     office: { branch: false },
@@ -318,7 +310,8 @@ test('the real dock and big office drop what was turned off', async ({ page }) =
 test('screen sharing masks the names in the previews too', async ({ page }) => {
   await bridge(page, office({ privacy: true }));
   await openLook(page);
-  for (const name of ['사무실 줄·바닥', '큰 사무실']) {
+  for (const name of ['사무실 줄·바닥', '큰 사무실'] as const) {
+    await goPage(page, `views/${MODES[name]}`);
     await expect(preview(page, name).locator('.desk-station')).not.toHaveCount(0);
     await expect(preview(page, name).getByText(/동료 \d/)).toHaveCount(0);
   }
@@ -330,51 +323,10 @@ test('an empty office previews the sample colleagues', async ({ page }) => {
   empty.notices = [];
   await bridge(page, empty);
   await openLook(page);
-  await expect(page.getByText('동료가 오기 전까지는 예시 동료로 보여 줘요.').first()).toBeVisible();
+  await goPage(page, 'views/office');
+  await expect(page.getByText('동료가 오기 전까지는 예시 동료로 보여 줘요.')).toBeVisible();
   await expect(preview(page, '큰 사무실').locator('.desk-station')).not.toHaveCount(0);
 });
-
-for (const theme of ['light', 'dark'] as const)
-  test(`the settings window at 390px keeps every card inside (${theme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: theme });
-    await bridge(page, office(), 390);
-    await page.goto('/?lang=ko#settings=views');
-    const section = page.locator('[data-guide-section="views"]');
-    await expect(section).toBeInViewport();
-    await expect(section.getByRole('article')).toHaveCount(4);
-    for (const d of await section.locator('details').all()) await d.locator('summary').click();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      390,
-    );
-    const wide = await section.evaluate((el) =>
-      [...el.querySelectorAll<HTMLElement>('.view-card *:not(.mode-preview-stage *)')]
-        .filter((x) => x.getBoundingClientRect().right > el.getBoundingClientRect().right + 1)
-        .map((x) => x.className),
-    );
-    expect(wide).toEqual([]);
-    await page.screenshot({ path: `.local/view-settings-window-390-${theme}.png`, fullPage: true });
-  });
-
-for (const theme of ['light', 'dark'] as const)
-  test(`the views section reads clean by default, on the page and in the window (${theme})`, async ({
-    page,
-  }) => {
-    await page.emulateMedia({ colorScheme: theme });
-    await bridge(page, office());
-    await page.setViewportSize({ width: 1440, height: 2600 });
-    await openLook(page);
-    const section = page.locator('[data-guide-section="views"]');
-    await expect(section.locator('.desk-station').first()).toBeVisible();
-    // Nothing under 자세히 is open at first.
-    for (const d of await section.locator('details').all())
-      await expect(d).not.toHaveAttribute('open');
-    await section.screenshot({ path: `.local/view-settings-page-${theme}.png` });
-    await page.setViewportSize({ width: 720, height: 2600 });
-    await page.goto('/?lang=ko&window#settings=views');
-    await expect(section).toBeVisible();
-    await expect(section.locator('.office-card .desk-station').first()).toBeVisible();
-    await section.screenshot({ path: `.local/view-settings-window-${theme}.png` });
-  });
 
 test('quick clicks on the counted groups build on each other; the last group stays on', async ({
   page,
@@ -382,9 +334,9 @@ test('quick clicks on the counted groups build on each other; the last group sta
   await bridge(page, office());
   await page.addInitScript(() => ((window as any).slow = true));
   await openLook(page);
-  const pet = card(page, '데스크 펫');
-  await pet.getByText('자세히', { exact: true }).click();
-  const groups = pet.getByRole('group', { name: '셀 항목' });
+  await goPage(page, 'views/pet');
+  await unfold(page);
+  const groups = pane(page).getByRole('group', { name: '셀 항목' });
   // Two clicks before the first answer is back: both stick.
   await groups.getByRole('button', { name: '확인할 결과' }).click();
   await groups.getByRole('button', { name: '대기' }).click();
@@ -398,23 +350,18 @@ test('quick clicks on the counted groups build on each other; the last group sta
   // The pill must count something: the last group cannot be turned off.
   await expect(groups.getByRole('button', { name: '일하는 중' })).toBeDisabled();
   // One choice for every numbers pill: with the pet's off, the row's still counts by it.
-  await pet.getByRole('switch', { name: '숫자 알약' }).click();
+  await toggle(page, '숫자 알약').click();
   await expect(groups.getByRole('button', { name: '확인할 결과' })).toBeEnabled();
-  await expect(pet.getByText('펫·줄·바닥·쪼꼬미 알약이 함께 쓰고')).toBeVisible();
-  await pet.screenshot({ path: '.local/tally-settings-pet-groups.png' });
 });
 
-test('the row and tiny cards carry the numbers pill switch, on by default', async ({ page }) => {
+test('the row and tiny pages carry the numbers pill switch, on by default', async ({ page }) => {
   await bridge(page, office());
   await openLook(page);
-  for (const name of ['사무실 줄·바닥', '쪼꼬미']) {
-    const sw = card(page, name).getByRole('switch', { name: '숫자 알약' });
-    await expect(sw).toBeVisible();
-    await expect(sw).toHaveAttribute('aria-checked', 'true');
+  for (const name of ['사무실 줄·바닥', '쪼꼬미'] as const) {
+    await goPage(page, `views/${MODES[name]}`);
+    await expect(toggle(page, '숫자 알약')).toHaveAttribute('aria-checked', 'true');
     await expect(preview(page, name).locator('.dock-pill .tally-pill')).toHaveCount(1);
   }
-  await card(page, '사무실 줄·바닥').screenshot({ path: '.local/tally-settings-dock.png' });
-  await card(page, '쪼꼬미').screenshot({ path: '.local/tally-settings-tiny.png' });
 });
 
 test('counting only a group the pet is not showing still lets the arrows reach it', async ({

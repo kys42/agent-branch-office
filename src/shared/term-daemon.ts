@@ -28,7 +28,7 @@ export type DaemonStaleReason =
 export const updatesByItself = (reasons: readonly DaemonStaleReason[]) =>
   reasons.some((r) => r === 'unreported' || r === 'missing' || r === 'replaced');
 
-/** Settings › 터미널 › 데몬 업데이트: hand over by itself when it can, or only say so. */
+/** Settings › 내장 터미널 › 데몬 업데이트: hand over by itself when it can, or only say so. */
 export const DAEMON_UPDATE_MODES = ['auto', 'ask'] as const;
 export type DaemonUpdateMode = (typeof DAEMON_UPDATE_MODES)[number];
 export const daemonUpdateMode = (value: unknown): DaemonUpdateMode =>
@@ -85,7 +85,7 @@ export interface DaemonHealth {
    */
   guarded?: boolean;
   handover: HandoverStatus;
-  /** Settings › 터미널 › 데몬 업데이트. */
+  /** Settings › 내장 터미널 › 데몬 업데이트. */
   mode: DaemonUpdateMode;
 }
 

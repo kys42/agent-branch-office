@@ -223,11 +223,13 @@ test('a long Korean paste into an Ink-like program draws what the program drew',
   await page.setViewportSize({ width: 900, height: 560 });
   const rig = await start(page);
   try {
-    // A slow window: what it has not drawn yet piles up and pauses its connection.
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
     await page.goto('/#term');
     await expect.poll(() => viewRows(page).then((r) => r.join('\n'))).toContain('for shortcuts');
+    // A slow window: what it has not drawn yet piles up and pauses its connection. Slowed only
+    // now: loading the page and its 2,000 lines four times slower says nothing about the paste,
+    // and took over 5 s on a slow CI machine (the first screen was still being drawn).
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
     await paste(page, KOREAN_PASTE);
     await settle(page, rig, charCount(KOREAN_PASTE));
     // Hangul fills its two cells: the gap xterm adds after each syllable stays small (with the

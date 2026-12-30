@@ -176,7 +176,7 @@ open "release/Agent Office-darwin-arm64/Agent Office.app"
 
 See [macOS release setup](docs/development/MACOS-RELEASE.md) for the owner-approved signing workflow and packaging checks.
 
-On startup, the packaged desktop app checks GitHub for a newer stable release with a DMG for your Mac. The banner opens the release page, or you can skip that version. Installation is manual. Turn on **Settings › General › Updates › Also get preview updates** to also hear about preview pre-releases, and use **Check now** there to ask right away. To stop the startup check entirely, turn off **Check for a new version on launch**; while it is off, no request is sent unless you press Check now.
+On startup, the packaged desktop app checks GitHub for a newer stable release with a DMG for your Mac. The banner opens the release page, or you can skip that version. Installation is manual. Turn on **Settings › App › Also get preview updates** to also hear about preview pre-releases, and use **Check now** there to ask right away. To stop the startup check entirely, turn off **Check for a new version on launch**; while it is off, no request is sent unless you press Check now.
 
 Just want to look around? Run only the UI with **synthetic demo data** (no collector):
 
@@ -231,7 +231,7 @@ The MCP server exposes read-only search, session details, bookmarks and handoffs
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code sessions (`/projects`); more folders under Settings › Connections |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code sessions (`/projects`); more folders under Settings › Tools & records › Advanced |
 | `CODEX_HOME` | `~/.codex` | Codex sessions (`/sessions`) and threads DB |
 | `OPENCLAW_STATE_DIR` | `~/.openclaw` | OpenClaw agents (`/agents`) |
 | `AGENT_OFFICE_DATA_DIR` | `~/Library/Application Support/Agent Office` | App database |
@@ -282,7 +282,7 @@ This serves your real session content — scope access with your tailnet ACLs.
 
 ## 🌐 Languages
 
-English is the default and the fallback; Korean is fully supported. With **System language** (the default setting) the app follows your OS, and you can switch under **Settings → Language** at any time. Add `?lang=en` or `?lang=ko` to a preview URL to pin a language.
+English is the default and the fallback; Korean is fully supported. With **System language** (the default setting) the app follows your OS, and you can switch under **Settings › App › Language** at any time. Add `?lang=en` or `?lang=ko` to a preview URL to pin a language.
 
 All copy lives in typed catalogs under [`src/shared/i18n/locales`](src/shared/i18n/locales) — English is the source of truth and TypeScript enforces that every other language has exactly the same keys. Adding a language is one new folder plus one line in [`src/shared/i18n/index.ts`](src/shared/i18n/index.ts).
 

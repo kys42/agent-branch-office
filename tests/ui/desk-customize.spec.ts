@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import './korean';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { Preferences, Snapshot } from '../../src/shared/types';
+import { officeSettings } from './settings-office';
 
 // #305: desks are dressed office-wide, per project zone and per colleague, and the office draws
 // each desk from those layers (a colleague never changes the shared bench top).
@@ -97,11 +98,7 @@ const bench = (page: Page, project: string) =>
   page.locator(`[data-project-key*="${project}"] .team-bench`).first();
 
 async function openDesks(page: Page) {
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page
-    .getByRole('tablist', { name: '설정 분류' })
-    .getByRole('tab', { name: '모습', exact: true })
-    .click();
+  await officeSettings(page, 'character');
   await page.getByRole('button', { name: '책상 꾸미기' }).click();
   return page.getByRole('dialog', { name: '책상 꾸미기' });
 }

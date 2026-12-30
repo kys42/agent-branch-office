@@ -26,10 +26,8 @@ export const palette: Messages['palette'] = {
     dialog: '빠른 세션 전환',
     search: '옮겨 갈 세션 찾기',
     placeholder: '동료 이름, 프로젝트, 기억하는 단어, 설정…',
-    settingTitle: '빠른 세션 전환 단축키',
-    settingHint: (keys, inside) =>
-      `데스크 펫·책상 줄·바닥을 띄워 둔 동안 어느 앱에서든 ${keys}로 세션 전환 창을 열어요. 데스크나 카드 안에서는 ${inside}로도 열려요.`,
-    toggle: '빠른 세션 전환 단축키',
+    keysHint: (inside) =>
+      `세션 전환 창을 여는 키예요. 데스크나 카드 안에서는 ${inside}로도 열려요.`,
     record: '바꾸기',
     recording: '새 키를 누르세요…',
     recordHint: (modifiers) => `${modifiers} 중 하나 이상을 함께 누르세요. Esc는 취소예요.`,
@@ -39,12 +37,6 @@ export const palette: Messages['palette'] = {
       `${keys}를 등록하지 못했어요. 다른 앱이 쓰고 있을 수 있어요. 다른 키를 녹화해 주세요.`,
     nobody: '지금 기다리는 동료가 없어요.',
     away: '가리거나 보관한 동료만 기다리고 있어요.',
-  },
-  nextTodo: {
-    settingTitle: '다음 할 일 단축키',
-    settingHint: (keys) =>
-      `어느 앱에서든 ${keys}로 기다리는 동료의 카드를 바로 열어요. 응답 필요, 새 결과 순이고 이어서 누르면 다음 동료로 넘어가요.`,
-    toggle: '다음 할 일 단축키',
   },
   shortcutUsed: (keys, other) =>
     `${keys}는 ‘${other}’에서 쓰는 키예요. 두 단축키는 서로 다른 키여야 해요.`,
@@ -65,7 +57,7 @@ export const palette: Messages['palette'] = {
     outputsKeywords: '산출물 결과물 파일 문서 마크다운 html pdf 아티팩트 outputs files',
     activity: '활동 기록',
     activityKeywords: '타임라인',
-    settings: '연결과 설정',
+    settings: '설정',
     settingsKeywords: '퇴근 보관 수집 연결',
     settingsWindow: '설정 창 열기',
     settingsWindowHint: '작업 옆에 띄워 두는 설정 창',

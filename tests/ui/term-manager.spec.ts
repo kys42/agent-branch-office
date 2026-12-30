@@ -556,7 +556,7 @@ test('⚙ changes the built-in terminal settings in place, saved as Settings sav
   const panel = page.getByRole('dialog', { name: '터미널 설정' });
   await expect(panel).toBeVisible();
   await expect(gear).toHaveAttribute('aria-expanded', 'true');
-  // Settings › 터미널's own rows, in its order.
+  // Settings › 내장 터미널's own rows, in its order.
   expect(
     await panel
       .locator('[data-setting]')
@@ -583,12 +583,12 @@ test('⚙ changes the built-in terminal settings in place, saved as Settings sav
   await sleep.click();
   await expect(sleep).not.toBeChecked();
   await expect(panel.locator('[data-setting="builtin-terminal-sleep-minutes"]')).toHaveCount(0);
-  await panel.getByRole('switch', { name: '터미널 창을 다른 창 위에 띄우기' }).click();
-  await panel.getByLabel('재시작 뒤 이어 열기').selectOption('always');
-  await panel.getByRole('switch', { name: '데몬이 다시 켜지면 열려 있던 세션 복원' }).click();
+  await panel.getByRole('switch', { name: '다른 창 위에 띄우기' }).click();
+  await panel.getByLabel('복원한 세션 이어 열기').selectOption('always');
+  await panel.getByRole('switch', { name: '재시작 뒤 세션 복원' }).click();
   await expect(panel.locator('[data-setting="builtin-terminal-restore-resume"]')).toHaveCount(0);
-  await panel.getByRole('switch', { name: '시작할 때 터미널 창 열기' }).click();
-  await panel.getByLabel('터미널로 이동 시').selectOption('window');
+  await panel.getByRole('switch', { name: '시작할 때 창 열기' }).click();
+  await panel.getByLabel('터미널로 이동하면').selectOption('window');
   expect(await page.evaluate(() => (window as any).saved)).toEqual([
     { builtinTerminalSleepMinutes: 60 },
     { builtinTerminalSleep: false },
@@ -637,7 +637,7 @@ test('⚙ follows a change saved elsewhere, and a switch flips what is set now (
     w.prefs = { ...w.prefs, builtinTerminalOnTop: true };
   });
   await page.evaluate(() => (window as any).prefsChanged?.());
-  const onTop = panel.getByRole('switch', { name: '터미널 창을 다른 창 위에 띄우기' });
+  const onTop = panel.getByRole('switch', { name: '다른 창 위에 띄우기' });
   await expect(onTop).toBeChecked();
   await onTop.click();
   expect(await page.evaluate(() => (window as any).saved)).toEqual([
@@ -681,7 +681,7 @@ test('⚙ with the built-in terminal off: says so, only the text size and theme'
   ).toEqual(['term-font-size', 'term-theme']);
 });
 
-// Settings › 터미널 테마: the terminal and the list beside it take one theme together.
+// Settings › 내장 터미널 › 터미널 테마: the terminal and the list beside it take one theme together.
 const bg = (page: Page, selector: string) =>
   page
     .locator(selector)

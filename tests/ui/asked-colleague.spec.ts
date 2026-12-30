@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import './korean';
+import { goPage } from './settings-office';
 import { demoSnapshot } from '../../src/lib/demo';
 import type { OfficeNotice, Snapshot } from '../../src/shared/types';
 
@@ -185,11 +186,11 @@ test('Going anywhere else takes the offer away, and the person gets where they w
   await writing(page);
   await ask(page, 'run-1');
   await expect(notice(page)).toBeVisible();
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await expect(page.getByRole('tablist', { name: '설정 분류' })).toBeVisible();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
+  await expect(page.locator('.settings-pane')).toBeVisible();
   await expect(notice(page)).toHaveCount(0);
   await page.waitForTimeout(300);
-  await expect(page.getByRole('tablist', { name: '설정 분류' })).toBeVisible();
+  await expect(page.locator('.settings-pane')).toBeVisible();
   // To the lounge or a project, in the office itself.
   for (const place of ['대기 라운지', 'team-a']) {
     await page.locator('.source-list .source-item').first().click();
@@ -285,8 +286,8 @@ test('A settings field that saves as it is left is saved when a colleague asked 
   page,
 }) => {
   await open(page);
-  await page.getByRole('button', { name: '연결과 설정', exact: true }).click();
-  await page.getByRole('tablist', { name: '설정 분류' }).getByRole('tab', { name: '공간' }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
+  await goPage(page, 'rules');
   await page.getByLabel('실험 구역 이름').fill('새 이름');
   await ask(page, 'run-1');
   await expect(card(page)).toContainText('동료 1');

@@ -49,9 +49,6 @@ export const termDaemon = {
   bannerLostDetail: 'Running sessions may have ended. Restart it to start new ones.',
   bannerRefused: 'The terminal host refuses this app',
   bannerRefusedDetail: 'Its key or protocol does not match. Reopening the app usually fixes it.',
-  mode: 'Terminal host updates',
-  modeHint:
-    'After the app is updated, the terminal host from the earlier version keeps running. Automatically: moves the sessions to the new one once every one is quiet and can be resumed; otherwise it tells you and waits. Ask first: only tells you.',
   modeAuto: 'Automatically',
   modeAsk: 'Ask first',
   why: {
@@ -100,12 +97,12 @@ export const termDaemon = {
   changed: 'Sessions changed meanwhile, so the update stopped. Update again to see them.',
   // Notifications (no screen content: they show even while it is hidden).
   notifyOutdated: 'The terminal host is an earlier version · Update',
-  notifyOutdatedBody: 'Open Settings › Terminal, or the terminal manager, to update it.',
+  notifyOutdatedBody: 'Open Settings › Built-in terminal, or the terminal manager, to update it.',
   notifyOutdatedAuto: 'It updates by itself once every session is quiet.',
   notifyCrashed: 'The terminal host ended',
   notifyCrashedBody: 'Sessions running there have ended.',
   notifyLost: 'The terminal host is not answering',
-  notifyLostBody: 'Restart it in Settings › Terminal.',
+  notifyLostBody: 'Restart it in Settings › Built-in terminal.',
   notifyRecovered: 'The terminal host is back',
   notifyRecoveredBody: 'Built-in terminal sessions can start again.',
   // Resuming the sessions open before a restart all at once (#528).
@@ -158,7 +155,7 @@ export const termDaemon = {
         'macOS did not let it read this folder. Allow Agent Office in System Settings › Privacy & Security › Files and Folders, then start again.',
       folder: 'It could not read its folder. Check that the folder exists and can be opened.',
       notFound:
-        'Its program or something it runs was not found. Check the CLI path (Settings › Agents) or run it once in a terminal.',
+        'Its program or something it runs was not found. Check the CLI path, or run it once in a terminal.',
       generic: 'Its last output is below.',
     },
     folder: {

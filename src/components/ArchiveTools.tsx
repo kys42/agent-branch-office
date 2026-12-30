@@ -115,9 +115,7 @@ export function StoragePanel({ privacy }: { privacy: boolean }) {
     }
   };
   return (
-    <section className="settings-section storage-panel">
-      <h2>{t.office.storage.title}</h2>
-      <p>{t.office.storage.info}</p>
+    <div className="storage-panel">
       <fieldset disabled={busy} className="archive-tools">
         <button onClick={() => run('report')}>{t.office.storage.check}</button>
         <button onClick={() => run('backup')}>{t.office.storage.exportFile}</button>
@@ -190,6 +188,6 @@ export function StoragePanel({ privacy }: { privacy: boolean }) {
           )}
         </>
       )}
-    </section>
+    </div>
   );
 }
