@@ -70,7 +70,12 @@ jobs:
           fi
       # Three at once on the runner's four cores (the default is two). A fourth saves little more:
       # the cores are then full, and a test that clicks through long histories ran out of time.
-      - run: npm run test:ui -- --shard=${{ matrix.shard }}/2 --workers=3
+      # Specs are split in name order. The first half by count took about 30% longer than the
+      # second on the same processor, so it gets fewer tests (Playwright's own variable; without
+      # it the split is just even again).
+      - env:
+          PWTEST_SHARD_WEIGHTS: '44:56'
+        run: npm run test:ui -- --shard=${{ matrix.shard }}/2 --workers=3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

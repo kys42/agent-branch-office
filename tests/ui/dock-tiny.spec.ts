@@ -910,6 +910,8 @@ test('Tiny helper desks stand on the floor from the row as from the floor', asyn
   for (const hash of ['#mini=row&tiny', '#mini=floor&tiny']) {
     await page.goto('about:blank');
     await setup(page, hash, { bridge: true, helpers: 5 });
+    // The row slides in: measured where it settles.
+    await settled(page);
     const box = (await page.locator('.desk-row .helper-stack').boundingBox())!;
     bottoms.push(box.y + box.height);
   }
