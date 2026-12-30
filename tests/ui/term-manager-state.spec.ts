@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import './korean';
+import { BUILTIN_LIST_REFRESH_MS } from '../../src/shared/term-list';
 import {
   chip,
   drawn,
@@ -135,7 +136,8 @@ test('the session shown has its new result read after the delay, by the card’s
 
 test('a read main did not record is asked again by a later list, until it is', async ({ page }) => {
   await page.addInitScript(() => ((window as any).dropReceipts = true));
-  await setup(page, { selected: 'ao-3' });
+  // At the app's pace: the second is seen, and recording turned on, before a third list comes.
+  await setup(page, { selected: 'ao-3', listMs: BUILTIN_LIST_REFRESH_MS });
   await expect.poll(async () => (await receipts(page)).length).toBeGreaterThan(0);
   // Not at once, and no more than once a list.
   const dropped = () => page.evaluate(() => (window as any).droppedAt as number[]);

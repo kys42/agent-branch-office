@@ -545,6 +545,7 @@ test('New work effect plays for 15 seconds after a request arrives, never for bo
       },
     };
   }, fixture);
+  await page.clock.install();
   await page.goto('/');
   await expect(page.locator('.arrival-burst')).toHaveCount(0);
   await page.evaluate(() => {
@@ -567,7 +568,12 @@ test('New work effect plays for 15 seconds after a request arrives, never for bo
     w.publish(structuredClone(w.fixture));
   });
   await expect(page.locator('.arrival-burst')).toHaveCount(1);
-  await expect(page.locator('.arrival-burst')).toHaveCount(0, { timeout: 18_000 });
+  // Most of the 15 seconds later it still plays; past them it is gone.
+  await page.clock.fastForward(10_000);
+  await page.waitForTimeout(200);
+  await expect(page.locator('.arrival-burst')).toHaveCount(1);
+  await page.clock.fastForward(5_000);
+  await expect(page.locator('.arrival-burst')).toHaveCount(0, { timeout: 1_500 });
 });
 
 test('Sparse old seats become one fitted room with movable furniture, project zones and every helper', async ({
