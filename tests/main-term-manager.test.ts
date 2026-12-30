@@ -164,7 +164,7 @@ test('a colleague asked for outside the office: a card by the dock, else the big
   const open = (docked: boolean, inOffice = false) =>
     mainFunction('openColleague', {
       dockShown: () => docked,
-      placeColleague: (_id: string, _from: boolean, open: (place: string) => void) =>
+      placeColleague: (_id: string, _how: object, open: (place: string) => void) =>
         open(docked && !inOffice ? 'card' : 'office'),
       dock: { bounds: 'dock' },
       placeOf: (w: { bounds: string }) => w.bounds,

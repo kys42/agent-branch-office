@@ -97,7 +97,7 @@ import {
 } from './wake-send.js';
 import { agentTimers } from './agent-timers.js';
 import { notifyPreferences, sameColleague } from '../src/shared/notify-plan.js';
-import { onThisSpace, readSpaces, recentSpaces } from './spaces.js';
+import { foregroundChanges, onThisSpace, readSpaces, spaceGeneration } from './spaces.js';
 import { helperResponded } from '../src/shared/residents.js';
 import { isWorking } from '../src/shared/presentation.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
@@ -382,7 +382,7 @@ else {
       handOffice: (w) => delivery.hand(viewer(w)),
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
       choose: (id, ask, from) =>
-        placeColleague(id, !!from && from === main, (place) => {
+        placeColleague(id, { fromOffice: !!from && from === main }, (place) => {
           // Put away, or another one chosen, while it was read where the big office is.
           if (!ask.wanted()) return;
           if (place === 'card') cards.reveal({ id, compose: true }, placeOf(dock!), ask);
@@ -974,7 +974,8 @@ function openColleague(id: string | undefined, from?: Rect) {
     showMain(id, { keepDock: docked, from: docked ? placeOf(dock!) : from });
   };
   if (!id) return beside();
-  placeColleague(id, false, (place) => {
+  // The terminal manager says where from; a notification has nowhere.
+  placeColleague(id, { byClick: !from }, (place) => {
     if (place === 'card') cards.reveal({ id }, placeOf(dock!));
     // Beside a pinned dock with that card open already: brought forward where it is.
     else if (dockShown()) showMain(id);
@@ -1074,6 +1075,12 @@ function saveDockPrefs() {
     }
   });
   return dockSaving;
+}
+/** What the dock last saved is on disk, or `ms` went by: a disk that hangs never holds the quit. */
+async function dockSaved(ms = 1000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([dockSaving, new Promise((done) => (timer = setTimeout(done, ms)))]);
+  clearTimeout(timer);
 }
 const workAreaFor = (b: Rect) => screen.getDisplayMatching(b).workArea;
 function dockBounds(mode: DockMode): Rect {
@@ -1258,29 +1265,48 @@ function arrangeWindows(ask: WindowAsk, mode: DockMode = dockMode) {
 }
 /**
  * Whether the big office is on screen on the desktop (Space) the person is on. macOS shows a window
- * left on another one as visible, and it may still be the focused one: the window server is asked,
- * unless it just was; unread, what is known since the last change of Space counts.
+ * left on another one as visible, and it may still be the focused one: the window server is asked
+ * now (a window can be moved in Mission Control at any moment, with no change of Space); unread,
+ * what is known since the last change of Space counts.
  */
 async function officeHere() {
   if (!main || !onScreen(main)) return false;
-  const listed = recentSpaces() ?? (await readSpaces());
+  const listed = await readSpaces(process.platform, true);
   return !!main && onScreen(main) && onThisSpace(main, listed);
 }
 /**
  * Where a colleague asked for opens (`colleagueOpensIn`), told at once unless it hangs on where the
- * big office is: only beside a pinned dock.
+ * big office is: only beside a pinned dock. While that is read the person may go to another app or
+ * desktop: then nothing opens there (as the quick switch drops an open they left). `byClick`: a
+ * clicked notification activates the app itself, which may change the desktop too — only another
+ * app now in front means they left.
  */
-function placeColleague(id: string, fromOffice: boolean, open: (place: 'card' | 'office') => void) {
-  const place = (office: boolean) =>
-    colleagueOpensIn({
-      pinned: dockPinned,
-      dock: dockShown(),
-      office,
-      fromOffice,
-      openInOffice: !!mainSelected && sameColleague(delivery.latest, id, mainSelected),
-    });
-  if (place(true) === place(false)) return open(place(false));
-  void officeHere().then((here) => open(place(here)));
+function placeColleague(
+  id: string,
+  { fromOffice = false, byClick = false }: { fromOffice?: boolean; byClick?: boolean },
+  open: (place: 'card' | 'office') => void,
+) {
+  // Whose card the big office has open takes the whole office model: once, unless it changed.
+  let read: { selected: string | null; latest: Snapshot | null; same: boolean } | undefined;
+  const openInOffice = () => {
+    const [selected, latest] = [mainSelected, delivery.latest];
+    if (read?.selected !== selected || read.latest !== latest)
+      read = { selected, latest, same: !!selected && sameColleague(latest, id, selected) };
+    return read.same;
+  };
+  const place = (office: boolean) => {
+    const at = { pinned: dockPinned, dock: dockShown(), office, fromOffice };
+    const matters = at.pinned && at.dock && office && !fromOffice;
+    return colleagueOpensIn({ ...at, openInOffice: matters && openInOffice() });
+  };
+  if (!main || !onScreen(main) || place(true) === place(false)) return open(place(false));
+  const mark = { foreground: foregroundChanges(), space: spaceGeneration() };
+  void officeHere().then((here) => {
+    const otherApp = foregroundChanges() !== mark.foreground;
+    if (byClick ? otherApp && !app.isActive() : otherApp || spaceGeneration() !== mark.space)
+      return;
+    open(place(here));
+  });
 }
 /** Shows the dock without the focus: the window the person works in keeps the keys. */
 function raiseDock(mode: DockMode) {
@@ -4766,7 +4792,8 @@ app.on('before-quit', (event) => {
     await Promise.all([notifyReplies?.close(), mobile?.close()]);
     await bridge.close();
     // The pinned cards written down on the way out (`CardWindows.dispose`) are on disk.
-    await cards?.flushed();
+    // So is the dock's pin, pressed just before (`saveDockPrefs`).
+    await Promise.all([cards?.flushed(), dockSaved()]);
   })().finally(() => {
     collectorClosed = true;
     app.quit();

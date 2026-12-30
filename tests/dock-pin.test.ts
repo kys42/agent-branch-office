@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { demoSnapshot } from '../src/lib/demo.js';
 import { sameColleague } from '../src/shared/notify-plan.js';
 import type { Session } from '../src/shared/types.js';
@@ -138,7 +139,11 @@ function desktop({
     { ...a, resident },
     { ...a, id: 'other', nativeId: 'other' },
   ];
+  const delivery = { latest: snapshot };
   let reads = 0;
+  let models = 0;
+  const went = { foreground: 0, space: 0, active: true };
+  let during = () => {};
   const it = mainTogether(
     ['createMain', 'arrangeWindows', 'officeHere', 'placeColleague'],
     {
@@ -170,15 +175,26 @@ function desktop({
       ),
       planWindows,
       colleagueOpensIn,
-      sameColleague,
-      delivery: { latest: snapshot },
+      sameColleague: (...args: Parameters<typeof sameColleague>) => (
+        models++,
+        sameColleague(...args)
+      ),
+      delivery,
       dockShown: () => shown(dock),
       onScreen: shown,
       raiseDock: () => void (dock.shown = true),
       stopDrag: () => {},
       saveDockPrefs: () => void saved.push(true),
-      recentSpaces: () => null,
-      readSpaces: async () => (reads++, read === undefined ? null : new Set(read ? [1] : [])),
+      foregroundChanges: () => went.foreground,
+      spaceGeneration: () => went.space,
+      app: { isActive: () => went.active },
+      readSpaces: async (_platform: string, fresh?: boolean) => {
+        assert.equal(fresh, true, 'never a list read before the ask');
+        reads++;
+        await null;
+        during();
+        return read === undefined ? null : new Set(read ? [1] : []);
+      },
       onThisSpace: (_w: Win, listed: Set<number> | null) => (listed ? listed.has(1) : officeHere),
       trusted: () => {},
       m: () => ({ desktop: { untrustedWindow: 'untrusted', badRequest: 'bad' } }),
@@ -194,10 +210,20 @@ function desktop({
     saved,
     a: a.id,
     reads: () => reads,
+    models: () => models,
+    snapshot,
+    delivery,
+    /** What the person does while the window server is read. */
+    meanwhile: (what: (went: { foreground: number; space: number; active: boolean }) => void) =>
+      void (during = () => what(went)),
     pin: (on?: unknown, from: Win = dock) => it.handler({ sender: from.webContents }, on),
     /** Where `id` opens. */
-    place: (id: string, fromOffice = false) =>
-      new Promise<string>((done) => it.placeColleague(id, fromOffice, done)),
+    place: async (id: string, fromOffice = false, byClick = false) => {
+      let place = 'nowhere';
+      it.placeColleague(id, { fromOffice, byClick }, (p: string) => (place = p));
+      await new Promise((done) => setImmediate(done));
+      return place;
+    },
   };
 }
 
@@ -270,9 +296,10 @@ test('where the big office is matters beside a pinned dock only: else it opens a
     [desktop(), 'card'],
   ] as const) {
     const places: string[] = [];
-    it.it.placeColleague(it.a, false, (p: string) => places.push(p));
+    it.it.placeColleague(it.a, {}, (p: string) => places.push(p));
     assert.deepEqual(places, [want]);
     assert.equal(it.reads(), 0);
+    if (!it.it.read().dockPinned) assert.equal(it.models(), 0, 'no office model unpinned');
   }
 });
 
@@ -281,6 +308,62 @@ test('another run of the colleague open in the big office is the same card', asy
   assert.equal(await it.place('run-b'), 'office');
   assert.equal(await desktop({ read: true, selected: 'run-b' }).place(it.a), 'office');
   assert.equal(await it.place('other'), 'card');
+});
+
+test('the person leaves while it is read where the big office is: nothing follows them', async () => {
+  const leave = [
+    (w: { foreground: number }) => void w.foreground++,
+    (w: { space: number }) => void w.space++,
+  ];
+  for (const read of [true, false])
+    for (const away of leave) {
+      const it = desktop({ read, selected: 'a' });
+      it.meanwhile(away);
+      assert.equal(await it.place('other', true), 'nowhere');
+      assert.equal(await it.place(it.a), 'nowhere');
+    }
+});
+
+test('a clicked notification activating the app is not the person leaving', async () => {
+  const it = desktop({ read: true, selected: 'a' });
+  // The click brings the app forward, and maybe its desktop.
+  it.meanwhile((w) => (w.foreground++, w.space++));
+  assert.equal(await it.place(it.a, false, true), 'office');
+  it.meanwhile((w) => (w.foreground++, (w.active = false)));
+  assert.equal(await it.place(it.a, false, true), 'nowhere');
+});
+
+test('the office model is read once for a choice, again only when the office changed', async () => {
+  const it = desktop({ read: true, selected: 'a' });
+  assert.equal(await it.place('run-b'), 'office');
+  assert.equal(it.models(), 1);
+  // From the big office it opens there whoever is open in it.
+  await it.place('other', true);
+  assert.equal(it.models(), 1);
+  it.meanwhile(() => void (it.delivery.latest = { ...it.snapshot }));
+  assert.equal(await it.place('run-b'), 'office');
+  assert.equal(it.models(), 3);
+});
+
+test('quitting waits for the pin to be saved, but not for a disk that hangs', async () => {
+  let saved = false;
+  const soon = new Promise<void>((done) =>
+    setTimeout(() => {
+      saved = true;
+      done();
+    }, 20),
+  );
+  await mainTogether(['dockSaved'], { dockSaving: soon }, {}).dockSaved();
+  assert.equal(saved, true);
+  const hung = new Promise<void>(() => {});
+  const left = mainTogether(['dockSaved'], { dockSaving: hung }, {}).dockSaved(20);
+  const late = new Promise((done) => setTimeout(done, 1000, 'held'));
+  assert.notEqual(await Promise.race([left, late]), 'held');
+  // The way out asks for it, before the app really quits.
+  const main = readFileSync(new URL('../desktop/main.ts', import.meta.url), 'utf8');
+  const quit = main.slice(main.indexOf("app.on('before-quit', (event)"));
+  const at = quit.indexOf('dockSaved()');
+  assert.ok(at > 0 && at < quit.indexOf('app.quit()'));
 });
 
 test('only the dock and the big office read or set the pin', () => {
