@@ -79,6 +79,17 @@ test('the next to-do waits for the settings: one turned off is never held for a 
   assert.deepEqual(keys(), [NEXT_TODO_DEFAULT]);
 });
 
+test('the quick switch waits for them too: a pinned dock is on screen before they are read', () => {
+  const { it, now, keys } = setup({ prefs: null });
+  assert.deepEqual(keys(), []);
+  const read = { ...demoSnapshot().preferences, nextTodoShortcut: false };
+  it.sync({ ...read, quickSwitch: false });
+  assert.deepEqual(keys(), []);
+  now.prefs = { ...read, quickSwitchKeys: 'Alt+Command+J' };
+  it.sync();
+  assert.deepEqual(keys(), ['Alt+Command+J']);
+});
+
 test('none is held while a settings page records, and all come back', () => {
   const { it, keys } = setup();
   const page = new EventEmitter();

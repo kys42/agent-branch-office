@@ -5,6 +5,7 @@ import { isRemoteId } from './federation';
 import { messageExcerpt } from './activity';
 import { buildOfficeModel } from './office-model';
 import { sessionName } from './office';
+import { memberIds } from './triage';
 import { m } from './i18n';
 
 /**
@@ -246,6 +247,14 @@ export function flushNotifications(
   if (!held.length) return { state: cleared, show: [] };
   const one = held.length === 1 ? held[0] : summary(held);
   return { state: { shown: [...state.shown, now], held: [] }, show: [one] };
+}
+
+/** Whether two sessions are runs of one colleague, whose card is one and the same. */
+export function sameColleague(snapshot: Snapshot | null, a: string, b: string) {
+  if (a === b || !snapshot) return a === b;
+  const model = buildOfficeModel(snapshot, Date.now());
+  const s = model.view(a)?.session ?? snapshot.sessions.find((x) => x.id === a);
+  return !!s && memberIds(s).includes(b);
 }
 
 /** Each colleague by any of its sessions, read from the same office model the windows draw. */

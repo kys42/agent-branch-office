@@ -1711,6 +1711,12 @@ export interface OfficeAPI {
    */
   dockLook?: () => Promise<unknown>;
   onDockLook?: (callback: (look: unknown) => void) => () => void;
+  /** Desktop only: the dock's pin (stay beside the big office), one for the dock and the office. */
+  dockPin?: {
+    get: () => Promise<boolean>;
+    set: (on: boolean) => Promise<void>;
+    onChange: (callback: (on: boolean) => void) => () => void;
+  };
   /**
    * Desktop only: the settings window (`#settings`), which stays open when it loses focus.
    * `open` shows it at a section; the window hears later opens through `onOpen`.

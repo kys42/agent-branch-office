@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useOffice } from '../lib/useOffice';
 import { DOCK_RECLAIM } from '../lib/useDockPill';
+import { useDockPin } from '../lib/useDockPin';
 import { useTerminalSend } from '../lib/useTerminalSend';
 import type { DockMode } from '../shared/types';
 import { DeskPet } from './DeskPet';
@@ -192,6 +193,8 @@ export function DeskDock() {
     toggle: () => setPeeking((on) => !on),
     off: () => setPeeking(false),
   };
+  // Stay beside the big office: the main process's, shared with the big office's own button.
+  const dockPin = useDockPin();
   // The ＋ popover: a new session in a project (the launch sheet), or a colleague brought back
   // from the lounge or the archive with the big office's own call.
   const plus: DockPlusControls = {
@@ -272,6 +275,7 @@ export function DeskDock() {
           view={view}
           plus={plus}
           peek={peek}
+          pin={dockPin}
           side={petSide}
           notify={notify}
         />
@@ -287,6 +291,7 @@ export function DeskDock() {
           view={view}
           plus={plus}
           peek={peek}
+          pin={dockPin}
           model={model}
           status={snapshot ? null : error ? t.dock.status.error(error) : t.dock.status.opening}
           privacy={privacy}

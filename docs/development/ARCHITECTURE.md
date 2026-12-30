@@ -62,7 +62,8 @@ Electron main → 제한된 preload IPC → 워커 스레드 OfficeService → �
 - 말풍선 원문: `snapshotEvents`가 snapshot의 최근 4개 이벤트에 말하는 메시지(activity.eventId)를 더한다. `stationSpeech().markdown`이 원문(코드 블록 제외)을 주고, `InlineMarkdown`(remark-gfm singleTilde off, 인라인 요소만)이 그린다.
 - 바닥 책상: `DeskRow variant="floor"`. 같은 `layoutRow`에 `zoneGap: FLOOR_ZONE_GAP`(깃발 자리)을 주고, 장면 높이는 `FLOOR_SCENE_HEIGHT`(책상 발 `DESK_FOOT` + 그림자), 창 높이는 `FLOOR_HEIGHT`. main이 `floor` 모드의 bounds를 정하고, 마지막 펼침 모습은 렌더러 localStorage(`office:dock-expand`)에 둔다.
 - 책상 줄은 `ROW_SCALE`(기본 1, 큰 사무실 100%) 고정 축척이며 넘치면 스크롤한다. 창 높이 `ROW_HEIGHT` = 장면 높이 × 축척 + 도구 띠.
-- 창 모드(펫/줄)·위치·클릭 통과는 표현 상태라 코어에 넣지 않는다. Electron main이 소유하고 `office:dock` IPC로 렌더러와 맞춘다. 창 기하는 `src/shared/dock-geometry.ts`(순수). 펫 위치만 데이터 디렉터리의 `desk-pet.json`에 저장한다.
+- 창 모드(펫/줄)·위치·클릭 통과는 표현 상태라 코어에 넣지 않는다. Electron main이 소유하고 `office:dock` IPC로 렌더러와 맞춘다. 창 기하는 `src/shared/dock-geometry.ts`(순수). 펫 위치는 데이터 디렉터리의 `desk-pet.json`, 쪼꼬미와 데스크 핀(켰을 때만 마지막 모양도)은 `dock.json`에 저장한다.
+- 데스크와 큰 사무실 중 무엇이 떠 있을지는 `src/shared/dock-pin.ts`의 `planWindows`(순수)가 정하고, main의 `arrangeWindows` 한 곳이 실행한다. 창을 여닫는 새 길은 `dock.hide()`·`main.hide()`를 직접 부르지 말고 여기에 물음(`WindowAsk`)을 더한다. '데스크가 보이면 큰 사무실은 안 보인다'고 가정하지 않는다. 핀 상태는 main이 갖고 `office:dock-pin`으로 두 창에 알리며, 두 화면은 `useDockPin`과 `DockPinButton`을 함께 쓴다.
 - Office.tsx와 Roster.tsx는 애니메이션 시계와 명단 필터 때문에 아직 같은 shared 헬퍼를 직접 호출한다. 결과는 모델과 같다. `ResidentView`로 옮기는 일과 책상 한 칸(`DeskStation`)을 컴포넌트로 묶는 일은 후속이다.
 
 ## 보관과 조회

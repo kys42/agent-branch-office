@@ -28,6 +28,8 @@ import {
 import { DockViewMenu, type DockViewControls } from './DockViewMenu';
 import { DockPlus, type DockPlusControls } from './DockPlus';
 import { DockPeek, type DockPeekControls } from './DockPeek';
+import { DockPinButton } from './DockPinButton';
+import type { DockPinControls } from '../lib/useDockPin';
 import { TallyPill } from './TallyPill';
 import { useRowPlacement } from '../lib/useRowPlacement';
 import { useDockPill } from '../lib/useDockPill';
@@ -121,6 +123,7 @@ export function DeskRow({
   view: viewMenu,
   plus,
   peek,
+  pin,
   model,
   status,
   privacy,
@@ -148,6 +151,8 @@ export function DeskRow({
   plus?: DockPlusControls;
   /** 잠깐 숨기기: the desks step aside, the pill stays. */
   peek?: DockPeekControls;
+  /** The dock's pin; absent where there is no big office window (a browser, the settings preview). */
+  pin?: DockPinControls;
   model: OfficeModel;
   status: string | null;
   privacy: boolean;
@@ -1124,6 +1129,7 @@ export function DeskRow({
             <Settings size={icon} />
           </button>
         )}
+        <DockPinButton pin={pin} size={icon} />
         <button
           className="icon-btn"
           aria-label={t.desk.row.hide}
