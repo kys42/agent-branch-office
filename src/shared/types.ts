@@ -1502,6 +1502,13 @@ export interface OfficeAPI {
       session: string,
       action: import('./term-list').BuiltinSessionAction,
     ) => Promise<boolean | string>;
+    /** Each of these sessions put to sleep, or closed once ended (#573): what became of each. */
+    each?: (
+      sessions: string[],
+      action: import('./term-project').EachAction,
+    ) => Promise<import('./term-project').EachOutcome[]>;
+    /** Opens the work card of the colleague in one of its rows (#573). */
+    card?: (session: string) => Promise<void>;
     /**
      * Main chose a session for it: the person opened, woke or jumped to it, or, with `previous`,
      * the daemon was replaced and the session shown goes on as this one.

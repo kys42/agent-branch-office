@@ -44,6 +44,8 @@ async function setup(page: Page, options: Options = {}) {
       w.adds = 0;
       w.returned = [];
       w.windowCalls = [];
+      /** What was typed into which session's view. */
+      w.typed = [];
       localStorage.setItem('office:onboarding:v1:live', 'seen');
       const row = (id: string, cwd: string, key: string, name: string, at: number) => ({
         id,
@@ -63,6 +65,11 @@ async function setup(page: Page, options: Options = {}) {
         // No office conversation in this folder.
         row('ao-2', '/Users/me/scratch', '/Users/me/scratch', 'scratch', now - 120_000),
       ];
+      /** The launched session is there, in the daemon's list. */
+      const started = () => {
+        if (!w.rows.some((r: any) => r.id === 'ao-9'))
+          w.rows.unshift(row('ao-9', '/projects/example', 'repo:example', 'example', Date.now()));
+      };
       const masked = (r: any) =>
         privacy ? { ...r, program: '', cwd: '', agents: [], project: undefined } : r;
       w.office = {
@@ -98,13 +105,22 @@ async function setup(page: Page, options: Options = {}) {
           w.launches.push(request);
           if (request.destination === 'builtin') {
             // Main starts it and selects it in the manager.
-            w.rows.unshift(row('ao-9', '/projects/example', 'repo:example', 'example', Date.now()));
-            setTimeout(() => w.mainSelects?.('ao-9'), 0);
+            w.showStarted = () => {
+              started();
+              w.mainSelects?.('ao-9');
+            };
+            // `holdStarted`: only once the spec calls `showStarted`.
+            if (!w.holdStarted) setTimeout(w.showStarted, 0);
           }
+          // `holdLaunch`: answered once `answerLaunch` is called, with what it is given.
+          const other = w.holdLaunch && (await new Promise((done) => (w.answerLaunch = done)));
+          if (other) return other;
+          if (request.destination === 'builtin') started();
           return {
             state: 'launched',
             destination: request.destination,
             message: '내장 터미널에서 시작했어요.',
+            ...(request.destination === 'builtin' && { session: 'ao-9' }),
           };
         },
         termManager: {
@@ -119,6 +135,7 @@ async function setup(page: Page, options: Options = {}) {
           select: async (id: string) => {
             w.selects.push(id);
             const r = w.rows.find((x: any) => x.id === id);
+            if (w.holdSelect) await new Promise((resolve) => (w.releaseSelect = resolve));
             if (!r) throw new Error('그 세션이 더 이상 없어요.');
             return { session: id, title: 'zsh', cwd: r.cwd };
           },
@@ -148,15 +165,16 @@ async function setup(page: Page, options: Options = {}) {
         },
         term: {
           command: async (c: any) => {
-            if (c.type === 'attach')
-              return {
-                viewId: '0b0e2a7c-3a5e-4c58-9d38-5d4e9a1f2b0' + c.session.slice(-1),
-                restore: `restored-${c.session}`,
-                cols: 80,
-                rows: 20,
-              };
+            if (c.type !== 'attach') return;
+            if (w.holdAttach) await new Promise((resolve) => (w.releaseAttach = resolve));
+            return {
+              viewId: '0b0e2a7c-3a5e-4c58-9d38-5d4e9a1f2b0' + c.session.slice(-1),
+              restore: `restored-${c.session}`,
+              cols: 80,
+              rows: 20,
+            };
           },
-          input: () => {},
+          input: (viewId: string, data: string) => w.typed.push(['ao-' + viewId.slice(-1), data]),
           onData: () => () => {},
           onResync: () => () => {},
           onLost: () => () => {},
@@ -226,6 +244,235 @@ test("a group's + : the launch sheet in its folder, the built-in terminal chosen
   );
   // The manager's own preselection, left as it was, is not remembered as the person's choice.
   expect(launches.at(-1).remember).toBe(false);
+});
+
+/** An agent session's sheet opened with ⌘N from the terminal, the built-in terminal chosen. */
+async function sheetFromTerminal(page: Page) {
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-1');
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  await page.keyboard.press('Meta+n');
+  await menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByRole('button', { name: '내장 터미널에서 시작' })).toBeEnabled();
+  return sheet;
+}
+
+test('after a start from ⌘N’s sheet no session gets the keys until the new one shows (#573)', async ({
+  page,
+}) => {
+  await setup(page);
+  const sheet = await sheetFromTerminal(page);
+  // Chosen here by the answer alone (main's own word of it is still to come), not shown yet.
+  await page.evaluate(() => Object.assign(window, { holdStarted: true, holdSelect: true }));
+  await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.type('ls');
+  await page.keyboard.press('Enter');
+  expect(await read(page, 'typed')).toEqual([]);
+  await page.evaluate(() => (window as any).releaseSelect());
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-9');
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  await page.keyboard.type('w');
+  expect(await read(page, 'typed')).toEqual([['ao-9', 'w']]);
+});
+
+test('the new session shows before the sheet closes: the keyboard goes to it (#573)', async ({
+  page,
+}) => {
+  await setup(page);
+  const sheet = await sheetFromTerminal(page);
+  await page.evaluate(() => ((window as any).holdLaunch = true));
+  await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-9');
+  await expect(sheet).toBeVisible();
+  await page.evaluate(() => (window as any).answerLaunch());
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  await page.keyboard.type('w');
+  expect(await read(page, 'typed')).toEqual([['ao-9', 'w']]);
+});
+
+test('the sheet closed while the session still starts: the keyboard waits for it (#573)', async ({
+  page,
+}) => {
+  await setup(page);
+  const sheet = await sheetFromTerminal(page);
+  await page.evaluate(() => Object.assign(window, { holdLaunch: true, holdStarted: true }));
+  await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+  await page.waitForFunction(() => (window as any).answerLaunch);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.type('ls');
+  await page.evaluate(() => {
+    (window as any).showStarted();
+    (window as any).answerLaunch();
+  });
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-9');
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  expect(await read(page, 'typed')).toEqual([]);
+});
+
+test('a terminal attaching while a launch is on its way, its sheet closed, takes no keys (#573)', async ({
+  page,
+}) => {
+  await page.addInitScript(() => ((window as any).holdAttach = true));
+  await setup(page);
+  await page.waitForFunction(() => (window as any).releaseAttach);
+  await page.keyboard.press('Meta+n');
+  await menu(page).getByRole('menuitem', { name: '새 에이전트 세션…' }).click();
+  const sheet = page.getByRole('dialog');
+  await page.evaluate(() => Object.assign(window, { holdLaunch: true, holdStarted: true }));
+  await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+  await page.waitForFunction(() => (window as any).answerLaunch);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).holdAttach = false;
+    (window as any).releaseAttach();
+  });
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+  await page.keyboard.type('ls');
+  expect(await read(page, 'typed')).toEqual([]);
+  await page.evaluate(() => {
+    (window as any).showStarted();
+    (window as any).answerLaunch();
+  });
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-9');
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  await page.keyboard.type('w');
+  expect(await read(page, 'typed')).toEqual([['ao-9', 'w']]);
+});
+
+for (const [what, session] of [
+  ['the new one still loads', 'ao-9'],
+  ['the new one is gone already', 'ao-gone'],
+])
+  test(`the session shown moves to a new id while a launch starts: it is not taken for the new one (${what}) (#573)`, async ({
+    page,
+  }) => {
+    await setup(page);
+    const sheet = await sheetFromTerminal(page);
+    await page.evaluate(() => Object.assign(window, { holdLaunch: true, holdStarted: true }));
+    await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+    await page.waitForFunction(() => (window as any).answerLaunch);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.rows = w.rows.map((r: any) => (r.id === 'ao-1' ? { ...r, id: 'ao-7' } : r));
+      w.mainSelects('ao-7', 'ao-1');
+    });
+    await expect(page.locator('.xterm-rows')).toContainText('restored-ao-7');
+    await page.evaluate((session) => {
+      const w = window as any;
+      w.holdSelect = session === 'ao-9';
+      w.answerLaunch(
+        session === 'ao-9'
+          ? undefined
+          : { state: 'launched', destination: 'builtin', message: '', session },
+      );
+    }, session);
+    await expect(sheet).toHaveCount(0);
+    await expect(list(page)).toBeFocused();
+    await page.keyboard.type('ls');
+    expect(await read(page, 'typed')).toEqual([]);
+    if (session !== 'ao-9') return;
+    await page.evaluate(() => (window as any).releaseSelect());
+    await expect(page.locator('.xterm-rows')).toContainText('restored-ao-9');
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  });
+
+test('the session shown leaves while a launch starts, its sheet closed: the next one takes no keys (#573)', async ({
+  page,
+}) => {
+  await setup(page);
+  const sheet = await sheetFromTerminal(page);
+  await page.evaluate(() => Object.assign(window, { holdLaunch: true, holdStarted: true }));
+  await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+  await page.waitForFunction(() => (window as any).answerLaunch);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.rows = w.rows.filter((r: any) => r.id !== 'ao-1');
+  });
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-2', { timeout: 8_000 });
+  await expect(page.locator('.term-view')).toHaveAttribute('data-status', 'live');
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.type('ls');
+  await page.keyboard.press('Enter');
+  expect(await read(page, 'typed')).toEqual([]);
+  await page.evaluate(() => {
+    (window as any).showStarted();
+    (window as any).answerLaunch();
+  });
+  await expect(page.locator('.xterm-rows')).toContainText('restored-ao-9');
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+});
+
+for (const second of ['still starts', 'shows'] as const)
+  test(`a launch refused late, after its sheet was closed, leaves the second one’s waiting alone (it ${second}) (#573)`, async ({
+    page,
+  }) => {
+    await setup(page);
+    let sheet = await sheetFromTerminal(page);
+    await page.evaluate(() => Object.assign(window, { holdLaunch: true, holdStarted: true }));
+    const start = async () => {
+      await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+      await page.waitForFunction(() => (window as any).answerLaunch);
+    };
+    await start();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    // Back in the terminal, then another start.
+    await page.locator('.xterm-screen').click();
+    await page.evaluate(() => {
+      const w = window as any;
+      w.first = w.answerLaunch;
+      w.answerLaunch = undefined;
+    });
+    sheet = await sheetFromTerminal(page);
+    await start();
+    await page.evaluate(() =>
+      (window as any).first({ state: 'refused', destination: 'builtin', reason: '안 돼요.' }),
+    );
+    if (second === 'still starts') {
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await expect(list(page)).toBeFocused();
+      await page.keyboard.type('ls');
+      expect(await read(page, 'typed')).toEqual([]);
+    }
+    await page.evaluate(() => (window as any).showStarted());
+    await expect(page.locator('.xterm-rows')).toContainText('restored-ao-9');
+    await page.evaluate(() => (window as any).answerLaunch());
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+    await page.keyboard.type('w');
+    expect(await read(page, 'typed')).toEqual([['ao-9', 'w']]);
+  });
+
+test('a refused start gives the keyboard back as ever once the sheet is closed (#573)', async ({
+  page,
+}) => {
+  await setup(page);
+  const sheet = await sheetFromTerminal(page);
+  await page.evaluate(() => Object.assign(window, { holdLaunch: true, holdStarted: true }));
+  await sheet.getByRole('button', { name: '내장 터미널에서 시작' }).click();
+  await page.waitForFunction(() => (window as any).answerLaunch);
+  await page.evaluate(() =>
+    (window as any).answerLaunch({
+      state: 'refused',
+      destination: 'builtin',
+      reason: '지금은 시작할 수 없어요.',
+    }),
+  );
+  await expect(sheet).toContainText('지금은 시작할 수 없어요.');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  await page.keyboard.type('w');
+  expect(await read(page, 'typed')).toEqual([['ao-1', 'w']]);
 });
 
 test('behind the launch sheet the session shown is not read (#572); closed, it is', async ({
@@ -450,6 +697,24 @@ test('the empty terminal is ready before the office answers; an unreadable offic
   await headerPlus(page).click();
   await expect(agent).toContainText('사무실 정보를 읽지 못했어요');
   await expect(shell).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('the item the menu opened on keeps the keyboard, whichever answer comes first', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.evaluate(() => ((window as any).holdSnapshot = true));
+  await headerPlus(page).click();
+  const agent = menu(page).getByRole('menuitem', { name: /새 에이전트 세션/ });
+  const shell = menu(page).getByRole('menuitem', { name: /빈 터미널/ });
+  await expect(shell).not.toHaveAttribute('aria-disabled', 'true');
+  // Enter meant for the first never opens a terminal instead.
+  await expect(agent).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(menu(page)).toBeVisible();
+  await page.evaluate(() => (window as any).releaseSnapshot());
+  await expect(agent).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(agent).toBeFocused();
 });
 
 test('the menu closes when the keyboard leaves it', async ({ page }) => {

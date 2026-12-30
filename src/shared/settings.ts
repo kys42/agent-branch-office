@@ -336,6 +336,9 @@ const SECTIONS = {
   reading: { route: { page: 'notifications' }, section: 'reading' },
   answers: { route: { page: 'reply' }, section: 'answers' },
   builtin: { route: { page: 'terminal' }, section: 'builtin' },
+  // Each global shortcut's own row.
+  'quick-switch': { route: { page: 'quick' }, setting: 'quick-switch' },
+  'next-todo': { route: { page: 'quick' }, setting: 'next-todo' },
   desks: { route: { page: 'character' }, section: 'desks' },
   motion: { route: { page: 'character' }, setting: 'reduced-motion' },
   dock: { route: { page: 'views', view: 'dock' } },

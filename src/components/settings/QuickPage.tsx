@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { OfficeAPI, ShortcutStatus } from '../../shared/types';
+import type { OfficeAPI } from '../../shared/types';
 import {
   acceleratorFromKeys,
   acceleratorLabel,
@@ -9,11 +9,13 @@ import {
   QUICK_SWITCH_DEFAULT,
   quickSwitchSetting,
   sameKeys,
+  shortcutState,
   type ShortcutSetting,
 } from '../../shared/quick-switch';
 import { api } from '../../lib/api';
 import { isMac } from '../../lib/platform';
 import { useI18n } from '../../lib/i18n';
+import { useShortcutStatus } from '../../lib/useShortcutStatus';
 import { useSettings } from './context';
 import { Group, Row, SwitchRow } from './rows';
 
@@ -87,23 +89,9 @@ function Shortcut({
   const label = acceleratorLabel(setting.keys, isMac);
   const [recording, setRecording] = useState(false);
   const recorder = useRef<HTMLButtonElement>(null);
-  const [status, setStatus] = useState<ShortcutStatus | null>(null);
+  const status = useShortcutStatus(source, setting);
   /** The keys last asked for were the other shortcut's: not saved. */
   const [refused, setRefused] = useState<string | null>(null);
-  // Whether the system took the keys: asked when the setting changes, and told by the app each
-  // time the registration changes (the dock shown later, another app holding the keys).
-  useEffect(() => {
-    let live = true;
-    void source
-      ?.status()
-      .then((s) => live && setStatus(s))
-      .catch(() => {});
-    const stop = source?.onStatus((s) => live && setStatus(s));
-    return () => {
-      live = false;
-      stop?.();
-    };
-  }, [source, setting.enabled, setting.keys]);
   useEffect(() => {
     if (!setting.enabled) setRecording(false);
   }, [setting.enabled]);
@@ -135,12 +123,12 @@ function Shortcut({
     setRecording(false);
     save(keys);
   };
-  const failed = setting.enabled && status?.failed && status.keys === setting.keys;
+  const state = shortcutState(setting, status, clashes);
   const warning = refused
     ? t.palette.shortcutUsed(acceleratorLabel(refused, isMac), other.title)
-    : clashes
+    : state === 'clash'
       ? t.palette.shortcutUsed(label, other.title)
-      : failed
+      : state === 'taken'
         ? q.taken(label)
         : null;
   return (

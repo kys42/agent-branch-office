@@ -214,6 +214,10 @@ export type SleepBlock = 'ended' | 'unknown' | 'busy' | 'scheduled' | 'shown' | 
 const BUSY_STATUS = new Set(['work', 'think', 'call']);
 const BUSY_PHASE = new Set(['working', 'thinking', 'needs-input']);
 
+/** At work or waiting for the person, by the office's state of it: never put to sleep. */
+export const conversationBusy = (c: Pick<SleepConversation, 'status' | 'phase'>) =>
+  BUSY_STATUS.has(c.status) || (!!c.phase && BUSY_PHASE.has(c.phase));
+
 /** The one conversation a session can be resumed as, or null (none, several, not resumable). */
 export function resumableConversation(
   c: Pick<SleepCandidate, 'command' | 'conversations'>,
@@ -247,8 +251,7 @@ export function sleepBlock(
   if (!conversation) return 'unknown';
   if (
     conversation.stale ||
-    BUSY_STATUS.has(conversation.status) ||
-    (conversation.phase && BUSY_PHASE.has(conversation.phase)) ||
+    conversationBusy(conversation) ||
     // Ending the agent ends its process group: other work under it (or a tree not read) stays.
     c.tree !== 'quiet'
   )

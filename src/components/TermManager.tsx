@@ -1,13 +1,26 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AppWindow,
   ChevronRight,
   EyeOff,
   GitBranch,
   Moon,
+  MoreHorizontal,
+  PanelRightOpen,
   Plus,
   Power,
   RotateCcw,
+  Search,
   Settings2,
   SquareTerminal,
   Sunrise,
@@ -21,16 +34,34 @@ import { ago, shortPath } from '../lib/format';
 import { OnTopButton, usePopupOnTop } from './WindowPin';
 import { TermDaemonStatus } from './TermDaemonStatus';
 import { TermAddMenu } from './TermAddMenu';
+import { TermProjectMenu } from './TermProjectMenu';
+import { Highlight } from './Highlight';
+import { PanelResizer } from './PanelResizer';
 import { LaunchSheet } from './LaunchSheet';
+import { TermHelp } from './TermHelp';
 import { TermManagerSettings } from './TermManagerSettings';
 import { useTermAdd } from '../lib/useTermAdd';
 import { usePageFocus } from '../lib/usePageFocus';
 import { useReadOnOpen } from '../lib/useReadOnOpen';
-import { keepProjectOrder, readProjectOrder } from '../lib/termOrder';
+import { useTermFind } from '../lib/useTermFind';
+import { usePanelWidths } from '../lib/usePanelWidths';
+import { useViewportWidth } from '../lib/useViewportWidth';
+import { keepProjectOrder, moveInOrder, readProjectOrder } from '../lib/termOrder';
 import { ManagerNumbers } from '../lib/termNumbers';
 import { InOrder } from '../shared/in-order';
 import { numberOf } from '../shared/term-numbers';
-import { useListFocus } from '../lib/useListFocus';
+import { TermAsked } from '../shared/term-asked';
+import { listPlace, refind, useListFocus } from '../lib/useListFocus';
+import { useDoubleClick } from '../lib/useDoubleClick';
+import { fitTermList, TERM_LIST } from '../shared/panel-widths';
+import { composing } from '../shared/term-keys';
+import { findKey, findKeyLabel, rowReveals } from '../shared/term-find';
+import {
+  projectMenu,
+  sleptSummary,
+  type EachAction,
+  type ProjectMenuItem,
+} from '../shared/term-project';
 import type { ReceiptAction } from '../lib/useOffice';
 import type { NoticeReceipt } from '../shared/types';
 import { arrangeGroups, projectsOf } from '../shared/term-order';
@@ -49,6 +80,7 @@ import {
   parseOpenFolds,
   previewTargets,
   rowBranch,
+  rowColleague,
   rowNews,
   rowPlace,
   rowPreview,
@@ -73,6 +105,24 @@ import type { TermTarget } from '../shared/term-view';
 const TermPanel = lazy(() => import('./TermPanel'));
 
 const visible = () => document.visibilityState !== 'hidden';
+
+/** Where the keyboard goes once what is over the terminal or the list (the search, a panel) closes. */
+interface Landing {
+  /** Back to what had it before. */
+  el?: HTMLElement;
+  again?: (nav: HTMLElement) => HTMLElement | null;
+  /** To the terminal shown. */
+  terminal?: boolean;
+  /** To this session's own row, till its terminal takes it. */
+  session?: string;
+}
+/** What has the keyboard now, to land there again; none when only the page has it. */
+const keyboardNow = (): Landing | null => {
+  const on = document.activeElement;
+  return on instanceof HTMLElement && on !== document.body
+    ? { el: on, again: refind(on), terminal: !!on.closest('.term-manager-view') }
+    : null;
+};
 
 /** The projects whose 잠듦 N line is open (#569), kept on this computer. */
 const OPEN_FOLDS_KEY = 'office:term-manager:open-folds';
@@ -99,6 +149,10 @@ const readOpenFolds = () => {
  * session is first; a session keeps its ⌘ number whatever happens around it. What waits for the
  * person is told where it is, never moved. The session shown is looked at, so its new result is
  * read here as a work card reads it.
+ *
+ * The person finds a session by what the list knows of it, sets the list's width, opens a
+ * colleague's card, and sleeps, closes or moves a whole project (#573). A search only draws fewer
+ * rows: everything else (numbers, the selection, the order, open folds) goes on by the whole list.
  */
 export function TermManagerWindow() {
   const { t } = useI18n();
@@ -115,9 +169,15 @@ export function TermManagerWindow() {
   const [note, setNote] = useState('');
   /** The header's ⚙ panel (#535): the built-in terminal's options, changed here. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  /** The project whose "⋯" menu is open (#573), and that button. */
+  const [projectAt, setProjectAt] = useState<{ key: string; anchor: HTMLElement } | null>(null);
   const onTop = usePopupOnTop(term?.window);
-  /** The session asked for last: a slower answer for an earlier one is dropped. */
-  const wanted = useRef<string | null>(null);
+  /**
+   * The session chosen last (a slower answer for an earlier one is dropped), and whether the one
+   * shown takes the keyboard.
+   */
+  const [asked] = useState(() => new TermAsked());
   const previous = useRef(new Map<string, BuiltinSessionRow>());
   /** The projects' fixed order (#572), kept on this computer. */
   const [order, setOrder] = useState(readProjectOrder);
@@ -150,15 +210,46 @@ export function TermManagerWindow() {
   const waking = acting.endsWith(':wake') ? acting.slice(0, -':wake'.length) : null;
   // Under project headings in their fixed order (#572), each one's asleep rows folded into
   // 잠듦 N (#569); stepping follows the rows drawn.
+  const arranged = useMemo(
+    () => arrangeGroups(groupRows(managerRows(listing, target?.session)), order),
+    [listing, target?.session, order],
+  );
   const groups = useMemo(
     () =>
-      foldGroups(arrangeGroups(groupRows(managerRows(listing, target?.session)), order), {
+      foldGroups(arranged, {
         fold: foldOn,
         keep: [target?.session, waking],
         open: new Set([...openFolds, ...peeked]),
       }),
-    [listing, target?.session, order, foldOn, waking, openFolds, peeked],
+    [arranged, target?.session, foldOn, waking, openFolds, peeked],
   );
+  // The search (#573) looks at every row, those in a closed 잠듦 N fold too, and what it finds is
+  // drawn unfolded; which folds are open stays as it was.
+  const everyRow = useMemo(
+    () =>
+      arranged
+        .flatMap((g) => g.rows)
+        .map((row) => ({
+          row,
+          title: termRowTitle(row, previews[row.id], hidden, shortPath).text,
+        })),
+    [arranged, previews, hidden],
+  );
+  const find = useTermFind(everyRow, hidden);
+  const drawn = useMemo(
+    () =>
+      find.searching
+        ? foldGroups(
+            arranged
+              .map((g) => ({ ...g, rows: g.rows.filter((r) => find.ids.includes(r.id)) }))
+              .filter((g) => g.rows.length),
+            { fold: false },
+          )
+        : groups,
+    [find.searching, find.ids, arranged, groups],
+  );
+  const drawnRef = useRef(drawn);
+  drawnRef.current = drawn;
   const rows = useMemo(() => visibleOrder(groups), [groups]);
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -211,33 +302,44 @@ export function TermManagerWindow() {
   }, [service]);
 
   const choose = useCallback(
-    async (session: string | null) => {
-      if (!service || !session || session === wanted.current) return;
-      wanted.current = session;
-      setNote('');
+    // `byItself`: nobody chose it just now (the one shown is gone, or the window just opened).
+    // What was just said (how many slept) stays. `mine`: whether the person asked for it.
+    async (session: string, byItself = false, mine = !byItself) => {
+      if (!service || session === asked.wanted) return;
+      asked.choose(session, mine);
+      if (!byItself) setNote('');
       try {
-        const next = await service.select(session);
-        if (wanted.current !== session) return;
-        setTarget(next);
+        const shown = await service.select(session);
+        if (asked.wanted !== session) return;
+        setTarget(shown);
         // Main tells the replies to read of the session it shows only: this one's now.
         void refresh();
       } catch (e) {
-        if (wanted.current === session) {
-          wanted.current = selectedRef.current;
+        if (asked.wanted === session) {
+          asked.back(selectedRef.current);
           setNote((e as Error).message);
         }
       }
     },
-    [service, refresh],
+    [service, refresh, asked],
   );
 
   const sidebar = useRef<HTMLElement>(null);
-  /** The session shown when an empty terminal was asked for. */
-  const besideNew = useRef<string | null>(null);
-  const aside = useCallback(() => {
-    besideNew.current = selectedRef.current;
-    return sidebar.current;
+  const aside = useCallback(() => sidebar.current, []);
+  /** Gives the keyboard to the terminal shown, if there is one. */
+  const focusTerminal = useCallback(() => {
+    const keys = sidebar.current?.parentElement?.querySelector<HTMLElement>(
+      '.term-manager-view .xterm-helper-textarea',
+    );
+    keys?.focus();
+    return !!keys;
   }, []);
+  /** A control may have the keyboard back; a terminal only if its session takes it now. */
+  const takes = useCallback(
+    (el: HTMLElement) =>
+      !el.closest('.term-manager-view') || !selectedRef.current || asked.takes(selectedRef.current),
+    [asked],
+  );
   // The sidebar's "+" (#496): a new agent session (the launch sheet) or an empty terminal; the
   // new session is chosen here.
   const add = useTermAdd({
@@ -249,20 +351,42 @@ export function TermManagerWindow() {
       void refresh();
       void choose(id);
     },
+    ask: useCallback(() => asked.ask(), [asked]),
     aside,
+    takes,
+    arrive: useCallback(
+      (session?: string) => {
+        const shown = !!session && selectedRef.current === session && asked.takes(session);
+        if (shown && focusTerminal()) return;
+        sidebar.current?.focus({ preventScroll: true });
+      },
+      [asked, focusTerminal],
+    ),
+    blocked: helpOpen,
   });
   /**
-   * Another session was asked for and does not show yet (an empty terminal opening, one just
-   * chosen): what the person types is meant for that one, so this one takes no keys meanwhile.
+   * A menu, the launch sheet, ⚙ or the shortcut help is up: the window's own keys wait (they act
+   * behind it).
    */
-  const passing = (session: string) =>
-    wanted.current !== session || (add.busy && besideNew.current === session);
-  const passingRef = useRef(passing);
-  passingRef.current = passing;
-  /** The "+" menu, the launch sheet or ⚙ is up: the window's own keys wait (they act behind it). */
-  const overlay = add.overlay || settingsOpen;
+  const overlay = add.overlay || settingsOpen || helpOpen || !!projectAt;
   const overlayRef = useRef(overlay);
   overlayRef.current = overlay;
+  const typingRef = useRef(find.typing);
+  typingRef.current = find.typing;
+  /**
+   * The person asks for this session: they go to it themselves, or main chose it for them. When it
+   * is shown already, only by itself so far, the keyboard that waited in the list goes to it.
+   */
+  const claim = useCallback(
+    (session: string, how: 'go' | 'arrive') => {
+      const waited = !asked.takes(session);
+      asked[how](session);
+      if (!waited || !asked.takes(session) || session !== selectedRef.current) return;
+      if (overlayRef.current || typingRef.current()) return;
+      if (rowsRef.current.some((r) => r.id === session && rowRunning(r))) focusTerminal();
+    },
+    [asked, focusTerminal],
+  );
 
   // The session shown is being looked at (#572): its unread results are read as a work card reads
   // them (the same hook, delay and receipt), only while it runs and the end of its screen is in
@@ -339,8 +463,12 @@ export function TermManagerWindow() {
     // Main chooses one after the person opened, woke or reopened it: it gets a number too. With
     // `previous` nobody asked: the conversation shown moved there, and its number with it.
     const off = service.onSelect((id, previous) => {
-      if (previous) book.replace(id, previous);
-      else book.add(id);
+      if (previous) {
+        book.replace(id, previous);
+        return void choose(id, false, asked.has(previous));
+      }
+      book.add(id);
+      claim(id, 'arrive');
       void choose(id);
     });
     // The others that moved.
@@ -353,7 +481,7 @@ export function TermManagerWindow() {
       off();
       offReplaced?.();
     };
-  }, [service, choose, refresh, book]);
+  }, [service, choose, claim, refresh, book, asked]);
 
   // The session shown left the list (the daemon dropped it, or it was closed): the next one.
   useEffect(() => {
@@ -365,16 +493,23 @@ export function TermManagerWindow() {
     if (current && seenSelected.current !== current) return;
     const next = nextSelection(rows, current, listing.sessions);
     if (next === undefined) return;
-    wanted.current = null;
+    // Its terminal goes with it: the keyboard waits in the list, not on the page itself.
+    if (document.activeElement?.closest('.term-manager-view'))
+      sidebar.current?.focus({ preventScroll: true });
+    asked.back(null);
     setTarget(null);
-    if (next) void choose(next);
-  }, [rows, listing, choose]);
+    if (next) void choose(next, true);
+  }, [rows, listing, choose, asked]);
 
-  // Nothing chosen yet: the newest session.
+  // Nothing chosen yet: the newest session. The person asked for it by opening the window, if the
+  // first list that shows any has it; one that comes later came by itself.
+  const opening = useRef(true);
   useEffect(() => {
+    if (!listing || listing.error || hidden) return;
     const first = firstSelection(rows);
-    if (!wanted.current && !hidden && first) void choose(first.id);
-  }, [rows, hidden, choose]);
+    if (!asked.wanted && first) void choose(first.id, true, opening.current);
+    opening.current = false;
+  }, [rows, listing, hidden, choose, asked]);
 
   // Screens of the others that need one (no message to show): a few rows each, only while the
   // window is seen.
@@ -438,9 +573,27 @@ export function TermManagerWindow() {
     [],
   );
 
+  /** The person goes to this session themselves, whatever they had asked for before. */
+  const goTo = useCallback(
+    (session: string | null) => {
+      if (!session) return;
+      claim(session, 'go');
+      void choose(session);
+    },
+    [claim, choose],
+  );
+
   // The window's own keys, before the terminal sees them.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // ⌘P, or Ctrl+Shift+P: the search (#573). Never the page's own print dialog, nor a key for
+      // the program in the terminal.
+      if (findKey(e, isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!overlayRef.current) openFindRef.current();
+        return;
+      }
       const key = managerKey(e);
       if (!key) return;
       if (overlayRef.current) {
@@ -456,9 +609,9 @@ export function TermManagerWindow() {
       else if ('number' in key) pickNumberRef.current(key.number);
       // Stepping passes over asleep rows: only an explicit choice wakes one.
       else
-        void choose(
+        goTo(
           stepSelection(
-            rowsRef.current.filter((r) => !r.asleep || !!r.exit),
+            visibleOrder(drawnRef.current).filter((r) => !r.asleep || !!r.exit),
             selectedRef.current,
             key.step,
           ),
@@ -469,16 +622,13 @@ export function TermManagerWindow() {
       if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing)
         return;
       if (overlayRef.current) return;
-      // A focused control (a row, a button, a field) takes its own Enter.
-      // (The terminal's own key field is no such control: Enter there resumes.)
-      if (
-        e.target instanceof Element &&
-        !e.target.closest('.xterm') &&
-        e.target.closest('button, a, input, textarea, select, [role="button"]')
-      )
-        return;
+      // Only from the terminal's own key field, or the page itself when nothing has the keyboard.
+      // Everything else takes its own Enter (a row, a button, a field, the list's edge), or does
+      // nothing with it (where the keyboard only waits in the list, useListFocus).
+      const at = e.target;
+      if (at !== document.body && !(at instanceof Element && at.closest('.xterm'))) return;
       const row = rowsRef.current.find((r) => r.id === selectedRef.current);
-      if (!row?.exit || passingRef.current(row.id)) return;
+      if (!row?.exit || !asked.takes(row.id)) return;
       e.preventDefault();
       e.stopPropagation();
       reopenRef.current();
@@ -489,23 +639,34 @@ export function TermManagerWindow() {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keydown', onEnter, true);
     };
-  }, [choose, term]);
+  }, [goTo, term, asked]);
 
   // The page of a frameless dark window, like a terminal window's.
   useEffect(() => {
     const body = document.body.classList;
     body.add('shell-mode');
     body.toggle('is-mac', isMac);
-    const press = (e: PointerEvent) => {
-      if (e.target instanceof Element && e.target.closest('.xterm'))
+    const press = (e: Event) => {
+      if (!(e.target instanceof Element)) return;
+      // The person went to the terminal shown themselves (a press on it, attached or not yet, or
+      // Tab): the keys are for it.
+      if (
+        selectedRef.current &&
+        e.target.closest('.term-manager-view .mini-shell-body') &&
+        !e.target.closest('button, a')
+      )
+        asked.go(selectedRef.current);
+      if (e.type === 'pointerdown' && e.target.closest('.xterm'))
         void term?.window('focus').catch(() => {});
     };
     window.addEventListener('pointerdown', press, true);
+    window.addEventListener('focusin', press, true);
     return () => {
       body.remove('shell-mode');
       window.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('focusin', press, true);
     };
-  }, [term]);
+  }, [term, asked]);
 
   useEffect(() => {
     document.title = s.title;
@@ -517,11 +678,17 @@ export function TermManagerWindow() {
     return () => clearTimeout(timer);
   }, [note]);
 
+  /** One thing at a time: what is asked meanwhile is not done, and that is said. */
+  const busyWith = (what: string) => {
+    if (acting !== what) setNote(s.oneAtATime);
+  };
   const act = async (row: BuiltinSessionRow, action: BuiltinSessionAction) => {
     if (!service) return;
-    if (acting) return;
+    if (acting) return busyWith(`${row.id}:${action}`);
     setActing(`${row.id}:${action}`);
     setNote('');
+    // Its conversation goes on in a new session, which main chooses here before it answers.
+    const answered = action === 'wake' || action === 'reopen' ? asked.ask() : undefined;
     try {
       const said = await service.act(row.id, action);
       // A note from main (a wake whose start was not seen yet).
@@ -529,6 +696,7 @@ export function TermManagerWindow() {
     } catch (e) {
       setNote((e as Error).message);
     } finally {
+      answered?.();
       // Cleared once the next list is in (refresh never throws), so a woken row does not drop back
       // into its fold for a moment before the list says what became of it.
       try {
@@ -540,14 +708,78 @@ export function TermManagerWindow() {
   };
 
   /**
+   * A project's idle sessions put to sleep, or its ended ones closed (#573): main asks each one's
+   * own rule, one after another; then how many slept, and how many stayed and why.
+   */
+  const actEach = async (sessions: string[], action: EachAction) => {
+    if (!service?.each || acting || !sessions.length) return;
+    setActing(`project:${action}`);
+    setNote('');
+    let said = '';
+    try {
+      const { slept, stayed, why } = sleptSummary(await service.each(sessions, action));
+      const reasons = why
+        .map(({ reason, count }) =>
+          why.length > 1 ? s.stayedWhy(reason || s.stayedUnsure, count) : reason || s.stayedUnsure,
+        )
+        .join(' ');
+      if (action === 'sleep')
+        said = [slept ? s.slept(slept) : s.sleptNone, stayed ? s.stayed(stayed, reasons) : '']
+          .filter(Boolean)
+          .join(' ');
+      else if (stayed) said = reasons;
+    } catch (e) {
+      said = (e as Error).message;
+    } finally {
+      try {
+        await refresh();
+      } finally {
+        setActing('');
+        setNote(said);
+      }
+    }
+  };
+
+  /** Where the keyboard goes once the search is closed. */
+  const landing = useRef<Landing | null>(null);
+  /** What had the keyboard before the search. */
+  const cameFrom = useRef<Landing | null>(null);
+  /** The search opened, or gone back to (⌘P, the magnifier): what is typed there is chosen. */
+  const openFind = () => {
+    if (hidden) return setNote(s.hidden);
+    if (!find.typing()) cameFrom.current = keyboardNow() ?? {};
+    find.show();
+    find.input.current?.focus();
+    find.input.current?.select();
+  };
+  const openFindRef = useRef(openFind);
+  openFindRef.current = openFind;
+  /** Escape, or its X: the whole list again, and the keyboard back to what had it. */
+  const leaveFind = () => {
+    landing.current = cameFrom.current ?? {};
+    find.close();
+  };
+
+  /**
    * A row chosen on purpose (clicked, Enter): a running or ended one is shown; an asleep one is
    * woken (main resumes its conversation in a new session and selects that one here),
-   * unless waking is off, which is said instead.
+   * unless waking is off, which is said instead. The search it was found with is done then: the
+   * keyboard waits on its row, which is brought into sight, until its terminal takes it.
    */
   const pick = (row: BuiltinSessionRow) => {
-    if (!row.asleep || row.exit) return void choose(row.id);
-    if (wakeOff) setNote(t.shell.term.wakeOff);
-    else void act(row, 'wake');
+    const asleep = !!row.asleep && !row.exit;
+    if (asleep && wakeOff) return setNote(t.shell.term.wakeOff);
+    if (asleep && acting) return busyWith(`${row.id}:wake`);
+    if (!asleep) goTo(row.id);
+    if (find.open) {
+      landing.current = {
+        session: row.id,
+        terminal: row.id === selected && rowRunning(row) && asked.takes(row.id),
+      };
+      find.close();
+      setReveal({ id: row.id, focus: false });
+    }
+    if (asleep) void act(row, 'wake');
   };
   /** ⌘1…9: the session with that number; a free number is said, never another session's. */
   const pickNumber = (n: number) => {
@@ -565,13 +797,117 @@ export function TermManagerWindow() {
   const reopenRef = useRef(reopenSelected);
   reopenRef.current = reopenSelected;
 
+  // The marked row comes into sight as the arrows move it.
+  useEffect(() => {
+    if (find.active)
+      sidebar.current
+        ?.querySelector(`li[data-term-session="${find.active}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+  }, [find.active]);
+
   /** What waits for the person, over every session listed (folded ones too). */
   const counts = useMemo(() => newsCounts(groups.flatMap((g) => g.rows)), [groups]);
-  useListFocus(
-    sidebar,
-    overlay,
-    (session) => groups.find((g) => !g.open && g.folded.some((r) => r.id === session))?.key,
-  );
+  /** Whether the keyboard may go to the session shown (its row, then its terminal). */
+  const shownTakes = () => !!selectedRef.current && asked.takes(selectedRef.current);
+  const foldOf = (session: string) =>
+    drawn.find((g) => !g.open && g.folded.some((r) => r.id === session))?.key;
+  useLayoutEffect(() => {
+    if (find.open) find.input.current?.focus();
+  }, [find.open, find.input]);
+  /** Gives the keyboard to where it was, or as near to it as it may go now. */
+  const land = (to: Landing) => {
+    const nav = sidebar.current;
+    if (!nav) return;
+    const back = to.el?.isConnected ? to.el : to.again?.(nav);
+    if (back && takes(back) && !back.matches(':disabled')) return back.focus();
+    // The terminal it was in may show another session by now: the one selected, or none yet.
+    if (to.terminal && selected && asked.takes(selected) && focusTerminal()) return;
+    const place = to.terminal
+      ? nav
+      : listPlace(nav, { session: to.session, row: true }, foldOf, shownTakes());
+    place.focus({ preventScroll: true });
+  };
+  const landRef = useRef(land);
+  landRef.current = land;
+  // Before useListFocus, which would find the search field gone and choose a place itself.
+  useLayoutEffect(() => {
+    const to = landing.current;
+    if (!to || find.open) return;
+    landing.current = null;
+    land(to);
+  });
+  // ⚙ or the shortcut help over the window: once closed, however it was, the keyboard lands where
+  // it was before, or in the terminal shown when that is gone or was only where it waited.
+  const panel = settingsOpen || helpOpen;
+  /** A terminal attached behind the panel, and would have taken the keyboard. */
+  const kept = useRef(false);
+  useLayoutEffect(() => {
+    if (!panel) return;
+    kept.current = false;
+    const from = keyboardNow();
+    // The help's dialog would give it back by itself, to a terminal that may not have it now: it
+    // finds that nothing had it.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return () => {
+      // A frame later: after the press that closed it, and only if nothing else has it by then.
+      requestAnimationFrame(() => {
+        const on = document.activeElement;
+        if (on && on !== document.body) return;
+        landRef.current({ ...(!kept.current && from), terminal: true });
+      });
+    };
+  }, [panel]);
+  useListFocus(sidebar, overlay, foldOf, shownTakes);
+  useDoubleClick(sidebar);
+  // Its project left the list, or its name is hidden: the menu goes, and the keyboard with it.
+  const menuGroup = projectAt && groups.find((g) => g.key === projectAt.key && g.name);
+  const menuLeft = !!projectAt && !menuGroup;
+  useEffect(() => {
+    if (!menuLeft) return;
+    setProjectAt(null);
+    if (sidebar.current) listPlace(sidebar.current, {}, () => undefined, shownTakes()).focus();
+  }, [menuLeft]);
+  const projectRef = useRef(projectAt);
+  projectRef.current = projectAt;
+  const closeProject = useCallback((refocus: boolean) => {
+    if (refocus) projectRef.current?.anchor.focus();
+    setProjectAt(null);
+  }, []);
+  const canProject =
+    menuGroup &&
+    projectMenu(menuGroup, {
+      listed: listing?.sessions ?? [],
+      order: groups.map((g) => g.key),
+      sleepOn: sleepOn && !hidden,
+    });
+  const chooseProject = (item: ProjectMenuItem) => {
+    if (!projectAt || !canProject) return;
+    const { key, anchor } = projectAt;
+    closeProject(true);
+    if (item === 'sleep' || item === 'dismiss') return void actEach(canProject[item], item);
+    const next = moveInOrder(
+      key,
+      item === 'up' ? -1 : 1,
+      groups.map((g) => g.key),
+    );
+    if (!next) return;
+    setOrder(next);
+    // It stays in sight where it went.
+    requestAnimationFrame(() => anchor.scrollIntoView({ block: 'nearest' }));
+  };
+  const [widths, setWidths] = usePanelWidths('terms', listing?.widthsResetAt);
+  const listWidth = fitTermList(widths.terms, useViewportWidth());
+  /** The list's edge is being dragged: the terminal is fitted once it rests. */
+  const [resizing, setResizing] = useState(false);
+  /** Opens the work card of the colleague in a row (main says whose); none in a plain terminal. */
+  const cardOf = (row: BuiltinSessionRow | undefined) => {
+    const who = !hidden && service?.card && row && rowColleague(row);
+    if (!who) return undefined;
+    return {
+      label: t.desk.row.openCard(who.alias || who.title || who.name),
+      open: () => void service?.card?.(row.id).catch((e: Error) => setNote(e.message)),
+    };
+  };
   /** The row the list head's 응답 필요 N went to last, and what was selected then. */
   const lastCall = useRef<{ id: string; selected: string | null } | null>(null);
   /** A row to bring into sight once drawn (`focus`: and give the keyboard, to act on it). */
@@ -591,12 +927,13 @@ export function TermManagerWindow() {
     const from = lastCall.current?.selected === selected ? lastCall.current.id : selected;
     const row = nextCalling(groups, from);
     if (!row) return;
+    if (find.open) find.close();
     const asleep = !!row.asleep && !row.exit;
     lastCall.current = { id: row.id, selected: asleep ? selected : row.id };
     if (asleep) {
       const group = groups.find((g) => g.folded.includes(row));
       if (group && !group.open) setPeeked((open) => new Set([...open, group.key]));
-    } else void choose(row.id);
+    } else goTo(row.id);
     setReveal({ id: row.id, focus: asleep });
   };
   /** 응답 필요 / 새 결과 in words, so it is never told by the dot's colour alone. */
@@ -606,12 +943,16 @@ export function TermManagerWindow() {
     </span>
   );
 
+  /** Text of a row or a heading, with what the search matched marked. */
+  const found = (text: string) =>
+    find.searching ? <Highlight text={text} query={find.query} /> : text;
+
   /**
    * One session of the list. `folded`: an asleep row shown under its open 잠듦 N line, drawn on
    * one line (name and when it fell asleep); the same button either way, so a row moving out of
    * the fold keeps its focus. `twin`: its folder, when another row's line would read the same.
    */
-  const drawRow = (row: BuiltinSessionRow, folded: boolean, twin?: string) => {
+  const drawRow = (row: BuiltinSessionRow, folded: boolean, twin?: string, project = '') => {
     const number = numberOf(numbers, row);
     const title = termRowTitle(row, previews[row.id], hidden, shortPath);
     const program = hidden ? '' : row.program;
@@ -628,6 +969,25 @@ export function TermManagerWindow() {
     const badge = news && newsBadge(news, news === 'calling' ? s.calling : s.result);
     const place = detailed || hidden ? null : rowPlace(row, title.source);
     const branch = hidden ? '' : rowBranch(row);
+    const path = detailed && cwd && title.source !== 'path' ? shortPath(cwd) : '';
+    const card = cardOf(row);
+    // Found by something its lines do not show (its path, its last message): that, too.
+    const reveals = find.searching
+      ? rowReveals(
+          { row, title: title.text },
+          find.query,
+          [
+            title.text,
+            project,
+            place?.text ?? '',
+            twin ?? '',
+            program,
+            path,
+            detailed ? branch : '',
+          ],
+          shortPath,
+        )
+      : [];
     // All of it in the tooltip, whatever the line says.
     const tip = [
       asleep && (row.asleep?.restored ? t.shell.term.restoredTitle : t.shell.term.asleepTitle),
@@ -643,7 +1003,10 @@ export function TermManagerWindow() {
         data-state={state}
         data-folded={folded ? 'true' : undefined}
         data-news={news ?? undefined}
+        data-found={find.active === row.id ? 'true' : undefined}
         aria-current={row.id === selected ? 'true' : undefined}
+        // Where the keyboard stays when a button of the row is gone (useListFocus).
+        tabIndex={-1}
       >
         <button
           type="button"
@@ -661,7 +1024,7 @@ export function TermManagerWindow() {
               data-busy={isBusy ? 'true' : 'false'}
               aria-label={ended ? s.ended : asleep ? s.asleep : isBusy ? s.busy : s.idle}
             />
-            <b data-title-source={title.source}>{title.text}</b>
+            <b data-title-source={title.source}>{found(title.text)}</b>
             {/* On the name's line where the one below is full, or there is none. */}
             {(folded || detailed) && badge}
             {/* Its news takes this place (the name needs the rest); the tooltip has it. */}
@@ -673,21 +1036,19 @@ export function TermManagerWindow() {
           {!folded && (
             <span className="term-manager-meta">
               {!detailed && badge}
-              {program && <span className="term-manager-program">{program}</span>}
+              {program && <span className="term-manager-program">{found(program)}</span>}
               {place && (
                 <span className="term-manager-place" data-place={place.kind}>
                   {place.kind === 'branch' && <GitBranch size={9} aria-hidden />}
-                  <span>{place.text}</span>
+                  <span>{found(place.text)}</span>
                 </span>
               )}
               {place && twin && (
                 <span className="term-manager-place" data-place="folder">
-                  <span>{twin}</span>
+                  <span>{found(twin)}</span>
                 </span>
               )}
-              {detailed && cwd && title.source !== 'path' && (
-                <span className="term-manager-path">{shortPath(cwd)}</span>
-              )}
+              {path && <span className="term-manager-path">{found(path)}</span>}
               {asleep ? (
                 <span
                   className="term-manager-state term-asleep-badge"
@@ -720,11 +1081,14 @@ export function TermManagerWindow() {
             <span className="term-manager-meta">
               <span className="term-manager-place" data-place="branch">
                 <GitBranch size={9} aria-hidden />
-                <span>{branch}</span>
+                <span>{found(branch)}</span>
               </span>
             </span>
           )}
-          {preview && (
+          {reveals.length > 0 && (
+            <span className="term-manager-found">{found(reveals.join(' · '))}</span>
+          )}
+          {preview && !reveals.length && (
             <span className="term-manager-preview" data-preview={preview.kind} aria-hidden>
               {preview.kind === 'message' ? preview.text : preview.lines.join('\n')}
             </span>
@@ -732,6 +1096,18 @@ export function TermManagerWindow() {
         </button>
         {/* Keyed by state: a button never turns into another action under the keyboard. */}
         <span className="term-manager-actions">
+          {card && (
+            <button
+              type="button"
+              className="mini-shell-btn icon"
+              data-term-card
+              aria-label={card.label}
+              title={card.label}
+              onClick={card.open}
+            >
+              <PanelRightOpen size={12} aria-hidden />
+            </button>
+          )}
           {asleep ? (
             <Fragment key="asleep">
               <button
@@ -852,7 +1228,9 @@ export function TermManagerWindow() {
           <SquareTerminal size={13} aria-hidden />
         </span>
         <b>{s.title}</b>
-        <span className="mini-shell-path">{s.keys}</span>
+        <span className="mini-shell-path">
+          {s.keys} · {s.findKey(findKeyLabel(isMac))}
+        </span>
         <button
           type="button"
           className="mini-shell-btn icon"
@@ -861,10 +1239,22 @@ export function TermManagerWindow() {
           title={s.settingsTitle}
           aria-haspopup="dialog"
           aria-expanded={settingsOpen}
+          // The keyboard stays where it is: closing gives it back there.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => setSettingsOpen((open) => !open)}
         >
           <Settings2 size={13} />
         </button>
+        <TermHelp
+          open={helpOpen}
+          onOpen={(open) => {
+            setHelpOpen(open);
+            // One at a time: ⚙ left open behind it would take Esc first.
+            if (open) setSettingsOpen(false);
+          }}
+          blocked={add.overlay || !!projectAt}
+          notify={setNote}
+        />
         <OnTopButton
           className="mini-shell-btn icon"
           size={13}
@@ -884,7 +1274,14 @@ export function TermManagerWindow() {
       </header>
       <TermDaemonStatus health={listing?.health} variant="banner" onDone={() => void refresh()} />
       <div className="term-manager-body">
-        <nav className="term-manager-list" aria-label={s.list} ref={sidebar} tabIndex={-1}>
+        <nav
+          className="term-manager-list"
+          id="term-manager-list"
+          aria-label={s.list}
+          ref={sidebar}
+          tabIndex={-1}
+          style={{ flexBasis: listWidth.width }}
+        >
           <div className="term-manager-list-head">
             <span>{t.shell.managerAdd.sessions}</span>
             {counts.calling > 0 && (
@@ -900,6 +1297,19 @@ export function TermManagerWindow() {
             )}
             <button
               type="button"
+              className="mini-shell-btn icon term-manager-find-open"
+              aria-label={s.find}
+              title={hidden ? s.hidden : s.findTitle(findKeyLabel(isMac))}
+              aria-expanded={find.open}
+              disabled={hidden}
+              // A press leaves the keyboard where it is, so closing the search gives it back there.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => (find.open ? leaveFind() : openFind())}
+            >
+              <Search size={12} aria-hidden />
+            </button>
+            <button
+              type="button"
               ref={add.headerButton}
               className="mini-shell-btn icon term-manager-add"
               aria-label={t.shell.managerAdd.add}
@@ -912,10 +1322,68 @@ export function TermManagerWindow() {
               <Plus size={12} />
             </button>
           </div>
+          {find.open && (
+            <>
+              <div className="term-manager-find" role="search">
+                <Search size={12} aria-hidden />
+                <input
+                  ref={find.input}
+                  type="text"
+                  value={find.query}
+                  placeholder={s.findPlaceholder}
+                  aria-label={s.find}
+                  aria-controls="term-manager-list"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(e) => find.setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    // A key an input method still composes with is its own.
+                    if (composing(e.nativeEvent)) return;
+                    if (e.key === 'Escape') leaveFind();
+                    else if (e.key === 'ArrowDown') find.step(1);
+                    else if (e.key === 'ArrowUp') find.step(-1);
+                    else if (e.key === 'Enter') {
+                      const row = everyRow.find((r) => r.row.id === find.active)?.row;
+                      if (row) pick(row);
+                    } else return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="mini-shell-btn icon"
+                  aria-label={s.findClose}
+                  title={s.findClose}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={leaveFind}
+                >
+                  <X size={12} aria-hidden />
+                </button>
+              </div>
+              {/* There before anything is typed, so what changes in it is said. */}
+              <span className="sr-only" role="status" data-term-found>
+                {find.searching &&
+                  (find.ids.length
+                    ? [
+                        s.found(find.ids.length),
+                        everyRow.find((r) => r.row.id === find.active)?.title,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : s.notFound)}
+              </span>
+            </>
+          )}
+          {find.searching && !find.ids.length && (
+            <p className="term-manager-hint" aria-hidden>
+              {s.notFound}
+            </p>
+          )}
           {hidden && <p className="term-manager-hint">{s.hidden}</p>}
           {empty && <p className="term-manager-hint">{empty}</p>}
           <ul>
-            {groups.map((group) => {
+            {drawn.map((group) => {
               const calls = newsCounts(group.rows).calling;
               const inside = newsCounts(group.folded);
               const twins = twinFolders(group.shown);
@@ -938,10 +1406,11 @@ export function TermManagerWindow() {
                   {group.name && (
                     <div
                       className="term-manager-group-head"
+                      data-term-heading={group.key}
                       title={group.key}
                       aria-label={s.group(group.name, group.rows.length)}
                     >
-                      <span>{group.name}</span>
+                      <span>{found(group.name)}</span>
                       <span className="term-manager-group-count">{group.rows.length}</span>
                       {calls > 0 && (
                         <span
@@ -952,6 +1421,25 @@ export function TermManagerWindow() {
                         >
                           {calls}
                         </span>
+                      )}
+                      {/* Not while searching: it acts on all the project's sessions, and only some
+                          of them are in sight then. */}
+                      {!find.searching && (
+                        <button
+                          type="button"
+                          className="mini-shell-btn icon term-manager-more"
+                          aria-label={s.projectMenu(group.name)}
+                          title={s.projectMenu(group.name)}
+                          aria-haspopup="menu"
+                          aria-expanded={projectAt?.key === group.key || undefined}
+                          onClick={(e) => {
+                            const anchor = e.currentTarget;
+                            if (projectAt?.key === group.key) closeProject(true);
+                            else setProjectAt({ key: group.key, anchor });
+                          }}
+                        >
+                          <MoreHorizontal size={12} aria-hidden />
+                        </button>
                       )}
                       <button
                         type="button"
@@ -964,7 +1452,13 @@ export function TermManagerWindow() {
                           undefined
                         }
                         disabled={add.busy}
-                        onClick={(e) => add.toggle(add.groupScope(group), e.currentTarget)}
+                        onClick={(e) =>
+                          add.toggle(
+                            // All its folders, whatever the search left of its rows.
+                            add.groupScope(arranged.find((g) => g.key === group.key) ?? group),
+                            e.currentTarget,
+                          )
+                        }
                       >
                         <Plus size={11} />
                       </button>
@@ -974,7 +1468,9 @@ export function TermManagerWindow() {
                     {/* One keyed list (rows, line, folded rows): a row moving out of the fold is
                         moved, not drawn anew, so it keeps its focus. */}
                     {[
-                      ...group.shown.map((row) => drawRow(row, false, twins.get(row.id))),
+                      ...group.shown.map((row) =>
+                        drawRow(row, false, twins.get(row.id), group.name),
+                      ),
                       group.folded.length > 0 && (
                         <li key="fold" className="term-manager-fold" data-term-fold={group.key}>
                           <button
@@ -1011,6 +1507,20 @@ export function TermManagerWindow() {
             })}
           </ul>
         </nav>
+        <div className="term-manager-edge" style={{ left: listWidth.width }}>
+          <PanelResizer
+            edge="left"
+            width={listWidth.width}
+            min={TERM_LIST.min}
+            max={listWidth.max}
+            label={s.resizeList}
+            hint={t.app.resizeHint}
+            controls="term-manager-list"
+            onWidth={(terms) => setWidths({ terms })}
+            onReset={() => setWidths({ terms: undefined })}
+            onDragging={setResizing}
+          />
+        </div>
         <main className="term-manager-view">
           {target && !hidden ? (
             <Suspense fallback={null}>
@@ -1025,7 +1535,13 @@ export function TermManagerWindow() {
                     : undefined;
                 })()}
                 onTitle={(title) => titleChanged(target.session, title)}
-                holdFocus={() => overlay || passing(target.session)}
+                holdFocus={() => {
+                  if (find.typing() || !asked.takes(target.session)) return true;
+                  if (panel && !find.open) kept.current = true;
+                  return overlay;
+                }}
+                resizing={resizing}
+                card={cardOf(rows.find((r) => r.id === target.session))}
                 onFollowing={(on) => follow(target.session, on)}
                 ended={(() => {
                   const row = rows.find((r) => r.id === target.session);
@@ -1057,12 +1573,25 @@ export function TermManagerWindow() {
           onClose={add.close}
         />
       )}
+      {menuGroup && canProject && (
+        <TermProjectMenu
+          key={menuGroup.key}
+          name={menuGroup.name}
+          anchor={projectAt.anchor}
+          can={canProject}
+          sleepOn={sleepOn}
+          acting={!!acting}
+          onChoose={chooseProject}
+          onClose={closeProject}
+        />
+      )}
       {add.sheet && (
         <LaunchSheet
           entry={add.sheet}
           privacy={hidden}
           notify={setNote}
           onClose={add.closeSheet}
+          onStarting={add.starting}
           onReturn={add.onReturn}
         />
       )}
@@ -1083,9 +1612,10 @@ export function TermManagerWindow() {
           </button>
         </footer>
       )}
-      {note && (
+      {/* What still runs is said until it is done, under whatever is said meanwhile. */}
+      {(note || acting === 'project:sleep') && (
         <footer className="mini-shell-note" role="status">
-          {note}
+          {note || s.sleepingAll}
         </footer>
       )}
     </div>

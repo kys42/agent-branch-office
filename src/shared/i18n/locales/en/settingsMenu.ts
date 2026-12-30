@@ -519,8 +519,8 @@ const items: Record<SettingId, SettingText> = {
   },
   'panel-reset': {
     label: 'Reset panel widths',
-    hint: "Puts the big office's side columns back to their default widths.",
-    keywords: 'left menu right column size',
+    hint: "Puts the big office's side columns and the terminal list back to their default widths.",
+    keywords: 'left menu right column terminal list size',
   },
   standby: {
     label: 'Off duty after',

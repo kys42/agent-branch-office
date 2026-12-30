@@ -104,6 +104,7 @@ async function setup(page: Page, options: Options = {}) {
           ],
           project: { key: 'repo:app', name: 'app' },
           startedAt: now - 120_000,
+          sleepable: true,
           pid: 4545,
           windowOpen: false,
           attached: 0,

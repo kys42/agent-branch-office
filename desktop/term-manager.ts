@@ -1,5 +1,9 @@
 import type { Rect } from '../src/shared/dock-geometry.js';
 import type { TermTarget } from '../src/shared/term-view.js';
+import { briefSettings } from '../src/shared/brief.js';
+import { BUILTIN_OPTION_KEYS } from '../src/shared/builtin-options.js';
+import { nextTodoSetting, quickSwitchSetting } from '../src/shared/quick-switch.js';
+import type { Preferences, ShortcutStatus } from '../src/shared/types.js';
 import { m } from '../src/shared/i18n/index.js';
 import { PopupWindows, type PopupKind, type PopupOptions } from './popup-windows.js';
 
@@ -24,6 +28,22 @@ export const termManagerKind: PopupKind = {
 const KEY = 'manager';
 
 /**
+ * The shared preferences the manager shows: the built-in terminal's in ⚙ (#535), and in the
+ * shortcut help (#577) the global shortcuts' keys and whether the session brief has one.
+ */
+const shownPrefs = (p: Preferences | undefined) =>
+  JSON.stringify(
+    p && [
+      p.builtinTerminal,
+      p.privacy,
+      ...BUILTIN_OPTION_KEYS.map((k) => p[k]),
+      quickSwitchSetting(p),
+      nextTodoSetting(p),
+      briefSettings(p.sessionBrief).enabled,
+    ],
+  );
+
+/**
  * The terminal manager (터미널 관리 창, docs/development/TERM-HOST.md): one window over every
  * session of the built-in terminal. Main keeps which session it shows (`selected`): the window
  * chooses one through main (which checks the daemon lists it), and its view attaches only that
@@ -31,6 +51,8 @@ const KEY = 'manager';
  */
 export class TermManagerWindow extends PopupWindows<null> {
   private chosen: TermTarget | null = null;
+  /** The preferences it shows, as last told. */
+  private told: string | undefined;
 
   constructor(options: PopupOptions) {
     super(termManagerKind, options);
@@ -41,9 +63,17 @@ export class TermManagerWindow extends PopupWindows<null> {
     return this.has(KEY) ? this.chosen : null;
   }
 
-  /** The shared preferences changed (#535): its ⚙ panel, if shown, reads them again. */
-  prefsChanged() {
+  /** The shared preferences as last read: when what it shows changed, the window reads them again. */
+  prefsChanged(prefs: Preferences | undefined) {
+    const shown = shownPrefs(prefs);
+    if (shown === this.told) return;
+    this.told = shown;
     if (this.has(KEY)) this.send(KEY, 'office:term-manager-prefs');
+  }
+
+  /** A global shortcut was registered or refused: its shortcut help (#577), if open, says so. */
+  shortcutChanged(channel: string, status: ShortcutStatus) {
+    if (this.has(KEY)) this.send(KEY, channel, status);
   }
 
   /**

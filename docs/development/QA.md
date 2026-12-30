@@ -1,3 +1,15 @@
+# 단축키 안내 · 2026-12-29 (Issue #577)
+
+- 자동 확인: 목록과 실제 키의 일치(macOS, Windows/Linux)는 `tests/shortcuts.test.ts`, 화면은 `tests/ui/shortcut-help.spec.ts`(네 부분, 설정한 전역 키·꺼짐·등록 실패·같은 키, 설정의 그 줄로 가기, 데모와 브라우저, 터미널 관리 창의 ⌘/와 버튼, 닫은 뒤 키보드, ?는 터미널로, 좁은 창, 영어)가 본다. 관리 창에 알리는 설정과 단축키 상태는 `tests/term-manager-window.test.ts`가 본다.
+- 수동 확인(실제 기기에서 남은 것):
+  - 터미널 관리 창에서 ⌘/와 ⚙ 옆 버튼으로 안내가 열리고, 닫으면 치던 터미널에 이어서 입력된다. ?는 터미널에 들어간다.
+  - 다른 앱이 빠른 세션 전환 키를 잡고 있으면 큰 사무실과 터미널 관리 창의 안내 모두 그렇게 말하고, '설정에서 바꾸기'가 설정의 그 줄을 연다.
+  - 안내를 띄운 채 보던 세션이 끝나 목록에서 빠지면, 닫고 친 글자가 어느 터미널에도 들어가지 않는다.
+  - Linux에서 Ctrl+Shift+/가 안내를 열고 Ctrl+/는 셸로 간다.
+  - 입력 소스를 독일어로 바꾸면 ⌘-는 글자를 작게 하고, ⇧⌘7(/를 치는 키)이 안내를 연다.
+
+---
+
 # 어디서나 '다음 할 일' 단축키 · 2026-12-29 (Issue #574)
 
 - 자동 확인: 순서·대상·키 등록 상태·저장하지 않은 카드는 단위 테스트(`todo-walk`·`waits-for-person`·`next-todo`·`app-shortcuts`·`global-shortcut`·`shortcut-recording`·`card-window-unsaved`), 화면은 `tests/ui/{next-todo,quick-switch,asked-colleague,unsaved-card}.spec.ts`가 본다. 실제 Electron에서는 아직 돌리지 않았다.

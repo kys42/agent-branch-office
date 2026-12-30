@@ -1,5 +1,5 @@
 import { groupRows, type BuiltinListing } from '../shared/term-list';
-import { joinOrders, parseProjectOrder, placeProjects } from '../shared/term-order';
+import { joinOrders, moveProject, parseProjectOrder, placeProjects } from '../shared/term-order';
 
 /** The terminal list's project order (#572), kept on this computer for every window. */
 const ORDER_KEY = 'office:term-manager:project-order';
@@ -8,8 +8,11 @@ const ORDER_KEY = 'office:term-manager:project-order';
  * nor to the other window writing at the same moment (`joinOrders`).
  */
 let held: string[] = [];
+/** The person's own order that storage did not take: it stands over the one stored before it. */
+let unsaved: string[] | null = null;
 
 function storedOrder(): string[] {
+  if (unsaved) return unsaved;
   try {
     return parseProjectOrder(localStorage.getItem(ORDER_KEY));
   } catch {
@@ -36,11 +39,29 @@ export function keepProjectOrder(
   // office answered has folders for projects: drawn in order, but nothing is remembered of them.
   if (listing.error || listing.early) return next;
   held = next;
-  if (next.join('\n') !== stored.join('\n'))
-    try {
-      localStorage.setItem(ORDER_KEY, JSON.stringify(next));
-    } catch {
-      /* held for this window; tried again with the next list */
-    }
+  if (unsaved || next.join('\n') !== stored.join('\n')) store(next);
+  return next;
+}
+
+/** Kept for every window; when it cannot be, held for this one and tried with the next list. */
+function store(order: readonly string[]) {
+  try {
+    localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+    unsaved = null;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The person moves a project up or down among those listed (#573): the new order, for every
+ * window, or null when it cannot go further.
+ */
+export function moveInOrder(key: string, step: 1 | -1, listed: readonly string[]): string[] | null {
+  const next = moveProject(readProjectOrder(), key, step, listed);
+  if (!next) return null;
+  held = next;
+  if (!store(next)) unsaved = next;
   return next;
 }

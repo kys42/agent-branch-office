@@ -18,14 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 import { PanelResizer } from './components/PanelResizer';
-import {
-  PANEL,
-  PANEL_WIDTHS_KEY,
-  fitPanels,
-  readWidths,
-  readWidthsAt,
-  type PanelWidths,
-} from './shared/panel-widths';
+import { PANEL, fitPanels } from './shared/panel-widths';
 import {
   Crown,
   Gauge,
@@ -57,11 +50,13 @@ import {
   PanelsLeftBottom,
 } from 'lucide-react';
 import { api, isDesktop } from './lib/api';
-import { isWindows, modifierKey, platformKeys } from './lib/platform';
+import { isWindows, platformKeys } from './lib/platform';
 import { PROVIDERS, type Session, type ZoneRule } from './shared/types';
 import { useOffice } from './lib/useOffice';
 import { useTerminalSend } from './lib/useTerminalSend';
 import { useAnswerSettings } from './lib/useAnswerSettings';
+import { usePanelWidths } from './lib/usePanelWidths';
+import { useViewportWidth } from './lib/useViewportWidth';
 import { date, time, ago } from './lib/format';
 import { Sprite } from './components/Sprite';
 import { OfficeRooms } from './components/OfficeRooms';
@@ -86,6 +81,8 @@ import type { OfficeZone } from './shared/types';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { paletteCommands, type PaletteCommandId } from './shared/palette-commands';
 import { Modal } from './components/Modal';
+import { ShortcutHelp } from './components/ShortcutHelp';
+import { officeKey } from './shared/office-keys';
 import { awayDigest, triage, unreadInbox } from './shared/triage';
 import { burstOrder, readSort, WALK_BURST_MS, walkQueue } from './shared/todo-walk';
 import { useI18n } from './lib/i18n';
@@ -93,7 +90,7 @@ import { unfinished } from './lib/unfinished';
 import { useDockLook } from './lib/useDockLook';
 import { dockLookName } from './shared/dock-look';
 import { cardReadSettings } from './shared/card-reads';
-import { resetDue, resolveViews } from './shared/view-prefs';
+import { resolveViews } from './shared/view-prefs';
 import { OfficeReturnButton } from './components/OfficeReturnButton';
 import { veilFacts } from './shared/session-actions';
 // Labels live in the `app.tabs` catalog so they follow a language switch.
@@ -160,48 +157,7 @@ export default function App() {
       // Remembering is a convenience.
     }
   };
-  // Widths the person dragged the left menu and the right column to (remembered here), fitted to
-  // the window as it is now.
-  // `widthsAt`: when the person last dragged them, so a later reset (from any window) wins.
-  const widthsAt = useRef(0);
-  const [widths, setWidthsState] = useState<PanelWidths>(() => {
-    try {
-      const raw = localStorage.getItem(PANEL_WIDTHS_KEY);
-      widthsAt.current = readWidthsAt(raw);
-      return readWidths(raw);
-    } catch {
-      return {};
-    }
-  });
-  const setWidths = (patch: PanelWidths) => {
-    widthsAt.current = Date.now();
-    setWidthsState((was) => ({ ...was, ...patch }));
-  };
-  useEffect(() => {
-    // Saved once the edge rests, not on every step of a drag (and on leaving, if sooner).
-    const save = () => {
-      try {
-        localStorage.setItem(
-          PANEL_WIDTHS_KEY,
-          JSON.stringify({ ...widths, at: widthsAt.current || undefined }),
-        );
-      } catch {
-        // Remembering is a convenience.
-      }
-    };
-    const timer = setTimeout(save, 300);
-    window.addEventListener('pagehide', save);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('pagehide', save);
-    };
-  }, [widths]);
-  const [viewport, setViewport] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const resized = () => setViewport(window.innerWidth);
-    window.addEventListener('resize', resized);
-    return () => window.removeEventListener('resize', resized);
-  }, []);
+  const viewport = useViewportWidth();
   const [officePanel, setOfficePanel] = useState<'ranking' | 'usage' | null>(null);
   const rankingTrigger = useRef<HTMLButtonElement>(null);
   const closeRanking = () => {
@@ -407,14 +363,9 @@ export default function App() {
   // and start over when the settings that hide some change.
   const outputStamp = snapshot?.outputStamp ?? '';
   const outputVisibility = JSON.stringify([prefs?.excludedProjects, prefs?.enabledProviders]);
-  // '패널 폭 초기화' in settings (maybe the settings window, another renderer): a stamp newer
-  // than the last drag puts both columns back to their defaults.
-  const widthsResetAt = prefs?.panelWidthsResetAt;
-  useEffect(() => {
-    if (!resetDue(widthsResetAt, widthsAt.current)) return;
-    widthsAt.current = widthsResetAt!;
-    setWidthsState({});
-  }, [widthsResetAt]);
+  // Widths the person dragged the left menu and the right column to, fitted to the window as it
+  // is now.
+  const [widths, setWidths] = usePanelWidths('office', prefs?.panelWidthsResetAt);
   const notices = snapshot?.notices ?? [];
   const unread = model.unread;
   useEffect(() => {
@@ -541,7 +492,8 @@ export default function App() {
   };
   keyHandler.current = (e) => {
     if (!snapshot || guide || e.isComposing || e.defaultPrevented) return;
-    if ((e.metaKey || e.ctrlKey) && e.code === 'KeyK') {
+    const key = officeKey(e);
+    if (key === 'toggle-find') {
       e.preventDefault();
       setPalette((v) => !v);
       return;
@@ -557,27 +509,22 @@ export default function App() {
       else setSelected(null);
       return;
     }
-    if (field || document.querySelector('[role="dialog"]') || e.metaKey || e.ctrlKey || e.altKey)
-      return;
-    // Physical keys, so shortcuts also work while the Korean input source is active (J → ㅓ).
+    if (field || document.querySelector('[role="dialog"]')) return;
     const run = (fn: () => void) => {
       e.preventDefault();
       fn();
     };
-    const code = e.code;
-    // Punctuation keeps its character under the Korean layout; letters do not.
-    if (e.key === '?' || (code === 'Slash' && e.shiftKey)) run(() => setHelp(true));
-    else if (e.key === '/' || code === 'Slash') run(() => setPalette(true));
-    else if (code === 'KeyJ') run(() => step(1));
-    else if (code === 'KeyK') run(() => step(-1));
-    else if (code === 'KeyR' && selected) run(() => markRead(selected));
-    else if (view === 'office' && code === 'KeyF') run(() => officeCommand('fit'));
-    else if (view === 'office' && (code === 'Equal' || code === 'NumpadAdd'))
-      run(() => officeCommand('zoom-in'));
-    else if (view === 'office' && (code === 'Minus' || code === 'NumpadSubtract'))
-      run(() => officeCommand('zoom-out'));
-    else if (['Digit1', 'Digit2', 'Digit3'].includes(code))
-      run(() => goZone((['office', 'waiting', 'archive'] as const)[Number(code.slice(-1)) - 1]));
+    // A key handled here is listed in the help too (src/shared/shortcuts.ts).
+    if (key === 'help') run(() => setHelp(true));
+    else if (key === 'find') run(() => setPalette(true));
+    else if (key === 'next') run(() => step(1));
+    else if (key === 'previous') run(() => step(-1));
+    else if (key === 'mark-read') {
+      if (selected) run(() => markRead(selected));
+    } else if (key === 'fit' || key === 'zoom-in' || key === 'zoom-out') {
+      if (view === 'office') run(() => officeCommand(key));
+    } else if (key === 'office' || key === 'archive') run(() => goZone(key));
+    else if (key === 'lounge') run(() => goZone('waiting'));
   };
   const guideAction = (action: GuideAction) => {
     closeGuide();
@@ -1344,38 +1291,15 @@ export default function App() {
         />
       )}
       {help && (
-        <Modal title={t.app.help.title} onClose={closeHelp} passing>
-          <div className="shortcut-grid">
-            {(
-              [
-                ['find', [[modifierKey, 'K'], ['/']]],
-                ['next', [['J']]],
-                ['previous', [['K']]],
-                ['markRead', [['R']]],
-                ['zones', [['1'], ['2'], ['3']]],
-                ['zoom', [['F'], ['+'], ['−']]],
-                ['close', [['Esc']]],
-              ] as const
-            ).map(([id, combos]) => (
-              <div key={id}>
-                <span>
-                  <b>{t.app.help[id].label}</b>
-                  {t.app.help[id].hint && <small>{t.app.help[id].hint}</small>}
-                </span>
-                <span className="shortcut-keys">
-                  {combos.map((combo, i) => (
-                    <span key={i}>
-                      {combo.map((k) => (
-                        <kbd key={k}>{k}</kbd>
-                      ))}
-                    </span>
-                  ))}
-                </span>
-              </div>
-            ))}
-          </div>
-          <p className="shortcut-note">{t.app.help.note}</p>
-        </Modal>
+        <ShortcutHelp
+          prefs={prefs}
+          demo={demo}
+          onSettings={(section) => {
+            closeHelp();
+            openSettings(section);
+          }}
+          onClose={closeHelp}
+        />
       )}
       <MiniShellDemoRelease demo={demo} />
       {asked && (

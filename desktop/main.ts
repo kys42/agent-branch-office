@@ -43,8 +43,10 @@ import { TermViews } from './term-views.js';
 import {
   builtinAction,
   builtinListing,
+  eachAction,
   managerPreviews,
   managerSelect,
+  parseEach,
   rowActions,
   termTitle,
   type SessionWindows,
@@ -97,7 +99,6 @@ import { agentTimers } from './agent-timers.js';
 import { notifyPreferences } from '../src/shared/notify-plan.js';
 import { helperResponded } from '../src/shared/residents.js';
 import { isWorking } from '../src/shared/presentation.js';
-import { BUILTIN_OPTION_KEYS } from '../src/shared/builtin-options.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
 import { RestoreOffer, restoreStep } from './term-restore-resume.js';
 import { canonicalProject } from '../src/shared/canonical.js';
@@ -447,14 +448,7 @@ else {
         selected: mainSelected,
         cards: cards.shown(),
       }),
-      open: (sessionId) => {
-        // Someone working with the desk pet or row gets the colleague's card there (shown, never
-        // toggled closed if already open); otherwise the big office opens at that colleague.
-        // A summary (no one colleague) opens the big office beside the dock, which stays.
-        const docked = !!dock && !dock.isDestroyed() && dock.isVisible();
-        if (sessionId && docked) cards.reveal({ id: sessionId }, placeOf(dock!));
-        else showMain(sessionId, { keepDock: docked, from: docked ? placeOf(dock!) : undefined });
-      },
+      open: (sessionId) => openColleague(sessionId),
     });
     app.on('before-quit', () => notifier.dispose());
     // Test runs read what would have been shown.
@@ -950,6 +944,17 @@ function showMain(
   }
 }
 /**
+ * A colleague asked for from outside the office (a notification, the terminal manager #573).
+ * Someone working with the desk pet or row gets the colleague's card there (shown, never toggled
+ * closed if already open); otherwise the big office opens at that colleague, on the display of
+ * `from`. No one colleague (a summary): the big office beside the dock, which stays.
+ */
+function openColleague(id: string | undefined, from?: Rect) {
+  const docked = dockShown();
+  if (id && docked) cards.reveal({ id }, placeOf(dock!));
+  else showMain(id, { keepDock: docked, from: docked ? placeOf(dock!) : from });
+}
+/**
  * The settings window (#87): the same Settings as the big office's page, as top tabs. Unlike
  * the card window it stays open when it loses focus, so it can sit beside the work it tunes.
  */
@@ -1078,11 +1083,15 @@ function roomyBounds(mode: DockMode): Rect {
  * itself, not the room its window may hold around it.
  */
 const dockShown = () => !!dock && !dock.isDestroyed() && dock.isVisible();
-/** Settings (the page or its window) shows a binding another app holds. */
-const tellShortcut = (channel: string) => (status: ShortcutStatus) => {
-  for (const w of [main, settingsWindow])
-    if (w && !w.isDestroyed()) w.webContents.send(channel, status);
-};
+/** Settings (the page or its window) and the shortcut help show a binding another app holds. */
+function tellShortcut(channel: string) {
+  return (status: ShortcutStatus) => {
+    for (const w of [main, settingsWindow])
+      if (w && !w.isDestroyed()) w.webContents.send(channel, status);
+    // The terminal manager's shortcut help (#577).
+    termManager?.shortcutChanged(channel, status);
+  };
+}
 const shortcuts = new AppShortcuts({
   app,
   // Electron's own, looked up on each use: only there once the app is ready.
@@ -2252,19 +2261,10 @@ function setupBuiltinViews(
         }),
     );
   const offerRestored = () => void restoreOffer.check().catch(() => undefined);
-  /** The shared preferences the manager's ⚙ panel shows, as last told (#535). */
-  let managerPrefs = '';
   builtinPrefsChanged = () => {
     restorer.prefsChanged();
     offerSleepNotice();
-    const p = delivery.latest?.preferences;
-    const shown = JSON.stringify(
-      p && [p.builtinTerminal, p.privacy, ...BUILTIN_OPTION_KEYS.map((k) => p[k])],
-    );
-    if (shown !== managerPrefs) {
-      managerPrefs = shown;
-      termManager.prefsChanged();
-    }
+    termManager.prefsChanged(delivery.latest?.preferences);
     // Settings now known, privacy off, the feature on: a batch waiting is asked about now.
     offerRestored();
   };
@@ -2352,6 +2352,7 @@ function setupBuiltinViews(
       preview: () => delivery.latest?.preferences?.builtinTerminalPreview,
       rowLine: () => termRowLine(delivery.latest?.preferences?.builtinTerminalRowLine),
       reading: () => cardReadSettings(delivery.latest?.preferences),
+      widthsResetAt: () => delivery.latest?.preferences?.panelWidthsResetAt,
       asleep: () => {
         const office = new Map((delivery.latest?.sessions ?? []).map((c) => [c.id, c]));
         // A restored one whose conversation is excluded from the office now could never wake:
@@ -2471,10 +2472,14 @@ function setupBuiltinViews(
     terminals: builtin,
     // `preflight` is given per request: its dialog goes over the manager window that asked.
   };
+  /** What a row of the manager does, for one session or for each of several. */
+  const managerActions = (sender: Electron.WebContents) =>
+    rowActions(ownWindows, (id) => confirmKill(id, sender), sleepActions(true), endedActions(true));
   /**
    * The terminal manager's own requests: the same list as Settings, which session it shows
-   * (checked against the daemon's list), previews of a few others, and the same actions as
-   * Settings (its own window, hiding that window, ending after main's confirmation).
+   * (checked against the daemon's list), previews of a few others, the same actions as
+   * Settings (its own window, hiding that window, ending after main's confirmation), some of them
+   * for a whole project at once, and a colleague's work card.
    */
   ipcMain.handle(
     'office:term-manager',
@@ -2535,16 +2540,25 @@ function setupBuiltinViews(
           } catch {
             throw new Error(m().desktop.badRequest);
           }
-          return builtinAction(
-            rowActions(
-              ownWindows,
-              (id) => confirmKill(id, e.sender),
-              sleepActions(true),
-              endedActions(true),
-            ),
-            request.session,
-            request.action,
-          );
+          return builtinAction(managerActions(e.sender), request.session, request.action);
+        }
+        // A whole project's idle sessions put to sleep, or its ended ones closed (#573).
+        case 'each': {
+          let request;
+          try {
+            request = parseEach(arg, act);
+          } catch {
+            throw new Error(m().desktop.badRequest);
+          }
+          return eachAction(managerActions(e.sender), request.sessions, request.action);
+        }
+        // The work card of the colleague in one of its rows (#573).
+        case 'card': {
+          const colleague = managerListed.colleague(arg, delivery.latest);
+          if (!colleague) throw new Error(m().shell.manager.noColleague);
+          const window = BrowserWindow.fromWebContents(e.sender);
+          openColleague(colleague, window ? placeOf(window) : undefined);
+          return;
         }
         default:
           throw new Error(m().desktop.badRequest);
@@ -2935,16 +2949,18 @@ function setupIPC() {
     else if (action === 'room-on' || action === 'room-off') setDockRoom(action === 'room-on');
     else throw new Error(m().desktop.badRequest);
   });
+  /** Settings shows each one's row; the terminal manager's shortcut help (#577) asks only this. */
+  function shortcutStatus(e: Electron.IpcMainInvokeEvent, which: 'quickSwitch' | 'nextTodo') {
+    if (!fromManager(e)) trusted(e);
+    shortcuts.retry();
+    return shortcuts[which].status();
+  }
   ipcMain.handle('office:quick-switch', (e, action: unknown, id: unknown, value: unknown) => {
     if (!quickSwitch) throw new Error(m().desktop.badRequest);
     // Only the switch window closes itself or picks a session; nothing else of the app's.
     if (!fromSwitch(e)) {
+      if (action === 'status') return shortcutStatus(e, 'quickSwitch');
       trusted(e);
-      // Settings shows its row.
-      if (action === 'status') {
-        shortcuts.retry();
-        return shortcuts.quickSwitch.status();
-      }
       // ⌘K inside the dock or a card window.
       if (action === 'open') return void quickSwitch.open();
       throw new Error(m().desktop.untrustedWindow);
@@ -2962,10 +2978,9 @@ function setupIPC() {
     throw new Error(m().desktop.badRequest);
   });
   ipcMain.handle('office:next-todo', (e, action: unknown) => {
+    if (action === 'status') return shortcutStatus(e, 'nextTodo');
     trusted(e);
-    if (action !== 'status') throw new Error(m().desktop.badRequest);
-    shortcuts.retry();
-    return shortcuts.nextTodo.status();
+    throw new Error(m().desktop.badRequest);
   });
   ipcMain.handle('office:card-state', (e) => {
     trusted(e);

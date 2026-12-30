@@ -222,6 +222,8 @@ export const OLD_SECTIONS: Record<string, [page: string, at: string]> = {
   accent: ['look', 'setting:accent'],
   dock: ['views/dock', ''],
   panels: ['look', 'setting:panel-reset'],
+  'quick-switch': ['quick', 'setting:quick-switch'],
+  'next-todo': ['quick', 'setting:next-todo'],
   glass: ['look', 'setting:glass'],
   helpers: ['rules', 'setting:helper-desks'],
   zones: ['rules', 'section:zones'],

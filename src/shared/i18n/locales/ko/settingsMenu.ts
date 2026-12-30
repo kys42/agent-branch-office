@@ -602,8 +602,8 @@ export const settingsMenu: Messages['settingsMenu'] = {
     },
     'panel-reset': {
       label: '패널 폭 초기화',
-      hint: '큰 사무실의 양옆 칸을 기본 폭으로 되돌려요.',
-      keywords: '왼쪽 메뉴 오른쪽 칸 너비 리셋',
+      hint: '큰 사무실의 양옆 칸과 터미널 관리 창의 목록을 기본 폭으로 되돌려요.',
+      keywords: '왼쪽 메뉴 오른쪽 칸 터미널 목록 너비 리셋',
     },
     standby: {
       label: '퇴근까지',

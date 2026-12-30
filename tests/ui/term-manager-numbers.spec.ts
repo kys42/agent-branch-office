@@ -313,7 +313,7 @@ test('woken as a new session: the keyboard goes to the one now shown', async ({ 
   await expect(item(page, 'ao-21').locator('.term-manager-row')).toBeFocused();
 });
 
-test('a session ends under the keyboard: its row, not another button; dropped, the one shown', async ({
+test('a session ends under the keyboard: on its row, no button; dropped, the one shown', async ({
   page,
 }) => {
   await setup(page);
@@ -323,9 +323,8 @@ test('a session ends under the keyboard: its row, not another button; dropped, t
   await change(page, (w) => {
     w.rows.find((r: any) => r.id === 'ao-2').exit = { code: 0, signal: null, at: Date.now() };
   });
-  const row = item(page, 'ao-2').locator('.term-manager-row');
   await expect(item(page, 'ao-2')).toHaveAttribute('data-state', 'ended');
-  await expect(row).toBeFocused();
+  await expect(item(page, 'ao-2')).toBeFocused();
   await expect(current(page)).toHaveAttribute('data-term-session', 'ao-1');
   await change(page, (w) => {
     w.rows = w.rows.filter((r: any) => r.id !== 'ao-2');
@@ -343,9 +342,10 @@ test('a pressed button that turns off leaves the keyboard on its row', async ({ 
   });
   await onButton(page, 'ao-2', '개별 창');
   await page.keyboard.press('Enter');
-  await expect(item(page, 'ao-2').locator('.term-manager-row')).toBeFocused();
+  await expect(item(page, 'ao-2')).toBeFocused();
   await page.evaluate(() => (window as any).finishAct());
-  await expect(item(page, 'ao-2').locator('.term-manager-row')).toBeFocused();
+  await expect(item(page, 'ao-2').getByRole('button', { name: '개별 창' })).toBeEnabled();
+  await expect(item(page, 'ao-2')).toBeFocused();
 });
 
 test('the list never takes the keyboard from the terminal, or once the person left it', async ({
