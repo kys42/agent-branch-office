@@ -4,6 +4,8 @@ import { ChevronLeft, ChevronRight, PanelRightOpen, Terminal, X } from 'lucide-r
 import { DockViewMenu, type DockViewControls } from './DockViewMenu';
 import { DockPlus, type DockPlusControls } from './DockPlus';
 import { DockPeek, type DockPeekControls } from './DockPeek';
+import { DockPinButton } from './DockPinButton';
+import type { DockPinControls } from '../lib/useDockPin';
 import { api } from '../lib/api';
 import { jumpOrCopy } from '../lib/resume';
 import { openColleague } from '../lib/dockCard';
@@ -51,6 +53,7 @@ export function DeskPet({
   view: viewMenu,
   plus,
   peek,
+  pin,
   side = 'right',
   notify,
   preview = false,
@@ -72,6 +75,8 @@ export function DeskPet({
   plus?: DockPlusControls;
   /** 잠깐 숨기기: the pet and its bubble step aside; the pill and the tools stay. */
   peek?: DockPeekControls;
+  /** The dock's pin; absent where there is no big office window (a browser, the settings preview). */
+  pin?: DockPinControls;
   /** Which edge of the window the pet stands at (the window holds room on the other side). */
   side?: 'left' | 'right';
   /**
@@ -404,6 +409,7 @@ export function DeskPet({
             size={12}
             blocked={replying ? t.dock.peek.blockedReply : undefined}
           />
+          <DockPinButton pin={pin} size={12} />
           <button
             className="icon-btn"
             aria-label={d.hide}

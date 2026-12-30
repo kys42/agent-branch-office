@@ -88,6 +88,7 @@ import { burstOrder, readSort, WALK_BURST_MS, walkQueue } from './shared/todo-wa
 import { useI18n } from './lib/i18n';
 import { unfinished } from './lib/unfinished';
 import { useDockLook } from './lib/useDockLook';
+import { useDockPin } from './lib/useDockPin';
 import { dockLookName } from './shared/dock-look';
 import { cardReadSettings } from './shared/card-reads';
 import { resolveViews } from './shared/view-prefs';
@@ -120,6 +121,7 @@ export default function App() {
   const { locale, t } = useI18n();
   // The dock button names the look the dock goes back to (pet, desk row, floor, tiny).
   const dockLook = useDockLook();
+  const dockPin = useDockPin();
   const dockLabel = t.dock.view.looks[dockLookName(dockLook)];
   const [demo, setDemo] = useState(publicDemo || new URLSearchParams(location.search).has('demo'));
   const [guide, setGuide] = useState<'tour' | 'features' | null>(() =>
@@ -1093,7 +1095,11 @@ export default function App() {
               floating={
                 // The desktop app's big way back to the dock (a browser has no dock).
                 isDesktop && !demo && resolveViews(prefs?.views).office.returnButton ? (
-                  <OfficeReturnButton look={dockLook} onReturn={() => void api.window('mini')} />
+                  <OfficeReturnButton
+                    look={dockLook}
+                    pin={dockPin}
+                    onReturn={() => void api.window('mini')}
+                  />
                 ) : undefined
               }
             />

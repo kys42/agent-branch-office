@@ -96,7 +96,8 @@ import {
   WOKEN_HOLD_MS,
 } from './wake-send.js';
 import { agentTimers } from './agent-timers.js';
-import { notifyPreferences } from '../src/shared/notify-plan.js';
+import { notifyPreferences, sameColleague } from '../src/shared/notify-plan.js';
+import { foregroundChanges, onThisSpace, readSpaces, spaceGeneration } from './spaces.js';
 import { helperResponded } from '../src/shared/residents.js';
 import { isWorking } from '../src/shared/presentation.js';
 import { shownAsleep, TermRestorer } from './term-restore.js';
@@ -175,6 +176,7 @@ import { ServiceBridge } from '../server/bridge.js';
 import { isRemoteId } from '../src/shared/federation.js';
 import { syncLocale } from '../server/locale.js';
 import type { DockLook } from '../src/shared/dock-look.js';
+import { colleagueOpensIn, planWindows, type WindowAsk } from '../src/shared/dock-pin.js';
 import type {
   Bookmark,
   AnswerResult,
@@ -222,6 +224,7 @@ import {
   petBounds,
   petFeet,
   readDockPrefs,
+  writeDockPrefs,
   readPetSpot,
   roomyRect,
   rowBounds,
@@ -312,6 +315,10 @@ let dockMode: DockMode = 'pet',
   petSpot: Point | null = null,
   // Tiny row/floor (쪼꼬미): remembered so the window opens at the right height.
   dockTiny = false,
+  // The dock stays beside the big office (src/shared/dock-pin.ts); remembered as well.
+  dockPinned = false,
+  // Unpinned with the big office out of sight: the dock steps aside once that is back.
+  dockYields = false,
   drag: ReturnType<typeof setInterval> | null = null;
 const root = path.join(__dirname, '..');
 const index = path.join(root, 'dist', 'index.html');
@@ -374,13 +381,17 @@ else {
       watch,
       handOffice: (w) => delivery.hand(viewer(w)),
       // A keyboard choice (`switch`): the card takes the keys at once, the app kept active.
-      choose: (id, ask) => {
-        if (dockShown()) cards.reveal({ id, compose: true }, placeOf(dock!), ask);
-        else {
-          showMain(id);
-          ask.handoff();
-        }
-      },
+      choose: (id, ask, from) =>
+        // Left meanwhile: nothing opens, and the switch window, on every desktop, does not wait on.
+        placeColleague(id, { fromOffice: !!from && from === main, left: ask.handoff }, (place) => {
+          // Put away, or another one chosen, while it was read where the big office is.
+          if (!ask.wanted()) return;
+          if (place === 'card') cards.reveal({ id, compose: true }, placeOf(dock!), ask);
+          else {
+            showMain(id);
+            ask.handoff();
+          }
+        }),
       command: runSwitchCommand,
       context: () => ({
         ...dockLook(),
@@ -563,7 +574,7 @@ else {
         if (!w.isDestroyed()) w.webContents.send('office:health', m().shared.api.checkConnection);
     });
     petSpot = loadPetSpot();
-    dockTiny = loadDockTiny();
+    ({ tiny: dockTiny, pinned: dockPinned, mode: dockMode } = loadDockPrefs());
     createMain();
     setupIPC();
     const icon = nativeImage.createFromDataURL(
@@ -579,6 +590,8 @@ else {
     tray = new Tray(trayIcon);
     buildTray();
     tray.on('click', () => showMain());
+    // Left pinned: the dock is back beside the big office, in the look it had.
+    arrangeWindows('start');
     nativeTheme.on('updated', () => {
       if (process.platform === 'darwin') return;
       const style = windowStyle(process.platform, nativeTheme.shouldUseDarkColors);
@@ -715,9 +728,9 @@ function buildTray(prefs = delivery.latest?.preferences) {
           ]
         : []),
       { label: t.open, click: () => showMain() },
-      { label: t.pet, click: () => showDock('pet') },
-      { label: t.row, click: () => showDock('row') },
-      { label: t.floor, click: () => showDock('floor') },
+      { label: t.pet, click: () => arrangeWindows('show-dock', 'pet') },
+      { label: t.row, click: () => arrangeWindows('show-dock', 'row') },
+      { label: t.floor, click: () => arrangeWindows('show-dock', 'floor') },
       { type: 'separator' },
       {
         label: t.termManager,
@@ -881,9 +894,14 @@ function createMain() {
       main?.hide();
       // Someone who keeps the dock gets it back, in the look they left it in, when the big
       // office goes away.
-      if (petEnabled) showDock(dockMode);
+      arrangeWindows('close-office');
     }
   });
+  // However it came back: the taskbar and the Dock restore a window without asking the app.
+  const here = () => arrangeWindows('office-here');
+  main.on('restore', here);
+  main.on('show', here);
+  main.on('focus', here);
 }
 /**
  * Opened from another window (the desk pet, the row, a card), the big office comes to that
@@ -927,8 +945,9 @@ function showMain(
   }: { keepDock?: boolean; from?: Rect; bookmark?: { eventId: string; at: number } } = {},
 ) {
   if (!main || main.isDestroyed()) createMain();
-  stopDrag(false);
-  if (!keepDock && dock && !dock.isDestroyed()) dock.hide();
+  // A pinned dock stays where it is being dragged to.
+  stopDrag(dockPinned);
+  arrangeWindows(keepDock ? 'open-office-beside' : 'open-office');
   const window = main!;
   if (window.isMinimized()) window.restore();
   if (from) bringMainOnto(from);
@@ -948,11 +967,21 @@ function showMain(
  * Someone working with the desk pet or row gets the colleague's card there (shown, never toggled
  * closed if already open); otherwise the big office opens at that colleague, on the display of
  * `from`. No one colleague (a summary): the big office beside the dock, which stays.
+ * Not `fromOffice`: a clicked notification may activate the app, and focus the big office, first.
  */
 function openColleague(id: string | undefined, from?: Rect) {
-  const docked = dockShown();
-  if (id && docked) cards.reveal({ id }, placeOf(dock!));
-  else showMain(id, { keepDock: docked, from: docked ? placeOf(dock!) : from });
+  const beside = () => {
+    const docked = dockShown();
+    showMain(id, { keepDock: docked, from: docked ? placeOf(dock!) : from });
+  };
+  if (!id) return beside();
+  // The terminal manager says where from; a notification has nowhere.
+  placeColleague(id, { byClick: !from }, (place) => {
+    if (place === 'card') cards.reveal({ id }, placeOf(dock!));
+    // Beside a pinned dock with that card open already: brought forward where it is.
+    else if (dockShown()) showMain(id);
+    else beside();
+  });
 }
 /**
  * The settings window (#87): the same Settings as the big office's page, as top tabs. Unlike
@@ -1023,29 +1052,36 @@ async function savePetSpot() {
 }
 const dockFile = () =>
   path.join(process.env.AGENT_OFFICE_DATA_DIR ?? app.getPath('userData'), 'dock.json');
-function loadDockTiny(): boolean {
+function loadDockPrefs() {
   try {
-    return readDockPrefs(JSON.parse(readFileSync(dockFile(), 'utf8'))).tiny;
+    return readDockPrefs(JSON.parse(readFileSync(dockFile(), 'utf8')));
   } catch {
-    return false;
+    return readDockPrefs(null);
   }
 }
 // Writes run one after another (a quick on/off must never land out of order), each writing
-// the size current when it runs, through a temp file so a crash never leaves half a file.
+// what is current when it runs, through a temp file so a crash never leaves half a file.
 let dockSaving: Promise<void> = Promise.resolve();
-function saveDockTiny() {
+function saveDockPrefs() {
   dockSaving = dockSaving.then(async () => {
     try {
       const file = dockFile();
       await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       const temp = `${file}.${process.pid}.tmp`;
-      await writeFile(temp, JSON.stringify({ v: 1, tiny: dockTiny }), { mode: 0o600 });
+      const prefs = writeDockPrefs({ tiny: dockTiny, pinned: dockPinned, mode: dockMode });
+      await writeFile(temp, JSON.stringify(prefs), { mode: 0o600 });
       await rename(temp, file);
     } catch (e) {
-      console.error('Dock size:', e);
+      console.error('Dock settings:', e);
     }
   });
   return dockSaving;
+}
+/** What the dock last saved is on disk, or `ms` went by: a disk that hangs never holds the quit. */
+async function dockSaved(ms = 1000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([dockSaving, new Promise((done) => (timer = setTimeout(done, ms)))]);
+  clearTimeout(timer);
 }
 const workAreaFor = (b: Rect) => screen.getDisplayMatching(b).workArea;
 function dockBounds(mode: DockMode): Rect {
@@ -1140,7 +1176,7 @@ async function runSwitchCommand(id: SwitchCommand, value?: boolean) {
     const mode = id.slice('dock-'.length) as DockMode;
     // As the dock's view menu does: only the look changes, a big office shown beside it stays.
     if (docked) setDockMode(mode);
-    else showDock(mode);
+    else arrangeWindows('show-dock', mode);
   } else if (id === 'dock-tiny') {
     // Resizes the row or the floor on screen only, to the size the command named.
     if (!docked || dockMode === 'pet' || typeof value !== 'boolean')
@@ -1174,10 +1210,16 @@ function tellDockLook() {
   if (main && !main.isDestroyed()) main.webContents.send('office:dock-look', dockLook());
 }
 const dockLook = (): DockLook => ({ mode: dockMode, tiny: dockTiny });
+function keepDockMode(mode: DockMode) {
+  const changed = dockMode !== mode;
+  dockMode = mode;
+  // Only a pinned dock comes back in its look at the next start.
+  if (changed && dockPinned) void saveDockPrefs();
+  tellDockLook();
+}
 function setDockMode(mode: DockMode) {
   stopDrag(false);
-  dockMode = mode;
-  tellDockLook();
+  keepDockMode(mode);
   if (!dock || dock.isDestroyed()) return;
   dock.setBounds(roomyBounds(mode));
   // Start see-through; the renderer claims the mouse again over drawn things.
@@ -1187,7 +1229,7 @@ function setDockMode(mode: DockMode) {
 function setDockTiny(tiny: boolean) {
   if (dockTiny === tiny) return;
   dockTiny = tiny;
-  void saveDockTiny();
+  void saveDockPrefs();
   tellDockLook();
   // The pet keeps its size; the row or floor resizes and re-renders at once.
   if (dockMode === 'pet') return;
@@ -1196,11 +1238,88 @@ function setDockTiny(tiny: boolean) {
   if (tiny && dock && !dock.isDestroyed()) dock.webContents.send('office:dock', dockMode, true);
   setDockMode(dockMode);
 }
-function showDock(mode: DockMode = 'pet') {
-  petEnabled = true;
+/**
+ * Carries out who is on screen after `ask` (src/shared/dock-pin.ts decides): every way the dock or
+ * the big office comes and goes passes here. `mode`: the look the dock shows in.
+ */
+function arrangeWindows(ask: WindowAsk, mode: DockMode = dockMode) {
+  const plan = planWindows(ask, {
+    pinned: dockPinned,
+    wanted: petEnabled,
+    yields: dockYields,
+    dock: dockShown(),
+  });
+  petEnabled = plan.wanted;
+  dockYields = plan.yields;
+  if (dockPinned !== plan.pinned) {
+    dockPinned = plan.pinned;
+    void saveDockPrefs();
+    for (const w of [main, dock])
+      if (w && !w.isDestroyed()) w.webContents.send('office:dock-pin', dockPinned);
+  }
+  if (plan.dock === 'show') raiseDock(mode);
+  else if (plan.dock === 'hide' && dock && !dock.isDestroyed()) {
+    stopDrag(false);
+    dock.hide();
+  }
+  if (plan.office === 'hide') main?.hide();
+}
+/**
+ * Whether the big office is on screen on the desktop (Space) the person is on. macOS shows a window
+ * left on another one as visible, and it may still be the focused one: the window server is asked
+ * now (a window can be moved in Mission Control at any moment, with no change of Space); unread,
+ * what is known since the last change of Space counts.
+ */
+async function officeHere() {
+  if (!main || !onScreen(main)) return false;
+  const listed = await readSpaces(process.platform, true);
+  return !!main && onScreen(main) && onThisSpace(main, listed);
+}
+/**
+ * Where a colleague asked for opens (`colleagueOpensIn`), told at once unless it hangs on where the
+ * big office is: only beside a pinned dock. While that is read the person may go to another app or
+ * desktop: then nothing opens there (as the quick switch drops an open they left). `byClick`: a
+ * clicked notification activates the app itself, which may change the desktop too — only another
+ * app now in front means they left. `left` is told when they did.
+ */
+function placeColleague(
+  id: string,
+  {
+    fromOffice = false,
+    byClick = false,
+    left,
+  }: { fromOffice?: boolean; byClick?: boolean; left?: () => void },
+  open: (place: 'card' | 'office') => void,
+) {
+  // Whose card the big office has open takes the whole office model: once, unless it changed.
+  let read: { selected: string | null; latest: Snapshot | null; same: boolean } | undefined;
+  const openInOffice = () => {
+    const [selected, latest] = [mainSelected, delivery.latest];
+    if (read?.selected !== selected || read.latest !== latest)
+      read = { selected, latest, same: !!selected && sameColleague(latest, id, selected) };
+    return read.same;
+  };
+  const place = (office: boolean) => {
+    const at = { pinned: dockPinned, dock: dockShown(), office, fromOffice };
+    const matters = at.pinned && at.dock && office && !fromOffice;
+    return colleagueOpensIn({ ...at, openInOffice: matters && openInOffice() });
+  };
+  if (!main || !onScreen(main) || place(true) === place(false)) return open(place(false));
+  const mark = { foreground: foregroundChanges(), space: spaceGeneration() };
+  void (async () => {
+    let here = await officeHere();
+    // The click changed the desktop: that reading told nothing of the one they are on now.
+    if (byClick && spaceGeneration() !== mark.space) here = await officeHere();
+    const otherApp = foregroundChanges() !== mark.foreground;
+    if (byClick ? otherApp && !app.isActive() : otherApp || spaceGeneration() !== mark.space)
+      return left?.();
+    open(place(here));
+  })();
+}
+/** Shows the dock without the focus: the window the person works in keeps the keys. */
+function raiseDock(mode: DockMode) {
   if (!dock || dock.isDestroyed()) {
-    dockMode = mode;
-    tellDockLook();
+    keepDockMode(mode);
     dock = new BrowserWindow({
       ...dockBounds(mode),
       show: false,
@@ -1249,7 +1368,6 @@ function showDock(mode: DockMode = 'pet') {
     });
   } else setDockMode(mode);
   dock.showInactive();
-  main?.hide();
 }
 // Dragging follows the OS cursor from the main process, so a fast flick never loses the pet.
 function startDrag() {
@@ -2909,7 +3027,7 @@ function setupIPC() {
   ipcMain.handle('office:window', (e, action, id) => {
     trusted(e);
     // Back to the look the person left the dock in (the tray still names one outright).
-    if (action === 'mini') showDock(dockMode);
+    if (action === 'mini') arrangeWindows('back-to-dock');
     // From the pet, the row or a card: on that window's display (the big office's own
     // window matches itself, so nothing moves).
     else if (action === 'main')
@@ -2917,11 +3035,8 @@ function setupIPC() {
         from: ((w) => (w ? placeOf(w) : undefined))(BrowserWindow.fromWebContents(e.sender)),
       });
     else if (action === 'hide') {
-      if (e.sender === dock?.webContents) {
-        stopDrag(false);
-        petEnabled = false;
-      }
-      BrowserWindow.fromWebContents(e.sender)?.hide();
+      if (e.sender === dock?.webContents) arrangeWindows('hide-dock');
+      else BrowserWindow.fromWebContents(e.sender)?.hide();
     } else if (action === 'quit') {
       quitting = true;
       app.quit();
@@ -2936,6 +3051,20 @@ function setupIPC() {
   ipcMain.handle('office:dock-look', (e) => {
     trusted(e);
     return dockLook();
+  });
+  // The dock's pin, asked and set from the dock and the big office alike.
+  ipcMain.handle('office:dock-pin', (e, on?: unknown) => {
+    trusted(e);
+    if (e.sender !== main?.webContents && e.sender !== dock?.webContents)
+      throw new Error(m().desktop.untrustedWindow);
+    if (on === undefined) return dockPinned;
+    if (typeof on !== 'boolean') throw new Error(m().desktop.badRequest);
+    arrangeWindows(on ? 'pin' : 'unpin');
+    // Off, the dock steps aside for a big office in sight (pressed there, it is); one on another
+    // desktop leaves the dock here until the person goes to it.
+    if (on) return;
+    if (e.sender === main?.webContents) arrangeWindows('office-here');
+    else return officeHere().then((here) => void (here && arrangeWindows('office-here')));
   });
   ipcMain.handle('office:dock', (e, action: DockAction) => {
     trusted(e);
@@ -4671,7 +4800,8 @@ app.on('before-quit', (event) => {
     await Promise.all([notifyReplies?.close(), mobile?.close()]);
     await bridge.close();
     // The pinned cards written down on the way out (`CardWindows.dispose`) are on disk.
-    await cards?.flushed();
+    // So is the dock's pin, pressed just before (`saveDockPrefs`).
+    await Promise.all([cards?.flushed(), dockSaved()]);
   })().finally(() => {
     collectorClosed = true;
     app.quit();

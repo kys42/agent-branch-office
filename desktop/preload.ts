@@ -310,6 +310,15 @@ const api: OfficeAPI = {
     ipcRenderer.on('office:dock-look', f);
     return () => ipcRenderer.removeListener('office:dock-look', f);
   },
+  dockPin: {
+    get: () => ipcRenderer.invoke('office:dock-pin'),
+    set: (on) => ipcRenderer.invoke('office:dock-pin', on),
+    onChange: (cb) => {
+      const f = (_: unknown, on: boolean) => cb(on);
+      ipcRenderer.on('office:dock-pin', f);
+      return () => ipcRenderer.removeListener('office:dock-pin', f);
+    },
+  },
   onDock: (cb) => {
     const f = (_: unknown, mode: DockMode, tiny?: boolean) => cb(mode, tiny);
     ipcRenderer.on('office:dock', f);

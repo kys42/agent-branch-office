@@ -470,17 +470,21 @@ body.is-mac .sidebar-top .brand {
 .office-column {
   position: relative;
 }
-.office-return-button {
+.office-return {
   position: absolute;
   left: 50%;
   /* Column padding 14 + HUD inset 12 + HUD row 28 + gap 10. */
   bottom: 64px;
   z-index: 30;
+  max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+}
+.office-return-button {
   display: inline-flex;
   align-items: center;
   gap: 9px;
   height: 42px;
-  max-width: calc(100% - 32px);
+  max-width: 100%;
   padding: 0 20px 0 16px;
   border-radius: 999px;
   border: 1px solid var(--accent-line);
@@ -492,7 +496,6 @@ body.is-mac .sidebar-top .brand {
   font-weight: 650;
   white-space: nowrap;
   opacity: 0.86;
-  transform: translateX(-50%);
   transition:
     opacity 0.15s,
     background 0.15s,
@@ -512,10 +515,10 @@ body.is-mac .sidebar-top .brand {
   border-color: var(--accent);
 }
 .office-return-button:hover {
-  transform: translateX(-50%) translateY(-1px);
+  transform: translateY(-1px);
 }
 .office-return-button:active {
-  transform: translateX(-50%) scale(0.98);
+  transform: scale(0.98);
 }
 .office-return-button:focus-visible {
   outline: 2px solid var(--accent);
@@ -533,22 +536,61 @@ body.is-mac .sidebar-top .brand {
   color: var(--accent);
   background: var(--accent-ink);
 }
+/* The dock's pin, hung on the pill's right so the pill itself stays in the middle. Off, a quiet
+   round button; on, filled with the accent. */
+.office-return-pin {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 8px);
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--bg-1) 80%, transparent);
+  box-shadow: var(--shadow-pop);
+  opacity: 0.86;
+  transition:
+    opacity 0.15s,
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+.office-return-pin:hover,
+.office-return-pin:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+.office-return-pin:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.office-return-pin.is-on {
+  opacity: 1;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
 /* The lists (office, lounge, archive) and the rooms sit low; only a list footer with something
    in it (hidden and past colleagues) lifts the pill above it. */
-.office-layout.is-list .office-return-button,
-.office-column:has(> .session-room) > .office-return-button {
+.office-layout.is-list .office-return,
+.office-column:has(> .session-room) > .office-return {
   bottom: 26px;
 }
-.office-column:has(> .office-list-footer:not(:empty)) > .office-return-button {
+.office-column:has(> .office-list-footer:not(:empty)) > .office-return {
   bottom: 64px;
 }
-.office-column:has(> .office-return-button) .office-list-scroll,
-.office-column:has(> .office-return-button) > .session-room {
+.office-column:has(> .office-return) .office-list-scroll,
+.office-column:has(> .office-return) > .session-room {
   padding-bottom: 76px;
 }
 /* The office card is its own stacking layer, so its popups (a desk's quick reply, the hidden
    and past colleagues list, menus) cannot rise over the pill: it steps aside while one is open. */
-.office-column:has(details[open], .quick-reply, [role='menu']) > .office-return-button {
+.office-column:has(details[open], .quick-reply, [role='menu']) > .office-return {
   visibility: hidden;
   opacity: 0;
 }
