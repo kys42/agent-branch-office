@@ -1678,6 +1678,29 @@ body:has(.reduce-motion) .dock-view-menu {
   }
 }
 
+/* ───────── The dock's pin (stay beside the big office) ─────────
+   In the dock and by the big office's way back: leaning when off, upright and filled when on. */
+.dock-pin-button svg {
+  transform: rotate(45deg);
+  transition: transform 0.15s var(--ease-out);
+}
+.dock-pin-button.is-on svg {
+  transform: none;
+  fill: currentColor;
+}
+.icon-btn.dock-pin-button.is-on {
+  color: var(--accent-2);
+  background: var(--accent-soft);
+}
+.reduce-motion .dock-pin-button svg {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-pin-button svg {
+    transition: none;
+  }
+}
+
 /* ───────── ＋ popover (새로 부르기 · 데려오기) ─────────
    Like the 보기 menu: in the page, above the pill or the pet's tools (standing on their top edge),
    after the window grew for it. Two tabs; the list scrolls inside, never the whole popover. */

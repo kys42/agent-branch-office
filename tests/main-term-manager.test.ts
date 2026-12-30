@@ -161,9 +161,10 @@ test('the list says when the person last put the panel widths back', () => {
 
 test('a colleague asked for outside the office: a card by the dock, else the big office', () => {
   const calls: unknown[][] = [];
-  const open = (docked: boolean) =>
+  const open = (docked: boolean, inOffice = false) =>
     mainFunction('openColleague', {
       dockShown: () => docked,
+      opensIn: () => (docked && !inOffice ? 'card' : 'office'),
       dock: { bounds: 'dock' },
       placeOf: (w: { bounds: string }) => w.bounds,
       cards: { reveal: (...args: unknown[]) => calls.push(['card', ...args]) },
@@ -173,9 +174,12 @@ test('a colleague asked for outside the office: a card by the dock, else the big
   open(false)('s1', 'manager');
   // A summary names nobody.
   open(true)(undefined);
+  // Beside a pinned dock, with the card open in the big office already (#593): it stays put.
+  open(true, true)('s1', 'manager');
   assert.deepEqual(calls, [
     ['card', { id: 's1' }, 'dock'],
     ['office', 's1', { keepDock: false, from: 'manager' }],
     ['office', undefined, { keepDock: true, from: 'dock' }],
+    ['office', 's1'],
   ]);
 });

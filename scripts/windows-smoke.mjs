@@ -193,6 +193,26 @@ try {
   assert.equal(await picker.evaluate((win) => win.isVisible()), false);
   await dockPage.evaluate(() => window.office.window('main'));
   await page.waitForFunction(async () => !(await window.office.quickSwitch.status()).registered);
+  // The dock's pin (#593): both windows together, one state, and the big office keeps the focus.
+  const officeWindow = await app.browserWindow(page);
+  const dockWindow = await app.browserWindow(dockPage);
+  const shown = async () => ({
+    office: await officeWindow.evaluate((win) => win.isVisible()),
+    dock: await dockWindow.evaluate((win) => win.isVisible()),
+  });
+  assert.deepEqual(await shown(), { office: true, dock: false });
+  await page.evaluate(() => window.office.dockPin.set(true));
+  assert.deepEqual(await shown(), { office: true, dock: true });
+  assert.equal(await dockWindow.evaluate((win) => win.isFocused()), false);
+  assert.equal(await dockPage.evaluate(() => window.office.dockPin.get()), true);
+  await page.evaluate(() => window.office.window('mini'));
+  assert.deepEqual(await shown(), { office: false, dock: true });
+  await dockPage.evaluate(() => window.office.window('main'));
+  assert.deepEqual(await shown(), { office: true, dock: true });
+  await dockPage.evaluate(() => window.office.dockPin.set(false));
+  assert.deepEqual(await shown(), { office: true, dock: false });
+  await page.evaluate(() => window.office.window('mini'));
+  assert.deepEqual(await shown(), { office: false, dock: true });
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -202,6 +222,7 @@ try {
       maximizeRestore: true,
       trayCloseReopen: true,
       quickSwitch: true,
+      dockPin: true,
       syntheticOnly: true,
     }),
   );

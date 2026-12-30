@@ -15,6 +15,7 @@ import {
   ROW_TOP_ROOM,
   dockHeight,
   readDockPrefs,
+  writeDockPrefs,
   TINY_HEIGHT,
   TINY_SCENE_HEIGHT,
   TINY_SCALE,
@@ -196,12 +197,19 @@ test('tiny drops the bubble headroom and draws the scene at helper-desk size', (
   assert.equal(strip.y + strip.height, area.y + area.height);
 });
 
-test('dock.json remembers tiny; anything unexpected is the normal size', () => {
-  assert.deepEqual(readDockPrefs({ v: 1, tiny: true }), { tiny: true });
-  assert.deepEqual(readDockPrefs({ v: 1, tiny: false }), { tiny: false });
-  const bad = [null, undefined, 'x', 1, [], {}, { tiny: true }, { v: 2, tiny: true }];
-  for (const raw of [...bad, { v: 1, tiny: 'yes' }])
-    assert.deepEqual(readDockPrefs(raw), { tiny: false });
+test('dock.json remembers tiny and the pin; anything unexpected is the unpinned pet', () => {
+  const plain = { tiny: false, pinned: false, mode: 'pet' };
+  assert.deepEqual(readDockPrefs({ v: 1, tiny: true }), { ...plain, tiny: true });
+  assert.deepEqual(readDockPrefs({ v: 1, tiny: false }), plain);
+  const bad = [null, undefined, 'x', 1, [], {}, { tiny: true }, { v: 2, tiny: true, pinned: true }];
+  for (const raw of [...bad, { v: 1, tiny: 'yes', pinned: 1 }])
+    assert.deepEqual(readDockPrefs(raw), plain);
+  const pinned = { tiny: true, pinned: true, mode: 'floor' } as const;
+  assert.deepEqual(readDockPrefs(writeDockPrefs(pinned)), pinned);
+  assert.equal(readDockPrefs({ v: 1, pinned: true, mode: 'wall' }).mode, 'pet');
+  // Unpinned, the file is what it always was and the next start is the pet.
+  assert.deepEqual(writeDockPrefs({ ...pinned, pinned: false }), { v: 1, tiny: true });
+  assert.equal(readDockPrefs({ v: 1, tiny: true, mode: 'row' }).mode, 'pet');
 });
 
 test('the pill spot is a centre fraction, the right end (home) when unreadable', () => {

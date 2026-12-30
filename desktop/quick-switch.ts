@@ -49,6 +49,8 @@ export class QuickSwitchWindow {
   private blurs = 0;
   /** When the shortcut last asked for the window: whether the person left before it showed. */
   private opened: { space: number; foreground: number } | null = null;
+  /** The window that had the keys when this one opened, which takes them. */
+  private from: BrowserWindow | null = null;
   private handoffTimer?: ReturnType<typeof setTimeout>;
   /**
    * Counts choices, opens, closes and lost focus: a choice stands (its card may take the keys, its
@@ -68,9 +70,10 @@ export class QuickSwitchWindow {
       handOffice: (window: BrowserWindow) => void;
       /**
        * The person chose a session: open it as the dock would, telling `ask.handoff` once its card
-       * is the key window (at once when nothing is left to wait for).
+       * is the key window (at once when nothing is left to wait for). `from`: the app's window the
+       * person asked from, if any.
        */
-      choose: (id: string, ask: KeyboardAsk) => void;
+      choose: (id: string, ask: KeyboardAsk, from: BrowserWindow | null) => void;
       /**
        * The person chose a command (`SWITCH_COMMANDS`; `value`: what a toggle is set to): run it;
        * rejects when it failed.
@@ -113,6 +116,7 @@ export class QuickSwitchWindow {
   open({ nobody = false }: { nobody?: boolean } = {}) {
     if (quiet) return;
     this.nobody = nobody;
+    this.from = this.askedFrom();
     this.selection++;
     this.opened = { space: spaceGeneration(), foreground: foregroundChanges() };
     clearTimeout(this.handoffTimer);
@@ -127,6 +131,12 @@ export class QuickSwitchWindow {
     w.setBounds(bounds);
     if (this.ready) this.present(w);
     else this.showWhenReady = true;
+  }
+
+  /** The app's window with the keys; while this one has them, the one it was opened from. */
+  private askedFrom() {
+    const key = BrowserWindow.getFocusedWindow();
+    return key && key === this.window ? this.from : key;
   }
 
   private create(bounds: Electron.Rectangle) {
@@ -327,12 +337,16 @@ export class QuickSwitchWindow {
     };
     // A card that never comes (its window failed to load) does not keep this window up.
     this.handoffTimer = setTimeout(handoff, 10_000);
-    this.options.choose(id, {
-      handoff,
-      wanted,
-      cancelled: () => !wanted() && this.handed !== mine,
-      owns: (window) => !!this.window && window === this.window,
-    });
+    this.options.choose(
+      id,
+      {
+        handoff,
+        wanted,
+        cancelled: () => !wanted() && this.handed !== mine,
+        owns: (window) => !!this.window && window === this.window,
+      },
+      this.askedFrom(),
+    );
   }
   /**
    * A command from the list (settings, the dock's looks…): run, then this window goes. One that

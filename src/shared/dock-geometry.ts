@@ -1,3 +1,5 @@
+import type { DockMode } from './types';
+
 /** Window geometry for the desk pet and the desk row. Pure so Electron and tests share it. */
 export interface Rect {
   x: number;
@@ -92,11 +94,34 @@ export function pillLeft(spot: number, width: number, pill: number, margin = PIL
   return Math.round(Math.min(max, Math.max(margin, spot * width - pill / 2)));
 }
 
-/** Read `dock.json` (`{ v: 1, tiny }`); anything else is the normal size. */
-export function readDockPrefs(raw: unknown): { tiny: boolean } {
-  const p = raw as { v?: unknown; tiny?: unknown } | null;
-  return { tiny: !!p && typeof p === 'object' && p.v === 1 && p.tiny === true };
+/** What the desktop app remembers of the dock (`dock.json`). */
+export interface DockPrefs {
+  tiny: boolean;
+  /** Stays beside the big office (src/shared/dock-pin.ts). */
+  pinned: boolean;
+  /**
+   * The look a pinned dock comes back in at the next start. Unpinned the dock starts as the pet,
+   * as it always did.
+   */
+  mode: DockMode;
 }
+/** Read `dock.json` (`{ v: 1, tiny, pinned?, mode? }`); anything else is the unpinned pet. */
+export function readDockPrefs(raw: unknown): DockPrefs {
+  const p = raw as { v?: unknown; tiny?: unknown; pinned?: unknown; mode?: unknown } | null;
+  const ok = !!p && typeof p === 'object' && p.v === 1;
+  const pinned = ok && p.pinned === true;
+  return {
+    tiny: ok && p.tiny === true,
+    pinned,
+    mode: pinned && (p.mode === 'row' || p.mode === 'floor') ? p.mode : 'pet',
+  };
+}
+/** What `readDockPrefs` reads back. */
+export const writeDockPrefs = ({ tiny, pinned, mode }: DockPrefs) => ({
+  v: 1,
+  tiny,
+  ...(pinned ? { pinned, mode } : {}),
+});
 
 /** Keep a window fully inside a display's work area (shrinking it only if it cannot fit). */
 export function clampInto(b: Rect, area: Rect): Rect {

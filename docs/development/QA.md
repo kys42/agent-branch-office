@@ -1,3 +1,14 @@
+# 데스크 핀 · 2026-12-30 (Issue #593)
+
+- 자동 확인: 창 표시 규칙과 동료를 여는 곳은 `tests/dock-pin.test.ts`, 저장은 `tests/dock-geometry.test.ts`, 빠른 전환을 부른 창은 `tests/quick-switch-window.test.ts`, 버튼은 `tests/ui/dock-pin.spec.ts`가 본다. 실제 두 창의 표시와 포커스는 Windows CI의 `scripts/windows-smoke.mjs`가 본다.
+- 수동 확인(실제 Mac에서 남은 것):
+  - 큰 사무실에서 핀을 켜면 데스크가 함께 뜨고, 치던 글자가 큰 사무실에 이어서 들어간다. 끄면 데스크만 숨는다.
+  - 쪼꼬미로 핀을 켠 채 앱을 다시 켜면 쪼꼬미가 큰 사무실과 함께 뜬다.
+  - 큰 사무실이 전체 화면이거나 다른 데스크탑에 있을 때 핀을 켜고 꺼도 화면이 옮겨 가지 않는다.
+  - 함께 띄운 채 알림을 누르면 카드가 하나만 열린다.
+
+---
+
 # 단축키 안내 · 2026-12-29 (Issue #577)
 
 - 자동 확인: 목록과 실제 키의 일치(macOS, Windows/Linux)는 `tests/shortcuts.test.ts`, 화면은 `tests/ui/shortcut-help.spec.ts`(네 부분, 설정한 전역 키·꺼짐·등록 실패·같은 키, 설정의 그 줄로 가기, 데모와 브라우저, 터미널 관리 창의 ⌘/와 버튼, 닫은 뒤 키보드, ?는 터미널로, 좁은 창, 영어)가 본다. 관리 창에 알리는 설정과 단축키 상태는 `tests/term-manager-window.test.ts`가 본다.

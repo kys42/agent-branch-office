@@ -32,3 +32,40 @@ test('the window has the latest office before it is told to open, each time', ()
   assert.deepEqual(did, ['office', 'office:quick-switch']);
   it.dispose();
 });
+
+test('a choice says which window the person asked from, though the switch took the keys', () => {
+  const from: unknown[] = [];
+  const it = new QuickSwitchWindow({
+    index: 'index.html',
+    preload: 'preload.cjs',
+    secure: () => {},
+    watch: () => {},
+    handOffice: () => {},
+    choose: (_id, _ask, window) => void from.push(window),
+    command: async () => {},
+    context: () => ({}) as QuickSwitchContext,
+    dismissed: () => {},
+  });
+  const office = new FakeWindow({ x: 0, y: 0, width: 800, height: 600 });
+  office.show();
+  // The next to-do: straight from the big office, no switch window.
+  it.select('a');
+  assert.equal(from.pop(), office);
+  it.open();
+  FakeWindow.getAllWindows().at(-1)!.loaded();
+  assert.notEqual(FakeWindow.key, office);
+  // Asked again while it is up (nobody waiting): still from the office.
+  it.open({ nobody: true });
+  it.select('b');
+  assert.equal(from.pop(), office);
+  it.close();
+  // Later, from another app: the office asked before no longer counts.
+  FakeWindow.key?.leave();
+  it.select('c');
+  assert.equal(from.pop(), null);
+  it.open();
+  it.select('d');
+  assert.equal(from.pop(), null);
+  it.dispose();
+  office.destroy();
+});

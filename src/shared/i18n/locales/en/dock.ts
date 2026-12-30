@@ -90,6 +90,19 @@ export const dock = {
     showTip: 'Show again · bring the desks and pet back',
     blockedReply: "Can't hide while a reply is being written",
   },
+  /** The dock's pin: stay beside the big office (not a teammate's or a card's pin, nor on top). */
+  stay: {
+    label: 'Keep the dock when the big office opens',
+    /** What a press changes, said from the dock and from the big office. */
+    dock: {
+      off: 'Stay here when the big office opens',
+      on: 'Staying here · press to hide while the big office is open',
+    },
+    office: {
+      off: 'Show the dock too · it stays while the big office is open',
+      on: 'Showing the dock beside this · press to hide just the dock',
+    },
+  },
   /** Short hover/focus labels for the dock's icon buttons (drawn by the app). */
   tips: {
     hide: 'Hide · bring it back from the tray',
