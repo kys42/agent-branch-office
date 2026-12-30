@@ -292,7 +292,7 @@ All copy lives in typed catalogs under [`src/shared/i18n/locales`](src/shared/i1
 npm test                         # parsers, status, usage, policy, storage, i18n
 npm run typecheck
 npx playwright install chromium
-npm run test:ui                  # Playwright (starts npm run dev if needed)
+npm run test:ui                  # Playwright (builds and serves the page itself)
 npm run test:mcp                 # after build: MCP stdio contract
 node scripts/screenshots.mjs     # README screenshots from demo data, en + ko (needs npm run dev)
 node scripts/readme-hero.mjs en  # big-office tour GIF (needs npm run dev + ffmpeg)
